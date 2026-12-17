@@ -15,7 +15,7 @@ Baseline `dd679104411b1e0450448c84f93bab70dbc568e6` đã push vào [repository P
 | S3 | RustFS 1.0.7 dẫn xuất vá OS: private/checksum/authorization/archive/restart PASS |
 | Backup | 40 bảng synthetic khớp ở stack restore mới; S3 bytes và key-ring archive content khớp |
 | Rollback | Đổi image version cùng source/schema rồi quay lại PASS; historical binary compatibility NOT RUN vì bản đóng gói đầu |
-| Security | App images không HIGH/CRITICAL; Web/RustFS dẫn xuất 0 finding; .NET còn MEDIUM/LOW được báo cáo |
+| Security | Bảy runtime/tool images không HIGH/CRITICAL; .NET chiseled24 MEDIUM/image, PG3 MEDIUM; Web/Redis/RustFS0 finding sau refresh DB |
 | GitHub/GHCR | Phải kiểm đúng SHA/visibility/digest thực tế trong manifest; không suy từ Local |
 | Server | NOT RUN; Phase 10.2 chờ hạ tầng; Phase 11 NOT STARTED |
 

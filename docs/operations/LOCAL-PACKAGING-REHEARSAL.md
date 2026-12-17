@@ -25,3 +25,5 @@ Sửa lỗi thực tế: tmpfs flow YAML chưa quote; AWSSDKv4 null bucket list;
 
 Backup40 bảng khớp, S3 bytes/key-ring archives match. Rollback đổi OCI version cùng source/schema, không chứng minh historical GA binary compatibility. Integration suite kiểm nâng năm Core migrations cũ lên hiện tại và giữ metadata. Chỉ proxy loopback publish, không resource Docker ngoài project. Readiness API không thay S3 object readiness; recovery chờ hữu hạn. Giữ các FAIL trước sửa.
 
+Probe outage S3 thật trong packaged stack: dừng riêng provider synthetic, upload trả lỗi, metadata Orphaned được giữ; restart rồi reconcile chuyển Archived PASS. Không dùng actual files. Chiseled-extra có proof UID1654 về ICU tiếng Việt, IANA timezone và certificate-protected DP recovery qua hai container bằng certificate synthetic; không thay nghiệm thu certificate/vault thật.
+
