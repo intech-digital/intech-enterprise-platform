@@ -20,6 +20,12 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with: {node-version-file: .nvmrc}
       - run: node tools/publish-release.cjs verify
+      - name: Collect sanitized evidence from exact-source trusted Packaging CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id=$(node -p "require('./artifacts/verified-ci-run.json').packagingRunId")
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name packaging-evidence --dir artifacts/verified-ci
       - name: Build pinned release images with source revision
         shell: bash
         run: |

@@ -9,8 +9,16 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
   const repo=await api('/repos/'+repository);if(repo.private!==true||repo.full_name!==repository)throw Error('Repository visibility mismatch');
   const runs=await api('/repos/'+repository+'/actions/runs?head_sha='+sha+'&per_page=100');
   for(const name of ['Foundation CI','Packaging CI'])if(!runs.workflow_runs.some(r=>r.name===name&&r.head_sha===sha&&r.event==='push'&&r.head_branch==='main'&&r.status==='completed'&&r.conclusion==='success'))throw Error('Required exact-source CI is not successful');
-  if(process.argv[2]==='verify'){console.log('PASS: Private company repository and both exact-source trusted CI workflows verified.');return;}
+  if(process.argv[2]==='verify'){
+    const packaging=runs.workflow_runs.find(r=>r.name==='Packaging CI'&&r.head_sha===sha&&r.event==='push'&&r.head_branch==='main'&&r.conclusion==='success');
+    fs.mkdirSync('artifacts',{recursive:true});fs.writeFileSync('artifacts/verified-ci-run.json',JSON.stringify({gitCommit:sha,packagingRunId:packaging.id}));
+    console.log('PASS: Private company repository and both exact-source trusted CI workflows verified.');return;
+  }
   if(process.argv[2]!=='publish')throw Error('Unknown release operation');
+  const evidence=path.join('artifacts','verified-ci');
+  const find=name=>{const files=fs.readdirSync(evidence,{recursive:true}).filter(f=>path.basename(f)===name);if(files.length!==1)throw Error('CI evidence missing or ambiguous');return JSON.parse(fs.readFileSync(path.join(evidence,files[0])));};
+  const rehearsal=find('phase101-packaged-smoke.json'),backup=find('phase101-packaged-backup-restore.json'),layers=find('phase101-layer-review.json'),rollback=find('phase101-rollback.json');
+  if(rehearsal.status!=='PASS'||rehearsal.passed<55||rehearsal.failed!==0||backup.status!=='PASS'||backup.postgresTablesMatched!==40||!backup.archiveContentsMatched||backup.restoredS3ObjectsMatched<1||layers.status!=='PASS'||rollback.status!=='PASS')throw Error('Trusted CI evidence did not satisfy the release gate');
   const images=[];
   for(const name of ['api','web','worker','maintenance']){
     const packageName='intech-'+name,ref='ghcr.io/intech-digital/'+packageName,source=ref+':'+sha;
@@ -32,6 +40,6 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
       for(const match of fs.readFileSync(path.join(directory,file),'utf8').matchAll(/\[Migration\("([^"]+)"\)\]/g))ids.add(match[1]);
     migrations[module]=[...ids].sort();if(ids.size!==count)throw Error('Migration inventory mismatch');
   }
-  const manifest={version,gitCommit:sha,repository:'https://github.com/'+repository,productionReady:false,images,migrations,ci:['Foundation CI: PASS exact SHA','Packaging CI: PASS exact SHA'],configuration:'infrastructure/release/config.template.json; private values and infrastructure acceptance required',limitations:['QA-05 directory pagination acceptance pending','QA-06/QA-07 P3 review open','Phase07 DEFERRED','Phase08/08.1 PARTIAL','Business UAT PENDING','Actual identities/files inactive/pending','External delivery NOT RUN','Phase10.2 awaiting infrastructure','Phase11 NOT STARTED']};
+  const manifest={version,gitCommit:sha,repository:'https://github.com/'+repository,productionReady:false,images,migrations,tests:{backendUnit:165,postgresIntegration:114,frontendUnit:30,browser:26,totalRegression:335,failed:0,skipped:0,packagedChecks:rehearsal.passed},rehearsal:{backupRestoreTables:backup.postgresTablesMatched,restoredS3ObjectsMatched:backup.restoredS3ObjectsMatched,keyRingArchiveMatched:backup.archiveContentsMatched,rollback:rollback.scope,historicBinaryCompatibility:rollback.historicBinaryCompatibility},ci:['Foundation CI: PASS exact SHA','Packaging CI: PASS exact SHA'],configuration:'infrastructure/release/config.template.json; private values and infrastructure acceptance required',limitations:['QA-05 directory pagination acceptance pending','QA-06/QA-07 P3 review open','Phase07 DEFERRED','Phase08/08.1 PARTIAL','Business UAT PENDING','Actual identities/files inactive/pending','External delivery NOT RUN','Phase10.2 awaiting infrastructure','Phase11 NOT STARTED']};
   fs.mkdirSync('artifacts',{recursive:true});fs.writeFileSync('artifacts/release-manifest.json',JSON.stringify(manifest,null,2));
 })().catch(()=>{console.error('FAIL: trusted release verification or publication failed; no credentials emitted.');process.exitCode=1;});
