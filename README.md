@@ -1,10 +1,10 @@
 # INTECH Enterprise Platform
 
-Hiện tại: [Phase10 — controlled Staging](docs/operations/PHASE-10.md). Repository, package Private và Staging synthetic đã được duyệt; kết quả runtime server được báo riêng sau release gate. [Runbook](docs/operations/CONTROLLED-STAGING-RUNBOOK.md), [UAT/Phase11](docs/operations/STAGING-UAT-PHASE11.md), [Roadmap](docs/ROADMAP.md), [QA defects](docs/operations/PHASE-09-DEFECTS.md). Chưa Production readiness; Phase11 chưa bắt đầu.
+Hiện tại: [Phase10 — controlled Staging](docs/operations/PHASE-10.md). [Private RC.2](https://github.com/intech-digital/intech-enterprise-platform/releases/tag/v0.1.0-rc.2) đã triển khai Staging synthetic:7healthy,348 regression PASS, HTTPS/session/PWA/Worker và recovery40tables đã kiểm trên server. [Báo cáo nghiệm thu](docs/operations/PHASE-10-ACCEPTANCE.md) ghi số đo và giới hạn thực tế. Phase10 PARTIAL; Production NOT RUN, Phase11 NOT STARTED. [Runbook](docs/operations/CONTROLLED-STAGING-RUNBOOK.md), [UAT](docs/operations/STAGING-UAT-PHASE11.md), [Roadmap](docs/ROADMAP.md), [QA defects](docs/operations/PHASE-09-DEFECTS.md).
 
-Đã phát hành [Private RC v0.1.0-rc.1](https://github.com/intech-digital/intech-enterprise-platform/releases/tag/v0.1.0-rc.1): bốn package Private, digest pull/SBOM/scan và CI thực tế PASS. Source ứng dụng `d61bf6366b7a43243eb1ba3d4cb5220be74b849f`, source công cụ phát hành ghi riêng trong manifest. Các runbooks trên main là bản bàn giao hiện hành; không dùng workflow lịch sử trong tag để ghi đè package.
+RC hiện hành: source ứng dụng `b5ae1802798a694c9699daea1dbfecd8e4d0d62f`, [manifest RC.2](docs/operations/release-candidate-v0.1.0-rc.2.json), bốn package Private và immutable digests. [RC.1](https://github.com/intech-digital/intech-enterprise-platform/releases/tag/v0.1.0-rc.1) là bản lịch sử, source `d61bf6366b7a43243eb1ba3d4cb5220be74b849f`; tags/digests giữ nguyên. RC.1 chưa tương thích cấu hình Staging hiện hành để làm binary rollback target.
 
-Phase06 bổ sung Notification Platform Local: [inbox/PWA](http://127.0.0.1:5183/notifications/), read/unread, device preferences và Worker nhận alert occurrence. Xem [gate Phase06](docs/operations/PHASE-06.md), [kiến trúc](docs/architecture/NOTIFICATION-PLATFORM.md), [API/UI](docs/operations/NOTIFICATION-API.md), [hướng dẫn Demo và thiết bị](docs/operations/NOTIFICATION-DEMO.md). Gửi ra dịch vụ push bên ngoài và thiết bị thật chưa kiểm chứng; runtime chỉ SyntheticFake/Disabled. Những đoạn Phase05 phía dưới là baseline lịch sử, không phải giới hạn authorization mới. Không Phase07/ERP thật hoặc remote Git/deploy.
+Phase06 bổ sung Notification Platform Local: [inbox/PWA](http://127.0.0.1:5183/notifications/), read/unread, device preferences và Worker nhận alert occurrence. Xem [gate Phase06](docs/operations/PHASE-06.md), [kiến trúc](docs/architecture/NOTIFICATION-PLATFORM.md), [API/UI](docs/operations/NOTIFICATION-API.md), [hướng dẫn Demo và thiết bị](docs/operations/NOTIFICATION-DEMO.md). Gửi ra dịch vụ push bên ngoài và thiết bị thật chưa kiểm chứng; runtime chỉ SyntheticFake/Disabled. Những đoạn Phase05 phía dưới là baseline lịch sử, không phải giới hạn authorization mới. Phase07/ERP vẫn DEFERRED; Git/deploy hiện hành theo phạm vi Phase10 ở đầu tài liệu.
 
 Nền tảng mới độc lập — Core/Sales, nháp, phân loại, báo cáo tự động và PWA thông báo Local trên PostgreSQL. Giao diện tiếng Việt kế thừa legacy Quản lý Kinh doanh, dùng cookie/CSRF/RBAC/scope/audit của Core. Demo synthetic riêng để review; actual S3 còn BLOCKED. Authentication Production, external push và physical-device acceptance chưa có. Legacy giữ nguyên ở repository riêng.
 
@@ -39,7 +39,7 @@ Setup tạo credential Local ngẫu nhiên ở file ignore, không ghi đè ho�
 - [Dependency versions](docs/architecture/DEPENDENCIES.md)
 - [Module boundaries](src/backend/MODULES.md)
 
-Đăng nhập Local: http://127.0.0.1:5181/login. Chạy migration/bootstrap tường minh theo CORE-LOCAL trước khi dùng trên database mới. Storage runtime S3 đang BLOCKED; fake chỉ dùng trong tests.
+Đăng nhập Foundation Local: http://127.0.0.1:5181/login. Chạy migration/bootstrap tường minh theo CORE-LOCAL trước khi dùng database mới. Storage Foundation/Demo mặc định disabled; S3 synthetic đã được thử riêng trên Packaging/Staging. Actual attachment migration vẫn pending.
 
 Review Sales bằng `node tools/demo.cjs setup`, `node tools/demo.cjs start`: http://127.0.0.1:5183/sales. Đọc tài khoản synthetic trực tiếp từ private `.local/demo/manifest.json`; không in hoặc commit mật khẩu. Không dùng Local database gốc để seed Demo.
 

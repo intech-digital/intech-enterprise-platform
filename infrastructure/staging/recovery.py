@@ -3,6 +3,15 @@
 import argparse,hashlib,hmac,json,os,pathlib,re,secrets,subprocess,sys,time
 from manage import Project,exclusive,execute,require
 STAGE='target'
+
+def maintenance_limits(group=None,base=pathlib.Path('/sys/fs/cgroup')):
+    if group is None:group=next(line[3:] for line in pathlib.Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::'))
+    require(re.fullmatch(r'intech-staging-maintenance-[a-f0-9]{32}\.scope',pathlib.PurePosixPath(group).name))
+    directory=(base/group.lstrip('/')).resolve();require(directory.is_relative_to(base.resolve()))
+    cpu=(directory/'cpu.max').read_text().split();memory=(directory/'memory.max').read_text().strip();pids=(directory/'pids.max').read_text().strip()
+    require(len(cpu)==2 and all(value.isdecimal() for value in cpu) and int(cpu[0])>0 and int(cpu[1])>0 and int(cpu[0])/int(cpu[1])<=0.1+1e-9)
+    require(memory.isdecimal() and 0<int(memory)<=512*1024**2 and pids.isdecimal() and 0<int(pids)<=128)
+    return {'status':'PASS','cpuCap':int(cpu[0])/int(cpu[1]),'memoryCapBytes':int(memory),'pidsCap':int(pids),'enforcement':'Project-only transient cgroup v2 scope; no persistent service or shared configuration changes'}
 def checkpoint(value):
     global STAGE
     STAGE=value
@@ -117,6 +126,8 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('operation',choices=['backup','restore']);parser.add_argument('--directory',default='/opt/intech-enterprise-platform/staging');parser.add_argument('--local',action='store_true');args=parser.parse_args()
     try:
         p=Project(args.directory,args.local)
+        if not args.local:
+            checkpoint('maintenance-boundary');p.record('maintenance-bounds',maintenance_limits())
         with exclusive(p):
             p.validate();result=backup(p) if args.operation=='backup' else restore(p)
         print(json.dumps({'status':'PASS','operation':args.operation,'sameServerOnly':True,'durationSeconds':result['durationSeconds'],'tablesMatched':result.get('postgresTablesMatched'),'restoredKeyDecryptsOriginalProof':result.get('restoredKeyDecryptsOriginalProof')}))

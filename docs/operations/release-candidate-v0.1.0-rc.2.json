@@ -1,0 +1,135 @@
+{
+  "version": "v0.1.0-rc.2",
+  "gitCommit": "b5ae1802798a694c9699daea1dbfecd8e4d0d62f",
+  "releaseAutomationCommit": "b5ae1802798a694c9699daea1dbfecd8e4d0d62f",
+  "repository": "https://github.com/intech-digital/intech-enterprise-platform",
+  "productionReady": false,
+  "images": [
+    {
+      "name": "intech-api",
+      "releaseCandidate": "ghcr.io/intech-digital/intech-api:v0.1.0-rc.2",
+      "digest": "sha256:410535bb2d1f96060fe87b777ab5c8a2cd116ab00e14d41cd0afb8036ef45216",
+      "immutable": "ghcr.io/intech-digital/intech-api@sha256:410535bb2d1f96060fe87b777ab5c8a2cd116ab00e14d41cd0afb8036ef45216",
+      "visibility": "private",
+      "pull": "PASS",
+      "access": {
+        "visibility": "private",
+        "owner": "intech-digital",
+        "repositoryMetadata": null,
+        "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+        "credential": "repository-scoped GITHUB_TOKEN"
+      },
+      "sbom": "intech-api-sbom.cdx.json",
+      "scan": "intech-api-vulnerabilities.json"
+    },
+    {
+      "name": "intech-web",
+      "releaseCandidate": "ghcr.io/intech-digital/intech-web:v0.1.0-rc.2",
+      "digest": "sha256:32fbb150474e089af4d47fe6f5adb704666757ddcbf409637ed853d49a160a4c",
+      "immutable": "ghcr.io/intech-digital/intech-web@sha256:32fbb150474e089af4d47fe6f5adb704666757ddcbf409637ed853d49a160a4c",
+      "visibility": "private",
+      "pull": "PASS",
+      "access": {
+        "visibility": "private",
+        "owner": "intech-digital",
+        "repositoryMetadata": null,
+        "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+        "credential": "repository-scoped GITHUB_TOKEN"
+      },
+      "sbom": "intech-web-sbom.cdx.json",
+      "scan": "intech-web-vulnerabilities.json"
+    },
+    {
+      "name": "intech-worker",
+      "releaseCandidate": "ghcr.io/intech-digital/intech-worker:v0.1.0-rc.2",
+      "digest": "sha256:481d9d1a38b7a3974870f156fc823cabcc23e6c4dde6d02eb1748956f88233f9",
+      "immutable": "ghcr.io/intech-digital/intech-worker@sha256:481d9d1a38b7a3974870f156fc823cabcc23e6c4dde6d02eb1748956f88233f9",
+      "visibility": "private",
+      "pull": "PASS",
+      "access": {
+        "visibility": "private",
+        "owner": "intech-digital",
+        "repositoryMetadata": null,
+        "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+        "credential": "repository-scoped GITHUB_TOKEN"
+      },
+      "sbom": "intech-worker-sbom.cdx.json",
+      "scan": "intech-worker-vulnerabilities.json"
+    },
+    {
+      "name": "intech-maintenance",
+      "releaseCandidate": "ghcr.io/intech-digital/intech-maintenance:v0.1.0-rc.2",
+      "digest": "sha256:c19731c2d40663e565368aa2a138f965dbb9ef59352069b05e54da652dd7861e",
+      "immutable": "ghcr.io/intech-digital/intech-maintenance@sha256:c19731c2d40663e565368aa2a138f965dbb9ef59352069b05e54da652dd7861e",
+      "visibility": "private",
+      "pull": "PASS",
+      "access": {
+        "visibility": "private",
+        "owner": "intech-digital",
+        "repositoryMetadata": null,
+        "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+        "credential": "repository-scoped GITHUB_TOKEN"
+      },
+      "sbom": "intech-maintenance-sbom.cdx.json",
+      "scan": "intech-maintenance-vulnerabilities.json"
+    }
+  ],
+  "migrations": {
+    "core": [
+      "202612160001_FoundationBaseline",
+      "20261216031250_CoreIdentity",
+      "20261216031300_AuditAppendOnly",
+      "20261216033306_CoreStorageSettings",
+      "20261216034142_AuditRelationships",
+      "20261216041434_SalesResourceBoundary"
+    ],
+    "sales": [
+      "20261216041445_SalesFoundation",
+      "20261216042405_SalesActivitySummary",
+      "20261216051744_SalesAssistance",
+      "20261216055604_SalesAssistantLegacyQuota",
+      "20261216064511_SalesDraftClassification",
+      "20261216065900_SalesReportingAutomation"
+    ],
+    "notifications": [
+      "20261216081006_NotificationPlatform"
+    ]
+  },
+  "tests": {
+    "backendUnit": 176,
+    "postgresIntegration": 114,
+    "frontendUnit": 32,
+    "browser": 26,
+    "totalRegression": 348,
+    "failed": 0,
+    "skipped": 0,
+    "packagedChecks": 59,
+    "stagingTlsChecks": 59
+  },
+  "rehearsal": {
+    "backupRestoreTables": 40,
+    "restoredS3ObjectsMatched": 1,
+    "keyRingArchiveMatched": true,
+    "rollback": "same-schema image/routing rollback and return; identical application source, distinct OCI versions",
+    "historicBinaryCompatibility": "NOT RUN - first packaged release",
+    "stagingTls": true,
+    "sessionRecovery": true
+  },
+  "ci": [
+    "Foundation CI: PASS exact SHA",
+    "Packaging CI: PASS exact SHA"
+  ],
+  "configuration": "infrastructure/staging and infrastructure/release; approved private configuration and actual server acceptance required",
+  "limitations": [
+    "QA-05 directory pagination acceptance pending",
+    "QA-06/QA-07 P3 review open",
+    "Phase07 DEFERRED",
+    "Phase08/08.1 PARTIAL",
+    "Business UAT PENDING",
+    "Actual identities/files inactive/pending",
+    "External delivery NOT RUN",
+    "Server acceptance recorded separately from release CI",
+    "Phase11 NOT STARTED"
+  ],
+  "inventoryNote": "Sanitized Git inventory uses immutable digest refs; original full release-manifest.json remains unchanged in the Private GitHub release attachments."
+}
