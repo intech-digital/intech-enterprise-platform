@@ -1,0 +1,26 @@
+# Render with the common isolated service topology and an independent Production release.env.
+# Configuration preparation only. Do not start this profile before Phase11 approval.
+x-production: &production
+  DOTNET_ENVIRONMENT: Production
+  ASPNETCORE_ENVIRONMENT: Production
+  INTECH_HEALTH_HOST: ${PUBLIC_HOST:?Required verified Production hostname}
+services:
+  intech-postgres:
+    environment: {POSTGRES_DB: 'intech_production_${INSTANCE}'}
+    labels: {com.intech.environment: Production}
+  intech-redis: {labels: {com.intech.environment: Production}}
+  intech-storage: {labels: {com.intech.environment: Production}}
+  intech-api:
+    environment: *production
+    labels: {com.intech.environment: Production}
+  intech-worker:
+    environment: *production
+    labels: {com.intech.environment: Production}
+  maintenance:
+    environment: *production
+    labels: {com.intech.environment: Production}
+    command: [migrate]
+  intech-web: {labels: {com.intech.environment: Production}}
+  intech-nginx:
+    labels: {com.intech.environment: Production}
+    ports: !override ['127.0.0.1:18080:8443']
