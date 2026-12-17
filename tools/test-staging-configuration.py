@@ -114,4 +114,25 @@ class StagingConfigurationTests(unittest.TestCase):
             with self.assertRaises(Exception):crypt(project,encrypted,restored,True)
             self.assertFalse(restored.exists())
 
+class LanAccessTests(unittest.TestCase):
+    def receipt(self):return {'approved':True,'mode':'LanTls','instance':'a'*32,'machineIdSha256':'b'*64,'address':'192.168.20.15','sourceNetworks':['192.168.20.0/24','100.64.0.0/10']}
+    def test_approved_lan_keeps_exact_bindings_and_host_allowlist(self):
+        from access import lan_receipt
+        access=lan_receipt(self.receipt(),'a'*32,'b'*64)
+        self.assertEqual(access['bindings'],['127.0.0.1','192.168.20.15']);self.assertEqual(access['allowedHosts'],'192.168.20.15;localhost')
+    def test_lan_receipt_rejects_foreign_ownership_public_and_unbounded_networks(self):
+        from access import lan_receipt
+        for patch_value in [{'approved':False},{'instance':'c'*32},{'machineIdSha256':'c'*64},{'address':'0.0.0.0'},{'address':'8.8.8.8'},{'sourceNetworks':['0.0.0.0/0']},{'sourceNetworks':['10.0.0.0/8']},{'sourceNetworks':[]},{'sourceNetworks':['192.168.21.0/24']},{'sourceNetworks':['192.168.20.0/24','192.168.20.0/24']}]:
+            receipt=self.receipt();receipt.update(patch_value)
+            with self.subTest(patch=patch_value),self.assertRaises((Refused,ValueError)):lan_receipt(receipt,'a'*32,'b'*64)
+    def test_no_lan_receipt_keeps_loopback_default(self):
+        from access import read_access
+        with tempfile.TemporaryDirectory() as d:self.assertEqual(read_access(pathlib.Path(d),{}),{'mode':'LoopbackTls','origin':'https://localhost:18081','allowedHosts':'localhost','bindings':['127.0.0.1']})
+    def test_lan_gateway_preserves_host_and_restricts_source_networks(self):
+        from access import lan_receipt,render_gateway
+        access=lan_receipt(self.receipt(),'a'*32,'b'*64);template=(root/'infrastructure/release/proxy.https.conf.template').read_text()
+        gateway=render_gateway(template,access,'172.25.0.1')
+        for expected in ['map $host $approved_host { default 0; localhost 1; 192.168.20.15 1; }','if ($approved_host = 0) { return 444; }','proxy_set_header Host $host;','allow 192.168.20.0/24;','allow 100.64.0.0/10;','deny all;','ssl_protocols TLSv1.2 TLSv1.3;']:self.assertIn(expected,gateway)
+        self.assertNotIn('${PUBLIC_HOST}',gateway);self.assertNotIn('proxy_set_header Host localhost;',gateway)
+
 if __name__=='__main__':unittest.main()
