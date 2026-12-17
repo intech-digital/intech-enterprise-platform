@@ -1,0 +1,27 @@
+# Phase 10.1 — release packaging
+
+Ngày 17/12/2026. Chỉ RC và rehearsal Local synthetic; không Production readiness. Người dùng duyệt tạo/sử dụng repository và bốn package Private của intech-digital. Không server/SSH/deploy thực tế.
+
+Baseline `dd679104411b1e0450448c84f93bab70dbc568e6` đã push vào [repository Private](https://github.com/intech-digital/intech-enterprise-platform). [CI baseline](https://github.com/intech-digital/intech-enterprise-platform/actions/runs/49948033358) PASS cả backend/frontend/secrets. Packaging qua [PR #1](https://github.com/intech-digital/intech-enterprise-platform/pull/1); SHA cuối và registry xem [manifest](RELEASE-CANDIDATE-MANIFEST.md).
+
+| Hạng mục | Bằng chứng hiện tại |
+|---|---|
+| Git/source | 385 file baseline, actual staged review và secret scan PASS trước commit |
+| Bảo toàn | 8 DB / 356 bảng khớp; 33 migration/snapshot, 4 fixture, 63 Legacy hash/Git status và private config giữ nguyên |
+| Hồi quy Local | 165 unit + 114 PostgreSQL integration + 30 frontend + 26 browser = 335 PASS; 0 FAIL/SKIP ở gate cuối |
+| Images | 4 app images Linux amd64, non-root, Release/locked build PASS |
+| Nginx/PWA | 52 packaged checks PASS qua loopback 5188, không Vite |
+| Migration | 6 Core + 6 Sales + 1 Notifications; CLI explicit, không startup migrate |
+| S3 | RustFS 1.0.7 dẫn xuất vá OS: private/checksum/authorization/archive/restart PASS |
+| Backup | 40 bảng synthetic khớp ở stack restore mới; S3 bytes và key-ring archive content khớp |
+| Rollback | Đổi image version cùng source/schema rồi quay lại PASS; historical binary compatibility NOT RUN vì bản đóng gói đầu |
+| Security | App images không HIGH/CRITICAL; Web/RustFS dẫn xuất 0 finding; .NET còn MEDIUM/LOW được báo cáo |
+| GitHub/GHCR | Phải kiểm đúng SHA/visibility/digest thực tế trong manifest; không suy từ Local |
+| Server | NOT RUN; Phase 10.2 chờ hạ tầng; Phase 11 NOT STARTED |
+
+Lần integration đầu có 1 FAIL tại S3 object layer sau restart dù /health đã ready. Giữ TRX cũ, thêm chờ hữu hạn chỉ với 503, giữ exact-bytes assertion; chạy lại đủ 279 backend tests PASS. Rehearsal tìm và sửa tmpfs YAML, collection bucket rỗng AWSSDK v4, SPA /notifications, DNS cache khác nhau giữa Nginx workers và quyền Linux secret files. [CI packaging đầu FAIL](https://github.com/intech-digital/intech-enterprise-platform/actions/runs/49953643591) giữ nguyên, không gọi PASS.
+
+QA-05 P2 giữ như điều kiện nghiệm thu trước deployment: danh mục quản trị chưa phân trang; không đổi API/nghiệp vụ ngoài scope. QA-06/07 P3 còn mở. Phase07 DEFERRED; Phase08/08.1 PARTIAL, quarantine và 10 business checks giữ nguyên; actual identities inactive/activation BLOCKED, actual attachments pending, business UAT PENDING, delivery ngoài NOT RUN.
+
+Bàn giao: [kiến trúc](DEPLOYMENT-ARCHITECTURE.md), [dịch vụ](DOCKER-SERVICE-INVENTORY.md), [cấu hình](ENVIRONMENT-CONFIGURATION.md), [Git](GIT-RELEASE-STRATEGY.md), [CI/registry](CI-REGISTRY.md), [rehearsal](LOCAL-PACKAGING-REHEARSAL.md), [server](SERVER-DEPLOYMENT-RUNBOOK.md), [backup](RELEASE-BACKUP-ROLLBACK.md), [security](RELEASE-SECURITY-SCANS.md), [manifest](RELEASE-CANDIDATE-MANIFEST.md), [checklist](SERVER-INFORMATION-CHECKLIST.md), [readiness 10.2](PHASE-10.2-READINESS.md).
+

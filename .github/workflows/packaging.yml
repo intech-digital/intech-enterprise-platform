@@ -26,6 +26,7 @@ jobs:
       - run: docker build -f infrastructure/release/context.Dockerfile --output type=local,dest=artifacts/phase101-build-context-final .
       - run: node tools/review-release.cjs context
       - run: node tools/release-package.cjs build
+      - run: node tools/review-image-layers.cjs
       - run: node tools/scan-images.cjs
       - run: node tools/scan-images.cjs intech-local/intech-storage:rustfs1.0.7-patched
       - run: node tools/release-package.cjs dependencies
@@ -35,6 +36,7 @@ jobs:
       - run: node tools/release-package.cjs start
       - run: node tools/test-package.cjs
       - run: node tools/package-backup.cjs
+      - run: node tools/package-rollback.cjs
       - name: Safe image and rehearsal evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -47,5 +49,7 @@ jobs:
             artifacts/phase101-packaged-smoke.json
             artifacts/phase101-packaged-backup-restore.json
             artifacts/phase101-context-review.json
+            artifacts/phase101-layer-review.json
+            artifacts/phase101-rollback.json
       - if: always()
         run: node tools/release-package.cjs stop

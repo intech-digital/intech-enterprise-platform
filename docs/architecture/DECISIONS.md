@@ -75,3 +75,9 @@ Phase08.1:68/78blockingchecks giải quyết,10nghiệp vụ còn mở;28reviewd
 User cho phép QA Local độc lập, không mở Phase10. Fix nullGrantvalidation400, notificationrecipientset-basedSQL/currentresourcepermission, loadingARIA và UTF8documentationloss; không đổirole/businessscope/schemaoldmigrations. Add read-only migrationvalidate tool để kiểm raworigins/config/filemetadata/quarantine. Newtestclasses QASecurity/Recovery/Performance/Storage +controlledWorkerobservation, axe4.14.1MPL2dev-only; dependencies khác giữpins.
 
 RustFS1.0.7 digest-pinned riêng được syntheticS3/APItests thật; Demo/actualMigrationstorage vẫndisabled, fullattachmentmigration/Productionprovider chưaduyệt. Newcontrolled7DB/307tablebaseline giữoldDemoFAIL, khônghistoriccausalityclaim. [Gate09](../operations/PHASE-09.md), [defects](../operations/PHASE-09-DEFECTS.md).
+
+## Phase10.1 — packaging và release
+
+Người dùng duyệt Private company Git/package và reviewed commits/push. Thêm Packaging profile chỉ owned synthetic Compose DB, Staging/Production fail closed với HTTPS/approved targets/TLS/DP certificate; không mở actual Migration runtime hoặc delivery ngoài. SDK/runtime patch10.0.405/10.0.16 xử lý CVE, không major/schema change.
+
+Nginx1.30.9 non-root, OS pins, shared DNS zone và safe logs không URI/query; RustFS1.0.7 vá OS chỉ Local candidate. Migration explicit/ownership receipt, không startup migrate. Source/context/layers review độc lập; trusted exact-source CI trước Private GHCR, digest deployment. Giữ QA05 và historical FAIL. [Gate10.1](../operations/PHASE-10.1.md), [10.2 readiness](../operations/PHASE-10.2-READINESS.md) thay giới hạn remote Git lịch sử trong đúng scope duyệt, không server deploy/Phase11.
