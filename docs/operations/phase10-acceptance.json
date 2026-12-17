@@ -471,6 +471,43 @@
       "restore_runtime.py": "91ce9bb182112bc1fbb589fa09d6c9082c291f6ea8181d007ecfb73f30ce5a6a",
       "recovery.py": "56859b1d25afd5db3178ee55fd843e714d7e2fd8d90232e1fe4f5695ec6c07b0",
       "run_recovery.py": "5897710270be415f4d916bc69226030fd5965a4ce73408da9bdb948b2fb833a7"
+    },
+    "operatorSourceVerification": {
+      "status": "PASS",
+      "verifiedAt": 1797500412.1823468,
+      "files": {
+        "observe.py": {
+          "deployedBytesSha256": "ca379390af807a820264a9ae2126e1af315f33da73bae289b2c1458c5b276b69",
+          "gitBlobSha256": "ca379390af807a820264a9ae2126e1af315f33da73bae289b2c1458c5b276b69",
+          "rawMatchesReceipt": true,
+          "lfNormalizedMatchesGit": true,
+          "crlfLineCount": 0
+        },
+        "restore_runtime.py": {
+          "deployedBytesSha256": "91ce9bb182112bc1fbb589fa09d6c9082c291f6ea8181d007ecfb73f30ce5a6a",
+          "gitBlobSha256": "91ce9bb182112bc1fbb589fa09d6c9082c291f6ea8181d007ecfb73f30ce5a6a",
+          "rawMatchesReceipt": true,
+          "lfNormalizedMatchesGit": true,
+          "crlfLineCount": 0
+        },
+        "recovery.py": {
+          "deployedBytesSha256": "56859b1d25afd5db3178ee55fd843e714d7e2fd8d90232e1fe4f5695ec6c07b0",
+          "gitBlobSha256": "8c9519fee62c688b52038f6bcd09c03de1bfa24477faf42799a9fa2022b2af29",
+          "rawMatchesReceipt": true,
+          "lfNormalizedMatchesGit": true,
+          "crlfLineCount": 134
+        },
+        "run_recovery.py": {
+          "deployedBytesSha256": "5897710270be415f4d916bc69226030fd5965a4ce73408da9bdb948b2fb833a7",
+          "gitBlobSha256": "5897710270be415f4d916bc69226030fd5965a4ce73408da9bdb948b2fb833a7",
+          "rawMatchesReceipt": true,
+          "lfNormalizedMatchesGit": true,
+          "crlfLineCount": 0
+        }
+      },
+      "normalization": "CRLF to LF only; no other bytes changed",
+      "serverFilesModified": false,
+      "existingContainersMatched": true
     }
   },
   "verification": {
@@ -581,6 +618,26 @@
       "baselineReset": false,
       "dataRestoredOrModifiedByInvestigation": false,
       "status": "DEVIATION OBSERVED; historical all-database match is time-bounded; Demo preservation requires review"
+    },
+    "operatorHandoffCi": {
+      "operatorSourceCommit": "564e360a2fa0e4b8ed59d1c915a59ffa9800ad75",
+      "applicationSourceCommit": "b5ae1802798a694c9699daea1dbfecd8e4d0d62f",
+      "applicationImagesChanged": false,
+      "ci": [
+        {
+          "name": "Foundation CI",
+          "id": 50019112229,
+          "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50019112229",
+          "status": "PASS"
+        },
+        {
+          "name": "Packaging CI",
+          "id": 50019112192,
+          "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50019112192",
+          "status": "PASS"
+        }
+      ],
+      "pr": 6
     }
   },
   "preservation": {

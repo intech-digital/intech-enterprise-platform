@@ -18,7 +18,7 @@ Staging synthetic đã triển khai và kiểm chứng trên server công ty. **
 | intech-worker | `sha256:481d9d1a38b7a3974870f156fc823cabcc23e6c4dde6d02eb1748956f88233f9` | Private; pull theo digest PASS |
 | intech-maintenance | `sha256:c19731c2d40663e565368aa2a138f965dbb9ef59352069b05e54da652dd7861e` | Private; pull theo digest PASS |
 
-Các ref đầy đủ, actual runtime image IDs và giới hạn từng container nằm trong JSON kèm theo. Gateway dùng cùng Web image; maintenance là CLI tạm, không phải container chạy lâu dài. Release có SBOM CycloneDX và báo cáo Trivy cho cả bốn image; dependency scans đối chiếu đúng ba image IDs đã chuyển lên server. Source operator được bàn giao riêng, không rebuild hoặc ghi đè image RC.2.
+Các ref đầy đủ, actual runtime image IDs và giới hạn từng container nằm trong JSON kèm theo. Gateway dùng cùng Web image; maintenance là CLI tạm, không phải container chạy lâu dài. Release có SBOM CycloneDX và báo cáo Trivy cho cả bốn image; dependency scans đối chiếu đúng ba image IDs đã chuyển lên server. Source operator được bàn giao riêng, không rebuild hoặc ghi đè image RC.2. PR #6 đã merge với source operator `564e360a2fa0e4b8ed59d1c915a59ffa9800ad75`; [Foundation CI 50019112229](https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50019112229) và [Packaging CI 50019112192](https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50019112192) PASS. Hash operator trong inventory là byte thực trên server. `recovery.py` dùng 134 dòng CRLF, còn Git blob dùng LF; kiểm tra trực tiếp xác nhận raw hash khớp receipt và cả bốn file sau chuẩn hóa CRLF→LF khớp Git blob. Không sửa file server để làm khớp hash.
 
 ## Kiểm thử
 
