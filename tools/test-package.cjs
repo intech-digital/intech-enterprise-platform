@@ -1,12 +1,13 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{state,compose,root}=require('./release-package.cjs');
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),server=process.env.INTECH_STAGING_SERVER_REVIEW==='true',staging=server||process.env.INTECH_STAGING_REHEARSAL==='true',harness=require(server?'./staging-server-review.cjs':staging?'./staging-rehearsal.cjs':'./release-package.cjs'),{state,compose,root}=harness;
+const origin=staging?'https://localhost:18081':'http://127.0.0.1:5188',reportFile=server?'artifacts/phase10-server-functional.json':staging?'artifacts/phase10-staging-smoke.json':'artifacts/phase101-packaged-smoke.json';
 const {chromium}=require(path.join(root,'src/frontend/enterprise-web/node_modules/playwright'));
 let checkpoint='start',browser;const passed=[];
 function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');passed.push(label);}
 (async()=>{
   const s=state(),accounts=JSON.parse(fs.readFileSync(path.join(s.directory,'seed.json'))),changedFile=path.join(s.directory,'changed.json');
   const changed=fs.existsSync(changedFile)?JSON.parse(fs.readFileSync(changedFile)):[];
-  browser=await chromium.launch({headless:true});const context=await browser.newContext({baseURL:'http://127.0.0.1:5188'}),page=await context.newPage();
+  browser=await chromium.launch(staging?harness.browserOptions():{headless:true});const context=await browser.newContext({baseURL:origin}),page=await context.newPage();
   const request=context.request;
   async function api(url,method='GET',body,version,extra={}){
     checkpoint=method+' '+url.split('?')[0];const headers={...extra};
@@ -61,8 +62,8 @@ function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');pas
   await json('/api/sales/customers/'+customer.id,'PUT',customerInput,customer.version);
   check('optimistic concurrency preserved',(await api('/api/sales/customers/'+customer.id,'PUT',customerInput,customer.version)).status()===412);
   await api('/api/auth/logout','POST');await login('sale-isv-01');const foreign=opps.items.find(o=>o.companyId!==company);check('cross company authorization',[403,404].includes((await api('/api/sales/opportunities/'+foreign.id)).status()));
-  const anonymous=await browser.newContext({baseURL:'http://127.0.0.1:5188'});const anonymousFileStatus=(await anonymous.request.get(fileBase+'/'+file.id+'/content')).status();
+  const anonymous=await browser.newContext({baseURL:origin});const anonymousFileStatus=(await anonymous.request.get(fileBase+'/'+file.id+'/content')).status();
   check('file anonymous authorization',anonymousFileStatus===401);await anonymous.close();
-  fs.writeFileSync(path.join(root,'artifacts/phase101-packaged-smoke.json'),JSON.stringify({status:'PASS',checkedAt:new Date().toISOString(),passed:passed.length,failed:0,checks:passed,osNotification:'NOT RUN',externalDelivery:false},null,2));
+  fs.writeFileSync(path.join(root,reportFile),JSON.stringify({status:'PASS',checkedAt:new Date().toISOString(),passed:passed.length,failed:0,checks:passed,osNotification:'NOT RUN',externalDelivery:false,secureStaging:staging},null,2));
   console.log('PASS: '+passed.length+' packaged runtime checks through Nginx; no credentials or business payloads emitted.');
-})().catch(()=>{fs.writeFileSync(path.join(root,'artifacts/phase101-packaged-smoke.json'),JSON.stringify({status:'FAIL',checkpoint,passed:passed.length,checks:passed},null,2));console.error('FAIL: packaged runtime checkpoint '+checkpoint+'; details suppressed.');process.exitCode=1;}).finally(async()=>{await browser?.close();});
+})().catch(()=>{fs.writeFileSync(path.join(root,reportFile),JSON.stringify({status:'FAIL',checkpoint,passed:passed.length,checks:passed},null,2));console.error('FAIL: packaged runtime checkpoint '+checkpoint+'; details suppressed.');process.exitCode=1;}).finally(async()=>{await browser?.close();});

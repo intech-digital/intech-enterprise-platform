@@ -81,3 +81,9 @@ RustFS1.0.7 digest-pinned riêng được syntheticS3/APItests thật; Demo/actu
 Người dùng duyệt Private company Git/package và reviewed commits/push. Thêm Packaging profile chỉ owned synthetic Compose DB, Staging/Production fail closed với HTTPS/approved targets/TLS/DP certificate; không mở actual Migration runtime hoặc delivery ngoài. SDK/runtime patch10.0.405/10.0.16 xử lý CVE, không major/schema change.
 
 Nginx1.30.9 non-root, OS pins, shared DNS zone và safe logs không URI/query; RustFS1.0.7 vá OS chỉ Local candidate. Migration explicit/ownership receipt, không startup migrate. Source/context/layers review độc lập; trusted exact-source CI trước Private GHCR, digest deployment. Giữ QA05 và historical FAIL. [Gate10.1](../operations/PHASE-10.1.md), [10.2 readiness](../operations/PHASE-10.2-READINESS.md) thay giới hạn remote Git lịch sử trong đúng scope duyệt, không server deploy/Phase11.
+
+## Phase10 — Staging có kiểm soát
+
+Authorization mới cho phép SSH/read-only baseline, provision đúng project root và Staging synthetic với ngân sách4vCPU/8GiB/40GiB do người dùng xác nhận. Giữ shared infrastructure và Production. Chọn project CA/HTTPS localhost tunnel để giữ Secure cookies, PG VerifyFull/Redis TLS/S3 HTTPS và DP certificate; không hạ policy để chạy HTTP. Edge/data internal và ingress chỉ gateway loopback. Tách role migration/application/backup, bootstrap có receipt không actual import. Notifications key ring riêng được certificate bảo vệ như Core, không dùng ephemeral khi Staging synthetic.
+
+RC.2 yêu cầu exact-source CI/test reports, TLS packaged/session/role/Worker/recovery evidence; không ghi đè RC.1. Restore cryptographic proof kiểm key/certificate đã phục hồi, không chỉ so bytes. Backup cùng server chưa phải off-serverDR và resource guard không phải hard quota. Production chỉ có template/overlay riêng, không chạy hoặc đổi traffic. Chi tiết và acceptance thực tế tại [Phase10](../operations/PHASE-10.md).

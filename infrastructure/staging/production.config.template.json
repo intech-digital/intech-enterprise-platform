@@ -1,0 +1,21 @@
+{
+  "AllowedHosts": "portal.intechservice.vn",
+  "Deployment": {
+    "Approved": false,
+    "Instance": "REPLACE_INDEPENDENT_32_HEX",
+    "Synthetic": false,
+    "PublicOrigin": "https://portal.intechservice.vn",
+    "TrustedProxy": "REPLACE_PRODUCTION_PROXY_IP",
+    "PostgresHost": "intech-postgres",
+    "Database": "intech_production_REPLACE_INDEPENDENT_32_HEX",
+    "RedisHost": "intech-redis",
+    "StorageHost": "intech-storage"
+  },
+  "ConnectionStrings": {"Postgres": "Host=intech-postgres;Database=intech_production_REPLACE_INDEPENDENT_32_HEX;Username=intech_app;Password=REPLACE_PRIVATE_SECRET;SSL Mode=VerifyFull;Root Certificate=/run/secrets/project-ca.crt;GSS Encryption Mode=Disable;Maximum Pool Size=20"},
+  "Redis": {"Enabled": true, "Host": "intech-redis", "Port": 6379, "Tls": true, "Password": "REPLACE_PRIVATE_SECRET"},
+  "Storage": {"Enabled": true, "RuntimeVerified": false, "Endpoint": "https://intech-storage:9000", "Bucket": "REPLACE_PRIVATE_PRODUCTION_BUCKET", "AccessKey": "REPLACE_PRIVATE_SECRET", "SecretKey": "REPLACE_PRIVATE_SECRET"},
+  "DataProtection": {"Path": "/var/intech/keys/core", "CertificateFile": "/run/secrets/protection.pfx", "CertificatePassword": "REPLACE_PRIVATE_SECRET"},
+  "Notifications": {"Transport": "Disabled", "WorkerEnabled": false, "KeyRingPath": "/var/intech/keys/notifications"},
+  "Reporting": {"Transport": "Disabled", "WorkerEnabled": false},
+  "External": {"Smtp": {"Enabled": false}, "WebPush": {"Enabled": false}, "Ai": {"Enabled": false}, "Erp": {"Enabled": false}, "Mqtt": {"Enabled": false}}
+}

@@ -49,7 +49,7 @@ public static class PackagingSafety
     public static void AddProtection(IServiceCollection services, IConfiguration config, string environment)
     {
         if (environment is not ("Packaging" or "Staging" or "Production")) return;
-        if (environment == "Packaging") Validate(config); else DeploymentSafety.Validate(config);
+        if (environment == "Packaging") Validate(config); else DeploymentSafety.Validate(config, environment);
         var directory = config["DataProtection:Path"]!;
         Directory.CreateDirectory(directory);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

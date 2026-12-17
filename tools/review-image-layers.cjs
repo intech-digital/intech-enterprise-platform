@@ -23,3 +23,4 @@ try{
   fs.writeFileSync(path.join(r.root,'artifacts/phase101-layer-review.json'),JSON.stringify({status:'PASS',layers,files,privateValuesFound:0,images},null,2));
   console.log('PASS: '+layers+' exported layers inspected; '+files+' entries, no runtime private values, four non-root images.');
 }catch{console.error('FAIL: image/layer inspection failed safely; no private values emitted.');process.exitCode=1;}
+finally{if(fs.existsSync(out))fs.unlinkSync(out);}

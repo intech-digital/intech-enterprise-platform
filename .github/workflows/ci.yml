@@ -22,7 +22,8 @@ jobs:
         with: {node-version-file: .nvmrc}
       - run: dotnet restore Intech.slnx --locked-mode
       - run: dotnet build Intech.slnx --no-restore
-      - run: dotnet test Intech.slnx --no-build --logger trx
+      - run: dotnet test Intech.slnx --no-build --logger trx --results-directory artifacts/backend-test-results
+      - run: node tools/test-evidence.cjs backend
       - run: dotnet tool restore
       - run: mkdir -p artifacts
       - run: dotnet ef migrations script --idempotent --context FoundationDbContext --project src/backend/Intech.BuildingBlocks --startup-project src/backend/Intech.Api --output artifacts/foundation.sql
@@ -41,6 +42,9 @@ jobs:
       - run: dotnet list Intech.slnx package --vulnerable --include-transitive --format json > artifacts/nuget-audit.json
       - run: node tools/check-nuget-audit.cjs
       - run: node tools/check-repository.cjs
+      - run: node tools/test-demo-accounts.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: backend-tests-evidence, path: artifacts/backend-evidence.json, retention-days: 14}
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -57,15 +61,21 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      - run: npm test -- --reporter=json --outputFile=../../../artifacts/frontend-unit.json
       - run: npm run build
       - run: npm audit --audit-level=high
       - run: dotnet restore ../../../Intech.slnx --locked-mode
       - run: dotnet build ../../../Intech.slnx --no-restore
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
-      - run: node ../../../tools/test-core-browser.cjs
-      - run: npm run test:sales-browser
+      - run: npm run test:browser -- --reporter=line,json
+        env: {PLAYWRIGHT_JSON_OUTPUT_FILE: '${{ github.workspace }}/artifacts/shell-browser.json'}
+      - run: node ../../../tools/test-core-browser.cjs --reporter=line,json
+        env: {PLAYWRIGHT_JSON_OUTPUT_FILE: '${{ github.workspace }}/artifacts/core-browser.json'}
+      - run: npm run test:sales-browser -- --reporter=line,json
+        env: {PLAYWRIGHT_JSON_OUTPUT_FILE: '${{ github.workspace }}/artifacts/sales-browser.json'}
+      - run: node ../../../tools/test-evidence.cjs frontend
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: frontend-tests-evidence, path: artifacts/frontend-evidence.json, retention-days: 14}
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5

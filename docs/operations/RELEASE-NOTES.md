@@ -1,9 +1,11 @@
-# v0.1.0-rc.1
+# v0.1.0-rc.2
 
-Release candidate cho packaging và kiểm chứng Local synthetic. Chưa Production-ready.
+Release candidate cho triển khai Staging synthetic có kiểm soát. Chưa Production-ready. RC.1 và evidence lịch sử giữ nguyên.
 
 API, Worker, Web/Nginx và maintenance CLI có image riêng; restore dependency locked, runtime Linux non-root, secrets mount ngoài image, Data Protection key ring bền vững và migration chỉ chạy bằng lệnh rõ ràng. CI kiểm tra source, database, browser, container, SBOM và rehearsal qua Nginx trước khi cho phát hành Private GHCR bằng SHA và RC tag. Dùng digest trong triển khai.
 
-Giữ QA-05 về danh mục quản trị chưa phân trang làm điều kiện nghiệm thu trước deployment; QA-06/07 P3 còn mở. Phase 07 DEFERRED; Phase 08/08.1 PARTIAL, quarantine và 10 business checks giữ nguyên. Nhân viên thật chưa kích hoạt; tệp Migration thật chưa chuyển; business UAT PENDING. SMTP/Web Push/AI/ERP/MQTT bên ngoài tắt. Phase 10.2 chờ thông tin server/domain/TLS và phê duyệt thực hiện. Phase 11 NOT STARTED.
+Candidate mới chứa sửa CoreGuard giữ URL khi tải phiên gặp lỗi kết nối, cùng guard Staging HTTPS qua tunnel, TLS dữ liệu, role migration/app/backup tách riêng, certificate bảo vệ key ring, bounded fake workers và script kiểm ownership/resource/network/backup. Test counts lấy từ report thực tế đúng source SHA; secure Staging và API restart phải qua gate trước publish.
+
+Giữ QA-05 về danh mục quản trị chưa phân trang làm điều kiện nghiệm thu; QA-06/07 P3 còn mở. Phase07 DEFERRED;08/08.1 PARTIAL,quarantine và10businesschecks giữ nguyên. Nhân viên thật chưa kích hoạt; tệp Migration thật chưa chuyển; UAT PENDING. SMTP/Web Push/AI/ERP/MQTT bên ngoài tắt. Actual server deployment có report riêng sau release; không suy PASS từ CI. Domain/DNS/publicTLS,off-server backup,hard quota và devices còn acceptance riêng. Phase11 NOT STARTED.
 
 Kết quả, SHA, digest, migration và scan của bản phát hành nằm trong `release-manifest.json`, SBOM và báo cáo scan đính kèm Private release. Xem `docs/operations/PHASE-10.1.md` để phân biệt kiểm chứng Local, GitHub và các điều kiện chưa chạy.

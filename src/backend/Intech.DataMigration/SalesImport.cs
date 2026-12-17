@@ -107,15 +107,26 @@ public static class SalesImport
         PackagingSafety.Validate(config);
         return ImportOwned(bytes, config["ConnectionStrings:Postgres"]!, null, "intech_package_" + config["Packaging:Instance"]);
     }
-    private static async Task<SalesImportReport> ImportOwned(byte[] bytes, string connectionString, string? ownedDemo, string? ownedPackage = null)
+    public static Task<SalesImportReport> ImportStagingSynthetic(byte[] bytes, Microsoft.Extensions.Configuration.IConfiguration config)
+    {
+        if (!DeploymentSafety.IsSynthetic(config, "Staging")) throw new InvalidOperationException("Owned synthetic Staging required.");
+        return ImportOwned(bytes, config["ConnectionStrings:Postgres"]!, null, ownedStaging: "intech_staging_" + config["Deployment:Instance"]);
+    }
+    private static async Task<SalesImportReport> ImportOwned(byte[] bytes, string connectionString, string? ownedDemo, string? ownedPackage = null, string? ownedStaging = null)
     {
         var mapped = Map(bytes); if (mapped.Issues.Count > 0) return mapped.Report();
         var target = new NpgsqlConnectionStringBuilder(connectionString);
         var test = Regex.IsMatch(target.Database ?? "", "^intech_test_[a-f0-9]{32}$");
         var demo = ownedDemo != null && target.Database == ownedDemo && Regex.IsMatch(ownedDemo, "^intech_demo_[a-f0-9]{32}$");
         var package = ownedPackage != null && target.Host == "intech-postgres" && target.Database == ownedPackage && Regex.IsMatch(ownedPackage, "^intech_package_[a-f0-9]{32}$");
-        if (!(LocalSafety.IsLoopback(target.Host) && (test || demo)) && !package) throw new InvalidOperationException("Only owned synthetic databases are allowed.");
+        var staging = ownedStaging != null && target.Host == "intech-postgres" && target.SslMode == SslMode.VerifyFull && target.Database == ownedStaging && Regex.IsMatch(ownedStaging, "^intech_staging_[a-f0-9]{32}$");
+        if (!(LocalSafety.IsLoopback(target.Host) && (test || demo)) && !package && !staging) throw new InvalidOperationException("Only owned synthetic databases are allowed.");
         await using var connection = new NpgsqlConnection(connectionString); await connection.OpenAsync();
+        if (staging)
+        {
+            await using var receipt = new NpgsqlCommand("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()", connection);
+            if (await receipt.ExecuteScalarAsync() as string != "intech-deployment:" + ownedStaging!["intech_staging_".Length..]) throw new InvalidOperationException("Staging ownership receipt mismatch.");
+        }
         await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
         await using var db = new SalesDbContext(new DbContextOptionsBuilder<SalesDbContext>().UseNpgsql(connection, n => n.MigrationsHistoryTable("__SalesMigrationsHistory", "sales")).Options);
         await core.Database.MigrateAsync(); await db.Database.MigrateAsync();

@@ -1,6 +1,6 @@
 # INTECH Enterprise Platform
 
-Hiện tại: [Phase10.1 — release packaging](docs/operations/PHASE-10.1.md). Repository và package Private company đã duyệt; remote CI/digests phải đối chiếu trong [manifest](docs/operations/RELEASE-CANDIDATE-MANIFEST.md). Không Production readiness. Phase10.2 chờ server/domain/TLS và phê duyệt thực hiện; Phase11 chưa bắt đầu. [Roadmap](docs/ROADMAP.md), [QA defects](docs/operations/PHASE-09-DEFECTS.md).
+Hiện tại: [Phase10 — controlled Staging](docs/operations/PHASE-10.md). Repository, package Private và Staging synthetic đã được duyệt; kết quả runtime server được báo riêng sau release gate. [Runbook](docs/operations/CONTROLLED-STAGING-RUNBOOK.md), [UAT/Phase11](docs/operations/STAGING-UAT-PHASE11.md), [Roadmap](docs/ROADMAP.md), [QA defects](docs/operations/PHASE-09-DEFECTS.md). Chưa Production readiness; Phase11 chưa bắt đầu.
 
 Đã phát hành [Private RC v0.1.0-rc.1](https://github.com/intech-digital/intech-enterprise-platform/releases/tag/v0.1.0-rc.1): bốn package Private, digest pull/SBOM/scan và CI thực tế PASS. Source ứng dụng `d61bf6366b7a43243eb1ba3d4cb5220be74b849f`, source công cụ phát hành ghi riêng trong manifest. Các runbooks trên main là bản bàn giao hiện hành; không dùng workflow lịch sử trong tag để ghi đè package.
 
@@ -43,4 +43,4 @@ Setup tạo credential Local ngẫu nhiên ở file ignore, không ghi đè ho�
 
 Review Sales bằng `node tools/demo.cjs setup`, `node tools/demo.cjs start`: http://127.0.0.1:5183/sales. Đọc tài khoản synthetic trực tiếp từ private `.local/demo/manifest.json`; không in hoặc commit mật khẩu. Không dùng Local database gốc để seed Demo.
 
-Packaging rehearsal độc lập qua Nginx tại http://127.0.0.1:5188, theo [hướng dẫn](docs/operations/LOCAL-PACKAGING-REHEARSAL.md). Demo hiện hữu giữ storage disabled và credentials riêng. Actual Migration không có app/Worker/login/dispatch; quarantine, employees, actual files/UAT còn gate. Delivery ngoài tắt. Các scope Phase01–09 là lịch sử; quyền Git hiện hành theo Phase10.1, không cho phép server deploy/cutover.
+Packaging rehearsal độc lập qua Nginx tại http://127.0.0.1:5188, theo [hướng dẫn](docs/operations/LOCAL-PACKAGING-REHEARSAL.md); Staging dùng HTTPS localhost18081 qua tunnel riêng. Demo hiện hữu giữ storage disabled và credentials riêng. Actual Migration không có app/Worker/login/dispatch; quarantine, employees, actual files/UAT còn gate. Delivery ngoài tắt. Quyền hiện hành Phase10 cho phép Staging synthetic có kiểm soát; không cho phép Production cutover.

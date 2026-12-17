@@ -9,13 +9,17 @@ namespace Intech.BuildingBlocks;
 // Configuration support, not authorization to deploy. Infrastructure acceptance is Phase 10.2.
 public static class DeploymentSafety
 {
-    public static void Validate(IConfiguration config)
+    public static void Validate(IConfiguration config, string environment = "Production")
     {
         try
         {
             if (!config.GetValue<bool>("Deployment:Approved") || !Guid.TryParseExact(config["Deployment:Instance"], "N", out _)) throw new ArgumentException();
+            if (environment is not ("Staging" or "Production")) throw new ArgumentException();
+            var loopbackTls = environment == "Staging" && config["Deployment:AccessMode"] == "LoopbackTls";
+            if (config["Deployment:AccessMode"] is not null && !loopbackTls) throw new ArgumentException();
             var origin = new Uri(config["Deployment:PublicOrigin"]!);
-            if (origin.Scheme != "https" || origin.AbsolutePath != "/" || origin.Query != "" || origin.Fragment != "" || origin.UserInfo != "" || Uri.CheckHostName(origin.Host) != UriHostNameType.Dns || LocalSafety.IsLoopback(origin.Host)) throw new ArgumentException();
+            if (origin.Scheme != "https" || origin.AbsolutePath != "/" || origin.Query != "" || origin.Fragment != "" || origin.UserInfo != "" || Uri.CheckHostName(origin.Host) != UriHostNameType.Dns
+                || (loopbackTls ? origin.Host != "localhost" || origin.Port != 18081 : LocalSafety.IsLoopback(origin.Host))) throw new ArgumentException();
             if (config["AllowedHosts"] != origin.Host || !IPAddress.TryParse(config["Deployment:TrustedProxy"], out var proxy) || IPAddress.IsLoopback(proxy) || proxy.Equals(IPAddress.Any) || proxy.Equals(IPAddress.IPv6Any)) throw new ArgumentException();
             var pg = new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));
             if (string.IsNullOrWhiteSpace(pg.Host) || pg.Host != config["Deployment:PostgresHost"] || pg.Database != config["Deployment:Database"] || pg.Database?.StartsWith("intech_",StringComparison.Ordinal) != true || pg.SslMode != SslMode.VerifyFull || string.IsNullOrWhiteSpace(pg.Password)) throw new ArgumentException();
@@ -26,11 +30,24 @@ public static class DeploymentSafety
                 if (storage.Scheme != "https" || storage.UserInfo != "" || storage.Host != config["Deployment:StorageHost"] || string.IsNullOrWhiteSpace(config["Storage:AccessKey"]) || string.IsNullOrWhiteSpace(config["Storage:SecretKey"]) || string.IsNullOrWhiteSpace(config["Storage:Bucket"])) throw new ArgumentException();
             }
             foreach (var name in new[] { "Smtp", "Erp", "Ai", "Mqtt", "WebPush" }) if (config.GetValue<bool>($"External:{name}:Enabled")) throw new ArgumentException();
-            if (config.GetValue<bool>("Reporting:WorkerEnabled") || config.GetValue<bool>("Notifications:WorkerEnabled") || config["Reporting:Transport"] is not (null or "Disabled") || config["Notifications:Transport"] is not (null or "Disabled")) throw new ArgumentException();
+            var synthetic = config.GetValue<bool>("Deployment:Synthetic");
+            if (synthetic)
+            {
+                if (!loopbackTls || pg.Database != "intech_staging_" + config["Deployment:Instance"] || pg.Host != "intech-postgres" || pg.Port != 5432) throw new ArgumentException();
+                if (config["Reporting:Transport"] is not (null or "Disabled" or "SyntheticFake") || config["Notifications:Transport"] is not (null or "Disabled" or "SyntheticFake")) throw new ArgumentException();
+                if (config.GetValue<bool>("Redis:Enabled") && (config["Redis:Host"] != "intech-redis" || config.GetValue<int>("Redis:Port") != 6379)) throw new ArgumentException();
+                if (config.GetValue<bool>("Storage:Enabled") && (config["Storage:Endpoint"] != "https://intech-storage:9000" || config["Storage:Bucket"] != "intech-staging-" + config["Deployment:Instance"])) throw new ArgumentException();
+            }
+            else if (config.GetValue<bool>("Reporting:WorkerEnabled") || config.GetValue<bool>("Notifications:WorkerEnabled") || config["Reporting:Transport"] is not (null or "Disabled") || config["Notifications:Transport"] is not (null or "Disabled")) throw new ArgumentException();
             if (config["DataProtection:Path"] != "/var/intech/keys/core" || config["Notifications:KeyRingPath"] != "/var/intech/keys/notifications" || config["DataProtection:CertificateFile"] != "/run/secrets/protection.pfx" || string.IsNullOrWhiteSpace(config["DataProtection:CertificatePassword"])) throw new ArgumentException();
             if (config["urls"] is not (null or "http://+:8080" or "http://0.0.0.0:8080")) throw new ArgumentException();
         }
         catch { throw new InvalidOperationException("Deployment security configuration is incomplete or unsafe."); }
+    }
+    public static bool IsSynthetic(IConfiguration config, string environment)
+    {
+        if (environment != "Staging") return false;
+        try { Validate(config, environment); return config.GetValue<bool>("Deployment:Synthetic"); } catch { return false; }
     }
     public static void Protect(IDataProtectionBuilder builder, IConfiguration config)
     {

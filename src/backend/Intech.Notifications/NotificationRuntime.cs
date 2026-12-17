@@ -14,7 +14,7 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
     public bool WorkerEnabled=>config.GetValue<bool>("Notifications:WorkerEnabled");
     public bool Synthetic
     {
-        get{if(environment=="Packaging")return PackagingSafety.IsSynthetic(config,environment);try{var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));return environment is "Demo" or "Test"&&LocalSafety.IsLoopback(c.Host)&&System.Text.RegularExpressions.Regex.IsMatch(c.Database??"","^intech_(demo|test)_[a-f0-9]{32}$");}catch{return false;}}
+        get{if(environment=="Packaging")return PackagingSafety.IsSynthetic(config,environment);if(environment=="Staging")return DeploymentSafety.IsSynthetic(config,environment);try{var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));return environment is "Demo" or "Test"&&LocalSafety.IsLoopback(c.Host)&&System.Text.RegularExpressions.Regex.IsMatch(c.Database??"","^intech_(demo|test)_[a-f0-9]{32}$");}catch{return false;}}
     }
     public void Validate()
     {
@@ -35,7 +35,7 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
         if(!Synthetic)return new EphemeralDataProtectionProvider();
         var directory=config["Notifications:KeyRingPath"]??Path.Combine(Path.GetTempPath(),"intech-notification-keys-"+c.Database);
         Directory.CreateDirectory(directory);if(!OperatingSystem.IsWindows())File.SetUnixFileMode(directory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
-        return DataProtectionProvider.Create(new DirectoryInfo(directory),b=>{b.SetApplicationName("Intech.Notifications.v1");if(OperatingSystem.IsWindows())b.ProtectKeysWithDpapi();});
+        return DataProtectionProvider.Create(new DirectoryInfo(directory),b=>{b.SetApplicationName("Intech.Notifications.v1");if(environment=="Staging")DeploymentSafety.Protect(b,config);else if(OperatingSystem.IsWindows())b.ProtectKeysWithDpapi();});
     }
 }
 public static class NotificationRegistration
