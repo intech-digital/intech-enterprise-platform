@@ -6,4 +6,9 @@ function verifyPackage(value,name){
   if(value.repository&&value.repository.full_name!==repository)throw Error('Package linked to an unrelated repository');
   return {visibility:value.visibility,owner:value.owner.login,repositoryMetadata:value.repository?.full_name??null};
 }
-module.exports={verifyPackage};
+function decideTags(shaDigest,rcDigest){
+  for(const digest of [shaDigest,rcDigest])if(digest!==null&&!/^sha256:[a-f0-9]{64}$/.test(digest))throw Error('Invalid registry digest');
+  if(rcDigest!==null&&rcDigest!==shaDigest)throw Error('Immutable candidate tag conflicts with source tag');
+  return {pushSha:shaDigest===null,pushRc:rcDigest===null};
+}
+module.exports={verifyPackage,decideTags};
