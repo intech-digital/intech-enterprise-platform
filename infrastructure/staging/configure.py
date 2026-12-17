@@ -22,10 +22,13 @@ def command(args,env=None):
     if r.returncode:raise Refused()
     return r.stdout
 def openssl(*args):return command([os.environ.get('INTECH_OPENSSL','openssl'),*map(str,args)])
+def certificate_authority(directory):
+    openssl('req','-x509','-newkey','rsa:3072','-noenc','-sha256','-days','365','-keyout',directory/'ca.key','-out',directory/'ca.crt','-subj','/CN=INTECH Staging Project CA','-addext','basicConstraints=critical,CA:TRUE,pathlen:0','-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','subjectKeyIdentifier=hash')
+
 def tls(directory,name,san):
     key=directory/(name+'.key');csr=directory/(name+'.csr');cert=directory/(name+'.crt');ext=directory/(name+'.ext')
     openssl('req','-new','-newkey','rsa:2048','-noenc','-keyout',key,'-out',csr,'-subj','/CN='+name)
-    write(ext,'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName='+san+'\n')
+    write(ext,'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer\nsubjectAltName='+san+'\n')
     openssl('x509','-req','-in',csr,'-CA',directory/'ca.crt','-CAkey',directory/'ca.key','-CAcreateserial','-out',cert,'-days','90','-sha256','-extfile',ext)
 
 def configure(directory,instance,edge,data,ingress,local=False,template_root=None):
@@ -47,7 +50,7 @@ def configure(directory,instance,edge,data,ingress,local=False,template_root=Non
     write(private/'redis-password',redis_password,0o440,999)
     write(private/'storage-access',storage_access,0o440,10001);write(private/'storage-secret',storage_secret,0o440,10001)
     write(private/'dp-password',dp_password);write(private/'backup-encryption-password',secrets.token_urlsafe(48))
-    openssl('req','-x509','-newkey','rsa:3072','-noenc','-sha256','-days','365','-keyout',private/'ca.key','-out',private/'ca.crt','-subj','/CN=INTECH Staging Project CA')
+    certificate_authority(private)
     for name,san in [('gateway','DNS:localhost'),('postgres','DNS:intech-postgres,DNS:localhost,IP:127.0.0.1'),('redis','DNS:intech-redis'),('storage','DNS:intech-storage'),('protection','DNS:intech-protection')]:tls(private,name,san)
     openssl('pkcs12','-export','-inkey',private/'protection.key','-in',private/'protection.crt','-out',private/'protection.pfx','-passout','file:'+str(private/'dp-password'))
     openssl('ecparam','-name','prime256v1','-genkey','-noout','-out',private/'vapid.key')

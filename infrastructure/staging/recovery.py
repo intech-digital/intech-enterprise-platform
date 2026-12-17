@@ -72,7 +72,9 @@ def backup(project):
         with os.fdopen(fd,'w') as stream:json.dump(manifest,stream,indent=2)
         project.record('backup-latest',manifest);return manifest
     finally:
-        if stopped:project.compose('start','--wait','--wait-timeout','180','intech-storage','intech-api','intech-worker');project.health()
+        if stopped:
+            checkpoint('backup-resume');project.compose('start','--wait','--wait-timeout','180','intech-storage','intech-api','intech-worker')
+            checkpoint('backup-readiness');project.health()
         project.preserved()
 
 def restore(project):

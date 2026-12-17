@@ -137,8 +137,10 @@ class Project:
             try:
                 with urllib.request.urlopen('https://localhost:18081/health/ready',context=context,timeout=5) as r:
                     require(r.status==200 and json.load(r)['status']=='Healthy');return
-            except Exception:
-                if attempt==29:raise Refused()
+            except Exception as error:
+                if attempt==29:
+                    report={'errorClass':type(error).__name__,'tlsVerificationCode':getattr(getattr(error,'reason',None),'verify_code',None),'httpStatus':getattr(error,'code',None)}
+                    self.record('readiness-last-failure',report);print(json.dumps({'status':'REFUSED','operation':'readiness',**report}),file=sys.stderr);raise Refused()
                 time.sleep(2)
     def runtime(self):
         containers=self.containers();running=[c for c in containers if c['service']!='maintenance'];require(len(running)==7)

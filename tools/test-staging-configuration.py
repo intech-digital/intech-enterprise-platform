@@ -1,13 +1,19 @@
-import importlib.util,ipaddress,pathlib,re,sys,unittest,tempfile,secrets,types,json,copy
+import importlib.util,ipaddress,pathlib,re,sys,unittest,tempfile,secrets,types,json,copy,subprocess,os
 from unittest.mock import patch
 root=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'infrastructure/staging'))
-from configure import STAGING_SCHEMAS
+from configure import STAGING_SCHEMAS,certificate_authority,tls,openssl
 from networking import choose,validate_proxy_reservation
 from recovery import crypt
 from manage import Project
 from configure import Refused
 
 class StagingConfigurationTests(unittest.TestCase):
+    def test_project_certificate_chain_passes_strict_verification_and_checks_hostname(self):
+        with tempfile.TemporaryDirectory(prefix='intech-ca-') as d:
+            directory=pathlib.Path(d);certificate_authority(directory);tls(directory,'gateway','DNS:localhost')
+            openssl('verify','-x509_strict','-purpose','sslserver','-verify_hostname','localhost','-CAfile',directory/'ca.crt',directory/'gateway.crt')
+            result=subprocess.run([os.environ.get('INTECH_OPENSSL','openssl'),'verify','-x509_strict','-verify_hostname','other.invalid','-CAfile',str(directory/'ca.crt'),str(directory/'gateway.crt')],capture_output=True)
+            self.assertNotEqual(result.returncode,0)
     def preservation_case(self,mutate):
         before={'id':'a'*64,'name':'synthetic-existing','project':'synthetic-other','state':'running','health':'healthy','restartCount':0,'startedAt':'synthetic','image':'sha256:'+'b'*64,'networks':{},'ports':{},'limits':{},'mounts':[{'Source':'/synthetic/a','Destination':'/data','RW':False},{'Source':'/synthetic/b','Destination':'/config','RW':False}]}
         after=copy.deepcopy(before);mutate(after)
