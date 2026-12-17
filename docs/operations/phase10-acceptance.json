@@ -541,6 +541,46 @@
       "mountedFiles": "Only operator Python, test source and application C# source; no config, credentials, database, Docker socket or private runtime data",
       "cpu": 1,
       "memoryMiB": 512
+    },
+    "localDatabasesFinalObservation": {
+      "verifiedAt": "2026-12-17T09:30:00.126Z",
+      "databasesCompared": 8,
+      "tablesCompared": 356,
+      "changedTables": [
+        {
+          "profile": "Demo",
+          "table": "audit.events"
+        },
+        {
+          "profile": "Demo",
+          "table": "notifications.policies"
+        },
+        {
+          "profile": "Demo",
+          "table": "reporting.alert_issues"
+        },
+        {
+          "profile": "Demo",
+          "table": "sales.opportunity_drafts"
+        }
+      ],
+      "matched": false,
+      "baselineQuiescent": false,
+      "unchangedDatabases": 7,
+      "unchangedTables": 352,
+      "readOnlyDiagnosticAt": "2026-12-17T09:34:07.208Z",
+      "auditActionsSinceEarlierMatch": [
+        {
+          "action": "draft_discarded",
+          "events": 2,
+          "last_at": "2026-12-17T09:29:31.718941+00:00",
+          "first_at": "2026-12-17T09:29:16.062409+00:00"
+        }
+      ],
+      "causalAttribution": "NOT ESTABLISHED; Demo API/Worker remained active; read-only observation cannot identify the originating caller or explain every changed table",
+      "baselineReset": false,
+      "dataRestoredOrModifiedByInvestigation": false,
+      "status": "DEVIATION OBSERVED; historical all-database match is time-bounded; Demo preservation requires review"
     }
   },
   "preservation": {
