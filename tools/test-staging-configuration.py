@@ -1,10 +1,28 @@
 import importlib.util,ipaddress,pathlib,re,sys,unittest,tempfile,secrets,types
+from unittest.mock import patch
 root=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'infrastructure/staging'))
 from configure import STAGING_SCHEMAS
 from networking import choose,validate_proxy_reservation
 from recovery import crypt
+from manage import Project
+from configure import Refused
 
 class StagingConfigurationTests(unittest.TestCase):
+    def resource_project(self,local):
+        project=Project.__new__(Project);project.local=local;project.directory=root
+        project.state={'resourceBudget':{'storageGiB':40}};project.record=lambda name,value:None
+        return project
+    def test_ephemeral_rehearsal_headroom_does_not_relax_shared_server_threshold(self):
+        usage=types.SimpleNamespace(total=100*1024**3,used=85*1024**3,free=15*1024**3)
+        with patch('manage.shutil.disk_usage',return_value=usage),patch('manage.sys.stderr'):
+            report=self.resource_project(True).resource_check()
+            self.assertFalse(report['diskUtilizationGuardEnforced'])
+            with self.assertRaises(Refused):self.resource_project(False).resource_check()
+    def test_insufficient_absolute_backup_headroom_blocks_both_targets(self):
+        usage=types.SimpleNamespace(total=10*1024**3,used=9*1024**3,free=1024**3)
+        with patch('manage.shutil.disk_usage',return_value=usage),patch('manage.sys.stderr'):
+            for local in [True,False]:
+                with self.subTest(local=local),self.assertRaises(Refused):self.resource_project(local).resource_check()
     def test_application_role_grants_cover_all_mapped_application_schemas(self):
         schemas={'public'}
         for module in ['Intech.BuildingBlocks','Intech.Sales','Intech.Notifications']:

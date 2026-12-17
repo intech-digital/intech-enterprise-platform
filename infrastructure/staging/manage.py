@@ -97,7 +97,15 @@ class Project:
             target=ipaddress.ip_network(self.variables[key]);require(all(target.version!=n.version or not target.overlaps(n) for n in existing))
     def resource_check(self):
         usage=shutil.disk_usage(self.directory);report={'diskFree':usage.free,'diskUsedPercent':100*usage.used/usage.total,'hardStorageQuotaEnforced':False,'storageManagementBudgetGiB':self.state['resourceBudget']['storageGiB']}
-        require(usage.free>=6*1024**3 and report['diskUsedPercent']<80)
+        # Ephemeral Local/CI runners share their filesystem with preinstalled tools.
+        # Their isolated synthetic rehearsal still requires absolute backup headroom;
+        # the shared Staging server additionally enforces the utilization threshold.
+        report['diskUtilizationGuardEnforced']=not self.local
+        disk_allowed=usage.free>=6*1024**3 and (self.local or report['diskUsedPercent']<80)
+        self.record('resources',report)
+        if not disk_allowed:
+            print(json.dumps({'status':'REFUSED','operation':'resources','diskFreeGiB':round(usage.free/1024**3,2),'diskUsedPercent':round(report['diskUsedPercent'],2),'minimumFreeGiB':6,'utilizationGuardEnforced':not self.local}),file=sys.stderr)
+        require(disk_allowed)
         if not self.local:
             available=int(re.search(r'^MemAvailable:\s+(\d+)',pathlib.Path('/proc/meminfo').read_text(),re.M)[1])*1024;report['hostMemoryAvailable']=available;require(available>=12*1024**3)
             fs=os.statvfs(self.directory);require(fs.f_favail/max(1,fs.f_files)>=0.1);report['cpu']=cpu_sample();require(report['cpu']['busyPercent']<80 and report['cpu']['ioWaitPercent']<30)
