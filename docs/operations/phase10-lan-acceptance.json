@@ -1,0 +1,463 @@
+{
+  "phase10": "PARTIAL",
+  "version": "v0.1.0-rc.3",
+  "sourceCommit": "1055b797db33a1ca33e73222730d2a0f5b858b33",
+  "scope": "Approved synthetic Staging LAN/VPN access; no Internet publication or Production cutover",
+  "release": {
+    "url": "https://github.com/intech-digital/intech-enterprise-platform/releases/tag/v0.1.0-rc.3",
+    "ci": [
+      {
+        "name": "Foundation CI",
+        "id": 50027931339,
+        "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50027931339",
+        "status": "PASS"
+      },
+      {
+        "name": "Packaging CI",
+        "id": 50027931319,
+        "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50027931319",
+        "status": "PASS"
+      }
+    ],
+    "publication": {
+      "id": 50029872734,
+      "sha": "1055b797db33a1ca33e73222730d2a0f5b858b33",
+      "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50029872734"
+    },
+    "images": [
+      {
+        "name": "intech-api",
+        "immutable": "ghcr.io/intech-digital/intech-api@sha256:18f1bcb9e107db1fce154701ae5c5810fed7fc3fb18a703e7dd0645fe111fcb5",
+        "digest": "sha256:18f1bcb9e107db1fce154701ae5c5810fed7fc3fb18a703e7dd0645fe111fcb5",
+        "visibility": "private"
+      },
+      {
+        "name": "intech-web",
+        "immutable": "ghcr.io/intech-digital/intech-web@sha256:94e9315a9815f40f0d0e482d0791698c1b5494db52141d83c460f309e511d111",
+        "digest": "sha256:94e9315a9815f40f0d0e482d0791698c1b5494db52141d83c460f309e511d111",
+        "visibility": "private"
+      },
+      {
+        "name": "intech-worker",
+        "immutable": "ghcr.io/intech-digital/intech-worker@sha256:08237a2ad4113ec5ed4803e755a99db37dbb46648ee536cf240418aaa6d3181b",
+        "digest": "sha256:08237a2ad4113ec5ed4803e755a99db37dbb46648ee536cf240418aaa6d3181b",
+        "visibility": "private"
+      },
+      {
+        "name": "intech-maintenance",
+        "immutable": "ghcr.io/intech-digital/intech-maintenance@sha256:e827f6c89589a44ccba225b8976f1524135cb2b86f462a32e8316f57d1cfdd8a",
+        "digest": "sha256:e827f6c89589a44ccba225b8976f1524135cb2b86f462a32e8316f57d1cfdd8a",
+        "visibility": "private"
+      }
+    ],
+    "tests": {
+      "backendUnit": 194,
+      "postgresIntegration": 114,
+      "frontendUnit": 32,
+      "browser": 26,
+      "totalRegression": 366,
+      "failed": 0,
+      "skipped": 0,
+      "packagedChecks": 59,
+      "stagingTlsChecks": 59
+    },
+    "scans": {
+      "intech-api": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 24,
+        "LOW": 0,
+        "UNKNOWN": 0
+      },
+      "intech-web": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 0,
+        "LOW": 0,
+        "UNKNOWN": 0
+      },
+      "intech-worker": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 24,
+        "LOW": 0,
+        "UNKNOWN": 0
+      },
+      "intech-maintenance": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 24,
+        "LOW": 0,
+        "UNKNOWN": 0
+      }
+    },
+    "sbom": "Four CycloneDX attachments on Private release; exact target vulnerability reports retained",
+    "packageVisibilityEvidence": "Successful exact-source trusted publication verified each package using repository-scoped GITHUB_TOKEN; local CLI lacks read:packages (403); server read-only immutable pulls checked separately"
+  },
+  "access": {
+    "mode": "LanTls",
+    "origin": "https://<approved-LAN-IP>:18081",
+    "actualUrl": "Private operator/test handoff",
+    "bindings": "Only exact assigned RFC1918 address and 127.0.0.1:18081; no wildcard",
+    "cidrAndHostAllowlistVerified": true,
+    "caAndIpSanValidated": true,
+    "desktopTrustInstalledByAgent": false,
+    "testHandoffContainsCredentials": false,
+    "separateVpnClient": "NOT RUN; company route/ACL to LAN address required",
+    "offNetworkProbe": "NOT RUN; configured CIDRs and fail-closed host/network rules tested"
+  },
+  "deployment": {
+    "project": "intech-staging",
+    "path": "/opt/intech-enterprise-platform/staging",
+    "healthy": 7,
+    "services": [
+      {
+        "service": "intech-nginx",
+        "imageId": "sha256:94e9315a9815f40f0d0e482d0791698c1b5494db52141d83c460f309e511d111",
+        "user": "101:101",
+        "healthy": true,
+        "nonRoot": true,
+        "readOnlyRootfs": true,
+        "cpuCap": 0.15,
+        "memoryCapMiB": 64,
+        "pidsCap": 128,
+        "networks": [
+          "edge",
+          "ingress"
+        ],
+        "limitsVerified": true
+      },
+      {
+        "service": "intech-worker",
+        "imageId": "sha256:08237a2ad4113ec5ed4803e755a99db37dbb46648ee536cf240418aaa6d3181b",
+        "user": "1654:1654",
+        "healthy": true,
+        "nonRoot": true,
+        "readOnlyRootfs": true,
+        "cpuCap": 0.25,
+        "memoryCapMiB": 512,
+        "pidsCap": 128,
+        "networks": [
+          "data"
+        ],
+        "limitsVerified": true
+      },
+      {
+        "service": "intech-api",
+        "imageId": "sha256:18f1bcb9e107db1fce154701ae5c5810fed7fc3fb18a703e7dd0645fe111fcb5",
+        "user": "1654:1654",
+        "healthy": true,
+        "nonRoot": true,
+        "readOnlyRootfs": true,
+        "cpuCap": 1,
+        "memoryCapMiB": 1536,
+        "pidsCap": 128,
+        "networks": [
+          "data",
+          "edge"
+        ],
+        "limitsVerified": true
+      },
+      {
+        "service": "intech-web",
+        "imageId": "sha256:94e9315a9815f40f0d0e482d0791698c1b5494db52141d83c460f309e511d111",
+        "user": "101:101",
+        "healthy": true,
+        "nonRoot": true,
+        "readOnlyRootfs": true,
+        "cpuCap": 0.15,
+        "memoryCapMiB": 128,
+        "pidsCap": 128,
+        "networks": [
+          "edge"
+        ],
+        "limitsVerified": true
+      },
+      {
+        "service": "intech-postgres",
+        "imageId": "sha256:a2d4c72a901a8701fc2292cfd53840a4e0c3f8c162058befa68083f8ed12351e",
+        "user": "70:70",
+        "healthy": true,
+        "nonRoot": true,
+        "readOnlyRootfs": true,
+        "cpuCap": 1,
+        "memoryCapMiB": 2048,
+        "pidsCap": 128,
+        "networks": [
+          "data"
+        ],
+        "limitsVerified": true
+      },
+      {
+        "service": "intech-storage",
+        "imageId": "sha256:c9f7db8664de4f88231af15d8729d3363ffee1cad16aa098f69f539ee25d2f11",
+        "user": "10001:10001",
+        "healthy": true,
+        "nonRoot": true,
+        "readOnlyRootfs": false,
+        "cpuCap": 1,
+        "memoryCapMiB": 2048,
+        "pidsCap": 256,
+        "networks": [
+          "data"
+        ],
+        "limitsVerified": true
+      },
+      {
+        "service": "intech-redis",
+        "imageId": "sha256:cf37f96eb9bec3f564569516124cad82944173e1a20856f30c071616aef87ed9",
+        "user": "999:1000",
+        "healthy": true,
+        "nonRoot": true,
+        "readOnlyRootfs": true,
+        "cpuCap": 0.15,
+        "memoryCapMiB": 256,
+        "pidsCap": 128,
+        "networks": [
+          "data"
+        ],
+        "limitsVerified": true
+      }
+    ],
+    "cpuCaps": 3.7,
+    "memoryCapsGiB": 6.4375,
+    "approvedCpu": 4,
+    "approvedMemoryGiB": 8,
+    "storageManagementGiB": 40,
+    "hardStorageQuota": false,
+    "productionContainers": 0,
+    "sharedInfrastructureModified": false,
+    "upgrade": {
+      "status": "PASS",
+      "version": "v0.1.0-rc.3",
+      "sourceCommit": "1055b797db33a1ca33e73222730d2a0f5b858b33",
+      "previousReleaseFilesPreserved": true,
+      "databaseMigrationsRun": false,
+      "accountsReset": false,
+      "volumesReplaced": false,
+      "sharedInfrastructureModified": false
+    },
+    "enabled": {
+      "gatewayKeyUnchanged": true,
+      "priorFilesPreserved": true,
+      "databaseMigrationsRun": false,
+      "credentialsReset": false
+    },
+    "observation": {
+      "at": 1797503715.0922647,
+      "hostCpuBusyPercent": 1.701,
+      "ioWaitPercent": 0,
+      "hostMemoryAvailableGiB": 51.15089797973633,
+      "hostDiskUsedPercent": 6.013818157266731,
+      "ownedCgroupMemoryMiB": 515.28515625,
+      "pointInTimeOnly": true,
+      "capacityOrSlaClaim": false
+    }
+  },
+  "verification": {
+    "directLan": {
+      "status": "PASS",
+      "at": "2026-12-17T10:28:00.561Z",
+      "origin": "https://<approved-LAN-IP>:18081",
+      "transport": "Direct LAN HTTPS; no SSH tunnel for these checks",
+      "passed": 68,
+      "failed": 0,
+      "checks": [
+        "approved LAN receipt",
+        "direct LAN TLS chain and IP SAN",
+        "LAN postgres redis readiness",
+        "LAN API no shared cache",
+        "LAN security headers",
+        "unapproved Host rejected",
+        "LAN leaf exact address",
+        "loopback certificate alias retained",
+        "anonymous business denied",
+        "LAN CSRF enforced",
+        "internal openapi not exposed",
+        "director current password login",
+        "director no account reset",
+        "director authoritative session",
+        "director role preserved",
+        "director administration boundary",
+        "director Secure HttpOnly SameSite cookie",
+        "director scoped sales read",
+        "director logout",
+        "director logged-out session denied",
+        "admin current password login",
+        "admin no account reset",
+        "admin authoritative session",
+        "admin role preserved",
+        "admin administration boundary",
+        "admin Secure HttpOnly SameSite cookie",
+        "admin scoped sales read",
+        "admin logout",
+        "admin logged-out session denied",
+        "sale current password login",
+        "sale no account reset",
+        "sale authoritative session",
+        "sale role preserved",
+        "sale administration boundary",
+        "sale Secure HttpOnly SameSite cookie",
+        "sale scoped sales read",
+        "sale logout",
+        "sale logged-out session denied",
+        "viewer current password login",
+        "viewer no account reset",
+        "viewer authoritative session",
+        "viewer role preserved",
+        "viewer administration boundary",
+        "viewer Secure HttpOnly SameSite cookie",
+        "viewer scoped sales read",
+        "LAN viewer write denied",
+        "viewer logout",
+        "viewer logged-out session denied",
+        "manager current password login",
+        "manager no account reset",
+        "manager authoritative session",
+        "manager role preserved",
+        "manager administration boundary",
+        "manager Secure HttpOnly SameSite cookie",
+        "manager scoped sales read",
+        "LAN scoped opportunities",
+        "LAN dashboard read",
+        "LAN notification inbox",
+        "LAN protected deep URL",
+        "LAN secure browser context",
+        "LAN SPA cache policy",
+        "LAN PWA resource /notifications/sw.js",
+        "LAN PWA resource /notifications/manifest.webmanifest",
+        "LAN PWA icon 192x192",
+        "LAN PWA icon 512x512",
+        "LAN service worker registered",
+        "manager logout",
+        "manager logged-out session denied"
+      ],
+      "roles": 5,
+      "credentialReset": false,
+      "realEmailOrPush": "NOT RUN",
+      "separateVpnClient": "NOT RUN; company route/ACL must permit LAN address",
+      "offNetworkSourceProbe": "NOT RUN; CIDR rules verified in operator tests and actual gateway configuration",
+      "businessUat": "PENDING"
+    },
+    "originalSessionAfterUpgradeAndLan": {
+      "status": "PASS",
+      "at": "2026-12-17T10:31:51.973Z",
+      "sameSessionCookieRetained": true,
+      "reloginPerformed": false,
+      "accountReset": false
+    },
+    "operatorTests": {
+      "windows": 24,
+      "isolatedLinux": 24
+    },
+    "existingContainersMatched": 12,
+    "unrelatedApplicationFunctionalTests": "NOT RUN",
+    "restoredRuntimeBlockedWhileLanOpen": true,
+    "restoredRuntimeDenialDidNotRestartOrReplaceServices": true
+  },
+  "recovery": {
+    "backup": {
+      "status": "PASS",
+      "operation": "backup",
+      "sameServerOnly": true,
+      "durationSeconds": 124.299,
+      "tablesMatched": null,
+      "restoredKeyDecryptsOriginalProof": null
+    },
+    "restore": {
+      "status": "PASS",
+      "operation": "restore",
+      "sameServerOnly": true,
+      "durationSeconds": 122.7,
+      "tablesMatched": 40,
+      "restoredKeyDecryptsOriginalProof": true
+    },
+    "newTargetsOnly": true,
+    "restoredApiForRc3": "NOT RUN; live LAN gateway proof refused before mutation. Prior RC2 loopback business/financial API recovery proof remains historical.",
+    "offServer": "BLOCKED pending approved independent destination/key escrow",
+    "retentionRpoRto": "PENDING owner; same-host synthetic duration is not Production RTO",
+    "previousBinaryRollback": "RC2 is not a LanTls binary target. Current upgrade/apply failure paths restore prior binary/configuration before exposing LAN; manual later rollback needs an approved maintenance procedure, never database overwrite."
+  },
+  "preservation": {
+    "existingServerContainersMatched": 12,
+    "legacyAndActualMigration": "No new writes or activation; historical preservation packet retained",
+    "localDatabasesLastObservation": {
+      "verifiedAt": "2026-12-17T09:30:00.126Z",
+      "databasesCompared": 8,
+      "tablesCompared": 356,
+      "changedTables": [
+        {
+          "profile": "Demo",
+          "table": "audit.events"
+        },
+        {
+          "profile": "Demo",
+          "table": "notifications.policies"
+        },
+        {
+          "profile": "Demo",
+          "table": "reporting.alert_issues"
+        },
+        {
+          "profile": "Demo",
+          "table": "sales.opportunity_drafts"
+        }
+      ],
+      "matched": false,
+      "baselineQuiescent": false,
+      "unchangedDatabases": 7,
+      "unchangedTables": 352,
+      "readOnlyDiagnosticAt": "2026-12-17T09:34:07.208Z",
+      "auditActionsSinceEarlierMatch": [
+        {
+          "action": "draft_discarded",
+          "events": 2,
+          "last_at": "2026-12-17T09:29:31.718941+00:00",
+          "first_at": "2026-12-17T09:29:16.062409+00:00"
+        }
+      ],
+      "causalAttribution": "NOT ESTABLISHED; Demo API/Worker remained active; read-only observation cannot identify the originating caller or explain every changed table",
+      "baselineReset": false,
+      "dataRestoredOrModifiedByInvestigation": false,
+      "status": "DEVIATION OBSERVED; historical all-database match is time-bounded; Demo preservation requires review"
+    },
+    "baselineReset": false,
+    "latestLocalDatabaseComparison": {
+      "verifiedAt": "2026-12-17T10:32:42.003Z",
+      "databasesCompared": 8,
+      "tablesCompared": 356,
+      "changedTables": [
+        {
+          "profile": "Demo",
+          "table": "audit.events"
+        },
+        {
+          "profile": "Demo",
+          "table": "notifications.policies"
+        },
+        {
+          "profile": "Demo",
+          "table": "reporting.alert_issues"
+        },
+        {
+          "profile": "Demo",
+          "table": "sales.opportunity_drafts"
+        }
+      ],
+      "matched": false,
+      "commandExitCode": 1,
+      "status": "FAIL: four Demo tables differ from the non-quiescent baseline; other seven databases matched; caller/causality not established; baseline/data retained"
+    }
+  },
+  "pending": [
+    "Business UAT",
+    "Client CA trust acceptance and separate physical/VPN devices",
+    "Real SMTP/Web Push NOT RUN",
+    "Off-server backup/key escrow/retention/RPO/RTO",
+    "Storage hard quota",
+    "QA05/P3 and MEDIUM triage; branch protection plan403",
+    "Actual mapping/quarantine/identity activation/files unchanged",
+    "Phase07 ERP DEFERRED",
+    "Production NOT RUN; Phase11 NOT STARTED"
+  ]
+}
