@@ -11,7 +11,7 @@ concurrency:
 jobs:
   containers:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: {persist-credentials: false}
@@ -37,6 +37,16 @@ jobs:
       - run: node tools/test-package.cjs
       - run: node tools/package-backup.cjs
       - run: node tools/package-rollback.cjs
+      - run: node tools/release-package.cjs stop
+      - run: python3 tools/test-staging-configuration.py
+      - run: node tools/staging-rehearsal.cjs init
+      - run: node tools/staging-rehearsal.cjs dependencies
+      - run: node tools/staging-rehearsal.cjs migrate
+      - run: node tools/staging-rehearsal.cjs seed
+      - run: node tools/staging-rehearsal.cjs storage-smoke
+      - run: node tools/staging-rehearsal.cjs start
+      - run: node tools/staging-rehearsal.cjs test
+      - run: node tools/staging-rehearsal.cjs session
       - name: Safe image and rehearsal evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -51,5 +61,9 @@ jobs:
             artifacts/phase101-context-review.json
             artifacts/phase101-layer-review.json
             artifacts/phase101-rollback.json
+            artifacts/phase10-staging-smoke.json
+            artifacts/phase10-staging-session.json
+      - if: always()
+        run: node tools/staging-rehearsal.cjs stop
       - if: always()
         run: node tools/release-package.cjs stop

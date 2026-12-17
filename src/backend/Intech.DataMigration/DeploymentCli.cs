@@ -5,6 +5,7 @@ using Intech.Sales.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
+using System.Text.Json;
 
 namespace Intech.DataMigration;
 
@@ -15,8 +16,9 @@ public static class DeploymentCli
         try
         {
             var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
-            if (command != "migrate" || environment is not ("Staging" or "Production")) throw new ArgumentException();
-            var config = new ConfigurationManager(); PackagingSafety.Load(config, environment); DeploymentSafety.Validate(config);
+            if (command is not ("migrate" or "seed" or "status" or "storage-smoke" or "storage-fingerprint") || environment is not ("Staging" or "Production")) throw new ArgumentException();
+            var config = new ConfigurationManager(); PackagingSafety.Load(config, environment); DeploymentSafety.Validate(config, environment);
+            if (command != "migrate" && !DeploymentSafety.IsSynthetic(config, environment)) throw new ArgumentException();
             await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres")); await connection.OpenAsync();
             // A DBA must provision this receipt separately during Phase 10.2. Never adopt an arbitrary database.
             await using var receipt = new NpgsqlCommand("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()", connection);
@@ -24,8 +26,28 @@ public static class DeploymentCli
             await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
             await using var sales = new SalesDbContext(new DbContextOptionsBuilder<SalesDbContext>().UseNpgsql(connection,n=>n.MigrationsHistoryTable("__SalesMigrationsHistory","sales")).Options);
             await using var notifications = new NotificationDbContext(new DbContextOptionsBuilder<NotificationDbContext>().UseNpgsql(connection,n=>n.MigrationsHistoryTable("__NotificationMigrationsHistory","notifications")).Options);
-            await core.Database.MigrateAsync(); await sales.Database.MigrateAsync(); await notifications.Database.MigrateAsync();
-            Console.WriteLine("PASS: explicit deployment migrations applied to the verified receipt; no identities or schedules activated."); return 0;
+            if (command == "migrate") { await core.Database.MigrateAsync(); await sales.Database.MigrateAsync(); await notifications.Database.MigrateAsync(); }
+            if (command == "seed")
+            {
+                var imported = await SalesImport.ImportStagingSynthetic(await File.ReadAllBytesAsync("/app/fixtures/sales.synthetic.json"), config);
+                if (!imported.Valid) throw new ArgumentException();
+                var accounts = JsonSerializer.Deserialize<DemoAccount[]>(await File.ReadAllBytesAsync("/run/secrets/seed.json"), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                var users = await core.Users.ToArrayAsync();
+                if (users.Length != 12 || accounts.Length != 12 || accounts.Select(a => a.Username).Distinct().Count() != 12 || users.Any(u => accounts.All(a => a.Username != u.Username))) throw new ArgumentException();
+                await using var tx = await core.Database.BeginTransactionAsync(); await core.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(910102)");
+                foreach (var account in accounts)
+                {
+                    if (!Passwords.ValidNew(account.Password)) throw new ArgumentException();
+                    var user = users.Single(u => u.Username == account.Username);
+                    if (await core.Credentials.AnyAsync(c => c.UserId == user.Id)) continue;
+                    core.Credentials.Add(new Credential { UserId = user.Id, Hash = Passwords.Hash(user, account.Password) }); user.MustChangePassword = true;
+                    // New synthetic admin persona only; reruns never change an existing credential or disabled account.
+                    if (user.Username == "admin-demo" && !user.Active) { user.Active = true; core.Memberships.Add(new Membership { UserId = user.Id, CompanyId = CoreBootstrap.CompanyId("ISV") }); }
+                }
+                await core.SaveChangesAsync(); await tx.CommitAsync();
+            }
+            var storage = command.StartsWith("storage-", StringComparison.Ordinal) ? await DeploymentStorageProof.Run(config, command) : null;
+            Console.WriteLine(JsonSerializer.Serialize(new { status = "PASS", command, coreMigrations = (await core.Database.GetAppliedMigrationsAsync()).Count(), salesMigrations = (await sales.Database.GetAppliedMigrationsAsync()).Count(), notificationMigrations = (await notifications.Database.GetAppliedMigrationsAsync()).Count(), customers = await sales.Customers.CountAsync(), opportunities = await sales.Opportunities.CountAsync(), users = await core.Users.CountAsync(), storage })); return 0;
         }
         catch { Console.Error.WriteLine("Deployment migration refused or failed; private details suppressed."); return 2; }
     }

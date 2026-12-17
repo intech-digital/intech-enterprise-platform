@@ -1,0 +1,146 @@
+name: ${PROJECT:?Required explicit owned project}
+x-service: &service
+  restart: unless-stopped
+  stop_grace_period: 30s
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ['/tmp:rw,noexec,nosuid,size=64m,mode=1777']
+  logging: {driver: json-file, options: {max-size: 10m, max-file: '3'}}
+  labels: {com.intech.instance: '${INSTANCE:?Required instance}', com.intech.environment: Staging}
+  pids_limit: 128
+  networks: [data]
+x-app: &app
+  <<: *service
+  environment:
+    DOTNET_ENVIRONMENT: Staging
+    ASPNETCORE_ENVIRONMENT: Staging
+    ASPNETCORE_URLS: http://+:8080
+    INTECH_CONFIG_FILE: /run/secrets/config.json
+    INTECH_HEALTH_HOST: localhost
+    SSL_CERT_FILE: /run/secrets/project-ca.crt
+  volumes: [keys:/var/intech/keys]
+  secrets:
+    - {source: config, target: config.json}
+    - {source: ca, target: project-ca.crt}
+    - {source: protection, target: protection.pfx}
+    - {source: push, target: push-keys.json}
+services:
+  intech-postgres:
+    <<: *service
+    image: ${POSTGRES_IMAGE:?Required verified dependency image}
+    pull_policy: never
+    cpus: '${POSTGRES_CPUS:-1}'
+    mem_limit: ${POSTGRES_MEMORY:-2g}
+    shm_size: 128m
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=32m,mode=1777', '/var/run/postgresql:rw,noexec,nosuid,size=8m,uid=70,gid=70,mode=0775']
+    environment: {POSTGRES_USER: intech_owner, POSTGRES_DB: 'intech_staging_${INSTANCE}', POSTGRES_PASSWORD_FILE: /run/secrets/postgres-owner-password, POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256'}
+    entrypoint: [/bin/sh, /etc/intech/postgres-entrypoint.sh]
+    volumes: [postgres:/var/lib/postgresql/data, '${ASSET_DIR}/postgres-entrypoint.sh:/etc/intech/postgres-entrypoint.sh:ro', '${SECRET_DIR}/postgres-init.sql:/docker-entrypoint-initdb.d/10-intech.sql:ro', '${ASSET_DIR}/postgres-tls.sh:/docker-entrypoint-initdb.d/20-intech-tls.sh:ro']
+    secrets: [postgres-owner-password, postgres-cert, postgres-key, ca, migration-pgpass, backup-pgpass]
+    healthcheck: {test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U intech_owner -d "$$POSTGRES_DB"'], interval: 5s, timeout: 3s, retries: 30}
+  intech-redis:
+    <<: *service
+    image: ${REDIS_IMAGE:?Required verified dependency image}
+    pull_policy: never
+    cpus: '${REDIS_CPUS:-0.15}'
+    mem_limit: ${REDIS_MEMORY:-256m}
+    command: [redis-server, /run/secrets/redis.conf]
+    volumes: [redis:/data]
+    secrets: [{source: redis-config, target: redis.conf}, redis-password, redis-cert, redis-key, ca]
+    healthcheck: {test: [CMD-SHELL, 'REDISCLI_AUTH=$$(cat /run/secrets/redis-password) redis-cli --tls --cacert /run/secrets/ca -h intech-redis ping | grep -qx PONG'], interval: 10s, timeout: 4s, retries: 20}
+  intech-storage:
+    <<: *service
+    image: ${STORAGE_IMAGE:?Required verified dependency image}
+    pull_policy: never
+    read_only: false
+    cpus: '${STORAGE_CPUS:-1}'
+    mem_limit: ${STORAGE_MEMORY:-2g}
+    pids_limit: 256
+    entrypoint: [/bin/sh, /etc/intech/storage-entrypoint.sh]
+    environment: {RUSTFS_VOLUMES: /data, RUSTFS_ADDRESS: ':9000', RUSTFS_CONSOLE_ENABLE: 'false', RUSTFS_TLS_PATH: /run/intech/tls, RUSTFS_TLS_KEYLOG: 'false'}
+    volumes: [storage:/data, '${ASSET_DIR}/storage-entrypoint.sh:/etc/intech/storage-entrypoint.sh:ro']
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=64m,mode=1777', '/run/intech:rw,noexec,nosuid,size=1m,uid=10001,gid=10001,mode=0700']
+    secrets: [storage-access, storage-secret, storage-cert, storage-key, ca]
+    healthcheck: {test: [CMD, curl, --fail, --silent, --max-time, '3', --cacert, /run/secrets/ca, https://intech-storage:9000/health], interval: 10s, timeout: 4s, retries: 30}
+  maintenance:
+    <<: *app
+    image: ${MAINTENANCE_IMAGE:?Required reviewed maintenance digest}
+    profiles: [maintenance]
+    restart: 'no'
+    cpus: '${MAINTENANCE_CPUS:-0.2}'
+    mem_limit: ${MAINTENANCE_MEMORY:-512m}
+    entrypoint: [dotnet, Intech.DataMigration.dll, --deploy-migrate]
+    command: [status]
+    secrets:
+      - {source: migration-config, target: config.json}
+      - {source: ca, target: project-ca.crt}
+      - {source: protection, target: protection.pfx}
+      - {source: push, target: push-keys.json}
+      - {source: seed, target: seed.json}
+    depends_on: {intech-postgres: {condition: service_healthy}}
+  intech-api:
+    <<: *app
+    image: ${API_IMAGE:?Required reviewed API digest}
+    cpus: '${API_CPUS:-1}'
+    mem_limit: ${API_MEMORY:-1536m}
+    networks: [edge, data]
+    depends_on: {intech-postgres: {condition: service_healthy}, intech-redis: {condition: service_healthy}, intech-storage: {condition: service_healthy}}
+  intech-worker:
+    <<: *app
+    image: ${WORKER_IMAGE:?Required reviewed Worker digest}
+    cpus: '${WORKER_CPUS:-0.25}'
+    mem_limit: ${WORKER_MEMORY:-512m}
+    depends_on: {intech-api: {condition: service_healthy}}
+  intech-web:
+    <<: *service
+    image: ${WEB_IMAGE:?Required reviewed Web digest}
+    cpus: '${WEB_CPUS:-0.15}'
+    mem_limit: ${WEB_MEMORY:-128m}
+    networks: [edge]
+  intech-nginx:
+    <<: *service
+    image: ${WEB_IMAGE}
+    cpus: '${PROXY_CPUS:-0.15}'
+    mem_limit: ${PROXY_MEMORY:-64m}
+    user: '101:101'
+    entrypoint: [nginx, -g, 'daemon off;']
+    networks:
+      edge: {ipv4_address: '${TRUSTED_PROXY_IP:?Required collision-checked proxy address}'}
+      ingress:
+    ports: ['127.0.0.1:18081:8443']
+    volumes: ['${SECRET_DIR}/gateway.conf:/etc/nginx/nginx.conf:ro']
+    secrets: [{source: gateway-cert, target: tls.crt}, {source: gateway-key, target: tls.key}]
+    healthcheck: {test: [CMD, nginx, -t], interval: 20s, timeout: 5s, retries: 10}
+    depends_on: {intech-api: {condition: service_healthy}, intech-web: {condition: service_healthy}}
+networks:
+  edge: {internal: true, ipam: {config: [{subnet: '${EDGE_SUBNET:?Required reviewed edge subnet}', ip_range: '${EDGE_DYNAMIC_RANGE:?Required reserved proxy address separation}'}]}}
+  data: {internal: true, ipam: {config: [{subnet: '${DATA_SUBNET:?Required reviewed data subnet}'}]}}
+  ingress: {ipam: {config: [{subnet: '${INGRESS_SUBNET:?Required reviewed gateway-only ingress subnet}'}]}}
+volumes:
+  postgres: {labels: {com.intech.instance: '${INSTANCE}'}}
+  redis: {labels: {com.intech.instance: '${INSTANCE}'}}
+  storage: {labels: {com.intech.instance: '${INSTANCE}'}}
+  keys: {labels: {com.intech.instance: '${INSTANCE}'}}
+secrets:
+  config: {file: '${SECRET_DIR}/config.json'}
+  migration-config: {file: '${SECRET_DIR}/migration-config.json'}
+  seed: {file: '${SECRET_DIR}/seed.json'}
+  protection: {file: '${SECRET_DIR}/protection.pfx'}
+  push: {file: '${SECRET_DIR}/push-keys.json'}
+  ca: {file: '${SECRET_DIR}/ca.crt'}
+  postgres-owner-password: {file: '${SECRET_DIR}/postgres-owner-password'}
+  postgres-cert: {file: '${SECRET_DIR}/postgres.crt'}
+  postgres-key: {file: '${SECRET_DIR}/postgres.key'}
+  migration-pgpass: {file: '${SECRET_DIR}/migration.pgpass'}
+  backup-pgpass: {file: '${SECRET_DIR}/backup.pgpass'}
+  redis-config: {file: '${SECRET_DIR}/redis.conf'}
+  redis-password: {file: '${SECRET_DIR}/redis-password'}
+  redis-cert: {file: '${SECRET_DIR}/redis.crt'}
+  redis-key: {file: '${SECRET_DIR}/redis.key'}
+  storage-access: {file: '${SECRET_DIR}/storage-access'}
+  storage-secret: {file: '${SECRET_DIR}/storage-secret'}
+  storage-cert: {file: '${SECRET_DIR}/storage.crt'}
+  storage-key: {file: '${SECRET_DIR}/storage.key'}
+  gateway-cert: {file: '${SECRET_DIR}/gateway.crt'}
+  gateway-key: {file: '${SECRET_DIR}/gateway.key'}

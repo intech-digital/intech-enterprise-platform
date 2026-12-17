@@ -14,6 +14,7 @@ public static class ReportingRuntime
     public static bool Synthetic(IConfiguration config,string environment)
     {
         if(environment=="Packaging")return PackagingSafety.IsSynthetic(config,environment);
+        if(environment=="Staging")return DeploymentSafety.IsSynthetic(config,environment);
         if(environment is not("Test" or "Demo"))return false;
         try{var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));return LocalSafety.IsLoopback(c.Host)&&Regex.IsMatch(c.Database??"","^intech_(test|demo)_[a-f0-9]{32}$");}catch{return false;}
     }

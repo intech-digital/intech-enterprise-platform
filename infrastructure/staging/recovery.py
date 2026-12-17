@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Encrypted synthetic Staging backup and restore to new owned targets only."""
+import argparse,hashlib,hmac,json,os,pathlib,re,secrets,subprocess,sys,time
+from manage import Project,exclusive,execute,require
+
+def crypt(project,source,target,decrypt=False):
+    password=project.private/'backup-encryption-password';key=hmac.digest(password.read_bytes(),b'INTECH.backup.authentication.v1','sha256')
+    if decrypt:
+        actual=hmac.digest(key,source.read_bytes(),'sha256').hex();require(hmac.compare_digest(actual,source.with_suffix(source.suffix+'.mac').read_text().strip()))
+    args=[os.environ.get('INTECH_OPENSSL','openssl'),'enc','-aes-256-cbc','-pbkdf2','-iter','600000','-pass','file:'+password.as_posix(),'-in',source.as_posix(),'-out',target.as_posix()]
+    if decrypt:args.append('-d')
+    r=subprocess.run(args,capture_output=True,timeout=180)
+    if r.returncode:
+        raise RuntimeError('Encryption failed')
+    os.chmod(target,0o600)
+    if not decrypt:
+        mac=target.with_suffix(target.suffix+'.mac');fd=os.open(mac,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,'w') as stream:stream.write(hmac.digest(key,target.read_bytes(),'sha256').hex())
+def fingerprint(project,database):
+    sql="SELECT schemaname||'.'||tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY 1;"
+    def query(value):return execute([*project.compose_args,'exec','-T','intech-postgres','psql','-XAt','-v','ON_ERROR_STOP=1','-U','intech_owner','-d',database],project.env,input=value.encode()).decode().strip()
+    names=query(sql).splitlines();require(len(names)>=40 and len(names)<100)
+    parts=[]
+    for name in names:
+        require(re.fullmatch(r'[a-zA-Z_0-9]+\.[a-zA-Z_0-9]+',name));table='.'.join('"'+piece+'"' for piece in name.split('.'))
+        parts.append("SELECT '"+name+"' AS k,count(*)::text||':'||md5(coalesce(string_agg(j,',' ORDER BY j),'')) AS v FROM (SELECT to_jsonb(t)::text AS j FROM "+table+" t) q")
+    return json.loads(query('SELECT json_object_agg(k,v) FROM ('+' UNION ALL '.join(parts)+') fingerprints;'))
+def tar_volume(project,volume,uid):
+    metadata=json.loads(execute(['docker','volume','inspect',volume,'--format','{{json .Labels}}']).decode());require(metadata.get('com.docker.compose.project')==project.name and metadata.get('com.intech.instance')==project.instance)
+    image=project.variables['WEB_IMAGE']
+    return execute(['docker','run','--rm','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true','--cpus','0.2','--memory','128m','--pids-limit','32','--user',str(uid),'--mount','type=volume,source='+volume+',target=/source,readonly','--entrypoint','tar',image,'-C','/source','-cf','-','.'])
+def backup(project):
+    project.resource_check();project.preserved();require(project.state['synthetic'] is True)
+    directory=(project.directory/'backups') if project.local else project.directory.parent/'backups/staging'
+    directory.mkdir(mode=0o700,exist_ok=True);target=directory/('backup-'+secrets.token_hex(16));target.mkdir(mode=0o700);start=time.monotonic()
+    stopped=False
+    try:
+        project.containers();project.compose('stop','--timeout','30','intech-api','intech-worker','intech-storage');stopped=True
+        require(int(project.pg_owner('SELECT pg_database_size(current_database());').decode().strip())<128*1024**2)
+        project.record('recovery-progress',{'stage':'fingerprint'});fp=fingerprint(project,'intech_staging_'+project.instance)
+        project.record('recovery-progress',{'stage':'dump'})
+        dump=project.compose('exec','-T','intech-postgres','/bin/sh','-c','cp /run/secrets/backup-pgpass /tmp/intech-backup.pgpass; chmod 600 /tmp/intech-backup.pgpass; PGPASSFILE=/tmp/intech-backup.pgpass pg_dump -h intech-postgres -U intech_backup -d "$POSTGRES_DB" -Fc --no-owner --no-acl')
+        project.record('recovery-progress',{'stage':'volume-archives'})
+        payloads={'postgres.dump':dump,'storage.tar':tar_volume(project,project.name+'_storage',10001),'keys.tar':tar_volume(project,project.name+'_keys',1654)}
+        import io,tarfile
+        config=io.BytesIO()
+        with tarfile.open(fileobj=config,mode='w') as tar:
+            for file in [project.directory/'release.env',project.directory/'ownership.json',project.directory/'compose.yml',*project.private.iterdir()]:
+                if file.is_file():tar.add(file,arcname=str(file.relative_to(project.directory)))
+        payloads['configuration.tar']=config.getvalue();hashes={};bytes_count={}
+        for name,content in payloads.items():
+            project.record('recovery-progress',{'stage':'encrypt-'+name})
+            plain=target/(name+'.temporary');fd=os.open(plain,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,'wb') as stream:stream.write(content)
+            try:crypt(project,plain,target/(name+'.enc'))
+            finally:plain.unlink()
+            hashes[name]=hashlib.sha256(content).hexdigest();bytes_count[name]=len(content)
+        checksums={file.name:hashlib.sha256(file.read_bytes()).hexdigest() for file in target.glob('*.enc*')}
+        manifest={'status':'PASS','instance':project.instance,'at':time.time(),'directory':str(target),'fingerprints':fp,'plaintextSha256':hashes,'encryptedSha256':checksums,'bytes':bytes_count,'durationSeconds':round(time.monotonic()-start,3),'sameServer':True,'offServerBackup':'BLOCKED pending approved destination','encryption':'AES256-CBC PBKDF2-600000 plus encrypt-then-HMAC-SHA256; project-private separate random passphrase','retention':'No automatic deletion; proposed retention requires owner approval'}
+        fd=os.open(target/'manifest.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,'w') as stream:json.dump(manifest,stream,indent=2)
+        project.record('backup-latest',manifest);return manifest
+    finally:
+        if stopped:project.compose('start','--wait','--wait-timeout','180','intech-storage','intech-api','intech-worker');project.health()
+        project.preserved()
+
+def restore(project):
+    project.resource_check();project.preserved();manifest=json.loads((project.directory/'evidence/backup-latest.json').read_text());require(manifest['status']=='PASS' and manifest['instance']==project.instance)
+    source=pathlib.Path(manifest['directory']).resolve();expected=(project.directory/'backups' if project.local else project.directory.parent/'backups/staging').resolve();require(source.parent==expected and source.name.startswith('backup-'))
+    for name,digest in manifest['encryptedSha256'].items():require(hashlib.sha256((source/name).read_bytes()).hexdigest()==digest)
+    token=secrets.token_hex(16);target=source/('restore-'+token);target.mkdir(mode=0o700);database='intech_restore_'+token;start=time.monotonic()
+    for name,digest in manifest['plaintextSha256'].items():
+        crypt(project,source/(name+'.enc'),target/name,True);require(hashlib.sha256((target/name).read_bytes()).hexdigest()==digest)
+    project.pg_owner(f'CREATE DATABASE {database}; COMMENT ON DATABASE {database} IS \'intech-restore:{token}\';')
+    rows=execute([*project.compose_args,'exec','-T','intech-postgres','psql','-XAt','-U','intech_owner','-d',database,'-c',"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');"],project.env).decode().strip();require(rows=='0')
+    execute([*project.compose_args,'exec','-T','intech-postgres','pg_restore','-U','intech_owner','-d',database,'--no-owner','--no-acl','--exit-on-error'],project.env,input=(target/'postgres.dump').read_bytes())
+    actual=fingerprint(project,database);require(actual==manifest['fingerprints'])
+    restored=[]
+    for kind in ['storage','keys']:
+        name=project.name+'_restore_'+kind+'_'+token
+        execute(['docker','volume','create','--label','com.intech.restore='+token,'--label','com.intech.instance='+project.instance,name])
+        execute(['docker','run','--rm','-i','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true','--cpus','0.2','--memory','128m','--pids-limit','32','--user','0:0','--mount','type=volume,source='+name+',target=/restore','--entrypoint','tar',project.variables['WEB_IMAGE'],'--no-same-owner','-C','/restore','-xf','-'],input=(target/(kind+'.tar')).read_bytes())
+        # Same uid0 reads restore files it created; compare archive file bytes, not tar ownership metadata.
+        content=execute(['docker','run','--rm','--network','none','--read-only','--cap-drop','ALL','--cpus','0.2','--memory','128m','--pids-limit','32','--user','0:0','--mount','type=volume,source='+name+',target=/restore,readonly','--entrypoint','tar',project.variables['WEB_IMAGE'],'-C','/restore','-cf','-','.'])
+        import io,tarfile
+        def entries(data):
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:return {m.name:hashlib.sha256(tar.extractfile(m).read()).hexdigest() for m in tar.getmembers() if m.isfile()}
+        require(entries(content)==entries((target/(kind+'.tar')).read_bytes()));restored.append({'kind':kind,'volume':name,'exactFileBytesMatched':True})
+    for file in target.iterdir():
+        if file.is_file():file.unlink()
+    target.rmdir()
+    result={'status':'PASS','instance':project.instance,'postgresTablesMatched':len(actual),'restoreDatabase':database,'restoredVolumes':restored,'configurationIntegrityVerified':True,'workersStartedOnRestore':False,'durationSeconds':round(time.monotonic()-start,3),'newTargetsOnly':True,'offServerDisasterRecovery':'NOT VERIFIED','applicationRuntimeOnRestoredTargets':'NOT RUN; schema/data/object/key bytes checked'}
+    project.record('restore-latest',result);project.preserved();return result
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('operation',choices=['backup','restore']);parser.add_argument('--directory',default='/opt/intech-enterprise-platform/staging');parser.add_argument('--local',action='store_true');args=parser.parse_args()
+    try:
+        p=Project(args.directory,args.local)
+        with exclusive(p):
+            p.validate();result=backup(p) if args.operation=='backup' else restore(p)
+        print(json.dumps({'status':'PASS','operation':args.operation,'sameServerOnly':True,'durationSeconds':result['durationSeconds']}))
+    except Exception:print('REFUSED: encrypted Staging recovery operation; private details suppressed.',file=sys.stderr);sys.exit(2)

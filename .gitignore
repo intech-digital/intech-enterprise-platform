@@ -34,3 +34,5 @@ TestResults/
 *.p12
 *.har
 *.trace
+**/__pycache__/
+**/*.py[cod]
