@@ -16,6 +16,15 @@ function init(){
   write('seed.json',JSON.stringify(members.map(u=>({username:u.username,password:secret(),changedPassword:secret()}))));
   write('postgres-password',pg);write('storage-access',access);write('storage-secret',storage);
   write('config.json',JSON.stringify({Packaging:{Instance:instance,Synthetic:true},ConnectionStrings:{Postgres:'Host=intech-postgres;Database=intech_package_'+instance+';Username=intech;Password='+pg},Redis:{Enabled:true,Host:'intech-redis',Port:6379},Storage:{Enabled:true,RuntimeVerified:true,Endpoint:'http://intech-storage:9000',Bucket:'intech-package-'+instance,AccessKey:access,SecretKey:storage},DataProtection:{Path:'/var/intech/keys/core'},Reporting:{Transport:'SyntheticFake',WorkerEnabled:true},Notifications:{Transport:'SyntheticFake',WorkerEnabled:true,KeyRingPath:'/var/intech/keys/notifications'},AllowedHosts:'localhost;127.0.0.1'}));
+  if(process.platform==='linux'){
+    // Compose file secrets retain host ownership. Keep operator group read access inside its 0700 directory.
+    for(const [name,uid]of [['config.json',1654],['seed.json',1654],['postgres-password',70],['storage-access',10001],['storage-secret',10001]]){
+      const target=path.join(directory,name),gid=process.getgid();
+      if(process.getuid()===0){fs.chownSync(target,uid,gid);fs.chmodSync(target,0o440);}
+      else for(const args of [['chown',uid+':'+gid,target],['chmod','0440',target]])
+        if(cp.spawnSync('sudo',['-n',...args],{stdio:'ignore'}).status!==0)throw Error('Private synthetic secret UID mapping requires operator provisioning');
+    }
+  }
   fs.writeFileSync(pointer,JSON.stringify({synthetic:true,instance,directory,project:'intech-package-'+instance}),{flag:'wx',mode:0o600});
   console.log('PASS: new private synthetic packaging instance created; no credentials emitted.');return state();
 }
