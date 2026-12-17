@@ -1,8 +1,10 @@
 'use strict';
 // Called only by the protected, manually dispatched release workflow after both CI workflows succeed.
 const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
+const {verifyPackage}=require('./release-package-policy.cjs');
+let stage='trust';
 const repository='intech-digital/intech-enterprise-platform',version=process.env.RELEASE_VERSION,sha=process.env.GITHUB_SHA;
-async function api(route,optional=false){const r=await fetch('https://api.github.com'+route,{headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});if(optional&&r.status===404)return null;if(!r.ok)throw Error('GitHub verification failed');return r.json();}
+async function api(route,optional=false){const r=await fetch('https://api.github.com'+route,{headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});if(optional&&r.status===404)return null;if(!r.ok){console.error('GitHub verification HTTP '+r.status+' at '+stage);throw Error('GitHub verification failed');}return r.json();}
 function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024});if(r.status!==0)throw Error('Registry operation failed');return r.stdout;}
 (async()=>{
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REF!=='refs/heads/main'||process.env.GITHUB_REPOSITORY!==repository||version!=='v0.1.0-rc.1'||!/^[a-f0-9]{40}$/.test(sha||''))throw Error('Untrusted release context');
@@ -22,16 +24,17 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
   const images=[];
   for(const name of ['api','web','worker','maintenance']){
     const packageName='intech-'+name,ref='ghcr.io/intech-digital/'+packageName,source=ref+':'+sha;
+    stage=packageName+'_existing';
     const existing=await api('/orgs/intech-digital/packages/container/'+packageName,true);
-    if(existing&&existing.visibility!=='private')throw Error('Package is not Private');
+    if(existing)verifyPackage(existing,packageName);
     if(existing){const versions=await api('/orgs/intech-digital/packages/container/'+packageName+'/versions?per_page=100');if(versions.some(v=>v.metadata?.container?.tags.some(t=>t===sha||t===version)))throw Error('Immutable release tags already exist; inspect before retry');}
     const metadata=JSON.parse(run(['image','inspect',source,'--format','{{json .Config.Labels}}']));if(metadata['org.opencontainers.image.revision']!==sha||metadata['org.opencontainers.image.source']!=='https://github.com/'+repository)throw Error('Image provenance mismatch');
-    run(['push',source]);
-    const published=await api('/orgs/intech-digital/packages/container/'+packageName);if(published.visibility!=='private'||published.repository?.full_name!==repository)throw Error('Published package access mismatch');
+    stage=packageName+'_sha_push';run(['push',source]);
+    stage=packageName+'_access';const published=await api('/orgs/intech-digital/packages/container/'+packageName);const access=verifyPackage(published,packageName);
     run(['tag',source,ref+':'+version]);run(['push',ref+':'+version]);
     const inspected=JSON.parse(run(['buildx','imagetools','inspect',source,'--format','{{json .Manifest}}']));if(!/^sha256:[a-f0-9]{64}$/.test(inspected.digest))throw Error('Missing registry digest');
     run(['pull',ref+'@'+inspected.digest]);
-    images.push({name:packageName,source,releaseCandidate:ref+':'+version,digest:inspected.digest,immutable:ref+'@'+inspected.digest,visibility:'private',pull:'PASS',sbom:packageName+'-sbom.cdx.json',scan:packageName+'-vulnerabilities.json'});
+    images.push({name:packageName,source,releaseCandidate:ref+':'+version,digest:inspected.digest,immutable:ref+'@'+inspected.digest,visibility:'private',pull:'PASS',access:{...access,sourceLabel:'https://github.com/'+repository,credential:'repository-scoped GITHUB_TOKEN'},sbom:packageName+'-sbom.cdx.json',scan:packageName+'-vulnerabilities.json'});
     console.log('PASS: '+packageName+' published Private and pulled by digest.');
   }
   const migrations={};
@@ -42,4 +45,4 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
   }
   const manifest={version,gitCommit:sha,repository:'https://github.com/'+repository,productionReady:false,images,migrations,tests:{backendUnit:165,postgresIntegration:114,frontendUnit:30,browser:26,totalRegression:335,failed:0,skipped:0,packagedChecks:rehearsal.passed},rehearsal:{backupRestoreTables:backup.postgresTablesMatched,restoredS3ObjectsMatched:backup.restoredS3ObjectsMatched,keyRingArchiveMatched:backup.archiveContentsMatched,rollback:rollback.scope,historicBinaryCompatibility:rollback.historicBinaryCompatibility},ci:['Foundation CI: PASS exact SHA','Packaging CI: PASS exact SHA'],configuration:'infrastructure/release/config.template.json; private values and infrastructure acceptance required',limitations:['QA-05 directory pagination acceptance pending','QA-06/QA-07 P3 review open','Phase07 DEFERRED','Phase08/08.1 PARTIAL','Business UAT PENDING','Actual identities/files inactive/pending','External delivery NOT RUN','Phase10.2 awaiting infrastructure','Phase11 NOT STARTED']};
   fs.mkdirSync('artifacts',{recursive:true});fs.writeFileSync('artifacts/release-manifest.json',JSON.stringify(manifest,null,2));
-})().catch(()=>{console.error('FAIL: trusted release verification or publication failed; no credentials emitted.');process.exitCode=1;});
+})().catch(()=>{console.error('FAIL: trusted release failed at '+stage+'; no credentials emitted.');process.exitCode=1;});

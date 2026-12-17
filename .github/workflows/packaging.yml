@@ -23,6 +23,7 @@ jobs:
         working-directory: src/frontend/enterprise-web
       - run: node tools/release-package.cjs init
       - run: node tools/release-package.cjs validate
+      - run: node tools/test-release-package-policy.cjs
       - run: docker build -f infrastructure/release/context.Dockerfile --output type=local,dest=artifacts/phase101-build-context-final .
       - run: node tools/review-release.cjs context
       - run: node tools/release-package.cjs build
