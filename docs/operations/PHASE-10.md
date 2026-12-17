@@ -14,7 +14,7 @@ Tiếp tục baseline `78ea65116f4098132463536f6572a3634b0856e8`, giữ RC.1 và
 | Provisioning | PASS project root riêng, dirs/config/CA/credential mới; không sửa shared infrastructure; Production chưa chạy |
 | GHCR server | PASS manifest access cả4Private packages bằng DOCKER_CONFIG riêng; exact RC mới pull/digests còn chờ release |
 | Local TLS rehearsal |7healthy,PG/Redis/RustFS TLS,HTTPS localhost xác minh CA; migration/seed/storage-smoke PASS; functional57 checks ở lượt đã có director password changed |
-| Local recovery |Encrypted backup/restore40tables exact fingerprints,storage/key file bytes matched; workers không chạy trên restore targets; runtime trên restoredtargets chưa kiểm |
+| Local recovery |Encrypted backup/restore40tables exact fingerprints,storage/key file bytes matched; certificate và restored key ring giải mã proof gốc PASS; workers không chạy trên restore targets; full API trên restoredtargets chưa kiểm |
 | RC.2/CI | Chưa phát hành; phải đúng source SHA và actual test evidence, không tái sử dụng335count của RC.1 |
 | Server Staging runtime | NOT RUN trước release gate; không gọi provision là deployPASS |
 | Off-server/Domain/UAT | BLOCKED/PENDING approved destination,DNS/publicTLS/devices/businessowners; không ký UAT thay chủ nghiệp vụ |

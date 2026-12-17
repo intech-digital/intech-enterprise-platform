@@ -1,5 +1,6 @@
 'use strict';
-const fs=require('node:fs'),p=require('node:path'),h=require('./staging-rehearsal.cjs'),{chromium}=require(p.join(h.root,'src/frontend/enterprise-web/node_modules/playwright'));
+const fs=require('node:fs'),p=require('node:path'),h=require(process.env.INTECH_STAGING_SERVER_REVIEW==='true'?'./staging-server-review.cjs':'./staging-rehearsal.cjs'),{chromium}=require(p.join(h.root,'src/frontend/enterprise-web/node_modules/playwright'));
+const reportFile=h.server?'artifacts/phase10-server-session.json':'artifacts/phase10-staging-session.json';
 let browser,stage='target',stopped=false;
 (async()=>{
  const s=h.state(),accounts=JSON.parse(fs.readFileSync(p.join(s.directory,'seed.json'),'utf8')),changed=JSON.parse(fs.readFileSync(p.join(s.directory,'changed.json'),'utf8')),a=accounts.find(x=>x.username==='director-demo');
@@ -17,5 +18,5 @@ let browser,stage='target',stopped=false;
  await page.getByRole('button',{name:'Đăng xuất',exact:true}).waitFor();
  const [logout]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/auth/logout')&&r.request().method()==='POST'),page.getByRole('button',{name:'Đăng xuất',exact:true}).click()]);if(logout.status()!==204)throw Error();await page.waitForURL('**/login');
  stage='unauthorized-api';if((await context.request.get('/api/auth/me')).status()!==401)throw Error();stage='unauthorized-route';await page.goto(path);await page.waitForURL('**/login');
- fs.writeFileSync(p.join(h.root,'artifacts/phase10-staging-session.json'),JSON.stringify({status:'PASS',routePreserved:true,protectedContentHidden:true,authoritativeRecovery:true,unauthorizedRejected:true,coreKeyPersistence:true,tls:true,actualRemotePush:'NOT RUN'},null,2));console.log('PASS: TLS deep-link outage/recovery, protected content hidden, same route preserved, unauthorized session rejected.');
-})().catch(()=>{fs.writeFileSync(p.join(h.root,'artifacts/phase10-staging-session.json'),JSON.stringify({status:'FAIL',stage},null,2));console.error('FAIL: Staging session check at '+stage+'; private details suppressed.');process.exitCode=1;}).finally(async()=>{if(stopped)try{h.compose(['start','--wait','--wait-timeout','90','intech-api']);}catch{}await browser?.close();});
+ fs.writeFileSync(p.join(h.root,reportFile),JSON.stringify({status:'PASS',routePreserved:true,protectedContentHidden:true,authoritativeRecovery:true,unauthorizedRejected:true,coreKeyPersistence:true,tls:true,actualRemotePush:'NOT RUN'},null,2));console.log('PASS: TLS deep-link outage/recovery, protected content hidden, same route preserved, unauthorized session rejected.');
+})().catch(()=>{fs.writeFileSync(p.join(h.root,reportFile),JSON.stringify({status:'FAIL',stage},null,2));console.error('FAIL: Staging session check at '+stage+'; private details suppressed.');process.exitCode=1;}).finally(async()=>{if(stopped)try{h.compose(['start','--wait','--wait-timeout','90','intech-api']);}catch{}await browser?.close();});

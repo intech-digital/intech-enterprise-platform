@@ -47,6 +47,7 @@ jobs:
       - run: node tools/staging-rehearsal.cjs start
       - run: node tools/staging-rehearsal.cjs test
       - run: node tools/staging-rehearsal.cjs session
+      - run: node tools/staging-rehearsal.cjs acceptance
       - run: node tools/staging-rehearsal.cjs recovery
       - name: Safe image and rehearsal evidence only
         if: always()
@@ -64,6 +65,7 @@ jobs:
             artifacts/phase101-rollback.json
             artifacts/phase10-staging-smoke.json
             artifacts/phase10-staging-session.json
+            artifacts/phase10-staging-acceptance.json
             artifacts/phase10-staging-recovery.json
       - if: always()
         run: node tools/staging-rehearsal.cjs stop
