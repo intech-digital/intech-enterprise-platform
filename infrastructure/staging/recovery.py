@@ -52,8 +52,10 @@ def backup(project):
         import io,tarfile
         config=io.BytesIO()
         checkpoint('configuration-archive')
+        release_files=[project.directory/name for name in ['release-manifest.json','dependency-images.json']]
+        if not project.local:require(all(file.is_file() for file in release_files))
         with tarfile.open(fileobj=config,mode='w') as tar:
-            for file in [project.directory/'release.env',project.directory/'ownership.json',project.directory/'compose.yml',*project.private.iterdir()]:
+            for file in [project.directory/'release.env',project.directory/'ownership.json',project.directory/'compose.yml',*release_files,*project.private.iterdir()]:
                 if file.is_file():tar.add(file,arcname=str(file.relative_to(project.directory)))
         payloads['configuration.tar']=config.getvalue();hashes={};bytes_count={}
         for name,content in payloads.items():
