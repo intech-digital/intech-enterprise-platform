@@ -15,7 +15,7 @@ source "$RELEASE_ENV_FILE"
 set +a
 [[ ${DEPLOYMENT_ENVIRONMENT:-} = Staging || ${DEPLOYMENT_ENVIRONMENT:-} = Production ]] || fail 'Environment mismatch'
 [[ ${INSTANCE:-} =~ ^[a-f0-9]{32}$ ]] || fail 'Instance missing'
-project="intech-${DEPLOYMENT_ENVIRONMENT}-${INSTANCE}"
+project="intech-${DEPLOYMENT_ENVIRONMENT,,}-${INSTANCE}"
 machine=$(cat /etc/machine-id)
 jq -e --arg instance "$INSTANCE" --arg project "$project" --arg machine "$machine" '.phase102Approved == true and .instance == $instance and .project == $project and .machineId == $machine' "$PHASE102_APPROVED_FILE" >/dev/null || fail 'Approval target mismatch'
 for image in "$API_IMAGE" "$WORKER_IMAGE" "$WEB_IMAGE" "$MAINTENANCE_IMAGE"; do

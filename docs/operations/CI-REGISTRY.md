@@ -10,3 +10,5 @@ Private Release Candidate manual trên main kiểm cả hai CI exact SHA, OCI la
 
 Đích duyệt: ghcr.io/intech-digital/intech-api, intech-web, intech-worker, intech-maintenance. RustFS dẫn xuất chỉ Local, không tự tạo package ngoài phạm vi. Package mới GHCR mặc định Private theo [GitHub](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry); workflow vẫn kiểm sau push đầu và từ chối package public có sẵn.
 
+
+Kết quả cuối: [release workflow](https://github.com/intech-digital/intech-enterprise-platform/actions/runs/49971185600) PASS; [Private prerelease](https://github.com/intech-digital/intech-enterprise-platform/releases/tag/v0.1.0-rc.1) có manifest/SBOM/scan reports. Source d61bf6366b7a43243eb1ba3d4cb5220be74b849f, exact-source main Foundation/Packaging CI PASS.14 package policy assertions mới giữ private/identity/provenance/access checks; package repository metadata optional, không suy liên kết UI khi API thiếu field. [Manifest](RELEASE-CANDIDATE-MANIFEST.md) ghi rõ lần FAIL đầu và SHA tag partial được giữ.
