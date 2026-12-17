@@ -2,6 +2,10 @@
 """Encrypted synthetic Staging backup and restore to new owned targets only."""
 import argparse,hashlib,hmac,json,os,pathlib,re,secrets,subprocess,sys,time
 from manage import Project,exclusive,execute,require
+STAGE='target'
+def checkpoint(value):
+    global STAGE
+    STAGE=value
 
 def crypt(project,source,target,decrypt=False):
     password=project.private/'backup-encryption-password';key=hmac.digest(password.read_bytes(),b'INTECH.backup.authentication.v1','sha256')
@@ -30,27 +34,30 @@ def tar_volume(project,volume,uid):
     image=project.variables['WEB_IMAGE']
     return execute(['docker','run','--rm','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true','--cpus','0.2','--memory','128m','--pids-limit','32','--user',str(uid),'--mount','type=volume,source='+volume+',target=/source,readonly','--entrypoint','tar',image,'-C','/source','-cf','-','.'])
 def backup(project):
+    checkpoint('backup-preflight')
     project.resource_check();project.preserved();require(project.state['synthetic'] is True)
     directory=(project.directory/'backups') if project.local else project.directory.parent/'backups/staging'
     directory.mkdir(mode=0o700,exist_ok=True);target=directory/('backup-'+secrets.token_hex(16));target.mkdir(mode=0o700);start=time.monotonic()
     stopped=False
     try:
-        project.containers();project.compose('stop','--timeout','30','intech-api','intech-worker','intech-storage');stopped=True
+        checkpoint('backup-stop');project.containers();project.compose('stop','--timeout','30','intech-api','intech-worker','intech-storage');stopped=True
         require(int(project.pg_owner('SELECT pg_database_size(current_database());').decode().strip())<128*1024**2)
-        proof_output=project.compose('run','--rm','--no-deps','maintenance','key-proof-write').decode()
+        checkpoint('key-proof-write');proof_output=project.compose('run','--rm','--no-deps','maintenance','key-proof-write').decode()
         proof=json.loads([line for line in proof_output.splitlines() if line.startswith('{')][-1]);require(proof['status']=='PASS')
-        project.record('recovery-progress',{'stage':'fingerprint'});fp=fingerprint(project,'intech_staging_'+project.instance)
+        checkpoint('fingerprint');project.record('recovery-progress',{'stage':'fingerprint'});fp=fingerprint(project,'intech_staging_'+project.instance)
         project.record('recovery-progress',{'stage':'dump'})
-        dump=project.compose('exec','-T','intech-postgres','/bin/sh','-c','cp /run/secrets/backup-pgpass /tmp/intech-backup.pgpass; chmod 600 /tmp/intech-backup.pgpass; PGPASSFILE=/tmp/intech-backup.pgpass pg_dump -h intech-postgres -U intech_backup -d "$POSTGRES_DB" -Fc --no-owner --no-acl')
+        checkpoint('postgres-dump');dump=project.compose('exec','-T','intech-postgres','/bin/sh','-c','cp /run/secrets/backup-pgpass /tmp/intech-backup.pgpass; chmod 600 /tmp/intech-backup.pgpass; PGPASSFILE=/tmp/intech-backup.pgpass pg_dump -h intech-postgres -U intech_backup -d "$POSTGRES_DB" -Fc --no-owner --no-acl')
         project.record('recovery-progress',{'stage':'volume-archives'})
-        payloads={'postgres.dump':dump,'storage.tar':tar_volume(project,project.name+'_storage',10001),'keys.tar':tar_volume(project,project.name+'_keys',1654)}
+        checkpoint('volume-archives');payloads={'postgres.dump':dump,'storage.tar':tar_volume(project,project.name+'_storage',10001),'keys.tar':tar_volume(project,project.name+'_keys',1654)}
         import io,tarfile
         config=io.BytesIO()
+        checkpoint('configuration-archive')
         with tarfile.open(fileobj=config,mode='w') as tar:
             for file in [project.directory/'release.env',project.directory/'ownership.json',project.directory/'compose.yml',*project.private.iterdir()]:
                 if file.is_file():tar.add(file,arcname=str(file.relative_to(project.directory)))
         payloads['configuration.tar']=config.getvalue();hashes={};bytes_count={}
         for name,content in payloads.items():
+            checkpoint('encrypt-'+name)
             project.record('recovery-progress',{'stage':'encrypt-'+name})
             plain=target/(name+'.temporary');fd=os.open(plain,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
             with os.fdopen(fd,'wb') as stream:stream.write(content)
@@ -67,18 +74,21 @@ def backup(project):
         project.preserved()
 
 def restore(project):
+    checkpoint('restore-preflight')
     project.resource_check();project.preserved();manifest=json.loads((project.directory/'evidence/backup-latest.json').read_text());require(manifest['status']=='PASS' and manifest['instance']==project.instance)
     source=pathlib.Path(manifest['directory']).resolve();expected=(project.directory/'backups' if project.local else project.directory.parent/'backups/staging').resolve();require(source.parent==expected and source.name.startswith('backup-'))
     for name,digest in manifest['encryptedSha256'].items():require(hashlib.sha256((source/name).read_bytes()).hexdigest()==digest)
     token=secrets.token_hex(16);target=source/('restore-'+token);target.mkdir(mode=0o700);database='intech_restore_'+token;start=time.monotonic()
     for name,digest in manifest['plaintextSha256'].items():
+        checkpoint('decrypt-'+name)
         crypt(project,source/(name+'.enc'),target/name,True);require(hashlib.sha256((target/name).read_bytes()).hexdigest()==digest)
-    project.pg_owner(f'CREATE DATABASE {database}; COMMENT ON DATABASE {database} IS \'intech-restore:{token}\';')
+    checkpoint('restore-new-database');project.pg_owner(f'CREATE DATABASE {database}; COMMENT ON DATABASE {database} IS \'intech-restore:{token}\';')
     rows=execute([*project.compose_args,'exec','-T','intech-postgres','psql','-XAt','-U','intech_owner','-d',database,'-c',"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');"],project.env).decode().strip();require(rows=='0')
     execute([*project.compose_args,'exec','-T','intech-postgres','pg_restore','-U','intech_owner','-d',database,'--no-owner','--no-acl','--exit-on-error'],project.env,input=(target/'postgres.dump').read_bytes())
-    actual=fingerprint(project,database);require(actual==manifest['fingerprints'])
+    checkpoint('restore-fingerprint');actual=fingerprint(project,database);require(actual==manifest['fingerprints'])
     restored=[]
     for kind in ['storage','keys']:
+        checkpoint('restore-volume-'+kind)
         name=project.name+'_restore_'+kind+'_'+token
         execute(['docker','volume','create','--label','com.intech.restore='+token,'--label','com.intech.instance='+project.instance,name])
         execute(['docker','run','--rm','-i','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true','--cpus','0.2','--memory','128m','--pids-limit','32','--user','0:0','--mount','type=volume,source='+name+',target=/restore','--entrypoint','tar',project.variables['WEB_IMAGE'],'--no-same-owner','-C','/restore','-xf','-'],input=(target/(kind+'.tar')).read_bytes())
@@ -90,8 +100,8 @@ def restore(project):
         require(entries(content)==entries((target/(kind+'.tar')).read_bytes()));restored.append({'kind':kind,'volume':name,'exactFileBytesMatched':True})
     key_volume=next(v['volume'] for v in restored if v['kind']=='keys')
     # Restore created files as uid0 with original restrictive modes. Assign only this new owned key volume to its app UID.
-    execute(['docker','run','--rm','--network','none','--cap-drop','ALL','--cap-add','CHOWN','--cpus','0.2','--memory','128m','--pids-limit','32','--user','0:0','--mount','type=volume,source='+key_volume+',target=/restore','--entrypoint','chown',project.variables['WEB_IMAGE'],'-R','1654:1654','/restore'])
-    result=execute([*project.compose_args,'run','--rm','--no-deps','-T','--volume',key_volume+':/var/intech/keys','maintenance','key-proof-read'],project.env,input=(json.dumps(manifest['dataProtectionProof'])+'\n').encode()).decode()
+    checkpoint('restore-key-owner');execute(['docker','run','--rm','--network','none','--cap-drop','ALL','--cap-add','CHOWN','--cpus','0.2','--memory','128m','--pids-limit','32','--user','0:0','--mount','type=volume,source='+key_volume+',target=/restore','--entrypoint','chown',project.variables['WEB_IMAGE'],'-R','1654:1654','/restore'])
+    checkpoint('restore-key-decrypt');result=execute([*project.compose_args,'run','--rm','--no-deps','-T','--volume',key_volume+':/var/intech/keys','maintenance','key-proof-read'],project.env,input=(json.dumps(manifest['dataProtectionProof'])+'\n').encode()).decode()
     require(json.loads([line for line in result.splitlines() if line.startswith('{')][-1]).get('restoredKeyDecryptsOriginalProof') is True)
     for file in target.iterdir():
         if file.is_file():file.unlink()
@@ -106,4 +116,4 @@ if __name__=='__main__':
         with exclusive(p):
             p.validate();result=backup(p) if args.operation=='backup' else restore(p)
         print(json.dumps({'status':'PASS','operation':args.operation,'sameServerOnly':True,'durationSeconds':result['durationSeconds'],'tablesMatched':result.get('postgresTablesMatched'),'restoredKeyDecryptsOriginalProof':result.get('restoredKeyDecryptsOriginalProof')}))
-    except Exception:print('REFUSED: encrypted Staging recovery operation; private details suppressed.',file=sys.stderr);sys.exit(2)
+    except Exception as error:print(json.dumps({'status':'REFUSED','operation':'recovery','checkpoint':STAGE,'errorClass':type(error).__name__}),file=sys.stderr);sys.exit(2)
