@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version: {description: Approved release candidate, required: true, default: v0.1.0-rc.1, type: string}
+      source_sha: {description: Optional verified main ancestor for immutable partial-release resumption, required: false, default: '', type: string}
 permissions: {}
 concurrency: {group: private-release-publication, cancel-in-progress: false}
 jobs:
@@ -14,12 +15,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+      RELEASE_SOURCE_ROOT: release-source
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: {persist-credentials: false}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with: {node-version-file: .nvmrc}
       - run: node tools/publish-release.cjs verify
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_SOURCE_SHA }}
+          path: release-source
       - name: Collect sanitized evidence from exact-source trusted Packaging CI
         shell: bash
         run: |
@@ -31,11 +39,11 @@ jobs:
         run: |
           set -euo pipefail
           for target in api worker maintenance; do
-            docker build --target "$target" -f infrastructure/release/backend.Dockerfile --build-arg "REVISION=$GITHUB_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-$target:$GITHUB_SHA" .
+            docker build --target "$target" -f release-source/infrastructure/release/backend.Dockerfile --build-arg "REVISION=$RELEASE_SOURCE_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-$target:$RELEASE_SOURCE_SHA" release-source
           done
-          docker build -f infrastructure/release/web.Dockerfile --build-arg "REVISION=$GITHUB_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-web:$GITHUB_SHA" .
+          docker build -f release-source/infrastructure/release/web.Dockerfile --build-arg "REVISION=$RELEASE_SOURCE_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA" release-source
       - name: Vulnerability gate and SBOM for exact release images
-        run: node tools/scan-images.cjs ghcr.io/intech-digital/intech-api:$GITHUB_SHA ghcr.io/intech-digital/intech-web:$GITHUB_SHA ghcr.io/intech-digital/intech-worker:$GITHUB_SHA ghcr.io/intech-digital/intech-maintenance:$GITHUB_SHA
+        run: node tools/scan-images.cjs ghcr.io/intech-digital/intech-api:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-worker:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-maintenance:$RELEASE_SOURCE_SHA
       - name: Ephemeral registry login
         shell: bash
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -44,6 +52,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "$RELEASE_VERSION — Local packaging candidate" --notes-file docs/operations/RELEASE-NOTES.md artifacts/release-manifest.json artifacts/intech-*-sbom.cdx.json artifacts/intech-*-vulnerabilities.json
+          gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SOURCE_SHA" --prerelease --title "$RELEASE_VERSION — Local packaging candidate" --notes-file docs/operations/RELEASE-NOTES.md artifacts/release-manifest.json artifacts/intech-*-sbom.cdx.json artifacts/intech-*-vulnerabilities.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-evidence
+          retention-days: 14
+          path: |
+            artifacts/release-progress.json
+            artifacts/release-manifest.json
+            artifacts/intech-*-sbom.cdx.json
+            artifacts/intech-*-vulnerabilities.json
       - if: always()
         run: docker logout ghcr.io
