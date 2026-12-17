@@ -42,6 +42,19 @@ def tar_volume(project,volume,uid):
     metadata=json.loads(execute(['docker','volume','inspect',volume,'--format','{{json .Labels}}']).decode());require(metadata.get('com.docker.compose.project')==project.name and metadata.get('com.intech.instance')==project.instance)
     image=project.variables['WEB_IMAGE']
     return execute(['docker','run','--rm','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true','--cpus','0.2','--memory','128m','--pids-limit','32','--user',str(uid),'--mount','type=volume,source='+volume+',target=/source,readonly','--entrypoint','tar',image,'-C','/source','-cf','-','.'])
+def configuration_archive(project):
+    import io,tarfile
+    release_files=[project.directory/name for name in ['release-manifest.json','dependency-images.json']]
+    if not project.local:require(all(file.is_file() for file in release_files))
+    access_files=[project.directory/name for name in ['lan-access.json','lan.overlay.yaml']] if project.access['mode']=='LanTls' else []
+    require(all(file.is_file() and not file.is_symlink() for file in access_files))
+    config=io.BytesIO()
+    with tarfile.open(fileobj=config,mode='w') as tar:
+        for file in [project.directory/'release.env',project.directory/'ownership.json',project.directory/'compose.yml',*release_files,*access_files,*project.private.iterdir()]:
+            require(not file.is_symlink())
+            if file.is_file():tar.add(file,arcname=str(file.relative_to(project.directory)))
+    return config.getvalue()
+
 def backup(project):
     checkpoint('backup-preflight')
     project.resource_check();project.preserved();require(project.state['synthetic'] is True)
@@ -58,15 +71,8 @@ def backup(project):
         checkpoint('postgres-dump');dump=project.compose('exec','-T','intech-postgres','/bin/sh','-c','cp /run/secrets/backup-pgpass /tmp/intech-backup.pgpass; chmod 600 /tmp/intech-backup.pgpass; PGPASSFILE=/tmp/intech-backup.pgpass pg_dump -h intech-postgres -U intech_backup -d "$POSTGRES_DB" -Fc --no-owner --no-acl')
         project.record('recovery-progress',{'stage':'volume-archives'})
         checkpoint('volume-archives');payloads={'postgres.dump':dump,'storage.tar':tar_volume(project,project.name+'_storage',10001),'keys.tar':tar_volume(project,project.name+'_keys',1654)}
-        import io,tarfile
-        config=io.BytesIO()
         checkpoint('configuration-archive')
-        release_files=[project.directory/name for name in ['release-manifest.json','dependency-images.json']]
-        if not project.local:require(all(file.is_file() for file in release_files))
-        with tarfile.open(fileobj=config,mode='w') as tar:
-            for file in [project.directory/'release.env',project.directory/'ownership.json',project.directory/'compose.yml',*release_files,*project.private.iterdir()]:
-                if file.is_file():tar.add(file,arcname=str(file.relative_to(project.directory)))
-        payloads['configuration.tar']=config.getvalue();hashes={};bytes_count={}
+        payloads['configuration.tar']=configuration_archive(project);hashes={};bytes_count={}
         for name,content in payloads.items():
             checkpoint('encrypt-'+name)
             project.record('recovery-progress',{'stage':'encrypt-'+name})

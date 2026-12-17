@@ -115,6 +115,22 @@ class StagingConfigurationTests(unittest.TestCase):
             self.assertFalse(restored.exists())
 
 class LanAccessTests(unittest.TestCase):
+    def test_lan_configuration_backup_contains_receipt_and_exact_port_overlay(self):
+        from recovery import configuration_archive
+        import io,tarfile
+        with tempfile.TemporaryDirectory() as d:
+            directory=pathlib.Path(d);private=directory/'secrets';private.mkdir()
+            files=['release.env','ownership.json','compose.yml','lan-access.json','lan.overlay.yaml']
+            for name in files:(directory/name).write_text('synthetic-'+name)
+            project=types.SimpleNamespace(directory=directory,private=private,local=True,access={'mode':'LanTls'})
+            with tarfile.open(fileobj=io.BytesIO(configuration_archive(project))) as tar:
+                self.assertEqual(set(tar.getnames()),set(files));self.assertEqual(tar.extractfile('lan.overlay.yaml').read(),b'synthetic-lan.overlay.yaml')
+            (directory/'lan.overlay.yaml').unlink()
+            with self.assertRaises(Refused):configuration_archive(project)
+    def test_restored_api_proof_cannot_replace_live_lan_application_for_testers(self):
+        project=types.SimpleNamespace(access={'mode':'LanTls'},validate=Mock(),compose=Mock())
+        with patch('restore_runtime.Project',return_value=project),self.assertRaises(Refused):restore_runtime.begin()
+        project.validate.assert_not_called();project.compose.assert_not_called()
     def candidate(self):return {'gitCommit':'d'*40,'version':'v0.1.0-rc.3','productionReady':False,'repository':'https://github.com/intech-digital/intech-enterprise-platform','migrations':{'synthetic':['unchanged']},'images':[{'name':'intech-'+name,'visibility':'private','pull':'PASS','digest':'sha256:'+'e'*64,'immutable':'ghcr.io/intech-digital/intech-'+name+'@sha256:'+'e'*64} for name in ['api','web','worker','maintenance']]}
     def test_candidate_upgrade_keeps_exact_schema_and_private_image_targets(self):
         from upgrade import candidate

@@ -22,6 +22,8 @@ Operator xác minh ownership, release, limits, preservation và port trước th
 
 Sau apply phải kiểm tra từ client LAN: CA/hostname, readiness, login/current password, CSRF denial, scoped business API, logout401, protected deep route, manifest/service worker; kiểm port bindings, non-root/limits/image IDs, nguồn/Host bị từ chối và existing-system baseline. Theo dõi các check riêng; không lấy PASS loopback cũ thay cho LAN proof. Truy cập VPN còn phụ thuộc route/ACL công ty; operator không tự sửa Tailscale hoặc router.
 
+Backup mã hóa bao gồm receipt LAN và overlay port cùng config/release/keys. Restore chỉ tạo DB/volumes mới. Operator `restore_runtime.py begin` bị chặn khi LAN đang mở, trước khi stop/reroute API: không đưa bản restore thay ứng dụng mà đội test đang truy cập. Bằng chứng restored API qua gateway đã có trong giai đoạn loopback; proof mới cần maintenance window/đường thử cô lập được duyệt riêng.
+
 ## Phạm vi dữ liệu
 
 Đây là môi trường dùng chung cho test bằng dữ liệu giả lập; thao tác của tester sẽ thay đổi Staging. Cấp tài khoản/role riêng khi cần truy vết từng người, tránh chia sẻ credential quản trị rộng rãi. Legacy, Migration thật và tài khoản nhân viên thật không được promote vào Staging này. UAT nghiệp vụ, SMTP/Web Push thật, Production và Phase11 giữ gate riêng.

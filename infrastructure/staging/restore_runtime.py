@@ -24,7 +24,7 @@ def cleanup(p,active,aborted=False):
  if not aborted:require(unchanged is True)
 
 def begin():
- p=Project('/opt/intech-enterprise-platform/staging');p.validate();p.resource_check();p.preserved()
+ p=Project('/opt/intech-enterprise-platform/staging');require(p.access['mode']=='LoopbackTls');p.validate();p.resource_check();p.preserved()
  with exclusive(p):
   restored=json.loads((p.directory/'evidence/restore-latest.json').read_text());require(restored['status']=='PASS' and restored['instance']==p.instance and restored['postgresTablesMatched']==40 and restored['restoredKeyDecryptsOriginalProof'])
   source=restored['restoreDatabase'];require(re.fullmatch(r'intech_restore_[a-f0-9]{32}',source))
