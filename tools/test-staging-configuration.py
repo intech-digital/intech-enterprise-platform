@@ -114,4 +114,55 @@ class StagingConfigurationTests(unittest.TestCase):
             with self.assertRaises(Exception):crypt(project,encrypted,restored,True)
             self.assertFalse(restored.exists())
 
+class LanAccessTests(unittest.TestCase):
+    def test_lan_configuration_backup_contains_receipt_and_exact_port_overlay(self):
+        from recovery import configuration_archive
+        import io,tarfile
+        with tempfile.TemporaryDirectory() as d:
+            directory=pathlib.Path(d);private=directory/'secrets';private.mkdir()
+            files=['release.env','ownership.json','compose.yml','lan-access.json','lan.overlay.yaml']
+            for name in files:(directory/name).write_text('synthetic-'+name)
+            project=types.SimpleNamespace(directory=directory,private=private,local=True,access={'mode':'LanTls'})
+            with tarfile.open(fileobj=io.BytesIO(configuration_archive(project))) as tar:
+                self.assertEqual(set(tar.getnames()),set(files));self.assertEqual(tar.extractfile('lan.overlay.yaml').read(),b'synthetic-lan.overlay.yaml')
+            (directory/'lan.overlay.yaml').unlink()
+            with self.assertRaises(Refused):configuration_archive(project)
+    def test_restored_api_proof_cannot_replace_live_lan_application_for_testers(self):
+        project=types.SimpleNamespace(access={'mode':'LanTls'},validate=Mock(),compose=Mock())
+        with patch('restore_runtime.Project',return_value=project),self.assertRaises(Refused):restore_runtime.begin()
+        project.validate.assert_not_called();project.compose.assert_not_called()
+    def candidate(self):return {'gitCommit':'d'*40,'version':'v0.1.0-rc.3','productionReady':False,'repository':'https://github.com/intech-digital/intech-enterprise-platform','migrations':{'synthetic':['unchanged']},'images':[{'name':'intech-'+name,'visibility':'private','pull':'PASS','digest':'sha256:'+'e'*64,'immutable':'ghcr.io/intech-digital/intech-'+name+'@sha256:'+'e'*64} for name in ['api','web','worker','maintenance']]}
+    def test_candidate_upgrade_keeps_exact_schema_and_private_image_targets(self):
+        from upgrade import candidate
+        value=self.candidate();refs=candidate(value,{'migrations':value['migrations']},'d'*40)
+        self.assertEqual(set(refs),{'API_IMAGE','WEB_IMAGE','WORKER_IMAGE','MAINTENANCE_IMAGE'})
+    def test_candidate_upgrade_rejects_schema_revision_or_image_target_drift(self):
+        from upgrade import candidate
+        current={'migrations':self.candidate()['migrations']}
+        for key,value in [('gitCommit','a'*40),('migrations',{'synthetic':['changed']}),('version','v0.1.0-rc.2'),('productionReady',True),('repository','https://github.com/foreign/repository')]:
+            manifest=self.candidate();manifest[key]=value
+            with self.subTest(field=key),self.assertRaises(Refused):candidate(manifest,current,'d'*40)
+        for change in [{'visibility':'public'},{'immutable':'ghcr.io/foreign/intech-api@sha256:'+'e'*64},{'pull':'FAIL'},{'digest':'latest'}]:
+            manifest=self.candidate();manifest['images'][0].update(change)
+            with self.subTest(image=change),self.assertRaises(Refused):candidate(manifest,current,'d'*40)
+    def receipt(self):return {'approved':True,'mode':'LanTls','instance':'a'*32,'machineIdSha256':'b'*64,'address':'192.168.20.15','sourceNetworks':['192.168.20.0/24','100.64.0.0/10']}
+    def test_approved_lan_keeps_exact_bindings_and_host_allowlist(self):
+        from access import lan_receipt
+        access=lan_receipt(self.receipt(),'a'*32,'b'*64)
+        self.assertEqual(access['bindings'],['127.0.0.1','192.168.20.15']);self.assertEqual(access['allowedHosts'],'192.168.20.15;localhost')
+    def test_lan_receipt_rejects_foreign_ownership_public_and_unbounded_networks(self):
+        from access import lan_receipt
+        for patch_value in [{'approved':False},{'instance':'c'*32},{'machineIdSha256':'c'*64},{'address':'0.0.0.0'},{'address':'8.8.8.8'},{'sourceNetworks':['0.0.0.0/0']},{'sourceNetworks':['10.0.0.0/8']},{'sourceNetworks':[]},{'sourceNetworks':['192.168.21.0/24']},{'sourceNetworks':['192.168.20.0/24','192.168.20.0/24']}]:
+            receipt=self.receipt();receipt.update(patch_value)
+            with self.subTest(patch=patch_value),self.assertRaises((Refused,ValueError)):lan_receipt(receipt,'a'*32,'b'*64)
+    def test_no_lan_receipt_keeps_loopback_default(self):
+        from access import read_access
+        with tempfile.TemporaryDirectory() as d:self.assertEqual(read_access(pathlib.Path(d),{}),{'mode':'LoopbackTls','origin':'https://localhost:18081','allowedHosts':'localhost','bindings':['127.0.0.1']})
+    def test_lan_gateway_preserves_host_and_restricts_source_networks(self):
+        from access import lan_receipt,render_gateway
+        access=lan_receipt(self.receipt(),'a'*32,'b'*64);template=(root/'infrastructure/release/proxy.https.conf.template').read_text()
+        gateway=render_gateway(template,access,'172.25.0.1')
+        for expected in ['map $host $approved_host { default 0; localhost 1; 192.168.20.15 1; }','if ($approved_host = 0) { return 444; }','proxy_set_header Host $host;','allow 192.168.20.0/24;','allow 100.64.0.0/10;','deny all;','ssl_protocols TLSv1.2 TLSv1.3;']:self.assertIn(expected,gateway)
+        self.assertNotIn('${PUBLIC_HOST}',gateway);self.assertNotIn('proxy_set_header Host localhost;',gateway)
+
 if __name__=='__main__':unittest.main()

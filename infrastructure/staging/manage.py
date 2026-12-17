@@ -47,6 +47,11 @@ class Project:
         if not local:self.env['DOCKER_CONFIG']=str(self.directory/'registry')
         require(execute(['docker','info','--format','{{.ID}}'],self.env).decode().strip()==self.state['dockerEngineId'])
         self.compose_args=['docker','compose','--env-file',str(self.directory/'release.env'),'-p',self.name,'-f',str(self.directory/'compose.yml')]
+        from access import read_access
+        self.access=read_access(self.directory,self.state)
+        if self.access['mode']=='LanTls':
+            overlay=self.directory/'lan.overlay.yaml';require(not overlay.is_symlink() and overlay.read_bytes()==(pathlib.Path(__file__).parent/'lan.overlay.yaml').read_bytes())
+            self.env['LAN_BIND_IP']=self.access['address'];self.compose_args+=['-f',str(overlay)]
         self.private=self.directory/'secrets'
         require(pathlib.Path(self.variables['SECRET_DIR']).resolve()==self.private.resolve())
         self.record('target',{'verified':True})
@@ -77,20 +82,22 @@ class Project:
             require(float(s.get('cpus',0))>0 and int(s.get('pids_limit',0))>0 and int(s.get('mem_limit',0))>0)
             require('no-new-privileges:true' in s.get('security_opt',[]) and 'ALL' in s.get('cap_drop',[]))
             cpu+=float(s['cpus']);memory+=int(s['mem_limit'])
-            ports=s.get('ports',[]);require(not ports or name=='intech-nginx' and len(ports)==1 and ports[0]['host_ip']=='127.0.0.1' and str(ports[0]['published'])=='18081' and ports[0]['target']==8443)
+            ports=s.get('ports',[])
+            require(not ports or name=='intech-nginx' and len(ports)==len(self.access['bindings']) and sorted(item['host_ip'] for item in ports)==sorted(self.access['bindings']) and all(str(item['published'])=='18081' and item['target']==8443 for item in ports))
             for volume in s.get('volumes',[]):require(volume.get('source') not in ['/','/opt','/var/www','/var/run/docker.sock'] and '/docker.sock' not in volume.get('target',''))
         budget=self.state['resourceBudget'];require(cpu<=budget['cpu']+0.0001 and memory<=budget['memoryGiB']*1024**3)
         edge=spec['networks']['edge'];data=spec['networks']['data'];require(edge['internal'] is True and data['internal'] is True)
         dynamic=ipaddress.ip_network(edge['ipam']['config'][0]['ip_range']);proxy=ipaddress.ip_address(self.variables['TRUSTED_PROXY_IP']);validate_proxy_reservation(self.variables['EDGE_SUBNET'],str(dynamic),str(proxy))
         for name,s in services.items():require('ingress' not in s.get('networks',{}) or name=='intech-nginx')
-        config=json.loads((self.private/'config.json').read_text());require(config['Deployment']['Instance']==self.instance and config['Deployment']['PublicOrigin']=='https://localhost:18081' and config['Deployment']['TrustedProxy']==str(proxy))
+        config=json.loads((self.private/'config.json').read_text());require(config['Deployment']['Instance']==self.instance and config['Deployment']['PublicOrigin']==self.access['origin'] and config['Deployment']['TrustedProxy']==str(proxy) and config['AllowedHosts']==self.access['allowedHosts'] and config['Deployment']['AccessMode']==self.access['mode'])
+        if self.access['mode']=='LanTls':require(config['Deployment'].get('LanAccessApproved') is True and config['Deployment'].get('LanAddress')==self.access['address'] and config['Deployment'].get('Synthetic') is True)
         if not self.local:
             manifest=json.loads((self.directory/'release-manifest.json').read_text());require(re.fullmatch('[a-f0-9]{40}',manifest['gitCommit']) and manifest['version']!='v0.1.0-rc.1')
             refs={i['name']:i['immutable'] for i in manifest['images']};require(set(refs)=={'intech-api','intech-web','intech-worker','intech-maintenance'})
             for name,key in [('intech-api','API_IMAGE'),('intech-web','WEB_IMAGE'),('intech-worker','WORKER_IMAGE'),('intech-maintenance','MAINTENANCE_IMAGE')]:require(self.variables[key]==refs[name] and re.fullmatch('ghcr.io/intech-digital/'+name+'@sha256:[a-f0-9]{64}',refs[name]))
             dependencies=json.loads((self.directory/'dependency-images.json').read_text())
             for name in ['POSTGRES_IMAGE','REDIS_IMAGE','STORAGE_IMAGE']:require(self.variables[name]==dependencies[name] and re.fullmatch('sha256:[a-f0-9]{64}',dependencies[name]))
-        self.record('configuration',{'status':'PASS','cpuCapIncludingMaintenance':cpu,'memoryCapIncludingMaintenance':memory,'gatewayLoopbackOnly':True,'proxyOutsideDynamicRange':True,'dataAndApplicationInternal':True});return spec
+        self.record('configuration',{'status':'PASS','cpuCapIncludingMaintenance':cpu,'memoryCapIncludingMaintenance':memory,'gatewayLoopbackOnly':self.access['mode']=='LoopbackTls','accessMode':self.access['mode'],'proxyOutsideDynamicRange':True,'dataAndApplicationInternal':True});return spec
     def network_check(self):
         names=[];devices=[]
         for suffix in ['edge','data','ingress']:
@@ -146,7 +153,8 @@ class Project:
         containers=self.containers();running=[c for c in containers if c['service']!='maintenance'];require(len(running)==7)
         for c in running:
             require(c['state']=='running' and c['health']=='healthy' and c['limits']['nanoCpus']>0 and c['limits']['memory']>0 and c['limits']['pids']>0)
-            bindings=c['ports'] or {};require(not bindings or c['service']=='intech-nginx' and bindings=={'8443/tcp':[{'HostIp':'127.0.0.1','HostPort':'18081'}]})
+            bindings=c['ports'] or {};expected=[{'HostIp':address,'HostPort':'18081'} for address in self.access['bindings']]
+            require(not bindings or c['service']=='intech-nginx' and set(bindings)=={'8443/tcp'} and sorted(bindings['8443/tcp'],key=lambda x:x['HostIp'])==sorted(expected,key=lambda x:x['HostIp']))
             require(all(name in [self.name+'_edge',self.name+'_data',self.name+'_ingress'] for name in c['networks']))
             require(not c['security']['privileged'] and c['security']['pidMode']!='host' and c['security']['networkMode']!='host')
             if not self.local:

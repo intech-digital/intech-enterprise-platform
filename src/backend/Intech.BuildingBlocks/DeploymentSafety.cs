@@ -16,11 +16,17 @@ public static class DeploymentSafety
             if (!config.GetValue<bool>("Deployment:Approved") || !Guid.TryParseExact(config["Deployment:Instance"], "N", out _)) throw new ArgumentException();
             if (environment is not ("Staging" or "Production")) throw new ArgumentException();
             var loopbackTls = environment == "Staging" && config["Deployment:AccessMode"] == "LoopbackTls";
-            if (config["Deployment:AccessMode"] is not null && !loopbackTls) throw new ArgumentException();
+            var lanTls = environment == "Staging" && config["Deployment:AccessMode"] == "LanTls";
+            if (config["Deployment:AccessMode"] is not null && !loopbackTls && !lanTls) throw new ArgumentException();
             var origin = new Uri(config["Deployment:PublicOrigin"]!);
-            if (origin.Scheme != "https" || origin.AbsolutePath != "/" || origin.Query != "" || origin.Fragment != "" || origin.UserInfo != "" || Uri.CheckHostName(origin.Host) != UriHostNameType.Dns
-                || (loopbackTls ? origin.Host != "localhost" || origin.Port != 18081 : LocalSafety.IsLoopback(origin.Host))) throw new ArgumentException();
-            if (config["AllowedHosts"] != origin.Host || !IPAddress.TryParse(config["Deployment:TrustedProxy"], out var proxy) || IPAddress.IsLoopback(proxy) || proxy.Equals(IPAddress.Any) || proxy.Equals(IPAddress.IPv6Any)) throw new ArgumentException();
+            if (origin.Scheme != "https" || origin.AbsolutePath != "/" || origin.Query != "" || origin.Fragment != "" || origin.UserInfo != "") throw new ArgumentException();
+            if (lanTls)
+            {
+                if (!config.GetValue<bool>("Deployment:LanAccessApproved") || !config.GetValue<bool>("Deployment:Synthetic") || origin.Port != 18081
+                    || !IPAddress.TryParse(origin.Host, out var lan) || !IsPrivateLan(lan) || origin.Host != config["Deployment:LanAddress"]) throw new ArgumentException();
+            }
+            else if (Uri.CheckHostName(origin.Host) != UriHostNameType.Dns || (loopbackTls ? origin.Host != "localhost" || origin.Port != 18081 : LocalSafety.IsLoopback(origin.Host))) throw new ArgumentException();
+            if (config["AllowedHosts"] != (lanTls ? origin.Host + ";localhost" : origin.Host) || !IPAddress.TryParse(config["Deployment:TrustedProxy"], out var proxy) || IPAddress.IsLoopback(proxy) || proxy.Equals(IPAddress.Any) || proxy.Equals(IPAddress.IPv6Any)) throw new ArgumentException();
             var pg = new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));
             if (string.IsNullOrWhiteSpace(pg.Host) || pg.Host != config["Deployment:PostgresHost"] || pg.Database != config["Deployment:Database"] || pg.Database?.StartsWith("intech_",StringComparison.Ordinal) != true || pg.SslMode != SslMode.VerifyFull || string.IsNullOrWhiteSpace(pg.Password)) throw new ArgumentException();
             if (config.GetValue<bool>("Redis:Enabled") && (config["Redis:Host"] != config["Deployment:RedisHost"] || string.IsNullOrWhiteSpace(config["Redis:Host"]) || !config.GetValue<bool>("Redis:Tls") || string.IsNullOrWhiteSpace(config["Redis:Password"]))) throw new ArgumentException();
@@ -33,7 +39,7 @@ public static class DeploymentSafety
             var synthetic = config.GetValue<bool>("Deployment:Synthetic");
             if (synthetic)
             {
-                if (!loopbackTls || pg.Database != "intech_staging_" + config["Deployment:Instance"] || pg.Host != "intech-postgres" || pg.Port != 5432) throw new ArgumentException();
+                if ((!loopbackTls && !lanTls) || pg.Database != "intech_staging_" + config["Deployment:Instance"] || pg.Host != "intech-postgres" || pg.Port != 5432) throw new ArgumentException();
                 if (config["Reporting:Transport"] is not (null or "Disabled" or "SyntheticFake") || config["Notifications:Transport"] is not (null or "Disabled" or "SyntheticFake")) throw new ArgumentException();
                 if (config.GetValue<bool>("Redis:Enabled") && (config["Redis:Host"] != "intech-redis" || config.GetValue<int>("Redis:Port") != 6379)) throw new ArgumentException();
                 if (config.GetValue<bool>("Storage:Enabled") && (config["Storage:Endpoint"] != "https://intech-storage:9000" || config["Storage:Bucket"] != "intech-staging-" + config["Deployment:Instance"])) throw new ArgumentException();
@@ -43,6 +49,12 @@ public static class DeploymentSafety
             if (config["urls"] is not (null or "http://+:8080" or "http://0.0.0.0:8080")) throw new ArgumentException();
         }
         catch { throw new InvalidOperationException("Deployment security configuration is incomplete or unsafe."); }
+    }
+    private static bool IsPrivateLan(IPAddress address)
+    {
+        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+        var bytes = address.GetAddressBytes();
+        return bytes[0] == 10 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31 || bytes[0] == 192 && bytes[1] == 168;
     }
     public static bool IsSynthetic(IConfiguration config, string environment)
     {

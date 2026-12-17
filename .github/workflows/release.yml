@@ -2,13 +2,13 @@ name: Private Release Candidate
 on:
   workflow_dispatch:
     inputs:
-      version: {description: Approved release candidate, required: true, default: v0.1.0-rc.2, type: string}
+      version: {description: Approved release candidate, required: true, default: v0.1.0-rc.3, type: string}
       source_sha: {description: Optional verified main ancestor for immutable partial-release resumption, required: false, default: '', type: string}
 permissions: {}
 concurrency: {group: private-release-publication, cancel-in-progress: false}
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && (inputs.version == 'v0.1.0-rc.1' || inputs.version == 'v0.1.0-rc.2')
+    if: github.ref == 'refs/heads/main' && (inputs.version == 'v0.1.0-rc.1' || inputs.version == 'v0.1.0-rc.2' || inputs.version == 'v0.1.0-rc.3')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: {contents: write, packages: write, actions: read}

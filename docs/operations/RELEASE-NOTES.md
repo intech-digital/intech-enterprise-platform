@@ -1,4 +1,8 @@
-# v0.1.0-rc.2
+# v0.1.0-rc.3 — LAN/VPN Staging
+
+Thêm profile LanTls được phê duyệt cho Staging synthetic: IP RFC1918 cụ thể, HTTPS port18081, allowlist Host và mạng nguồn, receipt gắn machine/instance. Giữ mặc định loopback, TLS/data/transport guards và mọi tag/digest RC.1/RC.2. Operator lưu file cấu hình cũ và rollback cấu hình nếu apply lỗi; không reset dữ liệu hoặc credential. Khả năng triển khai này cần kiểm chứng runtime LAN riêng trước khi bàn giao link; xem [STAGING-LAN.md](STAGING-LAN.md).
+
+## Nội dung RC.2 được giữ lại
 
 Release candidate cho triển khai Staging synthetic có kiểm soát. Chưa Production-ready. RC.1 và evidence lịch sử giữ nguyên.
 

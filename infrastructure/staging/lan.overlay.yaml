@@ -1,0 +1,6 @@
+# Loaded only with an approved, host/instance-bound private LAN receipt.
+services:
+  intech-nginx:
+    ports: !override
+      - '127.0.0.1:18081:8443'
+      - '${LAN_BIND_IP:?Required approved assigned RFC1918 address}:18081:8443'

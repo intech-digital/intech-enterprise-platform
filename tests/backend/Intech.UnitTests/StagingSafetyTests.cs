@@ -46,4 +46,44 @@ public sealed class StagingSafetyTests
         var values=Valid();values[key]=value;var c=Config(values);
         Assert.Throws<InvalidOperationException>(()=>LocalSafety.Validate(c,"Staging"));Assert.False(DeploymentSafety.IsSynthetic(c,"Staging"));
     }
+    private static Dictionary<string,string?> Lan()
+    {
+        var values=Valid();values["Deployment:AccessMode"]="LanTls";values["Deployment:LanAccessApproved"]="true";
+        values["Deployment:LanAddress"]="192.168.20.15";values["Deployment:PublicOrigin"]="https://192.168.20.15:18081";values["AllowedHosts"]="192.168.20.15;localhost";return values;
+    }
+    [Fact]
+    public void Approved_private_lan_preserves_synthetic_guards_and_rejects_production()
+    {
+        var c=Config(Lan());LocalSafety.Validate(c,"Staging");ReportingRuntime.Validate(c,"Staging");new NotificationRuntime(c,"Staging").Validate();
+        Assert.True(DeploymentSafety.IsSynthetic(c,"Staging"));Assert.False(DeploymentSafety.IsSynthetic(c,"Production"));
+        Assert.Throws<InvalidOperationException>(()=>DeploymentSafety.Validate(c,"Production"));
+    }
+    [Theory]
+    [InlineData("Deployment:LanAccessApproved","false")]
+    [InlineData("Deployment:LanAddress","192.168.20.16")]
+    [InlineData("Deployment:PublicOrigin","http://192.168.20.15:18081")]
+    [InlineData("Deployment:PublicOrigin","https://192.168.20.15:443")]
+    [InlineData("AllowedHosts","*")]
+    [InlineData("AllowedHosts","192.168.20.15;localhost;unapproved.invalid")]
+    [InlineData("Deployment:Synthetic","false")]
+    [InlineData("Deployment:Database","intech_migration_actual")]
+    [InlineData("External:Smtp:Enabled","true")]
+    public void Lan_access_rejects_unapproved_origin_target_and_delivery(string key,string value)
+    {
+        var values=Lan();values[key]=value;Assert.Throws<InvalidOperationException>(()=>DeploymentSafety.Validate(Config(values),"Staging"));
+    }
+    [Theory]
+    [InlineData("8.8.8.8")]
+    [InlineData("0.0.0.0")]
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.1.2")]
+    [InlineData("100.64.0.1")]
+    [InlineData("172.32.0.1")]
+    [InlineData("192.169.1.2")]
+    [InlineData("example.invalid")]
+    public void Lan_profile_cannot_expose_a_public_loopback_or_unverified_dns_origin(string host)
+    {
+        var values=Lan();values["Deployment:LanAddress"]=host;values["Deployment:PublicOrigin"]="https://"+host+":18081";values["AllowedHosts"]=host+";localhost";
+        Assert.Throws<InvalidOperationException>(()=>DeploymentSafety.Validate(Config(values),"Staging"));
+    }
 }
