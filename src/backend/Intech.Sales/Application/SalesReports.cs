@@ -1,0 +1,98 @@
+using Intech.Sales.Automation;
+using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Core;
+using Intech.Sales.Domain;
+using Intech.Sales.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+
+namespace Intech.Sales.Application;
+
+public sealed record AmountGroup(string Key, int Count, decimal Value);
+public sealed record OwnerResult(Guid OwnerId, int Won, int Lost, decimal MonthActual, decimal YtdActual, decimal YearActual, decimal MonthTarget, decimal YtdTarget, decimal YearTarget, int Open, decimal Pipeline, decimal NearValue, decimal? WinRate, int Slow = 0, decimal Idle = 0, string Risk = "", string Load = "", decimal AverageOpen = 0);
+public sealed record ReportingSettings(int DueDays = 3, int SlowHours = 24, int StaleDays = 30);
+public sealed record TrendRow(string Key, int Year, int Month, int Count);
+public sealed record BlockResult(Guid CompanyId, int Salespeople, int Open, decimal Pipeline, int Slow, decimal MonthActual, decimal MonthTarget, decimal YtdActual, decimal YtdTarget, decimal NearValue, string Risk);
+public sealed record BreakdownResult(string Key, int Open, decimal Pipeline, int Won, int Lost, decimal WonValue, decimal? WinRate);
+public sealed record Dashboard(int Year, int Month, IReadOnlyList<AmountGroup> Stages, int Won, int Lost, decimal WonValue, decimal? WinRate, decimal ActivePipeline, decimal WaitingValue, decimal ExplicitWonYear, int CustomerCount, IReadOnlyList<OwnerResult> Salespeople, IReadOnlyList<AmountGroup> Services, IReadOnlyList<AmountGroup> Sources, IReadOnlyList<AmountGroup> Companies, IReadOnlyList<AmountGroup> BusinessUnits, IReadOnlyList<AmountGroup> CustomerMonths, IReadOnlyList<AmountGroup> OpportunityMonths, IReadOnlyList<BlockResult> Blocks, IReadOnlyList<BreakdownResult> ServiceStats, IReadOnlyList<BreakdownResult> SourceStats, IReadOnlyList<AmountGroup> CustomerSources);
+
+public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, SalesService service, TimeProvider clock, AlertEngine? alerts=null)
+{
+    public async Task<Dashboard> Dashboard(SalesActor a, int year, int month, Guid? company, Guid? bu, Guid? owner)
+    {
+        if (year is < 2000 or > 2200 || month is < 1 or > 12) throw new SalesFault(400, "invalid_period", "Năm hoặc tháng không hợp lệ");
+        var activeStages = SalesRules.Open.Take(5).ToArray(); var start = new DateOnly(year, 1, 1); var end = start.AddYears(1); var monthStart = new DateOnly(year, month, 1); var monthEnd = monthStart.AddMonths(1);
+        var now = clock.GetUtcNow(); var today = SalesRules.VietnamDate(now); var asOf = today.Year == year && today.Month == month ? today : monthEnd.AddDays(-1);
+        var q = service.Opportunities(a).AsNoTracking().Where(d => !d.Archived);
+        var customers = service.Customers(a).AsNoTracking().Where(c => !c.Archived);
+        if (company != null) { q = q.Where(d => d.CompanyId == company); customers = customers.Where(c => c.CompanyId == company); }
+        if (bu != null) { q = q.Where(d => d.BusinessUnitId == bu); customers = customers.Where(c => c.BusinessUnitId == bu); }
+        if (owner != null) { q = q.Where(d => d.OwnerId == owner); customers = customers.Where(c => c.OwnerId == owner); }
+        // Match legacy date-only fallback (UTC ISO updatedAt slice), distinct from VN server business dates.
+        var values = q.Select(d => new { d.OwnerId, d.CompanyId, d.BusinessUnitId, d.Stage, d.Service, d.Value, WonValue = d.ContractValue != 0 ? d.ContractValue : d.Value, WonDate = d.WonDate ?? d.StageDate ?? DateOnly.FromDateTime(d.UpdatedAt.UtcDateTime), LostDate = d.StageDate ?? DateOnly.FromDateTime(d.UpdatedAt.UtcDateTime) });
+        var stages = await q.GroupBy(d => d.Stage).Select(g => new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Value))).ToArrayAsync();
+        var result = await values.Where(d => d.Stage == "trung" && d.WonDate >= monthStart && d.WonDate < monthEnd || d.Stage == "mat" && d.LostDate >= monthStart && d.LostDate < monthEnd).GroupBy(_ => 1).Select(g => new { Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Value = g.Sum(d => d.Stage == "trung" ? d.WonValue : 0) }).SingleOrDefaultAsync();
+        var owners = await values.GroupBy(d => d.OwnerId).Select(g => new { Owner = g.Key, Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Month = g.Sum(d => d.Stage == "trung" && d.WonDate >= monthStart && d.WonDate < monthEnd ? d.WonValue : 0), Ytd = g.Sum(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < monthEnd ? d.WonValue : 0), Year = g.Sum(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < end ? d.WonValue : 0), Open = g.Count(d => SalesRules.Open.Contains(d.Stage)), Pipeline = g.Sum(d => SalesRules.Open.Contains(d.Stage) ? d.Value : 0), Near = g.Sum(d => d.Stage == "thuong_thao" || d.Stage == "ket_thuc" ? d.Value : 0) }).ToArrayAsync();
+        var tq = Targets(a).Where(t => t.Year == year);
+        if (company != null) tq = tq.Where(t => t.CompanyId == company); if (bu != null) tq = tq.Where(t => t.BusinessUnitId == bu); if (owner != null) tq = tq.Where(t => t.OwnerId == owner);
+        var targets = await tq.GroupBy(t => t.OwnerId).Select(g => new { Owner = g.Key, Month = g.Sum(t => t.Month == month ? t.Amount : 0), Ytd = g.Sum(t => t.Month <= month ? t.Amount : 0), Year = g.Sum(t => t.Amount) }).ToArrayAsync();
+        // Only aggregate rows are materialized; no per-opportunity N+1 queries.
+        var overdueIds=(await (alerts??new AlertEngine(db,service,clock)).Current(a,company,bu,owner,asOf)).Where(r=>r.Category=="over").Select(r=>r.OpportunityId).Distinct().ToArray();
+        var slowQuery = q.Where(d=>overdueIds.Contains(d.Id));
+        var slow = await slowQuery.GroupBy(d => d.OwnerId).Select(g => new { Owner = g.Key, Count = g.Count(), Idle = g.Average(d => d.LastActivityAt == null ? (double?)null : (now - d.LastActivityAt.Value).TotalDays) }).ToArrayAsync();
+        var people = owners.Select(o => o.Owner).Union(targets.Select(t => t.Owner)).Select(id => { var o = owners.SingleOrDefault(x => x.Owner == id); var t = targets.SingleOrDefault(x => x.Owner == id); var sl = slow.SingleOrDefault(x => x.Owner == id); var gap = (t?.Ytd ?? 0) - (o?.Ytd ?? 0); return new OwnerResult(id, o?.Won ?? 0, o?.Lost ?? 0, o?.Month ?? 0, o?.Ytd ?? 0, o?.Year ?? 0, t?.Month ?? 0, t?.Ytd ?? 0, t?.Year ?? 0, o?.Open ?? 0, o?.Pipeline ?? 0, o?.Near ?? 0, SalesRules.WinRate(o?.Won ?? 0, o?.Lost ?? 0), sl?.Count ?? 0, (decimal)Math.Round(sl?.Idle ?? 0, 0, MidpointRounding.AwayFromZero), (t?.Ytd ?? 0) == 0 ? "" : gap <= 0 ? "low" : gap > (o?.Near ?? 0) ? "high" : "mid"); }).OrderBy(x => x.OwnerId).ToArray();
+        var avg = people.Length == 0 ? 0 : people.Sum(p => p.Open) / (decimal)people.Length;
+        people = people.Select(p => p with { Load = avg == 0 ? "" : p.Open >= avg * 1.5m && p.Open >= 3 ? "nhiều" : p.Open <= avg * .5m ? "ít" : "bình thường", AverageOpen = Math.Round(avg, 1, MidpointRounding.AwayFromZero) }).ToArray();
+        var services = await values.GroupBy(d => d.Service).Select(g => new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Stage == "trung" ? d.WonValue : 0))).ToArrayAsync();
+        // srcTable uses CUSTOMER source, not opportunity source.
+        var sources = await (from c in customers join d in q on c.Id equals d.CustomerId group d by c.Source into g select new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Stage == "trung" ? (d.ContractValue != 0 ? d.ContractValue : d.Value) : 0))).ToArrayAsync();
+        var companies = await values.GroupBy(d => d.CompanyId).Select(g => new AmountGroup(g.Key.ToString(), g.Count(), g.Sum(d => d.Stage == "trung" ? d.WonValue : 0))).ToArrayAsync();
+        var units = await values.GroupBy(d => d.BusinessUnitId).Select(g => new AmountGroup(g.Key == null ? "unassigned" : g.Key.Value.ToString(), g.Count(), g.Sum(d => d.Stage == "trung" ? d.WonValue : 0))).ToArrayAsync();
+        var fromUtc = new DateTimeOffset(year, 1, 1, 0, 0, 0, TimeSpan.Zero); var untilUtc = fromUtc.AddYears(1);
+        var cm = await customers.Where(c => c.CreatedAt >= fromUtc && c.CreatedAt < untilUtc).GroupBy(c => c.CreatedAt.Month).Select(g => new AmountGroup(g.Key.ToString(), g.Count(), 0)).ToArrayAsync();
+        var om = await q.Select(d => new { Date = d.ReceivedDate ?? DateOnly.FromDateTime(d.CreatedAt.UtcDateTime) }).Where(d => d.Date >= start && d.Date < end).GroupBy(d => d.Date.Month).Select(g => new AmountGroup(g.Key.ToString(), g.Count(), 0)).ToArrayAsync();
+        var explicitYear = await q.Where(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < end).SumAsync(d => d.ContractValue != 0 ? d.ContractValue : d.Value);
+        var blockValues = await values.GroupBy(d => d.CompanyId).Select(g => new { Company = g.Key, People = g.Select(d => d.OwnerId).Distinct().Count(), Open = g.Count(d => SalesRules.Open.Contains(d.Stage)), Pipeline = g.Sum(d => SalesRules.Open.Contains(d.Stage) ? d.Value : 0), Month = g.Sum(d => d.Stage == "trung" && d.WonDate >= monthStart && d.WonDate < monthEnd ? d.WonValue : 0), Ytd = g.Sum(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < monthEnd ? d.WonValue : 0), Near = g.Sum(d => d.Stage == "thuong_thao" || d.Stage == "ket_thuc" ? d.Value : 0) }).ToArrayAsync();
+        var blockTargets = await tq.GroupBy(t => t.CompanyId).Select(g => new { Company = g.Key, People = g.Select(t => t.OwnerId).Distinct().Count(), Month = g.Sum(t => t.Month == month ? t.Amount : 0), Ytd = g.Sum(t => t.Month <= month ? t.Amount : 0) }).ToArrayAsync();
+        var blockSlow = await slowQuery.GroupBy(d => d.CompanyId).Select(g => new { Company = g.Key, Count = g.Count() }).ToArrayAsync();
+        var blocks = blockValues.Select(b => b.Company).Union(blockTargets.Select(b => b.Company)).Select(id => { var v = blockValues.SingleOrDefault(b => b.Company == id); var t = blockTargets.SingleOrDefault(b => b.Company == id); var sl = blockSlow.SingleOrDefault(b => b.Company == id); var gap = (t?.Ytd ?? 0) - (v?.Ytd ?? 0); return new BlockResult(id, t?.People ?? v?.People ?? 0, v?.Open ?? 0, v?.Pipeline ?? 0, sl?.Count ?? 0, v?.Month ?? 0, t?.Month ?? 0, v?.Ytd ?? 0, t?.Ytd ?? 0, v?.Near ?? 0, (t?.Ytd ?? 0) == 0 ? "" : gap <= 0 ? "low" : gap > (v?.Near ?? 0) ? "high" : "mid"); }).ToArray();
+        var serviceRows = await values.GroupBy(d => d.Service).Select(g => new { Key = g.Key, Open = g.Count(d => SalesRules.Open.Contains(d.Stage)), Pipeline = g.Sum(d => SalesRules.Open.Contains(d.Stage) ? d.Value : 0), Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Revenue = g.Sum(d => d.Stage == "trung" ? d.WonValue : 0) }).ToArrayAsync();
+        var serviceStats = serviceRows.Select(r => new BreakdownResult(r.Key, r.Open, r.Pipeline, r.Won, r.Lost, r.Revenue, SalesRules.WinRate(r.Won, r.Lost))).ToArray();
+        var sourceRows = await (from c in customers join d in q on c.Id equals d.CustomerId group d by c.Source into g select new { Key = g.Key, Open = g.Count(d => activeStages.Contains(d.Stage)), Pipeline = g.Sum(d => activeStages.Contains(d.Stage) ? d.Value : 0), Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Revenue = g.Sum(d => d.Stage == "trung" ? (d.ContractValue != 0 ? d.ContractValue : d.Value) : 0) }).ToArrayAsync();
+        var sourceStats = sourceRows.Select(r => new BreakdownResult(r.Key, r.Open, r.Pipeline, r.Won, r.Lost, r.Revenue, SalesRules.WinRate(r.Won, r.Lost))).ToArray();
+        var customerSources = await customers.GroupBy(c => c.Source).Select(g => new AmountGroup(g.Key, g.Count(), 0)).ToArrayAsync();
+        return new(year, month, stages, result?.Won ?? 0, result?.Lost ?? 0, result?.Value ?? 0, SalesRules.WinRate(result?.Won ?? 0, result?.Lost ?? 0), stages.Where(s => activeStages.Contains(s.Key)).Sum(s => s.Value), stages.Where(s => s.Key == "ket_thuc").Sum(s => s.Value), explicitYear, await customers.CountAsync(), people, services, sources, companies, units, cm, om, blocks, serviceStats, sourceStats, customerSources);
+    }
+    public IQueryable<SalesTarget> Targets(SalesActor a)
+    {
+        var q = db.Targets.AsNoTracking().Where(t => db.Set<Company>().Any(c => c.Id == t.CompanyId && c.Active) && (t.BusinessUnitId == null || db.Set<BusinessUnit>().Any(b => b.Id == t.BusinessUnitId && b.Active)));
+        if (!a.User.Active) return q.Where(_ => false); if (a.User.Role == "director") return q;
+        var wide = a.Grants.Where(g => g.BusinessUnitId == null).Select(g => g.CompanyId).ToArray(); var units = a.Grants.Where(g => g.BusinessUnitId != null).Select(g => g.BusinessUnitId!.Value).ToArray();
+        return q.Where(t => wide.Contains(t.CompanyId) || t.BusinessUnitId != null && units.Contains(t.BusinessUnitId.Value));
+    }
+    public async Task<IReadOnlyList<TrendRow>> Trends(SalesActor a, int year, int month, string dimension, Guid? company, Guid? bu, int months = 12, Guid? owner = null)
+    {
+        if (year is < 2000 or > 2200 || month is < 1 or > 12) throw new SalesFault(400, "invalid_period", "Kỳ không hợp lệ");
+        if (months is not (6 or 12 or 24)) throw new SalesFault(400, "invalid_window", "Khoảng thời gian phải là 6, 12 hoặc 24 tháng");
+        var until = new DateTimeOffset(year, month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1); var fromUtc = until.AddMonths(-months);
+        var customers = service.Customers(a).AsNoTracking().Where(c => !c.Archived);
+        if (company != null) customers = customers.Where(c => c.CompanyId == company); if (bu != null) customers = customers.Where(c => c.BusinessUnitId == bu);
+        if (owner != null) customers = customers.Where(c => c.OwnerId == owner);
+        var rows = from c in customers
+                   join unit in db.Set<BusinessUnit>() on c.BusinessUnitId equals unit.Id into units
+                   from u in units.DefaultIfEmpty()
+                   where c.CreatedAt >= fromUtc && c.CreatedAt < until
+                   select new { Key = dimension == "source" ? c.Source : dimension == "industry" ? c.Industry : dimension == "region" ? c.Region : dimension == "company" ? c.CompanyId.ToString() : dimension == "line" ? (u == null ? "unassigned" : u.Line) : (u == null ? "unassigned" : u.Location), Year = c.CreatedAt.Year, Month = c.CreatedAt.Month };
+        if (dimension is not ("source" or "industry" or "region" or "company" or "line" or "location")) throw new SalesFault(400, "invalid_dimension", "Chiều thống kê không hợp lệ");
+        return await rows.GroupBy(r => new { r.Key, r.Year, r.Month }).OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month).ThenBy(g => g.Key.Key).Select(g => new TrendRow(g.Key.Key, g.Key.Year, g.Key.Month, g.Count())).ToArrayAsync();
+    }
+    public async Task<TargetYear> SetTarget(TargetInput i, long[] versions, SalesActor a)
+    {
+        SalesService.Demand((a.User.Role is "director" or "admin" or "manager") && CorePolicy.InScope(a.User, a.Grants, i.CompanyId, i.BusinessUnitId));
+        if (i.Year is < 2000 or > 2200 || i.Months is null || i.Months.Length != 12 || versions.Length != 12) throw new SalesFault(400, "invalid_target", "Cần 12 tháng và phiên bản tương ứng");
+        if (!await core.Users.AnyAsync(u => u.Id == i.OwnerId && u.Active && u.Role == "sale") || !await core.Memberships.AnyAsync(m => m.UserId == i.OwnerId && m.CompanyId == i.CompanyId && (m.BusinessUnitId == null || m.BusinessUnitId == i.BusinessUnitId))) throw new SalesFault(400, "invalid_target_owner", "Chỉ giao chỉ tiêu cho nhân viên kinh doanh trong phạm vi");
+        var existing = await db.Targets.Where(t => t.CompanyId == i.CompanyId && t.BusinessUnitId == i.BusinessUnitId && t.OwnerId == i.OwnerId && t.Year == i.Year).OrderBy(t => t.Month).ToListAsync();
+        for (var month = 1; month <= 12; month++) { var t = existing.SingleOrDefault(t => t.Month == month); SalesService.Match(versions[month - 1], t?.Version ?? 0); if (t == null) { t = new SalesTarget { CompanyId = i.CompanyId, BusinessUnitId = i.BusinessUnitId, OwnerId = i.OwnerId, Year = i.Year, Month = month }; db.Targets.Add(t); existing.Add(t); } t.Amount = SalesRules.Money(i.Months[month - 1]); db.Entry(t).Property(t => t.UpdatedAt).CurrentValue = clock.GetUtcNow(); }
+        db.Set<AuditEvent>().Add(new AuditEvent { ActorId = a.User.Id, Action = "sales_target_updated", ResourceType = "sales_target", ResourceId = i.OwnerId, CompanyId = i.CompanyId, CorrelationId = a.CorrelationId }); await db.SaveChangesAsync();
+        return new(i.OwnerId, i.Year, existing.OrderBy(t => t.Month).Select(t => t.Amount).ToArray(), existing.OrderBy(t => t.Month).Select(t => t.Version).ToArray());
+    }
+}

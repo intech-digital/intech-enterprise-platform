@@ -1,0 +1,22 @@
+# Checklist Phase05
+
+- [x] Đọc authorization/AGENTS/target/legacy references; giữ219filetarget và fingerprint63legacy.
+- [x] Reverify baseline53unit+51integration, accounts/schema và outstandinggaps.
+- [x] PostgreSQL ownerdraft/partial/version/transactionpromotion/idempotency; không cộngmetrics.
+- [x] FE autosave/flush/recovery/list/discard/conflict/offline/identityisolation.
+- [x] Classification nullable3values, create/edit/list/detail/pipeline/filter/audit/history.
+- [x] StructuredReportversion/snapshot/golden/customUUIDblocks/sharedformulas.
+- [x] Typed config/schedules/recipientrole/UUID/CC/templates/team/preview/manual/history/retry.
+- [x] Durable Worker slots/claim/lease/recovery/currenthourVN/bounds/redactedlogs.
+- [x] Shared AlertEngine thresholds/issues/resolve/recurrence; không NotificationPWA.
+- [x] Durable delivery/outbox/attempt/backoff/ambiguity/manualretry/currentauthorization.
+- [x] Fake và dedicated SMTP sink tests, không email nhân viên.
+- [x] Additive Foundation/Demo/freshDB upgrades, rerunidempotent/data+credentials preserved.
+- [x] Full suites + focused followups, build/lint/audits/secrets/migrations/Worker/CLI/publishchecks.
+- [x] Actual desktop/mobile Demo/screenshots,12deliverablemapping và riskregister cập nhật.
+- [x] REQ01/02/03 đánh giá riêng PASS Local; báo rõ limited scope.
+- [ ] Business owner UAT/policy/formula acceptance — NOT RUN, chờ review.
+- [ ] Actual S3 runtime — BLOCKED, không bypass.
+- [ ] Production SMTP/security/performance/fullWCAG — NOT RUN.
+- [ ] GitHub Actions — NOT RUN; không remote/commit/push/deploy.
+- [ ] Phase06 — chưa bắt đầu; dừng tại gate Phase05.

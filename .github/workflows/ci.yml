@@ -1,0 +1,85 @@
+name: Foundation CI
+on:
+  push:
+    branches: [main, 'feature/**', 'fix/**', 'chore/**', 'docs/**', 'refactor/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: foundation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with: {global-json-file: global.json}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with: {node-version-file: .nvmrc}
+      - run: dotnet restore Intech.slnx --locked-mode
+      - run: dotnet build Intech.slnx --no-restore
+      - run: dotnet test Intech.slnx --no-build --logger trx
+      - run: dotnet tool restore
+      - run: mkdir -p artifacts
+      - run: dotnet ef migrations script --idempotent --context FoundationDbContext --project src/backend/Intech.BuildingBlocks --startup-project src/backend/Intech.Api --output artifacts/foundation.sql
+      - run: dotnet ef migrations script --idempotent --context SalesDbContext --project src/backend/Intech.Sales --startup-project src/backend/Intech.Api --output artifacts/sales.sql
+      - run: dotnet ef migrations has-pending-model-changes --context FoundationDbContext --project src/backend/Intech.BuildingBlocks --startup-project src/backend/Intech.Api
+      - run: dotnet ef migrations has-pending-model-changes --context SalesDbContext --project src/backend/Intech.Sales --startup-project src/backend/Intech.Api
+      - run: dotnet ef migrations script --idempotent --context NotificationDbContext --project src/backend/Intech.Notifications --startup-project src/backend/Intech.Api --output artifacts/notifications.sql
+      - run: dotnet ef migrations has-pending-model-changes --context NotificationDbContext --project src/backend/Intech.Notifications --startup-project src/backend/Intech.Api
+      - run: dotnet ef migrations has-pending-model-changes --context MigrationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration
+      - run: dotnet ef migrations script --idempotent --context MigrationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration --output artifacts/migration.sql
+      - run: dotnet ef migrations has-pending-model-changes --context LegacyApplicationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration
+      - run: dotnet ef migrations script --idempotent --context LegacyApplicationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration --output artifacts/legacy-application.sql
+      - run: node tools/smoke-worker.cjs
+      - run: dotnet run --no-build --project src/backend/Intech.DataMigration -- --input tests/fixtures/business.synthetic.json --output artifacts/reconciliation.json --dry-run
+      - run: dotnet run --no-build --project src/backend/Intech.DataMigration -- --sales-input tests/fixtures/sales.synthetic.json --output artifacts/sales-reconciliation.json --dry-run
+      - run: dotnet list Intech.slnx package --vulnerable --include-transitive --format json > artifacts/nuget-audit.json
+      - run: node tools/check-nuget-audit.cjs
+      - run: node tools/check-repository.cjs
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/frontend/enterprise-web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with: {node-version-file: .nvmrc, cache: npm, cache-dependency-path: src/frontend/enterprise-web/package-lock.json}
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with: {global-json-file: global.json}
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+      - run: dotnet restore ../../../Intech.slnx --locked-mode
+      - run: dotnet build ../../../Intech.slnx --no-restore
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - run: node ../../../tools/test-core-browser.cjs
+      - run: npm run test:sales-browser
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Pinned Gitleaks full history
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=8.30.1
+          archive="gitleaks_${version}_linux_x64.tar.gz"
+          tool_dir="$(mktemp -d)"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}" -o "$tool_dir/$archive"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_checksums.txt" -o "$tool_dir/checksums.txt"
+          (cd "$tool_dir"; grep " ${archive}$" checksums.txt | sha256sum --check; tar -xzf "$archive" gitleaks)
+          "$tool_dir/gitleaks" git . --redact=100 --no-banner --log-opts="--all"

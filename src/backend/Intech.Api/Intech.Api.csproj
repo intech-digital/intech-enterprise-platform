@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../Intech.BuildingBlocks/Intech.BuildingBlocks.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+  </ItemGroup>
+  <ItemGroup><Content Update="appsettings.Local.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Intech.Sales\Intech.Sales.csproj" />
+  </ItemGroup>
+  <ItemGroup><ProjectReference Include="../Intech.Notifications/Intech.Notifications.csproj" /></ItemGroup>
+</Project>

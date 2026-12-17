@@ -1,0 +1,30 @@
+name: intech-ep-foundation
+services:
+  postgres:
+    image: postgres:17.9-alpine@sha256:c7526c0f6c3f30260a563d7bcf8ad778effac59a44f8ffa86678c35418338609
+    environment:
+      POSTGRES_DB: intech_foundation
+      POSTGRES_USER: intech_local
+      POSTGRES_PASSWORD: ${INTECH_POSTGRES_PASSWORD:?Run node tools/setup-local.cjs}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["intech_ep_postgres:/var/lib/postgresql/data"]
+    networks: [local]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U intech_local -d intech_foundation"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.4.8-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    ports: ["127.0.0.1:56379:6379"]
+    networks: [local]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+networks:
+  local: {}
+volumes:
+  intech_ep_postgres:

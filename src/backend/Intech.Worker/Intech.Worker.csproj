@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <ItemGroup>
+    <ProjectReference Include="../Intech.BuildingBlocks/Intech.BuildingBlocks.csproj" />
+    <ProjectReference Include="../Intech.Sales/Intech.Sales.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+  <ItemGroup><ProjectReference Include="../Intech.Notifications/Intech.Notifications.csproj" /></ItemGroup>
+</Project>

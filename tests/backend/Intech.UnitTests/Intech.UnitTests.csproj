@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <ProjectReference Include="../../../src/backend/Intech.BuildingBlocks/Intech.BuildingBlocks.csproj" />
+    <ProjectReference Include="../../../src/backend/Intech.DataMigration/Intech.DataMigration.csproj" />
+  </ItemGroup>
+  <ItemGroup><None Include="../../fixtures/business.synthetic.json" Link="business.synthetic.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><None Include="../../fixtures/scrypt.synthetic.json" Link="scrypt.synthetic.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+</Project>

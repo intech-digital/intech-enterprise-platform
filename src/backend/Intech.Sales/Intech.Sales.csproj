@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><ProjectReference Include="../Intech.BuildingBlocks/Intech.BuildingBlocks.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../Intech.Notifications/Intech.Notifications.csproj" /></ItemGroup>
+</Project>

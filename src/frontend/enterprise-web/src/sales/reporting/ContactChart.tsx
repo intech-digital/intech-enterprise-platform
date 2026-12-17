@@ -1,0 +1,9 @@
+import { Box, Stack, Typography } from '@mui/material';
+import type { Dashboard } from '../contracts';
+import { DataTable } from '../shared';
+
+export default function ContactChart({ dashboard:d }: { dashboard:Dashboard }) {
+  const rows=Array.from({length:12},(_,i)=>({key:String(i+1),customers:d.customerMonths.find(g=>g.key===String(i+1))?.count||0,opportunities:d.opportunityMonths.find(g=>g.key===String(i+1))?.count||0}));
+  const maximum=Math.max(1,...rows.flatMap(r=>[r.customers,r.opportunities]));
+  return <><Stack direction="row" gap={2} mb={2}><Typography variant="caption" color="primary.main">Khách hàng mới</Typography><Typography variant="caption" sx={{color:'#1d4ed8'}}>Cơ hội mới</Typography></Stack><Box role="img" aria-label="Biểu đồ khách hàng và cơ hội mới theo 12 tháng; số liệu chi tiết ở bảng bên dưới" sx={{display:'grid',gridTemplateColumns:'repeat(12,minmax(0,1fr))',gap:{xs:.3,sm:1},height:220,mb:2}}>{rows.map(r=><Box key={r.key} sx={{display:'flex',flexDirection:'column',minWidth:0}}><Box sx={{flex:1,display:'flex',alignItems:'flex-end',justifyContent:'center',gap:.25,borderBottom:'1px solid',borderColor:'divider'}}>{[['Khách hàng',r.customers,'#0f6b5c'],['Cơ hội',r.opportunities,'#1d4ed8']].map(([label,count,color])=><Box key={label} title={`${label}: ${count}`} sx={{bgcolor:color,width:'40%',height:Number(count)/maximum*100+'%',minHeight:Number(count)>0?2:0}}/>)}</Box><Typography textAlign="center" fontSize={11} mt={1}>T{r.key}</Typography></Box>)}</Box><Box component="details"><Box component="summary" sx={{cursor:'pointer',fontSize:13,color:'primary.main',py:1}}>Xem số liệu từng tháng</Box><DataTable label="Contact mới theo tháng" rows={rows} columns={[{label:'Tháng',render:r=>'T'+r.key},{label:'Khách mới',render:r=>r.customers,right:true},{label:'Cơ hội mới',render:r=>r.opportunities,right:true}]}/></Box></>;
+}

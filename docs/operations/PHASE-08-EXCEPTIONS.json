@@ -1,0 +1,1152 @@
+{
+  "evidence": "Approved protected source snapshot; opaque references only",
+  "blockingChecks": 78,
+  "reviewChecks": 33,
+  "exceptions": [
+    {
+      "Reference": "901a5e29-026e-586a-b10f-3293bb6d45de",
+      "Category": "privileged_identity_mapping_requires_approval",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Explicit role/scope approval; no automatic BGD/global/director grant",
+      "ApprovalStatus": "APPROVED_INACTIVE_VIEWER_ONLY",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "APPROVED_RESTRICTED_MIGRATION",
+      "ActivationApprovalStatus": "PENDING",
+      "Disposition": "Inactive viewer; no credentials or global grants",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "62f3c5af-e6e3-59ae-b6ce-64dee312f01b",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "817e002d-ff40-5eba-a0be-a7ae3835283d",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "fc5871e2-d037-5995-b3a3-6b9880a66a11",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "2f0c3d89-1503-5f21-836c-8e7bc003ce65",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "9ec8dca2-a30e-5324-8b04-be543b0f75b1",
+      "Category": "privileged_identity_mapping_requires_approval",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Explicit role/scope approval; no automatic BGD/global/director grant",
+      "ApprovalStatus": "APPROVED_INACTIVE_VIEWER_ONLY",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "APPROVED_RESTRICTED_MIGRATION",
+      "ActivationApprovalStatus": "PENDING",
+      "Disposition": "Inactive viewer; no credentials or global grants",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "0a98a641-a03c-54ac-8221-c96f239d690e",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "3d210575-8cd0-5ffd-827a-66fbbcc42455",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "fe4de042-e730-549d-9f12-3f42bb8faef9",
+      "Category": "company_mapping_unresolved",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve source company aliases; no guessed company",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-company-code-and-composite"
+    },
+    {
+      "Reference": "f1283b9e-3369-50c7-a233-3ef3b511bcac",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "e3ed4a7a-a55c-59ef-b30d-035f5c6bacbc",
+      "Category": "company_mapping_unresolved",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve source company aliases; no guessed company",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-company-code-and-composite"
+    },
+    {
+      "Reference": "eeca4bc8-f16a-5c79-be6f-7368b7eeb7ad",
+      "Category": "privileged_identity_mapping_requires_approval",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Explicit role/scope approval; no automatic BGD/global/director grant",
+      "ApprovalStatus": "APPROVED_INACTIVE_VIEWER_ONLY",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "APPROVED_RESTRICTED_MIGRATION",
+      "ActivationApprovalStatus": "PENDING",
+      "Disposition": "Inactive viewer; no credentials or global grants",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "8eeec847-dce3-5708-bdc0-e94f166b4cee",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "0aaea032-39ac-52be-aeb2-4ce64e7a6fe9",
+      "Category": "company_mapping_unresolved",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve source company aliases; no guessed company",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-company-code-and-composite"
+    },
+    {
+      "Reference": "366e6fdc-ea13-51d8-888c-26b76eef0faf",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "60fc35cb-5712-5ad8-bfd5-c12620e9b434",
+      "Category": "privileged_identity_mapping_requires_approval",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Explicit role/scope approval; no automatic BGD/global/director grant",
+      "ApprovalStatus": "APPROVED_INACTIVE_VIEWER_ONLY",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "APPROVED_RESTRICTED_MIGRATION",
+      "ActivationApprovalStatus": "PENDING",
+      "Disposition": "Inactive viewer; no credentials or global grants",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "611ffeae-d2a4-5be7-b174-225258abfc18",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "746596f1-4731-5e10-8018-9ae576b0077a",
+      "Category": "privileged_identity_mapping_requires_approval",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Explicit role/scope approval; no automatic BGD/global/director grant",
+      "ApprovalStatus": "APPROVED_INACTIVE_VIEWER_ONLY",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "APPROVED_RESTRICTED_MIGRATION",
+      "ActivationApprovalStatus": "PENDING",
+      "Disposition": "Inactive viewer; no credentials or global grants",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "7bd6c994-dc7f-5165-977a-883c5637fc61",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "c7d249f8-7489-5a36-8b91-005d59b384a6",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "c8cd3d5a-9bb9-5090-8f75-2e09bbf0ce1f",
+      "Category": "missing_or_ambiguous_owner",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Resolve staff key explicitly; no first-name match",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "acb2836f-d91a-59e6-a289-3f232a35aada",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "7ae44d47-1d57-5e8d-8d0c-525b4fcb3378",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "c3efde6f-2120-5971-8c6d-49e26d647725",
+      "Category": "missing_or_ambiguous_owner",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Resolve staff key explicitly; no first-name match",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "fc26383d-9bf4-5a1a-ab80-f4da5baa94e0",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "ce896665-4ca6-5055-97f9-96fcca232bf1",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "60b86acb-baf5-5d8e-a332-69d724bb1750",
+      "Category": "missing_or_ambiguous_owner",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Resolve staff key explicitly; no first-name match",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "a1009a3a-761a-5610-ad6c-b63e0dfcb2c9",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "b50b3f32-bfd2-54cf-8d34-c0b5bc1a24b9",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "c1c26b70-d5d5-5b05-870e-d4a27551912c",
+      "Category": "company_mapping_unresolved",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve source company aliases; no guessed company",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-company-code-and-composite"
+    },
+    {
+      "Reference": "ff21e361-126b-5518-aab5-d4490042cb21",
+      "Category": "missing_or_ambiguous_owner",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Resolve staff key explicitly; no first-name match",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "5a5b3f89-b0c7-5f22-8b22-150e5e882569",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "1a0aa234-a6cd-5cbe-8ff9-e81122ed8ad8",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "59eb08df-3e0e-5358-a520-b97ac1730237",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "a6ff3ee5-ee08-589c-9277-22035551e23c",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "27c0f13e-bb81-531f-9c34-326ecd27c959",
+      "Category": "company_mapping_unresolved",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve source company aliases; no guessed company",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-company-code-and-composite"
+    },
+    {
+      "Reference": "34843747-f0dd-5de5-b252-372c90dfa236",
+      "Category": "owner_company_relationship",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Business owner approves correct assignment and membership",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "7903cf8b-bbd7-54ac-95b6-0c4a69c81d5d",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "18d6857d-0578-51ef-842a-eaad14789a2e",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "6294f81e-e228-5318-a241-a83b9e3084ab",
+      "Category": "company_mapping_unresolved",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve source company aliases; no guessed company",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-company-code-and-composite"
+    },
+    {
+      "Reference": "96d92dcb-eada-5801-ba35-0216e62e740e",
+      "Category": "owner_company_relationship",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Business owner approves correct assignment and membership",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "85eecb49-bd94-5e57-ad59-e1d55536e5a0",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "54ea22d4-b7b4-56dc-8ed0-14199f798416",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "b9b53b2b-dc27-536f-ae4d-f7974ec5e923",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "d1b8f3c8-d78e-5fb1-8202-235993358f9f",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "588aa189-4c26-5e8f-a9ab-2e427cef68e9",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "1d4f3836-5bbf-5906-a537-165e2aab2695",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "042e8df5-fa13-5401-aa36-9d4df28b0cf4",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "9c3f466a-fa5b-55ac-b6d3-9ecd6916484d",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "5a4e29af-cace-54a0-828b-29058b813f41",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "acd6b0eb-2f38-5c30-9467-fb1bbc30144c",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "8ffdb50d-5104-5329-bf58-78aabaf606f7",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "0d2c83bb-eb1d-5938-8f49-b9701b8b2636",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "f3c0f948-258e-5d28-9505-d4d378913e24",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "45fb80c9-4d61-5d11-bc11-60ab50b75e40",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "a4b2af8b-78bb-581c-acdc-c7eca1d9c474",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "326c1248-f11d-507c-8923-c4c11b5445ea",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "e5ddfe8f-b462-541e-a12f-909e206b0cd1",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "d61d591d-90de-5de4-bb25-3686d988e849",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "1c5d42e5-ccf4-5f3b-b50b-9d0d0653f3d9",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "36731ac0-7b61-5beb-8796-23b791e325bf",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "6da2f56c-4ea5-58b7-a8a0-5a94fcf09fa3",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "5a002bac-c9df-5697-8c4a-fabedefeb4bf",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "dd34f840-f4cc-5fa9-b026-100df78c8b17",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "9a83da3f-bdb8-5947-9960-c5a397083cf3",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "709a12eb-9cd9-57e9-bfb0-f1db7a25c2b1",
+      "Category": "company_mapping_unresolved",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve source company aliases; no guessed company",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-company-code-and-composite"
+    },
+    {
+      "Reference": "7c349ec4-ae0a-578f-86da-87fb5123a3c7",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "d7aa3a4c-0ffd-5ac1-b00b-3acb3a7556f8",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "3586182f-c692-5ff8-95ef-e732f28b44e3",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "74c633a6-a945-55fd-9ea7-d5fc75d39953",
+      "Category": "missing_customer_reference",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Recover or approve original customer relationship; do not invent customer",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "bfa7113d-acfd-561a-941e-8d79854c519c",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "a6463d1a-d053-5366-b343-08512b5e3fb7",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "4d7e0de8-1d4c-52d4-88a0-9f2a43befc8c",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "b40bfb06-c074-5e91-b07c-4062e5d58554",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "16f3aef1-93ff-57dc-b436-82d1d6e2dda0",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "62f93de6-fc8a-5ad4-a969-d737caae5ac3",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "e8c23bcb-4ef0-50c0-9607-aac2ede8407f",
+      "Category": "customer_company_relationship",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve cross-company policy or correct source mapping without weakening FK",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "b5f47949-a8c7-54ff-8181-c851504a263c",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "da35f96b-91f9-5f25-bc40-4cb580265a52",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "b321f5f3-f577-5110-9cf6-c8887eaa956e",
+      "Category": "customer_company_relationship",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve cross-company policy or correct source mapping without weakening FK",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "06a06be7-8211-5fa3-a80a-6b808937d3af",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "d575be2b-f774-57de-a8e3-b26ef83cde76",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "b5924ad0-9df1-5aab-a7b3-6b79746c9428",
+      "Category": "customer_company_relationship",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve cross-company policy or correct source mapping without weakening FK",
+      "ApprovalStatus": "PENDING",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "BUSINESS_REPAIR_PENDING",
+      "MigrationDisposition": "APPROVED_QUARANTINE_WITH_DEPENDENCIES",
+      "ApprovalReference": "user-phase081-partial-inactive-viewer-20261216"
+    },
+    {
+      "Reference": "e8944516-da4a-5a96-a55a-b24ca3a80089",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "56645f65-e894-5add-904a-65fbe1dfee5a",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "06726e90-bb66-5161-b80c-ae5a6a9e8a08",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "c92bd718-9429-51f9-a292-f8f35b589e53",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "672dfab6-091f-5ba8-b662-7699ec726499",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "97b78405-9479-5ea3-843b-4bec25bb8d1a",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "f592e4cd-bb90-5c34-968f-e86c325f19c0",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "81b621de-ebc8-5329-bc86-2a5b75bb2ac7",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "9d4fcdc8-0342-5693-9077-c511eee19bd9",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "19e069a7-13c6-5edf-beb0-00d4480f042a",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "d572ba07-c38f-5b34-939e-0fa9bb0952f0",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "b8a91703-ea47-5289-8ba1-66ac7ac04f15",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "eb1ab1f9-ca2e-51f7-89cd-60b8b17563ff",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "4089e2d7-69c2-526f-a23b-8e61cb671d6b",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "4d44a58a-2f28-57c7-8613-c3bf4ae6341f",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "ed33b92c-9511-5d69-afa4-c5d49b12861d",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "1d7d9c9c-f1a7-59d9-8e23-83326928dd43",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "50955f02-e7cf-5a93-8327-10897c6d36c8",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "bb98866a-42f2-524f-9d46-57727f872e98",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "1d40a3b4-e627-561b-aa00-295a88be0f10",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "db3cd608-c202-5203-a30b-cc113a26ff81",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "7181fc85-be37-517c-bb7d-cd1611f65999",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "bfe9a44a-ba21-556c-b41e-adb8afe16074",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "6fdba83e-bbfe-51f5-b7b9-03bced42256f",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "85503a50-c1e9-51c5-b841-c9571e2ba700",
+      "Category": "missing_creation_timestamp",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Preserve absence; approve provenance/date policy; never default to current time",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "unique-explicit-creation-event-ts-vn-date"
+    },
+    {
+      "Reference": "07fe10bf-05ca-5fef-abc4-4b54bd8b65c6",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    },
+    {
+      "Reference": "803cac0c-d359-551a-9dae-d6516fc4e574",
+      "Category": "historical_creator_label_preserved_in_staging",
+      "Severity": "REVIEW",
+      "ProposedResolution": "Map unique actor UUID when verified; retain historical source label",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "verified-staff-key-actor"
+    },
+    {
+      "Reference": "0f497e87-6fab-5344-9ae0-f102406a78bc",
+      "Category": "business_unit_mapping_requires_review",
+      "Severity": "BLOCKING",
+      "ProposedResolution": "Approve deterministic source BU -> existing Company/BusinessUnit mapping; do not discard BU",
+      "ApprovalStatus": "NOT_REQUIRED_DETERMINISTIC",
+      "OriginalApprovalStatus": "PENDING",
+      "ResolutionStatus": "RESOLVED_DETERMINISTIC",
+      "MappingRule": "cfg-units-exact-composite"
+    }
+  ],
+  "phase081": {
+    "snapshot": "0da64277d9f2475dac58ba1c8ee95832",
+    "mappingVersion": "legacy-mapping-v1",
+    "originalBlocking": 78,
+    "resolvedBlocking": 68,
+    "remainingBlocking": 10,
+    "originalReview": 33,
+    "deterministicallyResolvedReview": 28,
+    "approvedRestrictedReview": 5,
+    "unresolvedMigrationReview": 0,
+    "privilegedActivation": "NOT APPROVED",
+    "approvalReference": "user-phase081-partial-inactive-viewer-20261216",
+    "quarantinedCustomers": 6,
+    "quarantinedOpportunities": 7
+  }
+}

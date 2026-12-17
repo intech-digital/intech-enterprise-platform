@@ -1,0 +1,21 @@
+import {clearNotificationClient} from './notifications/pwa';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link as RouterLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
+import { Alert, Button, LinearProgress } from '@mui/material';
+import { coreApi, clearCsrf, CoreError, type Session } from './core-api';
+export const useSession = () => useQuery({ queryKey: ['session'], queryFn: () => coreApi<Session>('/api/auth/me'), retry: false, staleTime: 0 });
+export function SessionLinks() {
+  const session = useSession(); const cache = useQueryClient(); const navigate = useNavigate();
+  const cleared = () => { clearCsrf(); cache.clear(); navigate('/login'); };
+  const logout = useMutation({ mutationFn: async () => { await clearNotificationClient(); return coreApi('/api/auth/logout', 'POST'); }, onSuccess: cleared, onError: e => { if (e instanceof CoreError && e.status === 401) cleared(); } });
+  return session.data ? <><Button color="inherit" component={RouterLink} to="/profile">{session.data.user.displayName}</Button><Button color="inherit" disabled={logout.isPending} onClick={() => logout.mutate()}>Đăng xuất</Button>{logout.isError && <Alert severity="error">{errorText(logout.error)}</Alert>}</> : <Button color="inherit" component={RouterLink} to="/login">Đăng nhập</Button>;
+}
+export function CoreGuard({ admin = false }: { admin?: boolean }) {
+  const s = useSession();
+  if (s.isPending) return <LinearProgress aria-label="Đang tải phiên"/>;
+  if (!s.data) return <Navigate to="/login" replace/>;
+  if (s.data.user.mustChangePassword) return <Navigate to="/password" replace/>;
+  if (admin && !['director', 'admin'].includes(s.data.user.role)) return <Alert severity="error">Bạn không có quyền truy cập trang này.</Alert>;
+  return <Outlet/>;
+}
+const errorText = (e: Error | null) => e instanceof CoreError ? e.message : 'Request failed';

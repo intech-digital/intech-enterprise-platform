@@ -1,0 +1,23 @@
+# Checklist Phase06
+
+- [x] Đọc authorization/AGENTS/implementation/docs/legacyreferences cần thiết; bảo toàn263targetfiles và63legacyhash/status.
+- [x] ReverifyPhase05 baseline/CoreSalesmigrations/Demoaccounts/businesscounts và gaps.
+- [x] Notificationmodule/schema/contracts, Core refs và Sales adapter; không duplicateissue/auth/org/reportoutbox.
+- [x] Explicitbaseline/nohistoricalreplay, persistentoccurrence/cursors/eventdedup/concurrentscan.
+- [x] RecipientUUID/currentgrant/resourceauth; director explicitgrant, admin/viewernone; no broadcast.
+- [x] Persistentinbox/read/readall/count/pagination/filter/detail/currentcondition/history; no autopurge.
+- [x] Subscriptionvalidkeys/endpointallowlist/browser+sessionbinding/renew/revoke/expiry, peruser/perdevicepreferences, logoutisolation.
+- [x] VAPIDpubliconly/privatekeyignore, encryptedsubscription, no externalegress.
+- [x] Workerexisting/claims/leases/outbox/attempt/retry/backoff+jitter/RetryAfter/ambiguity/partialdevicefailure.
+- [x] Standards.NETpackagecompatibility/license/audit và isolatedprotocolsink.
+- [x] Reactmobile/desktop/PWAmanifest/icons/SW/staticcache/offline/installguide/permissiondenied/unsupported/shellbadge.
+- [x] Review StructuredReport/current snapshot authorization; no unapproved reportpush.
+- [x] Additivemigration/freshTestPG/FoundationDemo/idempotent/data+credentialpreservation.
+- [x] Focusedtests/sourceguard/audit/secrets/WorkerCLI và actualscreenshots.
+- [x] Bộ hồi quy cuối: 234 PASS, 0 FAIL, 0 SKIP; giữ toàn bộ suite trước và bổ sung 42 test.
+- [ ] NativeOSnotificationdisplay — NOT VERIFIED, Chromiumpermissiondenied.
+- [ ] PhysicalAndroid/iOSinstall/backgroundpush — NOT RUN.
+- [ ] ActualexternalWebPush/ProductionSMTP — NOT RUN.
+- [ ] Businesspolicy/UAT/fullsecurity/performance/WCAG/remoteCI — NOT RUN.
+- [ ] ActualS3 — BLOCKED riêng.
+- [ ] Phase07 — chưa bắt đầu; dừnggatePhase06.

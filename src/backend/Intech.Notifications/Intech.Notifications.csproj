@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Intech.BuildingBlocks/Intech.BuildingBlocks.csproj" />
+    <PackageReference Include="Lib.Net.Http.WebPush" />
+  </ItemGroup>
+</Project>

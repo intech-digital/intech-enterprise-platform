@@ -1,0 +1,56 @@
+using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Core;
+using Intech.Notifications;
+using Intech.Sales.Application;
+using Intech.Sales.Infrastructure;
+using Intech.Sales.Automation;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+var builder=Host.CreateApplicationBuilder(args);
+if(builder.Environment.IsDevelopment())builder.Configuration.AddJsonFile("appsettings.Local.json",optional:true).AddEnvironmentVariables();
+LocalSafety.Validate(builder.Configuration,builder.Environment.EnvironmentName);
+ReportingRuntime.Validate(builder.Configuration,builder.Environment.EnvironmentName);
+new NotificationRuntime(builder.Configuration,builder.Environment.EnvironmentName).Validate();
+builder.Logging.ClearProviders();builder.Logging.AddProvider(new SafeLogProvider());
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddDbContext<FoundationDbContext>(o=>o.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")));
+builder.Services.AddDbContext<SalesDbContext>(o=>o.UseNpgsql(builder.Configuration.GetConnectionString("Postgres"),n=>n.MigrationsHistoryTable("__SalesMigrationsHistory","sales")));
+builder.Services.AddDbContext<NotificationDbContext>(o=>o.UseNpgsql(builder.Configuration.GetConnectionString("Postgres"),n=>n.MigrationsHistoryTable("__NotificationMigrationsHistory","notifications")));
+builder.Services.AddScoped<SalesService>();builder.Services.AddScoped<SalesReports>();builder.Services.AddSalesAutomation(builder.Environment.EnvironmentName);
+builder.Services.AddNotifications(builder.Environment.EnvironmentName);builder.Services.AddScoped<INotificationSource,SalesNotificationSource>();
+builder.Services.AddHostedService<PlatformWorker>();
+using var cancellation=new CancellationTokenSource();if(args.Contains("--smoke"))cancellation.CancelAfter(TimeSpan.FromSeconds(1));
+await builder.Build().RunAsync(cancellation.Token);
+
+public sealed class PlatformWorker(ILogger<PlatformWorker> logger,IServiceScopeFactory scopes,IConfiguration config,TimeProvider clock):BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        logger.LogInformation(new EventId(100),"{Code}","worker_started_v0.1.0");
+        var reporting=config.GetValue<bool>("Reporting:WorkerEnabled");var notifications=config.GetValue<bool>("Notifications:WorkerEnabled");
+        try{
+            if(!reporting&&!notifications)await Task.Delay(Timeout.InfiniteTimeSpan,stoppingToken);
+            else do{
+                if(reporting)try{
+                    await using var scope=scopes.CreateAsyncScope();var s=scope.ServiceProvider.GetRequiredService<ReportCoordinator>();
+                    await s.EvaluateSchedules(stoppingToken);await s.RefreshConfiguredAlerts(stoppingToken);
+                    for(var i=0;i<4&&!stoppingToken.IsCancellationRequested;i++)if(!await s.GenerateOne(stoppingToken))break;
+                    for(var i=0;i<20&&!stoppingToken.IsCancellationRequested;i++)if(!await s.DispatchOne(stoppingToken))break;
+                }catch(OperationCanceledException)when(stoppingToken.IsCancellationRequested){break;}catch{logger.LogWarning(new EventId(505),"{Code}","report_worker_cycle_failed");}
+                if(notifications)try{
+                    await using var scope=scopes.CreateAsyncScope();var s=scope.ServiceProvider.GetRequiredService<NotificationCoordinator>();
+                    await s.ScanDue(ct:stoppingToken);
+                    for(var i=0;i<4&&!stoppingToken.IsCancellationRequested;i++)if(!await s.ProcessEvent(stoppingToken))break;
+                    for(var i=0;i<20&&!stoppingToken.IsCancellationRequested;i++)if(!await s.Dispatch(stoppingToken))break;
+                }catch(OperationCanceledException)when(stoppingToken.IsCancellationRequested){break;}catch{logger.LogWarning(new EventId(606),"{Code}","notification_worker_cycle_failed");}
+                if(Environment.GetCommandLineArgs().Contains("--once"))break;
+                await Task.Delay(TimeSpan.FromSeconds(5),clock,stoppingToken);
+            }while(!stoppingToken.IsCancellationRequested);
+        }catch(OperationCanceledException)when(stoppingToken.IsCancellationRequested){}
+        logger.LogInformation(new EventId(101),"{Code}","worker_stopped");
+    }
+}

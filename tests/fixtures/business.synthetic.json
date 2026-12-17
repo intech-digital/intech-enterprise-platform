@@ -1,0 +1,1023 @@
+{
+  "synthetic": true,
+  "schemaVersion": 1,
+  "docs": {
+    "cfg/staff": {
+      "members": [
+        {
+          "key": "fixture-user-0",
+          "username": "fixture-user-0",
+          "name": "Synthetic User 0",
+          "role": "director",
+          "co": "BGD",
+          "active": true
+        },
+        {
+          "key": "fixture-user-1",
+          "username": "fixture-user-1",
+          "name": "Synthetic User 1",
+          "role": "sale",
+          "co": "ISV",
+          "active": true
+        },
+        {
+          "key": "fixture-user-2",
+          "username": "fixture-user-2",
+          "name": "Synthetic User 2",
+          "role": "sale",
+          "co": "INSTI",
+          "active": true
+        },
+        {
+          "key": "fixture-user-3",
+          "username": "fixture-user-3",
+          "name": "Synthetic User 3",
+          "role": "sale",
+          "co": "ISV",
+          "active": true
+        },
+        {
+          "key": "fixture-user-4",
+          "username": "fixture-user-4",
+          "name": "Synthetic User 4",
+          "role": "sale",
+          "co": "INSTI",
+          "active": true
+        },
+        {
+          "key": "fixture-user-5",
+          "username": "fixture-user-5",
+          "name": "Synthetic User 5",
+          "role": "sale",
+          "co": "ISV",
+          "active": true
+        },
+        {
+          "key": "fixture-user-6",
+          "username": "fixture-user-6",
+          "name": "Synthetic User 6",
+          "role": "sale",
+          "co": "INSTI",
+          "active": true
+        },
+        {
+          "key": "fixture-user-7",
+          "username": "fixture-user-7",
+          "name": "Synthetic User 7",
+          "role": "sale",
+          "co": "ISV",
+          "active": true
+        },
+        {
+          "key": "fixture-user-8",
+          "username": "fixture-user-8",
+          "name": "Synthetic User 8",
+          "role": "sale",
+          "co": "INSTI",
+          "active": true
+        },
+        {
+          "key": "fixture-user-9",
+          "username": "fixture-user-9",
+          "name": "Synthetic User 9",
+          "role": "sale",
+          "co": "ISV",
+          "active": true
+        },
+        {
+          "key": "fixture-user-10",
+          "username": "fixture-user-10",
+          "name": "Synthetic User 10",
+          "role": "sale",
+          "co": "INSTI",
+          "active": true
+        },
+        {
+          "key": "fixture-user-11",
+          "username": "fixture-user-11",
+          "name": "Synthetic User 11",
+          "role": "sale",
+          "co": "ISV",
+          "active": true
+        }
+      ]
+    },
+    "customers/fixture-0": {
+      "name": "Synthetic Customer 0",
+      "unit": "INSTI",
+      "sale": "Synthetic User 1",
+      "email": "fixture-0@example.invalid"
+    },
+    "customers/fixture-1": {
+      "name": "Synthetic Customer 1",
+      "unit": "ISV",
+      "sale": "Synthetic User 2",
+      "email": "fixture-1@example.invalid"
+    },
+    "customers/fixture-2": {
+      "name": "Synthetic Customer 2",
+      "unit": "INSTI",
+      "sale": "Synthetic User 3",
+      "email": "fixture-2@example.invalid"
+    },
+    "customers/fixture-3": {
+      "name": "Synthetic Customer 3",
+      "unit": "ISV",
+      "sale": "Synthetic User 4",
+      "email": "fixture-3@example.invalid"
+    },
+    "customers/fixture-4": {
+      "name": "Synthetic Customer 4",
+      "unit": "INSTI",
+      "sale": "Synthetic User 5",
+      "email": "fixture-4@example.invalid"
+    },
+    "customers/fixture-5": {
+      "name": "Synthetic Customer 5",
+      "unit": "ISV",
+      "sale": "Synthetic User 6",
+      "email": "fixture-5@example.invalid"
+    },
+    "customers/fixture-6": {
+      "name": "Synthetic Customer 6",
+      "unit": "INSTI",
+      "sale": "Synthetic User 7",
+      "email": "fixture-6@example.invalid"
+    },
+    "customers/fixture-7": {
+      "name": "Synthetic Customer 7",
+      "unit": "ISV",
+      "sale": "Synthetic User 8",
+      "email": "fixture-7@example.invalid"
+    },
+    "customers/fixture-8": {
+      "name": "Synthetic Customer 8",
+      "unit": "INSTI",
+      "sale": "Synthetic User 9",
+      "email": "fixture-8@example.invalid"
+    },
+    "customers/fixture-9": {
+      "name": "Synthetic Customer 9",
+      "unit": "ISV",
+      "sale": "Synthetic User 10",
+      "email": "fixture-9@example.invalid"
+    },
+    "customers/fixture-10": {
+      "name": "Synthetic Customer 10",
+      "unit": "INSTI",
+      "sale": "Synthetic User 11",
+      "email": "fixture-10@example.invalid"
+    },
+    "customers/fixture-11": {
+      "name": "Synthetic Customer 11",
+      "unit": "ISV",
+      "sale": "Synthetic User 1",
+      "email": "fixture-11@example.invalid"
+    },
+    "customers/fixture-12": {
+      "name": "Synthetic Customer 12",
+      "unit": "INSTI",
+      "sale": "Synthetic User 2",
+      "email": "fixture-12@example.invalid"
+    },
+    "customers/fixture-13": {
+      "name": "Synthetic Customer 13",
+      "unit": "ISV",
+      "sale": "Synthetic User 3",
+      "email": "fixture-13@example.invalid"
+    },
+    "customers/fixture-14": {
+      "name": "Synthetic Customer 14",
+      "unit": "INSTI",
+      "sale": "Synthetic User 4",
+      "email": "fixture-14@example.invalid"
+    },
+    "customers/fixture-15": {
+      "name": "Synthetic Customer 15",
+      "unit": "ISV",
+      "sale": "Synthetic User 5",
+      "email": "fixture-15@example.invalid"
+    },
+    "customers/fixture-16": {
+      "name": "Synthetic Customer 16",
+      "unit": "INSTI",
+      "sale": "Synthetic User 6",
+      "email": "fixture-16@example.invalid"
+    },
+    "customers/fixture-17": {
+      "name": "Synthetic Customer 17",
+      "unit": "ISV",
+      "sale": "Synthetic User 7",
+      "email": "fixture-17@example.invalid"
+    },
+    "customers/fixture-18": {
+      "name": "Synthetic Customer 18",
+      "unit": "INSTI",
+      "sale": "Synthetic User 8",
+      "email": "fixture-18@example.invalid"
+    },
+    "customers/fixture-19": {
+      "name": "Synthetic Customer 19",
+      "unit": "ISV",
+      "sale": "Synthetic User 9",
+      "email": "fixture-19@example.invalid"
+    },
+    "customers/fixture-20": {
+      "name": "Synthetic Customer 20",
+      "unit": "INSTI",
+      "sale": "Synthetic User 10",
+      "email": "fixture-20@example.invalid"
+    },
+    "customers/fixture-21": {
+      "name": "Synthetic Customer 21",
+      "unit": "ISV",
+      "sale": "Synthetic User 11",
+      "email": "fixture-21@example.invalid"
+    },
+    "customers/fixture-22": {
+      "name": "Synthetic Customer 22",
+      "unit": "INSTI",
+      "sale": "Synthetic User 1",
+      "email": "fixture-22@example.invalid"
+    },
+    "customers/fixture-23": {
+      "name": "Synthetic Customer 23",
+      "unit": "ISV",
+      "sale": "Synthetic User 2",
+      "email": "fixture-23@example.invalid"
+    },
+    "deals/fixture-0": {
+      "name": "Synthetic Opportunity 0",
+      "cid": "fixture-0",
+      "unit": "INSTI",
+      "stage": "moi",
+      "value": 1000000,
+      "sale": "Synthetic User 1",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1000000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-1": {
+      "name": "Synthetic Opportunity 1",
+      "cid": "fixture-1",
+      "unit": "ISV",
+      "stage": "khao_sat",
+      "value": 1100000,
+      "sale": "Synthetic User 2",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1100000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-2": {
+      "name": "Synthetic Opportunity 2",
+      "cid": "fixture-2",
+      "unit": "INSTI",
+      "stage": "bao_gia",
+      "value": 1200000,
+      "sale": "Synthetic User 3",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1200000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-3": {
+      "name": "Synthetic Opportunity 3",
+      "cid": "fixture-3",
+      "unit": "ISV",
+      "stage": "cham_soc",
+      "value": 1300000,
+      "sale": "Synthetic User 4",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1300000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-4": {
+      "name": "Synthetic Opportunity 4",
+      "cid": "fixture-4",
+      "unit": "INSTI",
+      "stage": "thuong_thao",
+      "value": 1400000,
+      "sale": "Synthetic User 5",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1400000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-5": {
+      "name": "Synthetic Opportunity 5",
+      "cid": "fixture-5",
+      "unit": "ISV",
+      "stage": "ket_thuc",
+      "value": 1500000,
+      "sale": "Synthetic User 6",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1500000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-6": {
+      "name": "Synthetic Opportunity 6",
+      "cid": "fixture-6",
+      "unit": "INSTI",
+      "stage": "trung",
+      "value": 1600000,
+      "sale": "Synthetic User 7",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1600000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-7": {
+      "name": "Synthetic Opportunity 7",
+      "cid": "fixture-7",
+      "unit": "ISV",
+      "stage": "mat",
+      "value": 1700000,
+      "sale": "Synthetic User 8",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1700000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-8": {
+      "name": "Synthetic Opportunity 8",
+      "cid": "fixture-8",
+      "unit": "INSTI",
+      "stage": "khong_cs",
+      "value": 1800000,
+      "sale": "Synthetic User 9",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1800000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-9": {
+      "name": "Synthetic Opportunity 9",
+      "cid": "fixture-9",
+      "unit": "ISV",
+      "stage": "moi",
+      "value": 1900000,
+      "sale": "Synthetic User 10",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 1900000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-10": {
+      "name": "Synthetic Opportunity 10",
+      "cid": "fixture-10",
+      "unit": "INSTI",
+      "stage": "khao_sat",
+      "value": 2000000,
+      "sale": "Synthetic User 11",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2000000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-11": {
+      "name": "Synthetic Opportunity 11",
+      "cid": "fixture-11",
+      "unit": "ISV",
+      "stage": "bao_gia",
+      "value": 2100000,
+      "sale": "Synthetic User 1",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2100000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-12": {
+      "name": "Synthetic Opportunity 12",
+      "cid": "fixture-12",
+      "unit": "INSTI",
+      "stage": "cham_soc",
+      "value": 2200000,
+      "sale": "Synthetic User 2",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2200000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-13": {
+      "name": "Synthetic Opportunity 13",
+      "cid": "fixture-13",
+      "unit": "ISV",
+      "stage": "thuong_thao",
+      "value": 2300000,
+      "sale": "Synthetic User 3",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2300000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-14": {
+      "name": "Synthetic Opportunity 14",
+      "cid": "fixture-14",
+      "unit": "INSTI",
+      "stage": "ket_thuc",
+      "value": 2400000,
+      "sale": "Synthetic User 4",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2400000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-15": {
+      "name": "Synthetic Opportunity 15",
+      "cid": "fixture-15",
+      "unit": "ISV",
+      "stage": "trung",
+      "value": 2500000,
+      "sale": "Synthetic User 5",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2500000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-16": {
+      "name": "Synthetic Opportunity 16",
+      "cid": "fixture-16",
+      "unit": "INSTI",
+      "stage": "mat",
+      "value": 2600000,
+      "sale": "Synthetic User 6",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2600000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-17": {
+      "name": "Synthetic Opportunity 17",
+      "cid": "fixture-17",
+      "unit": "ISV",
+      "stage": "khong_cs",
+      "value": 2700000,
+      "sale": "Synthetic User 7",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2700000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-18": {
+      "name": "Synthetic Opportunity 18",
+      "cid": "fixture-18",
+      "unit": "INSTI",
+      "stage": "moi",
+      "value": 2800000,
+      "sale": "Synthetic User 8",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2800000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-19": {
+      "name": "Synthetic Opportunity 19",
+      "cid": "fixture-19",
+      "unit": "ISV",
+      "stage": "khao_sat",
+      "value": 2900000,
+      "sale": "Synthetic User 9",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 2900000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-20": {
+      "name": "Synthetic Opportunity 20",
+      "cid": "fixture-20",
+      "unit": "INSTI",
+      "stage": "bao_gia",
+      "value": 3000000,
+      "sale": "Synthetic User 10",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3000000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-21": {
+      "name": "Synthetic Opportunity 21",
+      "cid": "fixture-21",
+      "unit": "ISV",
+      "stage": "cham_soc",
+      "value": 3100000,
+      "sale": "Synthetic User 11",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3100000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-22": {
+      "name": "Synthetic Opportunity 22",
+      "cid": "fixture-22",
+      "unit": "INSTI",
+      "stage": "thuong_thao",
+      "value": 3200000,
+      "sale": "Synthetic User 1",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3200000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-23": {
+      "name": "Synthetic Opportunity 23",
+      "cid": "fixture-23",
+      "unit": "ISV",
+      "stage": "ket_thuc",
+      "value": 3300000,
+      "sale": "Synthetic User 2",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3300000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-24": {
+      "name": "Synthetic Opportunity 24",
+      "cid": "fixture-0",
+      "unit": "INSTI",
+      "stage": "trung",
+      "value": 3400000,
+      "sale": "Synthetic User 3",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3400000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-25": {
+      "name": "Synthetic Opportunity 25",
+      "cid": "fixture-1",
+      "unit": "ISV",
+      "stage": "mat",
+      "value": 3500000,
+      "sale": "Synthetic User 4",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3500000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-26": {
+      "name": "Synthetic Opportunity 26",
+      "cid": "fixture-2",
+      "unit": "INSTI",
+      "stage": "khong_cs",
+      "value": 3600000,
+      "sale": "Synthetic User 5",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3600000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-27": {
+      "name": "Synthetic Opportunity 27",
+      "cid": "fixture-3",
+      "unit": "ISV",
+      "stage": "moi",
+      "value": 3700000,
+      "sale": "Synthetic User 6",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3700000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-28": {
+      "name": "Synthetic Opportunity 28",
+      "cid": "fixture-4",
+      "unit": "INSTI",
+      "stage": "khao_sat",
+      "value": 3800000,
+      "sale": "Synthetic User 7",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3800000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-29": {
+      "name": "Synthetic Opportunity 29",
+      "cid": "fixture-5",
+      "unit": "ISV",
+      "stage": "bao_gia",
+      "value": 3900000,
+      "sale": "Synthetic User 8",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 3900000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-30": {
+      "name": "Synthetic Opportunity 30",
+      "cid": "fixture-6",
+      "unit": "INSTI",
+      "stage": "cham_soc",
+      "value": 4000000,
+      "sale": "Synthetic User 9",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4000000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-31": {
+      "name": "Synthetic Opportunity 31",
+      "cid": "fixture-7",
+      "unit": "ISV",
+      "stage": "thuong_thao",
+      "value": 4100000,
+      "sale": "Synthetic User 10",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4100000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-32": {
+      "name": "Synthetic Opportunity 32",
+      "cid": "fixture-8",
+      "unit": "INSTI",
+      "stage": "ket_thuc",
+      "value": 4200000,
+      "sale": "Synthetic User 11",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4200000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-33": {
+      "name": "Synthetic Opportunity 33",
+      "cid": "fixture-9",
+      "unit": "ISV",
+      "stage": "trung",
+      "value": 4300000,
+      "sale": "Synthetic User 1",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4300000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-34": {
+      "name": "Synthetic Opportunity 34",
+      "cid": "fixture-10",
+      "unit": "INSTI",
+      "stage": "mat",
+      "value": 4400000,
+      "sale": "Synthetic User 2",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4400000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-35": {
+      "name": "Synthetic Opportunity 35",
+      "cid": "fixture-11",
+      "unit": "ISV",
+      "stage": "khong_cs",
+      "value": 4500000,
+      "sale": "Synthetic User 3",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4500000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-36": {
+      "name": "Synthetic Opportunity 36",
+      "cid": "fixture-12",
+      "unit": "INSTI",
+      "stage": "moi",
+      "value": 4600000,
+      "sale": "Synthetic User 4",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4600000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-37": {
+      "name": "Synthetic Opportunity 37",
+      "cid": "fixture-13",
+      "unit": "ISV",
+      "stage": "khao_sat",
+      "value": 4700000,
+      "sale": "Synthetic User 5",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4700000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-38": {
+      "name": "Synthetic Opportunity 38",
+      "cid": "fixture-14",
+      "unit": "INSTI",
+      "stage": "bao_gia",
+      "value": 4800000,
+      "sale": "Synthetic User 6",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4800000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-39": {
+      "name": "Synthetic Opportunity 39",
+      "cid": "fixture-15",
+      "unit": "ISV",
+      "stage": "cham_soc",
+      "value": 4900000,
+      "sale": "Synthetic User 7",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 4900000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-40": {
+      "name": "Synthetic Opportunity 40",
+      "cid": "fixture-16",
+      "unit": "INSTI",
+      "stage": "thuong_thao",
+      "value": 5000000,
+      "sale": "Synthetic User 8",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 5000000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-41": {
+      "name": "Synthetic Opportunity 41",
+      "cid": "fixture-17",
+      "unit": "ISV",
+      "stage": "ket_thuc",
+      "value": 5100000,
+      "sale": "Synthetic User 9",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 5100000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-42": {
+      "name": "Synthetic Opportunity 42",
+      "cid": "fixture-18",
+      "unit": "INSTI",
+      "stage": "trung",
+      "value": 5200000,
+      "sale": "Synthetic User 10",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 5200000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-43": {
+      "name": "Synthetic Opportunity 43",
+      "cid": "fixture-19",
+      "unit": "ISV",
+      "stage": "mat",
+      "value": 5300000,
+      "sale": "Synthetic User 11",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 5300000,
+        "request": "Synthetic request"
+      }
+    },
+    "deals/fixture-44": {
+      "name": "Synthetic Opportunity 44",
+      "cid": "fixture-20",
+      "unit": "INSTI",
+      "stage": "khong_cs",
+      "value": 5400000,
+      "sale": "Synthetic User 1",
+      "stageAt": "2026-12-01",
+      "nextDate": "2026-12-15",
+      "quotes": [],
+      "cares": [],
+      "log": [],
+      "intake": {
+        "value": 5400000,
+        "request": "Synthetic request"
+      }
+    },
+    "cfg/mail": {
+      "enabled": false
+    },
+    "cfg/app": {
+      "dueDays": 3,
+      "staleDays": 30,
+      "slowHours": 24
+    }
+  }
+}

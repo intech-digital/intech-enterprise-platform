@@ -1,0 +1,48 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { CssBaseline, ThemeProvider, Alert } from '@mui/material';
+import { Layout, Home } from './App';
+import { theme } from './theme';
+import { CoreGuard } from './session';
+import './fonts.css';
+const router = createBrowserRouter([{ element: <Layout/>, errorElement: <Alert severity="error">Không tìm thấy trang hoặc không thể tải ứng dụng. Tải lại trang để thử lại.</Alert>, children: [
+  { path: '/', element: <Home/> },
+  { path: '/login', lazy: async () => ({ Component: (await import('./CorePages')).LoginPage }) },
+  { path: '/password', lazy: async () => ({ Component: (await import('./CorePages')).PasswordPage }) },
+  { element: <CoreGuard/>, children: [
+    { path:'/notifications',lazy:async()=>({Component:(await import('./notifications/Inbox')).default}) },
+    { path:'/notifications/settings',lazy:async()=>({Component:(await import('./notifications/Settings')).default}) },
+    { path:'/notifications/:id',lazy:async()=>({Component:(await import('./notifications/Inbox')).NotificationDetail}) },
+    { path: '/profile', lazy: async () => ({ Component: (await import('./CorePages')).ProfilePage }) },
+    { path: '/sales', lazy: async () => ({ Component: (await import('./sales/reporting/Dashboard')).default }) },
+    { path: '/sales/customers', lazy: async () => ({ Component: (await import('./sales/customers/Customers')).default }), children: [
+      { path: 'new', lazy: async () => { const m = await import('./sales/customers/Customers'); return { Component: () => <m.CustomerDrawer create/> }; } },
+      { path: ':id', lazy: async () => ({ Component: (await import('./sales/customers/Customers')).CustomerDrawer }) },
+    ] },
+    { path: '/sales/opportunities', lazy: async () => ({ Component: (await import('./sales/opportunities/Opportunities')).default }), children: [
+      { path: 'new', lazy: async () => { const m = await import('./sales/opportunities/Opportunities'); return { Component: () => <m.OpportunityDrawer create/> }; } },
+      { path: ':id', lazy: async () => ({ Component: (await import('./sales/opportunities/Opportunities')).OpportunityDrawer }) },
+    ] },
+    { path: '/sales/drafts', lazy: async () => ({ Component:(await import('./sales/opportunities/Drafts')).default }) },
+    { path: '/sales/results', lazy: async () => { const m = await import('./sales/reporting/Dashboard'); return { Component: () => <m.default mode="results"/> }; } },
+    { path: '/sales/salespeople', lazy: async () => { const m = await import('./sales/reporting/Dashboard'); return { Component: () => <m.default mode="salespeople"/> }; } },
+    { path:'/sales/reports',lazy:async()=>({Component:(await import('./sales/automation/Reports')).default}) },
+    { path: '/sales/trends', lazy: async () => ({ Component: (await import('./sales/reporting/Dashboard')).Trends }) },
+    { path: '/sales/targets', lazy: async () => ({ Component: (await import('./sales/reporting/Targets')).default }) },
+    { path: '/sales/catalogs', lazy: async () => ({ Component: (await import('./sales/configuration/Configuration')).CatalogPage }) },
+    { path: '/sales/history', lazy: async () => ({ Component: (await import('./sales/configuration/Configuration')).CustomerHistoryPage }) },
+    { path: '/sales/alerts', lazy: async () => ({ Component: (await import('./sales/automation/Alerts')).default }) },
+    { path: '/sales/assistant', lazy: async () => ({ Component: (await import('./sales/assistance/Assistant')).default }) },
+  ] },
+  { element: <CoreGuard admin/>, children: [
+    { path: '/users', lazy: async () => ({ Component: (await import('./CorePages')).UsersPage }) },
+    { path: '/organization', lazy: async () => ({ Component: (await import('./CorePages')).OrganizationPage }) },
+    { path: '/audit', lazy: async () => ({ Component: (await import('./CorePages')).AuditPage }) },
+    { path: '/settings', lazy: async () => ({ Component: (await import('./StoragePages')).SettingsPage }) },
+    { path: '/files', lazy: async () => ({ Component: (await import('./StoragePages')).FilesPage }) },
+    { path: '/sales/transfer', lazy: async () => ({ Component: (await import('./sales/configuration/Transfer')).default }) },
+  ] },
+] }]);
+createRoot(document.getElementById('root')!).render(<StrictMode><ThemeProvider theme={theme}><CssBaseline/><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } })}><RouterProvider router={router}/></QueryClientProvider></ThemeProvider></StrictMode>);

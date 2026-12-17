@@ -1,0 +1,48 @@
+using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Core;
+using Intech.Sales.Application;
+using Intech.Sales.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Intech.Api.Sales;
+
+public sealed record TransitionAction(string Stage, bool Allowed, string? Reason, bool RequiresReason);
+public sealed record SalesCapabilities(bool CanCreate, bool CanEdit, bool CanArchive, bool CanRestore, bool CanReassign, bool CanCorrectResult, bool CanManageTargets, bool CanTransfer, IReadOnlyList<TransitionAction> Transitions, bool CanEvaluate = false, bool CanSurvey = false);
+public static class SalesWorkspaceEndpoints
+{
+    public static void MapSalesWorkspace(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/sales").RequireAuthorization().WithTags("Sales workspace");
+        group.MapGet("/lookups", async (FoundationDbContext db, HttpContext ctx) => {
+            var a = await SalesEndpoints.Actor(ctx); var wide = a.Grants.Where(g => g.BusinessUnitId == null).Select(g => g.CompanyId).ToArray(); var ids = a.Grants.Select(g => g.CompanyId).ToArray(); var units = a.Grants.Where(g => g.BusinessUnitId != null).Select(g => g.BusinessUnitId!.Value).ToArray(); var director = a.User.Role == "director";
+            var companies = await db.Companies.AsNoTracking().Where(c => c.Active && (director || ids.Contains(c.Id))).OrderBy(c => c.Code).Select(c => new { c.Id, c.Code, c.Name }).Take(501).ToArrayAsync();
+            var visibleUnits = await db.BusinessUnits.AsNoTracking().Where(b => b.Active && db.Companies.Any(c => c.Id == b.CompanyId && c.Active) && (director || wide.Contains(b.CompanyId) || units.Contains(b.Id))).OrderBy(b => b.Code).Select(b => new { b.Id, b.CompanyId, b.Code, b.Name, b.Line, b.Location }).Take(1001).ToArrayAsync();
+            var people = await (from m in db.Memberships join u in db.Users on m.UserId equals u.Id
+                where u.Active && db.Companies.Any(c => c.Id == m.CompanyId && c.Active) && (m.BusinessUnitId == null || db.BusinessUnits.Any(b => b.Id == m.BusinessUnitId && b.Active))
+                    && (director || wide.Contains(m.CompanyId) || m.BusinessUnitId != null && units.Contains(m.BusinessUnitId.Value))
+                orderby u.DisplayName, u.Id select new { u.Id, u.DisplayName, u.Role, m.CompanyId, m.BusinessUnitId }).Take(1001).ToArrayAsync();
+            if (companies.Length > 500 || visibleUnits.Length > 1000 || people.Length > 1000) throw new SalesFault(409, "lookup_limit", "Danh mục vượt giới hạn; cần bộ chọn phân trang trước khi tiếp tục");
+            return Results.Ok(new { companies, units = visibleUnits, people, currentUser = new { a.User.Id, a.User.DisplayName, a.User.Role } });
+        });
+        group.MapGet("/capabilities", async (SalesService service, HttpContext ctx, Guid? customerId = null, Guid? opportunityId = null) => {
+            var a = await SalesEndpoints.Actor(ctx); if (customerId != null && opportunityId != null) throw new SalesFault(400, "invalid_resource", "Chỉ chọn một loại hồ sơ");
+            SalesRecord? record = customerId != null ? await service.Customer(customerId.Value, a) : opportunityId != null ? await service.Opportunity(opportunityId.Value, a) : null;
+            var permitted = record == null ? a.User.Active && a.User.Role != "viewer" : CorePolicy.CanResource(a.User, a.Grants, record.CompanyId, record.BusinessUnitId, record.OwnerId, true);
+            var privileged = a.User.Role is "director" or "admin" or "manager";
+            var open = record is not Opportunity d || SalesRules.Open.Contains(d.Stage);
+            var writable = permitted && record?.Archived != true;
+            List<TransitionAction> actions = [];
+            if (record is Opportunity opportunity && writable && (open || privileged))
+            {
+                var rounds = await service.Rounds(opportunity.Id);
+                foreach (var next in SalesRules.Transitions[opportunity.Stage])
+                {
+                    try { SalesRules.Transition(opportunity, next, rounds); actions.Add(new(next, true, null, !open)); }
+                    catch (SalesFault fault) { actions.Add(new(next, false, fault.Message, !open)); }
+                }
+            }
+            return Results.Ok(new SalesCapabilities(a.User.Role != "viewer", writable && open, permitted && record?.Archived != true, permitted && record?.Archived == true, writable && privileged, writable && (open || privileged), privileged, a.User.Role is "director" or "admin", actions, writable && record is Opportunity { Stage: "moi" }, writable && record is Opportunity { Stage: "khao_sat" }));
+        });
+        group.MapGet("/storage-status", (IConfiguration config) => Results.Ok(new { configured = config.GetValue<bool>("Storage:Enabled"), available = config.GetValue<bool>("Storage:Enabled") && config.GetValue<bool>("Storage:RuntimeVerified"), message = "Kho tệp chỉ được sử dụng khi cấu hình và kiểm chứng runtime hoàn tất." }));
+    }
+}

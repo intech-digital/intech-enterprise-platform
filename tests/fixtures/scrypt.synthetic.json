@@ -1,0 +1,18 @@
+[
+  {
+    "password": "Synthetic-Ascii-2026!",
+    "hash": "scrypt:01010101010101010101010101010101:0ad2eb2cc6671aa14c2ea4294e83572e7955cc1f24d81679cda8898af666a146"
+  },
+  {
+    "password": "Mật-khẩu-giả-Đặng-2026!",
+    "hash": "scrypt:02020202020202020202020202020202:6db30e22297cbec98929125a15bd336c5c67af6e3331bc902a274f421f1bf24c"
+  },
+  {
+    "password": "",
+    "hash": "scrypt:03030303030303030303030303030303:0d1b04c23a8d7dca59a8af2ac7b52e8eaf6133f25004a98ca4c7a04bd5b4eaed"
+  },
+  {
+    "password": "ắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắắ",
+    "hash": "scrypt:04040404040404040404040404040404:b53be434e5584d76a3522e5866f838456322ddf7a538fbb226ef70b0559adc80"
+  }
+]

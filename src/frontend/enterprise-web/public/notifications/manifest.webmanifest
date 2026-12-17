@@ -1,0 +1,16 @@
+{
+  "id": "/notifications/",
+  "name": "INTECH · Thông báo công việc",
+  "short_name": "INTECH",
+  "description": "Hộp thông báo công việc trong phạm vi được cấp.",
+  "lang": "vi",
+  "start_url": "/notifications/",
+  "scope": "/notifications/",
+  "display": "standalone",
+  "background_color": "#f2f4f7",
+  "theme_color": "#0f6b5c",
+  "icons": [
+    {"src":"/notifications/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},
+    {"src":"/notifications/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+  ]
+}

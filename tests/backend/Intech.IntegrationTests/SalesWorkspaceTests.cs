@@ -1,0 +1,116 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Intech.BuildingBlocks.Core;
+using Intech.Sales.Application;
+using Intech.Sales.Domain;
+using Intech.Sales.Infrastructure;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Xunit;
+
+namespace Intech.IntegrationTests;
+
+[Trait("Category", "Docker")]
+public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixture>, IAsyncLifetime
+{
+    private static int sequence = 100;
+    private static readonly Guid Co = CoreBootstrap.CompanyId("ISV");
+    private SalesDbContext Db() => new(new DbContextOptionsBuilder<SalesDbContext>().UseNpgsql(f.Pg.GetConnectionString(), n => n.MigrationsHistoryTable("__SalesMigrationsHistory", "sales")).Options);
+    public async Task InitializeAsync() { await using var db = Db(); await db.Database.MigrateAsync(); }
+    public Task DisposeAsync() => Task.CompletedTask;
+    private static CustomerInput Input(Guid owner) => SalesPlatformTests.CustomerInput(owner) with { TaxCode = Interlocked.Increment(ref sequence).ToString("D10", System.Globalization.CultureInfo.InvariantCulture) };
+    [Theory][InlineData("director")][InlineData("admin")][InlineData("manager")][InlineData("sale")][InlineData("viewer")]
+    public async Task Lookups_and_capabilities_use_server_scope_and_stable_owner_ID(string role)
+    {
+        var user = await f.User(role); var cross = await f.User(company: CoreBootstrap.CompanyId("INSTI")); using var c = await f.Client(user.Username, f.Initial);
+        var lookup = await c.GetFromJsonAsync<JsonElement>("/api/sales/lookups"); Assert.Equal(role == "director" ? 2 : 1, lookup.GetProperty("companies").GetArrayLength());
+        if (role != "director") Assert.DoesNotContain(lookup.GetProperty("people").EnumerateArray(), p => p.GetProperty("id").GetGuid() == cross.Id);
+        var caps = await c.GetFromJsonAsync<JsonElement>("/api/sales/capabilities"); Assert.Equal(role != "viewer", caps.GetProperty("canCreate").GetBoolean()); Assert.Equal(role is "director" or "admin" or "manager", caps.GetProperty("canManageTargets").GetBoolean());
+        Assert.False(lookup.ToString().Contains("password", StringComparison.OrdinalIgnoreCase)); Assert.False(lookup.ToString().Contains("username", StringComparison.OrdinalIgnoreCase));
+        var owner = await f.User(); using var writer = await f.Client(owner.Username, f.Initial); var customer = (await (await writer.PostAsJsonAsync("/api/sales/customers", Input(owner.Id))).Content.ReadFromJsonAsync<Customer>())!;
+        var d = (await (await writer.PostAsJsonAsync("/api/sales/opportunities", SalesPlatformTests.OpportunityInput(customer, owner.Id))).Content.ReadFromJsonAsync<Opportunity>())!;
+        var resource = await c.GetFromJsonAsync<JsonElement>("/api/sales/capabilities?opportunityId=" + d.Id);
+        Assert.Equal(role is "director" or "admin" or "manager", resource.GetProperty("canEdit").GetBoolean());
+        if (role is "director" or "admin" or "manager") Assert.All(resource.GetProperty("transitions").EnumerateArray(), t => Assert.False(t.GetProperty("allowed").GetBoolean()));
+        var storage = await c.GetFromJsonAsync<JsonElement>("/api/sales/storage-status"); Assert.False(storage.GetProperty("available").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/api/sales/actions?kind=all&page=1&size=2")).StatusCode);
+    }
+    [Fact]
+    public async Task Exact_decimal_strings_are_accepted_and_roundtrip_without_number_conversion()
+    {
+        var user = await f.User(); using var c = await f.Client(user.Username, f.Initial); var customer = (await (await c.PostAsJsonAsync("/api/sales/customers", Input(user.Id))).Content.ReadFromJsonAsync<Customer>())!;
+        var input = SalesPlatformTests.OpportunityInput(customer, user.Id); var json = JsonSerializer.SerializeToElement(input, new JsonSerializerOptions(JsonSerializerDefaults.Web)); var dict = json.EnumerateObject().ToDictionary(p => p.Name, p => (object)p.Value); dict["value"] = "9007199254740993.01";
+        var r = await c.PostAsJsonAsync("/api/sales/opportunities", dict); Assert.Equal(HttpStatusCode.OK, r.StatusCode); var d = (await r.Content.ReadFromJsonAsync<Opportunity>())!; Assert.Equal(9007199254740993.01m, d.Value);
+        dict["value"] = "0.001"; Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/sales/opportunities", dict)).StatusCode);
+    }
+    [Fact]
+    public async Task Synthetic_transfer_previews_and_imports_atomically_without_duplicate_merges()
+    {
+        var admin = await f.User("admin"); var sale = await f.User(); using var c = await f.Client(admin.Username, f.Initial); using var denied = await f.Client(sale.Username, f.Initial);
+        var body = new { synthetic = true, schemaVersion = 1, customers = new[] { Input(sale.Id), Input(sale.Id) } };
+        Assert.Equal(HttpStatusCode.Forbidden, (await denied.PostAsJsonAsync("/api/sales/transfer/import", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/sales/transfer/preview", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/sales/transfer/import", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsJsonAsync("/api/sales/transfer/import", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/sales/transfer/preview", new { synthetic = false, schemaVersion = 1, customers = body.customers })).StatusCode);
+        var exported = await c.GetFromJsonAsync<JsonElement>("/api/sales/transfer/customers?size=100"); Assert.Equal(2, exported.GetProperty("customers").EnumerateArray().Count(r => body.customers.Any(i => i.Name == r.GetProperty("name").GetString()))); Assert.False(exported.ToString().Contains("Hash", StringComparison.Ordinal));
+    }
+    [Fact]
+    public async Task Assistant_is_fail_closed_and_fake_provider_is_test_only_with_quota_and_consent()
+    {
+        var user = await f.User(); using var c = await f.Client(user.Username, f.Initial);
+        var body = new AssistantInput([new("user", "Synthetic message")], true);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await c.PostAsJsonAsync("/api/sales/assistant/chat", body)).StatusCode);
+        var provider = new FakeAssistant(); await using var host = f.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => { s.RemoveAll<ISalesAssistantProvider>(); s.AddSingleton<ISalesAssistantProvider>(provider); }));
+        using var enabled = host.CreateClient(); await CoreFixture.Csrf(enabled); Assert.Equal(HttpStatusCode.OK, (await enabled.PostAsJsonAsync("/api/auth/login", new { username = user.Username, password = f.Initial })).StatusCode); await CoreFixture.Csrf(enabled);
+        Assert.Equal(HttpStatusCode.BadRequest, (await enabled.PostAsJsonAsync("/api/sales/assistant/chat", body with { Consent = false })).StatusCode);
+        for (var i = 0; i < SalesAssistantLimits.Daily; i++) Assert.Equal(HttpStatusCode.OK, (await enabled.PostAsJsonAsync("/api/sales/assistant/chat", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await enabled.PostAsJsonAsync("/api/sales/assistant/chat", body)).StatusCode); Assert.Equal(SalesAssistantLimits.Daily, provider.Calls);
+        await using var db = Db(); Assert.Equal(SalesAssistantLimits.Daily, (await db.AssistantUsage.SingleAsync(u => u.UserId == user.Id)).Calls); var auditDetails = await db.Set<AuditEvent>().Where(a => a.ActorId == user.Id).Select(a => a.Details).ToArrayAsync(); Assert.DoesNotContain(auditDetails, text => text.Contains("Synthetic message", StringComparison.Ordinal));
+    }
+    [Fact]
+    public async Task Summary_consent_privacy_and_append_only_history_are_verified()
+    {
+        var user = await f.User(); var other = await f.User(); using var c = await f.Client(user.Username, f.Initial); using var isolated = await f.Client(other.Username, f.Initial);
+        var input = new SummaryInput(Co, null, "Synthetic reviewed summary", false); Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/sales/assistant/summaries", input)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync("/api/sales/assistant/summaries", input with { Consent = true })).StatusCode);
+        Assert.Equal(0, (await isolated.GetFromJsonAsync<Page<CareSummary>>("/api/sales/assistant/summaries"))!.Total);
+        var admin = await f.User("admin"); using var scoped = await f.Client(admin.Username, f.Initial); Assert.Equal(1, (await scoped.GetFromJsonAsync<Page<CareSummary>>("/api/sales/assistant/summaries"))!.Total);
+        await using var db = Db(); await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.ExecuteSqlRawAsync("UPDATE sales.care_summaries SET \"Text\"='blocked'"));
+    }
+    [Fact]
+    public async Task Snapshot_exports_only_scoped_parents_and_children_without_credentials_or_object_keys()
+    {
+        var owner = await f.User(); var cross = await f.User(company: CoreBootstrap.CompanyId("INSTI")); var admin = await f.User("admin");
+        using var sale = await f.Client(owner.Username, f.Initial); using var other = await f.Client(cross.Username, f.Initial); using var c = await f.Client(admin.Username, f.Initial);
+        var customer = (await (await sale.PostAsJsonAsync("/api/sales/customers", Input(owner.Id))).Content.ReadFromJsonAsync<Customer>())!;
+        var foreignInput = Input(cross.Id) with { CompanyId = CoreBootstrap.CompanyId("INSTI") };
+        var foreign = (await (await other.PostAsJsonAsync("/api/sales/customers", foreignInput)).Content.ReadFromJsonAsync<Customer>())!;
+        var d = (await (await sale.PostAsJsonAsync("/api/sales/opportunities", SalesPlatformTests.OpportunityInput(customer, owner.Id))).Content.ReadFromJsonAsync<Opportunity>())!;
+        var result = await c.GetFromJsonAsync<JsonElement>("/api/sales/transfer/snapshot?resource=customers&size=50");
+        Assert.Contains(result.GetProperty("customers").EnumerateArray(), row => row.GetProperty("id").GetGuid() == customer.Id);
+        Assert.DoesNotContain(result.GetProperty("customers").EnumerateArray(), row => row.GetProperty("id").GetGuid() == foreign.Id);
+        var opportunities = await c.GetFromJsonAsync<JsonElement>("/api/sales/transfer/snapshot?resource=opportunities&size=50");
+        Assert.Contains(opportunities.GetProperty("intakes").EnumerateArray(), row => row.GetProperty("opportunityId").GetGuid() == d.Id);
+        Assert.Contains(opportunities.GetProperty("history").EnumerateArray(), row => row.GetProperty("opportunityId").ValueKind != JsonValueKind.Null && row.GetProperty("opportunityId").GetGuid() == d.Id);
+        Assert.False(opportunities.ToString().Contains("password", StringComparison.OrdinalIgnoreCase)); Assert.False(opportunities.ToString().Contains("objectKey", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(HttpStatusCode.Forbidden, (await sale.GetAsync("/api/sales/transfer/snapshot")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.GetAsync("/api/sales/transfer/snapshot?size=51")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Catalog_regions_and_trends_respect_company_and_owner_with_bounded_windows()
+    {
+        var user = await f.User(); var cross = await f.User(company: CoreBootstrap.CompanyId("INSTI")); using var c = await f.Client(user.Username, f.Initial); using var other = await f.Client(cross.Username, f.Initial);
+        await c.PostAsJsonAsync("/api/sales/customers", Input(user.Id) with { Region = "Synthetic scoped region" });
+        await other.PostAsJsonAsync("/api/sales/customers", Input(cross.Id) with { CompanyId = CoreBootstrap.CompanyId("INSTI"), Region = "Synthetic foreign region" });
+        var catalogs = await c.GetFromJsonAsync<JsonElement>("/api/sales/catalogs"); Assert.Contains(catalogs.GetProperty("regions").EnumerateArray(), r => r.GetString() == "Synthetic scoped region"); Assert.DoesNotContain(catalogs.GetProperty("regions").EnumerateArray(), r => r.GetString() == "Synthetic foreign region");
+        var today = SalesRules.VietnamDate(DateTimeOffset.UtcNow);
+        foreach (var months in new[] { 6, 12, 24 }) Assert.Equal(HttpStatusCode.OK, (await c.GetAsync($"/api/sales/trends?year={today.Year}&month={today.Month}&months={months}&ownerId={cross.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.GetAsync("/api/sales/trends?year=2026&month=12&months=25")).StatusCode);
+    }
+    private sealed class FakeAssistant : ISalesAssistantProvider { public bool Available => true; public int Calls { get; private set; } public Task<string> Reply(AssistantMessage[] messages, CancellationToken ct) { Calls++; return Task.FromResult("Isolated test reply"); } }
+}

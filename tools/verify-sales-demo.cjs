@@ -1,0 +1,15 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
+const root=path.resolve(__dirname,'..'),file=path.join(root,'.local/demo/manifest.json');
+const m=JSON.parse(fs.readFileSync(file,'utf8'));
+if(!m.synthetic||!/^intech_demo_[a-f0-9]{32}$/.test(m.database)||m.container!=='intech-sales-demo-'+m.database.split('_').pop())throw Error('Unverified Demo');
+const inspect=JSON.parse(cp.execFileSync('docker',['inspect','--format','{{json .Config.Labels}}',m.container],{encoding:'utf8',windowsHide:true}));
+if(inspect['com.intech.synthetic.database']!==m.database||inspect['com.intech.synthetic.profile']!=='demo')throw Error('Unverified Demo container');
+const sql=`SELECT json_build_object('customers',(SELECT count(*) FROM sales.customers),'opportunities',(SELECT count(*) FROM sales.opportunities),'users',(SELECT count(*) FROM identity.users),'credentials',(SELECT count(*) FROM identity.credentials),'intakes',(SELECT count(*) FROM sales.intakes),'quotes',(SELECT count(*) FROM sales.quotes),'cares',(SELECT count(*) FROM sales.cares),'history',(SELECT count(*) FROM sales.history),'targets',(SELECT count(*) FROM sales.targets),'stages',(SELECT count(DISTINCT "Stage") FROM sales.opportunities),'wonValue',(SELECT sum(CASE WHEN "ContractValue"<>0 THEN "ContractValue" ELSE "Value" END)::text FROM sales.opportunities WHERE "Stage"='trung'),'unclassifiedOpportunities',(SELECT count(*) FROM sales.opportunities WHERE "Classification" IS NULL),'coreMigrations',(SELECT count(*) FROM public."__EFMigrationsHistory"),'salesMigrations',(SELECT count(*) FROM sales."__SalesMigrationsHistory"),'notificationMigrations',(SELECT count(*) FROM notifications."__NotificationMigrationsHistory"));`;
+const output=cp.execFileSync('docker',['exec','-i',m.container,'psql','-X','-U','intech_demo','-d',m.database,'-At'],{input:sql,encoding:'utf8',windowsHide:true,stdio:['pipe','pipe','pipe']});
+const counts=JSON.parse(output.trim());
+const expected={customers:24,opportunities:45,users:12,credentials:12,intakes:45,quotes:64,cares:30,history:315,targets:216,stages:9,unclassifiedOpportunities:45,wonValue:'5695000000.00',coreMigrations:6,salesMigrations:6,notificationMigrations:1};
+for(const [key,value]of Object.entries(expected))if(counts[key]!==value)throw Error('Demo reconciliation failed: '+key);
+const fixtureSha256=crypto.createHash('sha256').update(fs.readFileSync(m.fixturePath)).digest('hex');
+fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});fs.writeFileSync(path.join(root,'artifacts/phase06-demo-reconciliation.json'),JSON.stringify({synthetic:true,verifiedAt:new Date().toISOString(),counts,fixtureSha256},null,2));
+console.log('PASS: isolated Demo PostgreSQL reconciles '+JSON.stringify(counts));
