@@ -28,7 +28,6 @@ jobs:
       - run: node tools/release-package.cjs build
       - run: node tools/review-image-layers.cjs
       - run: node tools/scan-images.cjs
-      - run: node tools/scan-images.cjs intech-local/intech-storage:rustfs1.0.7-patched
       - run: node tools/release-package.cjs dependencies
       - run: node tools/release-package.cjs migrate
       - run: node tools/release-package.cjs seed

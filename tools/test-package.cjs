@@ -19,7 +19,9 @@ function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');pas
     let result=await json('/api/auth/login','POST',{username,password:changed.includes(username)?a.changedPassword:a.password});
     if(result.mustChangePassword){check('mandatory password change',(await api('/api/auth/password','POST',{oldPassword:a.password,password:a.changedPassword})).status()===204);changed.push(username);fs.writeFileSync(changedFile,JSON.stringify(changed),{mode:0o600});await json('/api/auth/login','POST',{username,password:a.changedPassword});}
   }
-  const ready=await request.get('/health/ready');check('readiness postgres redis',(await ready.json()).status==='Healthy');
+  let ready;
+  for(let n=0;n<60;n++){try{ready=await request.get('/health/ready');if(ready.status()===200)break;}catch{}await new Promise(resolve=>setTimeout(resolve,500));}
+  check('readiness postgres redis',ready?.status()===200&&(await ready.json()).status==='Healthy');
   check('API security headers survive cache location',ready.headers()['x-frame-options']==='DENY');
   compose(['exec','-T','-e','INTECH_HEALTH_HOST=localhost','intech-api','dotnet','Intech.Api.dll','--container-health']);
   check('container health supports an explicitly allowed hostname',true);

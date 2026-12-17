@@ -16,7 +16,9 @@ x-app: &app
 services:
   intech-postgres:
     <<: *service
-    image: postgres:17.9-alpine@sha256:c7526c0f6c3f30260a563d7bcf8ad778effac59a44f8ffa86678c35418338609
+    image: intech-local/intech-postgres:17.12-patched
+    build: {context: ../.., dockerfile: infrastructure/release/postgres.Dockerfile}
+    cap_drop: [ALL]
     environment:
       POSTGRES_USER: intech
       POSTGRES_DB: intech_package_${INSTANCE}
@@ -28,7 +30,9 @@ services:
     healthcheck: {test: [CMD-SHELL, 'pg_isready -U intech -d "$$POSTGRES_DB"'], interval: 5s, timeout: 3s, retries: 30}
   intech-redis:
     <<: *service
-    image: redis:7.4.8-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
+    image: intech-local/intech-redis:7.4.12-patched
+    build: {context: ../.., dockerfile: infrastructure/release/redis.Dockerfile}
+    cap_drop: [ALL]
     command: [redis-server, --appendonly, 'yes', --maxmemory, 64mb, --maxmemory-policy, allkeys-lru]
     volumes: [redis:/data]
     mem_limit: ${REDIS_MEMORY:-128m}

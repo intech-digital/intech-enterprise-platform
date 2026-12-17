@@ -10,5 +10,7 @@ RustFS upstream digest sha256:d56a18b722567850f35bb11f9767d145809e5a98548d4fd3b2
 
 Gitleaks8.30.1 source/index redacted PASS; baseline full history GitHub PASS. Export context cuối275 file/~3.24MB không private/TestResults; review đầu bắt TestResults bị reinclude, đã sửa trước push. 23 runtime layers/7.934 entries không private paths hoặc runtime secret bytes, bốn image non-root. Context và layers kiểm riêng, không suy từ ignore.
 
+Quét mở rộng dependencies phát hiện PG17.9 base có78 HIGH/1 CRITICAL và Redis7.4.8 base71 HIGH/4 CRITICAL, gồm OS/helper Go findings. Chỉ rehearsal mới chuyển PG17.12/Redis7.4.12 cùng nhánh, digest pin. PostgreSQL chạy UID70 trực tiếp, bỏ gosu chỉ dùng khi root; Redis UID999 và pinned OS patches. Hai image dẫn xuất scan0 finding. Container/volume/versions hiện hữu Foundation/Demo/Migration và pins test lịch sử giữ nguyên; không xem kết quả image mới là đã vá những resources cũ. Default Packaging CI quét/SBOM đủ bảy image runtime/tool, chỉ bốn app packages được publish GHCR.
+
 npm audit0; NuGet/model/CLI checks theo CI và evidence Local. Không actual data/config/credentials trong Git/images/artifact whitelist. HTTPS/DP validators unit-tested, deployed security/TLS/firewall/real delivery/physical devices/UAT NOT RUN.
 

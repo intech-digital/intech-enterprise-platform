@@ -6,8 +6,8 @@
 | intech-worker | ASP.NET 10.0.16 / 1654 | keys; heartbeat dưới 30 giây | 512 MiB |
 | intech-web | Nginx 1.30.9 Alpine vá OS / 101 | static readonly; live | 128 MiB |
 | intech-nginx | cùng Web image / 101 | config readonly; API ready | 64 MiB |
-| intech-postgres | PostgreSQL 17.9 Alpine | named volume; pg_isready | 512 MiB |
-| intech-redis | Redis 7.4.8 Alpine | AOF; PING; cache 64 MiB | 128 MiB |
+| intech-postgres | PostgreSQL 17.12 Alpine non-root | named volume; pg_isready | 512 MiB |
+| intech-redis | Redis 7.4.12 Alpine vá OS | AOF; PING; cache 64 MiB | 128 MiB |
 | intech-storage | RustFS 1.0.7 vá OS / 10001 | volume; /health và S3 probe | 1 GiB |
 | maintenance | ASP.NET 10.0.16 / 1654 | explicit secret/fixture; exit status | one-shot |
 

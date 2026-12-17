@@ -2,7 +2,7 @@
 const cp=require('node:child_process'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..'),out=path.join(root,'artifacts');fs.mkdirSync(out,{recursive:true});
 const scanner='aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36';
-const refs=process.argv.slice(2).length?process.argv.slice(2):['api','web','worker','maintenance'].map(n=>'intech-local/intech-'+n+':v0.1.0-rc.1');
+const refs=process.argv.slice(2).length?process.argv.slice(2):[...['api','web','worker','maintenance'].map(n=>'intech-local/intech-'+n+':v0.1.0-rc.1'),'intech-local/intech-storage:rustfs1.0.7-patched','intech-local/intech-postgres:17.12-patched','intech-local/intech-redis:7.4.12-patched'];
 const report=[];
 for(const [index,ref]of refs.entries()){
   if(!/^(intech-local\/intech-[a-z-]+:[a-z0-9.-]+|ghcr\.io\/intech-digital\/intech-[a-z-]+:[a-z0-9.-]+)$/.test(ref))throw Error('Unverified scan target');
