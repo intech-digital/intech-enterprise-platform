@@ -1,13 +1,49 @@
 import importlib.util,ipaddress,pathlib,re,sys,unittest,tempfile,secrets,types,json,copy,subprocess,os
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 root=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'infrastructure/staging'))
 from configure import STAGING_SCHEMAS,certificate_authority,tls,openssl
 from networking import choose,validate_proxy_reservation
-from recovery import crypt
+from recovery import crypt,maintenance_limits
 from manage import Project
 from configure import Refused
+import restore_runtime
 
 class StagingConfigurationTests(unittest.TestCase):
+    def test_host_recovery_scope_requires_actual_bounded_cgroup(self):
+        with tempfile.TemporaryDirectory(prefix='intech-cgroup-') as d:
+            base=pathlib.Path(d);group='/intech-staging-maintenance-'+'a'*32+'.scope';directory=base/group.lstrip('/');directory.mkdir()
+            for name,value in [('cpu.max','10000 100000'),('memory.max',str(512*1024**2)),('pids.max','128')]: (directory/name).write_text(value)
+            report=maintenance_limits(group,base);self.assertEqual(report['cpuCap'],0.1);self.assertEqual(report['memoryCapBytes'],512*1024**2)
+    def test_shared_or_unbounded_recovery_scope_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix='intech-cgroup-') as d:
+            base=pathlib.Path(d);group='/intech-staging-maintenance-'+'a'*32+'.scope';directory=base/group.lstrip('/');directory.mkdir()
+            with self.assertRaises(Refused):maintenance_limits('/system.slice/unrelated.service',base)
+            for cpu,memory,pids in [('max 100000',str(512*1024**2),'128'),('20000 100000',str(512*1024**2),'128'),('10000 100000','max','128'),('10000 100000',str(1024**3),'128'),('10000 100000',str(512*1024**2),'max')]:
+                for name,value in [('cpu.max',cpu),('memory.max',memory),('pids.max',pids)]: (directory/name).write_text(value)
+                with self.subTest(cpu=cpu,memory=memory,pids=pids),self.assertRaises(Refused):maintenance_limits(group,base)
+    def restore_cleanup_fixture(self):
+        instance='a'*32;proof='d'*32;image='sha256:'+'b'*64;identity='c'*64
+        project=types.SimpleNamespace(instance=instance,name='intech-staging',variables={'API_IMAGE':'ghcr.io/intech-digital/intech-api@'+image},env={},record=Mock(),containers=Mock(),compose=Mock(),health=Mock(),runtime=Mock(),preserved=Mock())
+        active={'instance':instance,'proofInstance':proof,'proofProject':'intech-staging-recovery-'+proof,'sourceFingerprints':{'synthetic.table':'1:hash'},'restoredDatabase':'intech_staging_'+proof}
+        metadata={'labels':{'com.intech.restore.source':instance,'com.intech.instance':proof,'com.docker.compose.project':active['proofProject']},'image':image,'ports':None}
+        return project,active,metadata,identity,image
+    def test_restore_cleanup_refuses_foreign_ownership_before_mutation(self):
+        project,active,metadata,identity,image=self.restore_cleanup_fixture();metadata['labels']['com.intech.restore.source']='e'*32
+        with patch('restore_runtime.execute',side_effect=[(identity+'\n').encode(),json.dumps(metadata).encode()]) as docker:
+            with self.assertRaises(Refused):restore_runtime.cleanup(project,active)
+        project.compose.assert_not_called();self.assertEqual(docker.call_count,2)
+    def test_restore_cleanup_removes_only_proof_container_and_resumes_original_services(self):
+        project,active,metadata,identity,image=self.restore_cleanup_fixture()
+        with patch('restore_runtime.execute',side_effect=[(identity+'\n').encode(),json.dumps(metadata).encode(),image.encode(),b'',b'']) as docker,patch('restore_runtime.fingerprint',return_value=active['sourceFingerprints']):restore_runtime.cleanup(project,active)
+        project.compose.assert_called_once_with('start','--wait','--wait-timeout','120','intech-api','intech-worker')
+        self.assertEqual([call.args[0] for call in docker.call_args_list if call.args[0][1] in ['stop','rm']],[['docker','stop','--time','30',identity],['docker','rm',identity]])
+        self.assertEqual(active['status'],'FINISHED');project.preserved.assert_called_once()
+    def test_changed_original_data_is_retained_and_reported_as_refused(self):
+        project,active,metadata,identity,image=self.restore_cleanup_fixture()
+        with patch('restore_runtime.execute',side_effect=[(identity+'\n').encode(),json.dumps(metadata).encode(),image.encode(),b'',b'']),patch('restore_runtime.fingerprint',return_value={'synthetic.table':'2:changed'}):
+            with self.assertRaises(Refused):restore_runtime.cleanup(project,active)
+        report=next(call.args[1] for call in project.record.call_args_list if call.args[0]=='runtime-restore-finished')
+        self.assertEqual(report['status'],'REFUSED');self.assertFalse(report['originalDatabaseFingerprintsUnchanged']);self.assertTrue(report['originalStackResumed']);self.assertEqual(active['status'],'FAILED')
     def test_project_certificate_chain_passes_strict_verification_and_checks_hostname(self):
         with tempfile.TemporaryDirectory(prefix='intech-ca-') as d:
             directory=pathlib.Path(d);certificate_authority(directory);tls(directory,'gateway','DNS:localhost')

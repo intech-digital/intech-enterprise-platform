@@ -1,0 +1,662 @@
+{
+  "phase10": "PARTIAL",
+  "scope": "Synthetic controlled Staging; Production and Phase11 not started",
+  "release": {
+    "version": "v0.1.0-rc.2",
+    "sourceCommit": "b5ae1802798a694c9699daea1dbfecd8e4d0d62f",
+    "repository": "https://github.com/intech-digital/intech-enterprise-platform",
+    "images": [
+      {
+        "name": "intech-api",
+        "immutable": "ghcr.io/intech-digital/intech-api@sha256:410535bb2d1f96060fe87b777ab5c8a2cd116ab00e14d41cd0afb8036ef45216",
+        "digest": "sha256:410535bb2d1f96060fe87b777ab5c8a2cd116ab00e14d41cd0afb8036ef45216",
+        "visibility": "private",
+        "pull": "PASS"
+      },
+      {
+        "name": "intech-web",
+        "immutable": "ghcr.io/intech-digital/intech-web@sha256:32fbb150474e089af4d47fe6f5adb704666757ddcbf409637ed853d49a160a4c",
+        "digest": "sha256:32fbb150474e089af4d47fe6f5adb704666757ddcbf409637ed853d49a160a4c",
+        "visibility": "private",
+        "pull": "PASS"
+      },
+      {
+        "name": "intech-worker",
+        "immutable": "ghcr.io/intech-digital/intech-worker@sha256:481d9d1a38b7a3974870f156fc823cabcc23e6c4dde6d02eb1748956f88233f9",
+        "digest": "sha256:481d9d1a38b7a3974870f156fc823cabcc23e6c4dde6d02eb1748956f88233f9",
+        "visibility": "private",
+        "pull": "PASS"
+      },
+      {
+        "name": "intech-maintenance",
+        "immutable": "ghcr.io/intech-digital/intech-maintenance@sha256:c19731c2d40663e565368aa2a138f965dbb9ef59352069b05e54da652dd7861e",
+        "digest": "sha256:c19731c2d40663e565368aa2a138f965dbb9ef59352069b05e54da652dd7861e",
+        "visibility": "private",
+        "pull": "PASS"
+      }
+    ],
+    "tests": {
+      "backendUnit": 176,
+      "postgresIntegration": 114,
+      "frontendUnit": 32,
+      "browser": 26,
+      "totalRegression": 348,
+      "failed": 0,
+      "skipped": 0,
+      "packagedChecks": 59,
+      "stagingTlsChecks": 59
+    },
+    "ci": [
+      {
+        "name": "Foundation CI",
+        "id": 50003911645,
+        "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50003911645",
+        "status": "PASS"
+      },
+      {
+        "name": "Packaging CI",
+        "id": 50003911610,
+        "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50003911610",
+        "status": "PASS"
+      }
+    ],
+    "publication": {
+      "id": 50005482937,
+      "sha": "b5ae1802798a694c9699daea1dbfecd8e4d0d62f",
+      "url": "https://github.com/intech-digital/intech-enterprise-platform/actions/runs/50005482937"
+    }
+  },
+  "staging": {
+    "status": "PASS within tested synthetic scope",
+    "project": "intech-staging",
+    "path": "/opt/intech-enterprise-platform/staging",
+    "origin": "https://localhost:18081",
+    "hostIdentity": "Expected host/operator/machine/engine verified through strict existing SSH known_hosts; raw identity remains private",
+    "inventory": [
+      {
+        "service": "intech-nginx",
+        "state": "running",
+        "health": "healthy",
+        "imageId": "sha256:32fbb150474e089af4d47fe6f5adb704666757ddcbf409637ed853d49a160a4c",
+        "user": "101:101",
+        "cpuCap": 0.15,
+        "memoryCapMiB": 64,
+        "pidsCap": 128,
+        "readOnlyRootfs": true,
+        "capabilitiesDroppedAll": true,
+        "noNewPrivileges": true,
+        "networkRoles": [
+          "edge",
+          "ingress"
+        ],
+        "hostPorts": {
+          "8443/tcp": [
+            {
+              "HostIp": "127.0.0.1",
+              "HostPort": "18081"
+            }
+          ]
+        },
+        "persistentMountTargets": [],
+        "observedCpuPercent": 0.02,
+        "observedMemoryMiB": 3.49609375,
+        "oomKilled": false,
+        "cumulativeThrottledPeriods": 853,
+        "restartCount": 0
+      },
+      {
+        "service": "intech-worker",
+        "state": "running",
+        "health": "healthy",
+        "imageId": "sha256:481d9d1a38b7a3974870f156fc823cabcc23e6c4dde6d02eb1748956f88233f9",
+        "user": "1654:1654",
+        "cpuCap": 0.25,
+        "memoryCapMiB": 512,
+        "pidsCap": 128,
+        "readOnlyRootfs": true,
+        "capabilitiesDroppedAll": true,
+        "noNewPrivileges": true,
+        "networkRoles": [
+          "data"
+        ],
+        "hostPorts": {},
+        "persistentMountTargets": [
+          "/var/intech/keys"
+        ],
+        "observedCpuPercent": 24.14,
+        "observedMemoryMiB": 56.08984375,
+        "oomKilled": false,
+        "cumulativeThrottledPeriods": 124,
+        "restartCount": 0
+      },
+      {
+        "service": "intech-web",
+        "state": "running",
+        "health": "healthy",
+        "imageId": "sha256:32fbb150474e089af4d47fe6f5adb704666757ddcbf409637ed853d49a160a4c",
+        "user": "101:101",
+        "cpuCap": 0.15,
+        "memoryCapMiB": 128,
+        "pidsCap": 128,
+        "readOnlyRootfs": true,
+        "capabilitiesDroppedAll": true,
+        "noNewPrivileges": true,
+        "networkRoles": [
+          "edge"
+        ],
+        "hostPorts": {},
+        "persistentMountTargets": [],
+        "observedCpuPercent": 0,
+        "observedMemoryMiB": 2.8203125,
+        "oomKilled": false,
+        "cumulativeThrottledPeriods": 905,
+        "restartCount": 0
+      },
+      {
+        "service": "intech-api",
+        "state": "running",
+        "health": "healthy",
+        "imageId": "sha256:410535bb2d1f96060fe87b777ab5c8a2cd116ab00e14d41cd0afb8036ef45216",
+        "user": "1654:1654",
+        "cpuCap": 1,
+        "memoryCapMiB": 1536,
+        "pidsCap": 128,
+        "readOnlyRootfs": true,
+        "capabilitiesDroppedAll": true,
+        "noNewPrivileges": true,
+        "networkRoles": [
+          "data",
+          "edge"
+        ],
+        "hostPorts": {},
+        "persistentMountTargets": [
+          "/var/intech/keys"
+        ],
+        "observedCpuPercent": 3.77,
+        "observedMemoryMiB": 70.984375,
+        "oomKilled": false,
+        "cumulativeThrottledPeriods": 11,
+        "restartCount": 0
+      },
+      {
+        "service": "intech-postgres",
+        "state": "running",
+        "health": "healthy",
+        "imageId": "sha256:a2d4c72a901a8701fc2292cfd53840a4e0c3f8c162058befa68083f8ed12351e",
+        "user": "70:70",
+        "cpuCap": 1,
+        "memoryCapMiB": 2048,
+        "pidsCap": 128,
+        "readOnlyRootfs": true,
+        "capabilitiesDroppedAll": true,
+        "noNewPrivileges": true,
+        "networkRoles": [
+          "data"
+        ],
+        "hostPorts": {},
+        "persistentMountTargets": [
+          "/var/lib/postgresql/data"
+        ],
+        "observedCpuPercent": 1.65,
+        "observedMemoryMiB": 222.1640625,
+        "oomKilled": false,
+        "cumulativeThrottledPeriods": 20,
+        "restartCount": 0
+      },
+      {
+        "service": "intech-storage",
+        "state": "running",
+        "health": "healthy",
+        "imageId": "sha256:c9f7db8664de4f88231af15d8729d3363ffee1cad16aa098f69f539ee25d2f11",
+        "user": "10001:10001",
+        "cpuCap": 1,
+        "memoryCapMiB": 2048,
+        "pidsCap": 256,
+        "readOnlyRootfs": false,
+        "capabilitiesDroppedAll": true,
+        "noNewPrivileges": true,
+        "networkRoles": [
+          "data"
+        ],
+        "hostPorts": {},
+        "persistentMountTargets": [
+          "/data"
+        ],
+        "observedCpuPercent": 0.06,
+        "observedMemoryMiB": 22.3984375,
+        "oomKilled": false,
+        "cumulativeThrottledPeriods": 2,
+        "restartCount": 0
+      },
+      {
+        "service": "intech-redis",
+        "state": "running",
+        "health": "healthy",
+        "imageId": "sha256:cf37f96eb9bec3f564569516124cad82944173e1a20856f30c071616aef87ed9",
+        "user": "999:1000",
+        "cpuCap": 0.15,
+        "memoryCapMiB": 256,
+        "pidsCap": 128,
+        "readOnlyRootfs": true,
+        "capabilitiesDroppedAll": true,
+        "noNewPrivileges": true,
+        "networkRoles": [
+          "data"
+        ],
+        "hostPorts": {},
+        "persistentMountTargets": [
+          "/data"
+        ],
+        "observedCpuPercent": 11.55,
+        "observedMemoryMiB": 4.7578125,
+        "oomKilled": false,
+        "cumulativeThrottledPeriods": 2073,
+        "restartCount": 0
+      }
+    ],
+    "productionContainers": 0,
+    "limits": {
+      "approvedCpu": 4,
+      "approvedMemoryGiB": 8,
+      "storageManagementGiB": 40,
+      "activeCpuCaps": 3.7,
+      "activeMemoryCapsGiB": 6.4375,
+      "includingMaintenanceCpu": 3.9,
+      "includingMaintenanceMemoryGiB": 6.9375,
+      "hostRecoveryLimits": {
+        "status": "PASS",
+        "cpuCap": 0.1,
+        "memoryCapBytes": 536870912,
+        "pidsCap": 128,
+        "enforcement": "Project-only transient cgroup v2 scope; no persistent service or shared configuration changes"
+      },
+      "scopeDeadlineCheck": {
+        "status": "PASS",
+        "runtimeMaxSeconds": 240
+      },
+      "hardStorageQuotaEnforced": false
+    },
+    "managedDirectoryAndVolumeGiB": 0.37271881103515625,
+    "conservativeImageGiB": 0.5153288720175624,
+    "observations": {
+      "pre-release": {
+        "at": "2026-12-17T07:40:31.833Z",
+        "hostCpuBusyPercent": 0.575,
+        "hostIoWaitPercent": 0,
+        "memoryAvailableGiB": 51.94225311279297,
+        "swapUsedBytes": 0,
+        "swapPagesIn": 0,
+        "swapPagesOut": 0,
+        "loadAverage": [
+          1.34326171875,
+          0.4189453125,
+          0.2470703125
+        ],
+        "diskUsedPercent": 6.819626471397602,
+        "inodeAvailablePercent": 99.307,
+        "ownedCgroupMemoryMiB": null,
+        "ownedOomKills": 0,
+        "database": null
+      },
+      "after-start": {
+        "at": "2026-12-17T08:07:53.706Z",
+        "hostCpuBusyPercent": 2.524,
+        "hostIoWaitPercent": 0,
+        "memoryAvailableGiB": 51.63393020629883,
+        "swapUsedBytes": 0,
+        "swapPagesIn": 0,
+        "swapPagesOut": 0,
+        "loadAverage": [
+          0.62841796875,
+          0.28564453125,
+          0.2099609375
+        ],
+        "diskUsedPercent": 6.87152111512463,
+        "inodeAvailablePercent": 99.298,
+        "ownedCgroupMemoryMiB": 270.9140625,
+        "ownedOomKills": 0,
+        "database": {
+          "connections": 3,
+          "databaseBytes": 10950323,
+          "walBytes": 16777216,
+          "notificationPending": 0,
+          "deliveryPending": 0,
+          "reportPending": 0,
+          "reportDeliveryPending": 0
+        }
+      },
+      "during-load": {
+        "at": "2026-12-17T08:12:34.393Z",
+        "hostCpuBusyPercent": 4.304,
+        "hostIoWaitPercent": 0.025,
+        "memoryAvailableGiB": 50.63882064819336,
+        "swapUsedBytes": 536576,
+        "swapPagesIn": 0,
+        "swapPagesOut": 0,
+        "loadAverage": [
+          0.73046875,
+          0.76953125,
+          0.46142578125
+        ],
+        "diskUsedPercent": 6.008162594730618,
+        "inodeAvailablePercent": 99.297,
+        "ownedCgroupMemoryMiB": 429.45703125,
+        "ownedOomKills": 0,
+        "database": {
+          "connections": 9,
+          "databaseBytes": 11785907,
+          "walBytes": 33554432,
+          "notificationPending": 0,
+          "deliveryPending": 0,
+          "reportPending": 0,
+          "reportDeliveryPending": 0
+        }
+      },
+      "after-smoke": {
+        "at": "2026-12-17T08:12:41.059Z",
+        "hostCpuBusyPercent": 1.374,
+        "hostIoWaitPercent": 0,
+        "memoryAvailableGiB": 50.631168365478516,
+        "swapUsedBytes": 536576,
+        "swapPagesIn": 0,
+        "swapPagesOut": 0,
+        "loadAverage": [
+          0.69189453125,
+          0.76025390625,
+          0.46142578125
+        ],
+        "diskUsedPercent": 6.008176971064287,
+        "inodeAvailablePercent": 99.297,
+        "ownedCgroupMemoryMiB": 424.69921875,
+        "ownedOomKills": 0,
+        "database": {
+          "connections": 9,
+          "databaseBytes": 11785907,
+          "walBytes": 33554432,
+          "notificationPending": 0,
+          "deliveryPending": 0,
+          "reportPending": 0,
+          "reportDeliveryPending": 0
+        }
+      },
+      "after-recovery": {
+        "at": "2026-12-17T08:16:51.531Z",
+        "hostCpuBusyPercent": 1.723,
+        "hostIoWaitPercent": 0,
+        "memoryAvailableGiB": 50.73564147949219,
+        "swapUsedBytes": 536576,
+        "swapPagesIn": 0,
+        "swapPagesOut": 0,
+        "loadAverage": [
+          0.59228515625,
+          0.6962890625,
+          0.51220703125
+        ],
+        "diskUsedPercent": 6.01023801453666,
+        "inodeAvailablePercent": 99.296,
+        "ownedCgroupMemoryMiB": 318.4609375,
+        "ownedOomKills": 0,
+        "database": {
+          "connections": 3,
+          "databaseBytes": 11794099,
+          "walBytes": 33554432,
+          "notificationPending": 0,
+          "deliveryPending": 0,
+          "reportPending": 0,
+          "reportDeliveryPending": 0
+        }
+      },
+      "final": {
+        "at": "2026-12-17T08:58:49.830Z",
+        "hostCpuBusyPercent": 1.624,
+        "hostIoWaitPercent": 0,
+        "memoryAvailableGiB": 51.37588882446289,
+        "swapUsedBytes": 536576,
+        "swapPagesIn": 0,
+        "swapPagesOut": 0,
+        "loadAverage": [
+          0.6318359375,
+          0.3984375,
+          0.373046875
+        ],
+        "diskUsedPercent": 6.015965023094643,
+        "inodeAvailablePercent": 99.293,
+        "ownedCgroupMemoryMiB": 382.7109375,
+        "ownedOomKills": 0,
+        "database": {
+          "connections": 3,
+          "databaseBytes": 11794099,
+          "walBytes": 33554432,
+          "notificationPending": 0,
+          "deliveryPending": 0,
+          "reportPending": 0,
+          "reportDeliveryPending": 0
+        }
+      }
+    },
+    "certificates": [
+      {
+        "name": "ca",
+        "notAfterUtc": "Dec 17 07:38:49 2027 GMT",
+        "daysRemaining": 364.94
+      },
+      {
+        "name": "gateway",
+        "notAfterUtc": "Mar 17 06:00:57 2027 GMT",
+        "daysRemaining": 89.88
+      },
+      {
+        "name": "postgres",
+        "notAfterUtc": "Mar 17 06:00:58 2027 GMT",
+        "daysRemaining": 89.88
+      },
+      {
+        "name": "redis",
+        "notAfterUtc": "Mar 17 06:00:58 2027 GMT",
+        "daysRemaining": 89.88
+      },
+      {
+        "name": "storage",
+        "notAfterUtc": "Mar 17 06:00:58 2027 GMT",
+        "daysRemaining": 89.88
+      },
+      {
+        "name": "protection",
+        "notAfterUtc": "Mar 17 06:00:59 2027 GMT",
+        "daysRemaining": 89.88
+      }
+    ],
+    "operatorFiles": {
+      "observe.py": "ca379390af807a820264a9ae2126e1af315f33da73bae289b2c1458c5b276b69",
+      "restore_runtime.py": "91ce9bb182112bc1fbb589fa09d6c9082c291f6ea8181d007ecfb73f30ce5a6a",
+      "recovery.py": "56859b1d25afd5db3178ee55fd843e714d7e2fd8d90232e1fe4f5695ec6c07b0",
+      "run_recovery.py": "5897710270be415f4d916bc69226030fd5965a4ce73408da9bdb948b2fb833a7"
+    }
+  },
+  "verification": {
+    "functionalChecks": 59,
+    "failed": 0,
+    "roles": 5,
+    "acceptanceChecks": 57,
+    "workerContracts": "SyntheticFake only",
+    "pwaServiceWorker": true,
+    "sessionRecovery": {
+      "status": "PASS",
+      "routePreserved": true,
+      "protectedContentHidden": true,
+      "authoritativeRecovery": true,
+      "unauthorizedRejected": true,
+      "coreKeyPersistence": true,
+      "tls": true,
+      "actualRemotePush": "NOT RUN"
+    },
+    "restoredApi": {
+      "status": "PASS",
+      "sameCandidateImage": true,
+      "login": true,
+      "session": true,
+      "scopedSalesAndDashboard": true,
+      "syntheticFinancialOutputsMatched": true,
+      "scopedBusinessResponsesMatched": true,
+      "notificationInbox": true,
+      "adminDenied": true,
+      "logoutRejected": true,
+      "workerDisabled": true,
+      "sourceDataUsed": false
+    },
+    "performance": {
+      "status": "PASS",
+      "concurrency": 1,
+      "requests": 20,
+      "errors": 0,
+      "minimumMilliseconds": 26.11869999999908,
+      "medianMilliseconds": 56.17250000000058,
+      "p95Milliseconds": 139.16179999999986,
+      "maximumMilliseconds": 230.26859999999942,
+      "scope": "End-to-end through dedicated SSH tunnel; 20 sequential synthetic scoped read requests, 150ms spacing; not throughput or SLA proof",
+      "resourceAndPreservationBeforeDuringAfter": true
+    },
+    "sourcePreservation": {
+      "verifiedAt": "2026-12-17T09:03:33.431Z",
+      "originalFilesPresent": 385,
+      "authorizedExistingFilesChanged": 24,
+      "oldMigrationAndSnapshotFilesIdentical": 33,
+      "fixturesByteIdentical": 4,
+      "legacyHashesIdentical": 63,
+      "legacyGitStatusUnchanged": true,
+      "privateConfigurationsUnchanged": true
+    },
+    "localDatabases": {
+      "verifiedAt": "2026-12-17T09:03:36.832Z",
+      "databasesCompared": 8,
+      "tablesCompared": 356,
+      "changedTables": [],
+      "matched": true
+    },
+    "linuxOperatorTests": {
+      "status": "PASS",
+      "tests": 16,
+      "image": "python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7",
+      "network": "none",
+      "mountedFiles": "Only operator Python, test source and application C# source; no config, credentials, database, Docker socket or private runtime data",
+      "cpu": 1,
+      "memoryMiB": 512
+    }
+  },
+  "preservation": {
+    "existingContainersCompared": 12,
+    "matched": true,
+    "changed": [],
+    "definedHealthchecksHealthy": 4,
+    "withoutHealthcheck": 8,
+    "otherApplicationFunctionalSmoke": "NOT RUN; container metadata/defined health/resource snapshots only",
+    "hostDiskUsageVariation": "Shared-host disk utilization changed during observation; no causal attribution to this project and no global cleanup performed"
+  },
+  "recovery": {
+    "backupSeconds": 124.305,
+    "restoreSeconds": 123.804,
+    "tablesMatched": 40,
+    "restoredVolumesExactBytes": true,
+    "restoredKeyDecryptsOriginalProof": true,
+    "configurationIntegrityVerified": true,
+    "originalDatabaseUnchangedDuringRestoredApiProof": true,
+    "originalStackResumed": true,
+    "temporaryApiRemoved": true,
+    "restoredWorkersStarted": false,
+    "restoredApiStorageTransport": "Disabled; restored object file bytes/checksums checked, restored S3 HTTP runtime not exercised",
+    "offServerBackup": "BLOCKED: approved independent destination and key escrow pending",
+    "retentionRpoRto": "PENDING owner approval; no automatic deletion; measured synthetic durations are not Production RTO",
+    "previousBinaryRollback": "BLOCKED: RC1 configuration is incompatible with LoopbackTls/Synthetic Staging; no downgrade attempted"
+  },
+  "security": {
+    "appScans": {
+      "intech-api": {
+        "imageId": "sha256:410535bb2d1f96060fe87b777ab5c8a2cd116ab00e14d41cd0afb8036ef45216",
+        "counts": {
+          "CRITICAL": 0,
+          "HIGH": 0,
+          "MEDIUM": 24,
+          "LOW": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "intech-web": {
+        "imageId": "sha256:32fbb150474e089af4d47fe6f5adb704666757ddcbf409637ed853d49a160a4c",
+        "counts": {
+          "CRITICAL": 0,
+          "HIGH": 0,
+          "MEDIUM": 0,
+          "LOW": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "intech-worker": {
+        "imageId": "sha256:481d9d1a38b7a3974870f156fc823cabcc23e6c4dde6d02eb1748956f88233f9",
+        "counts": {
+          "CRITICAL": 0,
+          "HIGH": 0,
+          "MEDIUM": 24,
+          "LOW": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "intech-maintenance": {
+        "imageId": "sha256:c19731c2d40663e565368aa2a138f965dbb9ef59352069b05e54da652dd7861e",
+        "counts": {
+          "CRITICAL": 0,
+          "HIGH": 0,
+          "MEDIUM": 24,
+          "LOW": 0,
+          "UNKNOWN": 0
+        }
+      }
+    },
+    "dependencyScans": {
+      "intech-postgres": {
+        "imageId": "sha256:a2d4c72a901a8701fc2292cfd53840a4e0c3f8c162058befa68083f8ed12351e",
+        "counts": {
+          "CRITICAL": 0,
+          "HIGH": 0,
+          "MEDIUM": 3,
+          "LOW": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "intech-redis": {
+        "imageId": "sha256:cf37f96eb9bec3f564569516124cad82944173e1a20856f30c071616aef87ed9",
+        "counts": {
+          "CRITICAL": 0,
+          "HIGH": 0,
+          "MEDIUM": 0,
+          "LOW": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "intech-storage": {
+        "imageId": "sha256:c9f7db8664de4f88231af15d8729d3363ffee1cad16aa098f69f539ee25d2f11",
+        "counts": {
+          "CRITICAL": 0,
+          "HIGH": 0,
+          "MEDIUM": 0,
+          "LOW": 0,
+          "UNKNOWN": 0
+        }
+      }
+    },
+    "gate": "No HIGH/CRITICAL for the scanned exact target images; MEDIUM findings retained for review",
+    "branchProtection": "BLOCKED by GitHub plan403; no visibility change or bypass; matched-head CI gates used"
+  },
+  "pending": [
+    "Public domain/DNS/HTTPS and client CA trust acceptance",
+    "Physical device Web Push and real SMTP",
+    "Business-owner UAT",
+    "Off-server encrypted backup/key escrow/retention/RPO/RTO",
+    "Storage hard quota",
+    "QA05 scale acceptance and QA06/QA07 P3 review",
+    "Actual Migration/quarantine/business mapping checks",
+    "Actual employee activation and actual attachment migration",
+    "Phase07 ERP DEFERRED",
+    "Production resource/cutover approval and compatible previous-binary rollback",
+    "Phase11 NOT STARTED"
+  ]
+}
