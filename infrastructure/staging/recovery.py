@@ -37,6 +37,8 @@ def backup(project):
     try:
         project.containers();project.compose('stop','--timeout','30','intech-api','intech-worker','intech-storage');stopped=True
         require(int(project.pg_owner('SELECT pg_database_size(current_database());').decode().strip())<128*1024**2)
+        proof_output=project.compose('run','--rm','--no-deps','maintenance','key-proof-write').decode()
+        proof=json.loads([line for line in proof_output.splitlines() if line.startswith('{')][-1]);require(proof['status']=='PASS')
         project.record('recovery-progress',{'stage':'fingerprint'});fp=fingerprint(project,'intech_staging_'+project.instance)
         project.record('recovery-progress',{'stage':'dump'})
         dump=project.compose('exec','-T','intech-postgres','/bin/sh','-c','cp /run/secrets/backup-pgpass /tmp/intech-backup.pgpass; chmod 600 /tmp/intech-backup.pgpass; PGPASSFILE=/tmp/intech-backup.pgpass pg_dump -h intech-postgres -U intech_backup -d "$POSTGRES_DB" -Fc --no-owner --no-acl')
@@ -56,7 +58,7 @@ def backup(project):
             finally:plain.unlink()
             hashes[name]=hashlib.sha256(content).hexdigest();bytes_count[name]=len(content)
         checksums={file.name:hashlib.sha256(file.read_bytes()).hexdigest() for file in target.glob('*.enc*')}
-        manifest={'status':'PASS','instance':project.instance,'at':time.time(),'directory':str(target),'fingerprints':fp,'plaintextSha256':hashes,'encryptedSha256':checksums,'bytes':bytes_count,'durationSeconds':round(time.monotonic()-start,3),'sameServer':True,'offServerBackup':'BLOCKED pending approved destination','encryption':'AES256-CBC PBKDF2-600000 plus encrypt-then-HMAC-SHA256; project-private separate random passphrase','retention':'No automatic deletion; proposed retention requires owner approval'}
+        manifest={'status':'PASS','instance':project.instance,'at':time.time(),'directory':str(target),'fingerprints':fp,'dataProtectionProof':proof,'plaintextSha256':hashes,'encryptedSha256':checksums,'bytes':bytes_count,'durationSeconds':round(time.monotonic()-start,3),'sameServer':True,'offServerBackup':'BLOCKED pending approved destination','encryption':'AES256-CBC PBKDF2-600000 plus encrypt-then-HMAC-SHA256; project-private separate random passphrase','retention':'No automatic deletion; proposed retention requires owner approval'}
         fd=os.open(target/'manifest.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         with os.fdopen(fd,'w') as stream:json.dump(manifest,stream,indent=2)
         project.record('backup-latest',manifest);return manifest
@@ -86,10 +88,15 @@ def restore(project):
         def entries(data):
             with tarfile.open(fileobj=io.BytesIO(data)) as tar:return {m.name:hashlib.sha256(tar.extractfile(m).read()).hexdigest() for m in tar.getmembers() if m.isfile()}
         require(entries(content)==entries((target/(kind+'.tar')).read_bytes()));restored.append({'kind':kind,'volume':name,'exactFileBytesMatched':True})
+    key_volume=next(v['volume'] for v in restored if v['kind']=='keys')
+    # Restore created files as uid0 with original restrictive modes. Assign only this new owned key volume to its app UID.
+    execute(['docker','run','--rm','--network','none','--cap-drop','ALL','--cap-add','CHOWN','--cpus','0.2','--memory','128m','--pids-limit','32','--user','0:0','--mount','type=volume,source='+key_volume+',target=/restore','--entrypoint','chown',project.variables['WEB_IMAGE'],'-R','1654:1654','/restore'])
+    result=execute([*project.compose_args,'run','--rm','--no-deps','-T','--volume',key_volume+':/var/intech/keys','maintenance','key-proof-read'],project.env,input=(json.dumps(manifest['dataProtectionProof'])+'\n').encode()).decode()
+    require(json.loads([line for line in result.splitlines() if line.startswith('{')][-1]).get('restoredKeyDecryptsOriginalProof') is True)
     for file in target.iterdir():
         if file.is_file():file.unlink()
     target.rmdir()
-    result={'status':'PASS','instance':project.instance,'postgresTablesMatched':len(actual),'restoreDatabase':database,'restoredVolumes':restored,'configurationIntegrityVerified':True,'workersStartedOnRestore':False,'durationSeconds':round(time.monotonic()-start,3),'newTargetsOnly':True,'offServerDisasterRecovery':'NOT VERIFIED','applicationRuntimeOnRestoredTargets':'NOT RUN; schema/data/object/key bytes checked'}
+    result={'status':'PASS','instance':project.instance,'postgresTablesMatched':len(actual),'restoreDatabase':database,'restoredVolumes':restored,'restoredKeyDecryptsOriginalProof':True,'configurationIntegrityVerified':True,'workersStartedOnRestore':False,'durationSeconds':round(time.monotonic()-start,3),'newTargetsOnly':True,'offServerDisasterRecovery':'NOT VERIFIED','applicationRuntimeOnRestoredTargets':'NOT RUN; schema/data/object bytes and cryptographic key recovery checked'}
     project.record('restore-latest',result);project.preserved();return result
 
 if __name__=='__main__':
@@ -98,5 +105,5 @@ if __name__=='__main__':
         p=Project(args.directory,args.local)
         with exclusive(p):
             p.validate();result=backup(p) if args.operation=='backup' else restore(p)
-        print(json.dumps({'status':'PASS','operation':args.operation,'sameServerOnly':True,'durationSeconds':result['durationSeconds']}))
+        print(json.dumps({'status':'PASS','operation':args.operation,'sameServerOnly':True,'durationSeconds':result['durationSeconds'],'tablesMatched':result.get('postgresTablesMatched'),'restoredKeyDecryptsOriginalProof':result.get('restoredKeyDecryptsOriginalProof')}))
     except Exception:print('REFUSED: encrypted Staging recovery operation; private details suppressed.',file=sys.stderr);sys.exit(2)

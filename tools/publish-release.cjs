@@ -34,8 +34,9 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
     const suites=[...backend.suites,...frontend.suites],count=name=>suites.find(s=>s.name===name)?.passed;
     actualTests={backendUnit:count('backendUnit'),postgresIntegration:count('postgresIntegration'),frontendUnit:count('frontendUnit'),browser:suites.filter(s=>s.name.endsWith('Browser')).reduce((n,s)=>n+s.passed,0),totalRegression:backend.totalUnique+frontend.totalUnique,failed:0,skipped:0,packagedChecks:rehearsal.passed};
     if(actualTests.totalRegression<337||actualTests.backendUnit<165||actualTests.postgresIntegration<114||actualTests.frontendUnit<32||actualTests.browser<26)throw Error('Regression inventory below preserved baseline');
-    stagingEvidence=find('phase10-staging-smoke.json');const session=find('phase10-staging-session.json');
+    stagingEvidence=find('phase10-staging-smoke.json');const session=find('phase10-staging-session.json'),recovery=find('phase10-staging-recovery.json');
     if(stagingEvidence.status!=='PASS'||stagingEvidence.secureStaging!==true||session.status!=='PASS'||!session.routePreserved||!session.authoritativeRecovery||!session.unauthorizedRejected)throw Error('Secure Staging/session evidence missing');
+    if(recovery.status!=='PASS'||recovery.restore.tablesMatched!==40||recovery.restore.restoredKeyDecryptsOriginalProof!==true)throw Error('Certificate-protected restore key recovery evidence missing');
     actualTests.stagingTlsChecks=stagingEvidence.passed;
   }
   const images=[];

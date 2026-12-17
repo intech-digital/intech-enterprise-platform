@@ -6,6 +6,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Intech.DataMigration;
 
@@ -16,13 +19,31 @@ public static class DeploymentCli
         try
         {
             var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
-            if (command is not ("migrate" or "seed" or "status" or "storage-smoke" or "storage-fingerprint") || environment is not ("Staging" or "Production")) throw new ArgumentException();
+            if (command is not ("migrate" or "seed" or "status" or "storage-smoke" or "storage-fingerprint" or "key-proof-write" or "key-proof-read") || environment is not ("Staging" or "Production")) throw new ArgumentException();
             var config = new ConfigurationManager(); PackagingSafety.Load(config, environment); DeploymentSafety.Validate(config, environment);
             if (command != "migrate" && !DeploymentSafety.IsSynthetic(config, environment)) throw new ArgumentException();
             await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres")); await connection.OpenAsync();
             // A DBA must provision this receipt separately during Phase 10.2. Never adopt an arbitrary database.
             await using var receipt = new NpgsqlCommand("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()", connection);
             if (await receipt.ExecuteScalarAsync() as string != "intech-deployment:" + config["Deployment:Instance"]) throw new ArgumentException();
+            if (command.StartsWith("key-proof-", StringComparison.Ordinal))
+            {
+                var provider = DataProtectionProvider.Create(new DirectoryInfo(config["DataProtection:Path"]!), b => { b.SetApplicationName("Intech.Core.v1"); DeploymentSafety.Protect(b, config); });
+                var protector = provider.CreateProtector("Intech.Staging.BackupProof.v1");
+                if (command == "key-proof-write")
+                {
+                    var value = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+                    Console.WriteLine(JsonSerializer.Serialize(new { status = "PASS", protectedProof = protector.Protect(value), sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value))) }));
+                }
+                else
+                {
+                    var input = Console.ReadLine(); if (input is null || input.Length > 8192) throw new ArgumentException();
+                    using var json = JsonDocument.Parse(input); var value = protector.Unprotect(json.RootElement.GetProperty("protectedProof").GetString()!);
+                    if (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value))) != json.RootElement.GetProperty("sha256").GetString()) throw new ArgumentException();
+                    Console.WriteLine("{\"status\":\"PASS\",\"restoredKeyDecryptsOriginalProof\":true}");
+                }
+                return 0;
+            }
             await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
             await using var sales = new SalesDbContext(new DbContextOptionsBuilder<SalesDbContext>().UseNpgsql(connection,n=>n.MigrationsHistoryTable("__SalesMigrationsHistory","sales")).Options);
             await using var notifications = new NotificationDbContext(new DbContextOptionsBuilder<NotificationDbContext>().UseNpgsql(connection,n=>n.MigrationsHistoryTable("__NotificationMigrationsHistory","notifications")).Options);
