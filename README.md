@@ -1,12 +1,12 @@
 # INTECH Enterprise Platform
 
-Hiện tại: [Phase09 — Quality Assurance Local](docs/operations/PHASE-09.md). Tiếp tục từ partial migration Phase08.1; không fullsystem/Production acceptance. Quarantine/identity activation/actual attachments/ERP/UAT còn gate riêng. [Tests](docs/operations/PHASE-09-TESTS.md), [defects](docs/operations/PHASE-09-DEFECTS.md). Không remote Git/deploy/cutover hoặc tự mở Phase10.
+Hiện tại: [Phase10.1 — release packaging](docs/operations/PHASE-10.1.md). Repository và package Private company đã duyệt; remote CI/digests phải đối chiếu trong [manifest](docs/operations/RELEASE-CANDIDATE-MANIFEST.md). Không Production readiness. Phase10.2 chờ server/domain/TLS và phê duyệt thực hiện; Phase11 chưa bắt đầu. [Roadmap](docs/ROADMAP.md), [QA defects](docs/operations/PHASE-09-DEFECTS.md).
 
 Phase06 bổ sung Notification Platform Local: [inbox/PWA](http://127.0.0.1:5183/notifications/), read/unread, device preferences và Worker nhận alert occurrence. Xem [gate Phase06](docs/operations/PHASE-06.md), [kiến trúc](docs/architecture/NOTIFICATION-PLATFORM.md), [API/UI](docs/operations/NOTIFICATION-API.md), [hướng dẫn Demo và thiết bị](docs/operations/NOTIFICATION-DEMO.md). Gửi ra dịch vụ push bên ngoài và thiết bị thật chưa kiểm chứng; runtime chỉ SyntheticFake/Disabled. Những đoạn Phase05 phía dưới là baseline lịch sử, không phải giới hạn authorization mới. Không Phase07/ERP thật hoặc remote Git/deploy.
 
 Nền tảng mới độc lập — Core/Sales, nháp, phân loại, báo cáo tự động và PWA thông báo Local trên PostgreSQL. Giao diện tiếng Việt kế thừa legacy Quản lý Kinh doanh, dùng cookie/CSRF/RBAC/scope/audit của Core. Demo synthetic riêng để review; actual S3 còn BLOCKED. Authentication Production, external push và physical-device acceptance chưa có. Legacy giữ nguyên ở repository riêng.
 
-Yêu cầu: Node 24.22.1, npm 11.19.1, .NET SDK 10.0.401, Docker có Linux daemon.
+Yêu cầu: Node24.22.1, npm11.19.1, .NET SDK10.0.405, Docker Linux. Runtime container10.0.16; nâng patch để xử lý CVE, giữ package locks/migrations.
 
 ```powershell
 dotnet restore Intech.slnx --locked-mode
@@ -41,4 +41,4 @@ Setup tạo credential Local ngẫu nhiên ở file ignore, không ghi đè ho�
 
 Review Sales bằng `node tools/demo.cjs setup`, `node tools/demo.cjs start`: http://127.0.0.1:5183/sales. Đọc tài khoản synthetic trực tiếp từ private `.local/demo/manifest.json`; không in hoặc commit mật khẩu. Không dùng Local database gốc để seed Demo.
 
-Phase06 được giữ tại [gate Local có điều kiện](docs/operations/PHASE-06.md), Phase07 đã hoãn; công việc hiện tại dừng tại gate Phase08 PARTIAL. Không commit/push/remote/deploy. Demo Worker dùng SyntheticFake; reporting Development và thông báo ở profile thông thường mặc định Disabled. Inbox Demo: http://127.0.0.1:5183/notifications/. Migration profile riêng không có app/Worker/login/dispatch. Actual S3 và các parity gaps khác chưa đóng. Push từ xa, thiết bị thật và GitHub Actions chưa chạy.
+Packaging rehearsal độc lập qua Nginx tại http://127.0.0.1:5188, theo [hướng dẫn](docs/operations/LOCAL-PACKAGING-REHEARSAL.md). Demo hiện hữu giữ storage disabled và credentials riêng. Actual Migration không có app/Worker/login/dispatch; quarantine, employees, actual files/UAT còn gate. Delivery ngoài tắt. Các scope Phase01–09 là lịch sử; quyền Git hiện hành theo Phase10.1, không cho phép server deploy/cutover.

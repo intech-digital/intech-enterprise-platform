@@ -1,0 +1,69 @@
+# Phase 10.2 template. No server action is authorized by this file.
+name: intech-${DEPLOYMENT_ENVIRONMENT:?Required Staging or Production}-${INSTANCE:?Required instance}
+x-service: &service
+  restart: unless-stopped
+  stop_grace_period: 30s
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ['/tmp:rw,noexec,nosuid,size=64m,mode=1777']
+  logging: {driver: json-file, options: {max-size: 10m, max-file: '3'}}
+  networks: [application]
+x-app: &app
+  <<: *service
+  environment:
+    DOTNET_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
+    ASPNETCORE_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
+    ASPNETCORE_URLS: http://+:8080
+    INTECH_CONFIG_FILE: /run/secrets/config.json
+    INTECH_HEALTH_HOST: ${PUBLIC_HOST:?Required approved public hostname for host-filtered health}
+  secrets:
+    - {source: config, target: config.json}
+    - {source: protection, target: protection.pfx}
+    - {source: postgres-ca, target: postgres-ca.crt}
+  volumes: [keys:/var/intech/keys]
+  mem_limit: ${APP_MEMORY:?Required capacity review}
+services:
+  intech-api:
+    <<: *app
+    image: ${API_IMAGE:?Required ghcr digest reference}
+  intech-worker:
+    <<: *app
+    image: ${WORKER_IMAGE:?Required ghcr digest reference}
+    depends_on: {intech-api: {condition: service_healthy}}
+  intech-web:
+    <<: *service
+    image: ${WEB_IMAGE:?Required ghcr digest reference}
+    mem_limit: ${WEB_MEMORY:?Required capacity review}
+  intech-nginx:
+    <<: *service
+    image: ${WEB_IMAGE}
+    entrypoint: [nginx, -g, 'daemon off;']
+    networks:
+      application: {ipv4_address: '${TRUSTED_PROXY_IP:?Required private proxy address}'}
+      ingress:
+    ports: ['${HTTP_PORT:-80}:8080', '${HTTPS_PORT:-443}:8443']
+    volumes: ['${PRIVATE_DIR:?Required private directory}/nginx.conf:/etc/nginx/nginx.conf:ro']
+    secrets: [tls.crt, tls.key]
+    mem_limit: ${PROXY_MEMORY:?Required capacity review}
+    depends_on: {intech-api: {condition: service_healthy}, intech-web: {condition: service_healthy}}
+    healthcheck: {test: [CMD, nginx, -t], interval: 30s, timeout: 5s, retries: 3}
+  maintenance:
+    <<: *app
+    image: ${MAINTENANCE_IMAGE:?Required ghcr digest reference}
+    entrypoint: [dotnet, Intech.DataMigration.dll, --deploy-migrate]
+    command: [migrate]
+    restart: 'no'
+    profiles: [maintenance]
+networks:
+  application:
+    ipam: {config: [{subnet: '${APPLICATION_SUBNET:?Required reviewed private subnet}'}]}
+  ingress:
+volumes:
+  keys:
+secrets:
+  config: {file: '${PRIVATE_DIR}/config.json'}
+  protection: {file: '${PRIVATE_DIR}/protection.pfx'}
+  postgres-ca: {file: '${PRIVATE_DIR}/postgres-ca.crt'}
+  tls.crt: {file: '${PRIVATE_DIR}/tls.crt'}
+  tls.key: {file: '${PRIVATE_DIR}/tls.key'}

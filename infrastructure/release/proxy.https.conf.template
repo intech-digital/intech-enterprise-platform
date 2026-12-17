@@ -1,0 +1,61 @@
+# Phase 10.2 template: render only these variables, preserve nginx $variables.
+# envsubst '${PUBLIC_HOST}' < proxy.https.conf.template > private/nginx.conf
+worker_processes auto;
+pid /tmp/nginx.pid;
+error_log /dev/null crit;
+events { worker_connections 1024; }
+http {
+  add_header_inherit merge;
+  log_format safe_json '{"code":"proxy_response","status":$status,"duration":$request_time,"correlationId":"$request_id"}';
+  access_log /dev/stdout safe_json;
+  proxy_hide_header X-Content-Type-Options;
+  server_tokens off;
+  client_body_temp_path /tmp/client;
+  proxy_temp_path /tmp/proxy;
+  fastcgi_temp_path /tmp/fastcgi;
+  uwsgi_temp_path /tmp/uwsgi;
+  scgi_temp_path /tmp/scgi;
+  resolver 127.0.0.11 valid=1s ipv6=off;
+  resolver_timeout 2s;
+  upstream api { zone api 64k; server intech-api:8080 resolve; }
+  upstream web { zone web 64k; server intech-web:8080 resolve; }
+  server { listen 8080; server_name ${PUBLIC_HOST}; return 308 https://${PUBLIC_HOST}$request_uri; }
+  server {
+    listen 8443 ssl;
+    server_name ${PUBLIC_HOST};
+    if ($host != '${PUBLIC_HOST}') { return 444; }
+    ssl_certificate /run/secrets/tls.crt;
+    ssl_certificate_key /run/secrets/tls.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    add_header Strict-Transport-Security 'max-age=31536000' always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy same-origin always;
+    client_max_body_size 4m;
+    client_body_timeout 30s;
+    send_timeout 60s;
+    location ~ ^/(openapi|internal|metrics|swagger)(/|$) { return 404; }
+    location ~ ^/(api|health)(/|$) {
+      proxy_pass http://api;
+      proxy_set_header Host ${PUBLIC_HOST};
+      proxy_set_header X-Correlation-ID $request_id;
+      proxy_set_header X-Forwarded-Host '';
+      proxy_set_header Forwarded '';
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_connect_timeout 5s;
+      proxy_read_timeout 60s;
+      proxy_send_timeout 60s;
+      proxy_cache off;
+      proxy_buffering off;
+      add_header Cache-Control no-store always;
+    }
+    location / {
+      proxy_pass http://web;
+      proxy_set_header Host ${PUBLIC_HOST};
+      proxy_connect_timeout 5s;
+      proxy_read_timeout 30s;
+    }
+  }
+}

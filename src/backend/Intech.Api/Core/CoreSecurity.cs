@@ -28,7 +28,7 @@ public static class CoreSecurity
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
         });
     }
-    public static CookieSecurePolicy CookieSecurity(string environment) => environment is "Development" or "Test" or "Demo" ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    public static CookieSecurePolicy CookieSecurity(string environment) => environment is "Development" or "Test" or "Demo" or "Packaging" ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
     public static void UseCoreSecurity(this WebApplication app)
     {
         app.UseAuthentication(); app.UseRateLimiter();

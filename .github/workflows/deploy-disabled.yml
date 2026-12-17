@@ -1,0 +1,9 @@
+name: Server Deployment Disabled
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  awaiting-infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'BLOCKED - Phase 10.2 infrastructure and deployment approval required'; exit 1
