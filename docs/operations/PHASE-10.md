@@ -1,5 +1,7 @@
 # Phase 10 — release và Staging có kiểm soát
 
+**Cập nhật RC.3:** Staging đã mở cho đội test LAN/VPN theo phạm vi được duyệt. Xem [nghiệm thu LAN mới](PHASE-10-LAN-ACCEPTANCE.md),366 regression và68 direct LAN checks PASS; các số RC.2 phía dưới là packet lịch sử. Phase10 PARTIAL, Production NOT RUN, Phase11 NOT STARTED.
+
 **Staging synthetic: PASS trong phạm vi đã kiểm. Phase10: PARTIAL. Production: NOT RUN. Phase11: NOT STARTED.**
 
 [Nghiệm thu chi tiết](PHASE-10-ACCEPTANCE.md), [JSON đã lọc thông tin](phase10-acceptance.json), [manifest RC.2](release-candidate-v0.1.0-rc.2.json), [runbook](CONTROLLED-STAGING-RUNBOOK.md) và [UAT gate](STAGING-UAT-PHASE11.md) là bộ bàn giao hiện hành.

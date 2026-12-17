@@ -1,5 +1,7 @@
 # Phase 10 — nghiệm thu có điều kiện
 
+> Trạng thái hiện hành: [RC.3 LAN acceptance](PHASE-10-LAN-ACCEPTANCE.md). Cấu hình mặc định loopback và các số RC.2 trong tài liệu này được giữ làm lịch sử; profile LAN theo [STAGING-LAN.md](STAGING-LAN.md).
+
 Staging synthetic đã triển khai và kiểm chứng trên server công ty. **Phase 10: PARTIAL; Staging trong phạm vi đã thử: PASS; Production: NOT RUN; Phase 11: NOT STARTED.** Các gate chủ nghiệp vụ/hạ tầng còn mở được ghi ở cuối tài liệu. Bằng chứng máy đọc đã lọc thông tin tại [phase10-acceptance.json](phase10-acceptance.json); inventory mạng/host, credential và packet vận hành đầy đủ nằm trong vùng private.
 
 ## Release và Git

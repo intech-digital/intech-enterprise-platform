@@ -1,5 +1,7 @@
 # Vận hành Staging có kiểm soát
 
+> Trạng thái hiện hành: [RC.3 LAN acceptance](PHASE-10-LAN-ACCEPTANCE.md). Cấu hình mặc định loopback và các số RC.2 trong tài liệu này được giữ làm lịch sử; profile LAN theo [STAGING-LAN.md](STAGING-LAN.md).
+
 Project root `/opt/intech-enterprise-platform`, Compose project `intech-staging`, gateway `https://localhost:18081` qua SSH tunnel. Budget được duyệt4CPU/8GiB/40GiB management. [Acceptance](PHASE-10-ACCEPTANCE.md) ghi actual runtime, digests và giới hạn bằng chứng. Production và Phase11 chưa chạy.
 
 ## Target, cấu hình và release
