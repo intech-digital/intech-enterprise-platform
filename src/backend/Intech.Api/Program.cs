@@ -20,7 +20,13 @@ using Microsoft.AspNetCore.HttpOverrides;
 
 if (args.SequenceEqual(new[] { "--container-health" }))
 {
-    try { using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(3) }; Environment.ExitCode = (await client.GetAsync("http://127.0.0.1:8080/health/live")).IsSuccessStatusCode ? 0 : 1; }
+    try
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:8080/health/live");
+        request.Headers.Host = Environment.GetEnvironmentVariable("INTECH_HEALTH_HOST") ?? "127.0.0.1";
+        Environment.ExitCode = (await client.SendAsync(request)).IsSuccessStatusCode ? 0 : 1;
+    }
     catch { Environment.ExitCode = 1; }
     return;
 }

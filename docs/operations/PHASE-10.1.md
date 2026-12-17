@@ -10,7 +10,7 @@ Baseline `dd679104411b1e0450448c84f93bab70dbc568e6` đã push vào [repository P
 | Bảo toàn | 8 DB / 356 bảng khớp; 33 migration/snapshot, 4 fixture, 63 Legacy hash/Git status và private config giữ nguyên |
 | Hồi quy Local | 165 unit + 114 PostgreSQL integration + 30 frontend + 26 browser = 335 PASS; 0 FAIL/SKIP ở gate cuối |
 | Images | 4 app images Linux amd64, non-root, Release/locked build PASS |
-| Nginx/PWA | 54 packaged checks PASS qua loopback 5188, không Vite |
+| Nginx/PWA | 55 packaged checks PASS qua loopback 5188, không Vite |
 | Migration | 6 Core + 6 Sales + 1 Notifications; CLI explicit, không startup migrate |
 | S3 | RustFS 1.0.7 dẫn xuất vá OS: private/checksum/authorization/archive/restart PASS |
 | Backup | 40 bảng synthetic khớp ở stack restore mới; S3 bytes và key-ring archive content khớp |

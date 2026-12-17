@@ -17,6 +17,8 @@ Templates: infrastructure/release/config.template.json và deployment.variables.
 | Backup | Private directory, libpq services/password file, company GPG recipient, retention/restore receipt |
 | Capacity | Digest refs, RAM/subnet/proxy/TLS paths theo server review, chưa sizing Production |
 
+PUBLIC_HOST của deployment variables cũng cấp INTECH_HEALTH_HOST cho health process loopback; Host header phải được AllowedHosts chấp nhận. Không thêm wildcard để health xanh. HTTPS template đã syntax-check với certificate synthetic dùng một ngày; Staging/Production Compose parse PASS, không runtime server/TLS acceptance. Certificate/key phải provision đúng UID101, PFX/config đúng UID1654; syntax test dùng root đọc private test key không thay thế kiểm quyền non-root trên server.
+
 Initializer tạo secrets ngẫu nhiên mới dưới .local/release/<id>, không ghi đè pointer/credential cũ. Windows private DACL. Linux directory0700, file UID dịch vụ/group operator đọc/mode0440: Compose file secrets giữ host ownership nên cần ánh xạ explicit. Chỉ chown các file synthetic vừa tạo; thiếu quyền provisioning thì fail closed, không world-readable.
 
 Packaging HTTP dùng SameAsRequest và plaintext DP keys trong UID-restricted volume để kiểm cơ chế Local. Production SecureAlways và PFX protection bắt buộc; thiếu certificate thì startup từ chối. Backup key ring cùng DB/object release; PFX/password ở vault riêng, giữ certificate cũ khi rotation. Local archive key content match; deployed certificate recovery NOT RUN. Không regenerate keys/reset nhân viên để che lỗi.

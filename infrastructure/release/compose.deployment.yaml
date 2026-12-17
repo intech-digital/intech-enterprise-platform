@@ -16,6 +16,7 @@ x-app: &app
     ASPNETCORE_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
     ASPNETCORE_URLS: http://+:8080
     INTECH_CONFIG_FILE: /run/secrets/config.json
+    INTECH_HEALTH_HOST: ${PUBLIC_HOST:?Required approved public hostname for host-filtered health}
   secrets:
     - {source: config, target: config.json}
     - {source: protection, target: protection.pfx}

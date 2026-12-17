@@ -6,7 +6,7 @@ Registry/source SHA cuối đang được kiểm chứng, chưa ghi PASS/digest 
 
 Application DB6 Core+6 Sales+1 Notifications, không đổi migrations cũ. Core: FoundationBaseline/CoreIdentity/AuditAppendOnly/CoreStorageSettings/AuditRelationships/SalesResourceBoundary. Sales: SalesFoundation/SalesActivitySummary/SalesAssistance/SalesAssistantLegacyQuota/SalesDraftClassification/SalesReportingAutomation. Notifications: NotificationPlatform. Actual Migration schemas ngoài app runtime.
 
-Local335 regression PASS,54 package checks PASS,40 bảng restore/S3/key ring match; build/context/layers/scan/SBOM PASS. Required deployed config: HTTPS/domain/trusted proxy, approved PG/Redis/S3 TLS targets, DP certificate/vault/keys, backup/operation receipts, reviewed capacity/network.
+Local335 regression PASS,55 package checks PASS,40 bảng restore/S3/key ring match; build/context/layers/scan/SBOM PASS. Required deployed config: HTTPS/domain/trusted proxy, approved PG/Redis/S3 TLS targets, DP certificate/vault/keys, backup/operation receipts, reviewed capacity/network.
 
 Known limitations: QA05 P2, QA06/07 P3; Phase07 DEFERRED, Phase08/08.1 PARTIAL/quarantine/10businesschecks; actual identities inactive/attachments pending; real delivery/device/UAT pending; historical binary rollback NOT RUN; MEDIUM/LOW image findings retained; Phase10.2 awaiting infrastructure; Phase11 NOT STARTED.
 

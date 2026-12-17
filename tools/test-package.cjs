@@ -21,6 +21,8 @@ function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');pas
   }
   const ready=await request.get('/health/ready');check('readiness postgres redis',(await ready.json()).status==='Healthy');
   check('API security headers survive cache location',ready.headers()['x-frame-options']==='DENY');
+  compose(['exec','-T','-e','INTECH_HEALTH_HOST=localhost','intech-api','dotnet','Intech.Api.dll','--container-health']);
+  check('container health supports an explicitly allowed hostname',true);
   check('anonymous business denied',(await request.get('/api/sales/customers')).status()===401);
   check('csrf enforced',(await request.post('/api/auth/login',{data:{username:'synthetic',password:'synthetic'}})).status()===400);
   check('internal administration restricted',(await request.get('/openapi/v1.json')).status()===404);
