@@ -102,13 +102,19 @@ public static class SalesImport
     }
     public static Task<SalesImportReport> Import(byte[] bytes, string connectionString) => ImportOwned(bytes, connectionString, null);
     public static Task<SalesImportReport> ImportDemo(byte[] bytes, string connectionString, string ownedDatabase) => ImportOwned(bytes, connectionString, ownedDatabase);
-    private static async Task<SalesImportReport> ImportOwned(byte[] bytes, string connectionString, string? ownedDemo)
+    public static Task<SalesImportReport> ImportPackaging(byte[] bytes, Microsoft.Extensions.Configuration.IConfiguration config)
+    {
+        PackagingSafety.Validate(config);
+        return ImportOwned(bytes, config["ConnectionStrings:Postgres"]!, null, "intech_package_" + config["Packaging:Instance"]);
+    }
+    private static async Task<SalesImportReport> ImportOwned(byte[] bytes, string connectionString, string? ownedDemo, string? ownedPackage = null)
     {
         var mapped = Map(bytes); if (mapped.Issues.Count > 0) return mapped.Report();
         var target = new NpgsqlConnectionStringBuilder(connectionString);
         var test = Regex.IsMatch(target.Database ?? "", "^intech_test_[a-f0-9]{32}$");
         var demo = ownedDemo != null && target.Database == ownedDemo && Regex.IsMatch(ownedDemo, "^intech_demo_[a-f0-9]{32}$");
-        if (!LocalSafety.IsLoopback(target.Host) || !(test || demo)) throw new InvalidOperationException("Only owned synthetic databases are allowed.");
+        var package = ownedPackage != null && target.Host == "intech-postgres" && target.Database == ownedPackage && Regex.IsMatch(ownedPackage, "^intech_package_[a-f0-9]{32}$");
+        if (!(LocalSafety.IsLoopback(target.Host) && (test || demo)) && !package) throw new InvalidOperationException("Only owned synthetic databases are allowed.");
         await using var connection = new NpgsqlConnection(connectionString); await connection.OpenAsync();
         await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
         await using var db = new SalesDbContext(new DbContextOptionsBuilder<SalesDbContext>().UseNpgsql(connection, n => n.MigrationsHistoryTable("__SalesMigrationsHistory", "sales")).Options);

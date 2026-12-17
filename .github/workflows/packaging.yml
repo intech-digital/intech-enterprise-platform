@@ -1,0 +1,51 @@
+name: Packaging CI
+on:
+  push:
+    branches: [main, develop, 'feature/**', 'release/**']
+  pull_request:
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: packaging-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with: {node-version-file: .nvmrc}
+      - run: npm ci --ignore-scripts
+        working-directory: src/frontend/enterprise-web
+      - run: npx playwright install --with-deps chromium
+        working-directory: src/frontend/enterprise-web
+      - run: node tools/release-package.cjs init
+      - run: node tools/release-package.cjs validate
+      - run: docker build -f infrastructure/release/context.Dockerfile --output type=local,dest=artifacts/phase101-build-context-final .
+      - run: node tools/review-release.cjs context
+      - run: node tools/release-package.cjs build
+      - run: node tools/scan-images.cjs
+      - run: node tools/scan-images.cjs intech-local/intech-storage:rustfs1.0.7-patched
+      - run: node tools/release-package.cjs dependencies
+      - run: node tools/release-package.cjs migrate
+      - run: node tools/release-package.cjs seed
+      - run: node tools/release-package.cjs storage-smoke
+      - run: node tools/release-package.cjs start
+      - run: node tools/test-package.cjs
+      - run: node tools/package-backup.cjs
+      - name: Safe image and rehearsal evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packaging-evidence
+          retention-days: 14
+          path: |
+            artifacts/intech-*-vulnerabilities.json
+            artifacts/intech-*-sbom.cdx.json
+            artifacts/phase101-packaged-smoke.json
+            artifacts/phase101-packaged-backup-restore.json
+            artifacts/phase101-context-review.json
+      - if: always()
+        run: node tools/release-package.cjs stop

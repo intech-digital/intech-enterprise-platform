@@ -14,7 +14,7 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
     public bool WorkerEnabled=>config.GetValue<bool>("Notifications:WorkerEnabled");
     public bool Synthetic
     {
-        get{try{var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));return environment is "Demo" or "Test"&&LocalSafety.IsLoopback(c.Host)&&System.Text.RegularExpressions.Regex.IsMatch(c.Database??"","^intech_(demo|test)_[a-f0-9]{32}$");}catch{return false;}}
+        get{if(environment=="Packaging")return PackagingSafety.IsSynthetic(config,environment);try{var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));return environment is "Demo" or "Test"&&LocalSafety.IsLoopback(c.Host)&&System.Text.RegularExpressions.Regex.IsMatch(c.Database??"","^intech_(demo|test)_[a-f0-9]{32}$");}catch{return false;}}
     }
     public void Validate()
     {

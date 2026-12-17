@@ -1,0 +1,98 @@
+name: intech-package-${INSTANCE:?Required synthetic instance}
+x-service: &service
+  restart: unless-stopped
+  stop_grace_period: 30s
+  security_opt: [no-new-privileges:true]
+  logging: {driver: json-file, options: {max-size: 10m, max-file: '3'}}
+  networks: [private]
+x-app: &app
+  <<: *service
+  read_only: true
+  tmpfs: ['/tmp:rw,noexec,nosuid,size=64m,mode=1777']
+  cap_drop: [ALL]
+  secrets: [{source: config, target: config.json}]
+  volumes: [keys:/var/intech/keys]
+  mem_limit: ${APP_MEMORY:-512m}
+services:
+  intech-postgres:
+    <<: *service
+    image: postgres:17.9-alpine@sha256:c7526c0f6c3f30260a563d7bcf8ad778effac59a44f8ffa86678c35418338609
+    environment:
+      POSTGRES_USER: intech
+      POSTGRES_DB: intech_package_${INSTANCE}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets: [postgres-password]
+    volumes: [postgres:/var/lib/postgresql/data]
+    shm_size: 128m
+    mem_limit: ${POSTGRES_MEMORY:-512m}
+    healthcheck: {test: [CMD-SHELL, 'pg_isready -U intech -d "$$POSTGRES_DB"'], interval: 5s, timeout: 3s, retries: 30}
+  intech-redis:
+    <<: *service
+    image: redis:7.4.8-alpine@sha256:7aec734b2bb298a1d769fd8729f13b8514a41bf90fcdd1f38ec52267fbaa8ee6
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 64mb, --maxmemory-policy, allkeys-lru]
+    volumes: [redis:/data]
+    mem_limit: ${REDIS_MEMORY:-128m}
+    healthcheck: {test: [CMD, redis-cli, ping], interval: 5s, timeout: 3s, retries: 20}
+  intech-storage:
+    <<: *service
+    image: intech-local/intech-storage:rustfs1.0.7-patched
+    build: {context: ../.., dockerfile: infrastructure/release/storage.Dockerfile}
+    entrypoint: [/bin/sh, /etc/intech/storage-entrypoint.sh]
+    environment: {RUSTFS_VOLUMES: /data, RUSTFS_ADDRESS: ':9000', RUSTFS_CONSOLE_ENABLE: 'false'}
+    secrets: [storage-access, storage-secret]
+    volumes: [storage:/data, './storage-entrypoint.sh:/etc/intech/storage-entrypoint.sh:ro']
+    mem_limit: ${STORAGE_MEMORY:-1g}
+  maintenance:
+    <<: *app
+    image: ${IMAGE_PREFIX:-intech-local}/intech-maintenance:${IMAGE_TAG:-v0.1.0-rc.1}
+    build: {context: ../.., dockerfile: infrastructure/release/backend.Dockerfile, target: maintenance}
+    profiles: [maintenance]
+    restart: 'no'
+    secrets: [{source: config, target: config.json}, {source: seed, target: seed.json}]
+    depends_on: {intech-postgres: {condition: service_healthy}}
+  intech-api:
+    <<: *app
+    image: ${IMAGE_PREFIX:-intech-local}/intech-api:${IMAGE_TAG:-v0.1.0-rc.1}
+    build: {context: ../.., dockerfile: infrastructure/release/backend.Dockerfile, target: api}
+    depends_on: {intech-postgres: {condition: service_healthy}, intech-redis: {condition: service_healthy}}
+  intech-worker:
+    <<: *app
+    image: ${IMAGE_PREFIX:-intech-local}/intech-worker:${IMAGE_TAG:-v0.1.0-rc.1}
+    build: {context: ../.., dockerfile: infrastructure/release/backend.Dockerfile, target: worker}
+    depends_on: {intech-api: {condition: service_healthy}}
+  intech-web:
+    <<: *service
+    image: ${IMAGE_PREFIX:-intech-local}/intech-web:${IMAGE_TAG:-v0.1.0-rc.1}
+    build: {context: ../.., dockerfile: infrastructure/release/web.Dockerfile}
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=32m,mode=1777']
+    cap_drop: [ALL]
+    mem_limit: ${WEB_MEMORY:-128m}
+  intech-nginx:
+    <<: *service
+    networks: [private, ingress]
+    image: ${IMAGE_PREFIX:-intech-local}/intech-web:${IMAGE_TAG:-v0.1.0-rc.1}
+    user: '101:101'
+    entrypoint: [nginx, -g, 'daemon off;']
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=32m,mode=1777']
+    cap_drop: [ALL]
+    volumes: ['./proxy.nginx.conf:/etc/nginx/nginx.conf:ro']
+    ports: ['127.0.0.1:${HTTP_PORT:-5188}:8080']
+    mem_limit: ${PROXY_MEMORY:-64m}
+    healthcheck: {test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/health/ready'], interval: 10s, timeout: 5s, retries: 15}
+    depends_on: {intech-api: {condition: service_healthy}, intech-web: {condition: service_healthy}}
+networks:
+  private: {internal: true}
+  ingress:
+volumes:
+  postgres:
+  redis:
+  storage:
+  keys:
+secrets:
+  config: {file: '${SECRET_DIR:?Required private directory}/config.json'}
+  seed: {file: '${SECRET_DIR}/seed.json'}
+  postgres-password: {file: '${SECRET_DIR}/postgres-password'}
+  storage-access: {file: '${SECRET_DIR}/storage-access'}
+  storage-secret: {file: '${SECRET_DIR}/storage-secret'}

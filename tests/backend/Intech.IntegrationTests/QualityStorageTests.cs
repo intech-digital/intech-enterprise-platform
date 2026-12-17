@@ -33,7 +33,15 @@ public sealed class QualityStorageTests
         await provider.StartAsync();var endpoint="http://127.0.0.1:"+port;using var s3=new AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(key,secret),new AmazonS3Config{ServiceURL=endpoint,ForcePathStyle=true,AuthenticationRegion="us-east-1"});var bucket="qa-"+Guid.NewGuid().ToString("N");await s3.PutBucketAsync(bucket);
         var bytes="%PDF-1.4\nSynthetic Phase09 private content\n%%EOF"u8.ToArray();var storage=new S3ObjectStorage(s3,bucket);await storage.PutAsync("qa/exact.pdf",new MemoryStream(bytes),"application/pdf",CancellationToken.None);using var copy=new MemoryStream();await storage.CopyToAsync("qa/exact.pdf",copy,CancellationToken.None);Assert.Equal(bytes,copy.ToArray());
         using(var anonymous=new HttpClient()){var r=await anonymous.GetAsync(endpoint+"/"+bucket+"/qa/exact.pdf");Assert.Contains(r.StatusCode,new[]{HttpStatusCode.Forbidden,HttpStatusCode.Unauthorized});}
-        var restart=System.Diagnostics.Stopwatch.StartNew();await provider.StopAsync();await provider.StartAsync();copy.SetLength(0);await storage.CopyToAsync("qa/exact.pdf",copy,CancellationToken.None);Assert.Equal(bytes,copy.ToArray());var restartMs=restart.Elapsed.TotalMilliseconds;
+        var restart=System.Diagnostics.Stopwatch.StartNew();await provider.StopAsync();await provider.StartAsync();
+        // /health can be ready before the object layer finishes recovery. Bound the wait to this exact persisted object.
+        for(var attempt=0;;attempt++)
+        {
+            copy.SetLength(0);
+            try{await storage.CopyToAsync("qa/exact.pdf",copy,CancellationToken.None);break;}
+            catch(AmazonS3Exception ex)when(ex.StatusCode==HttpStatusCode.ServiceUnavailable&&attempt<39){await Task.Delay(250);}
+        }
+        Assert.Equal(bytes,copy.ToArray());var restartMs=restart.Elapsed.TotalMilliseconds;
         var f=new CoreFixture();await f.InitializeAsync();try{
             // Direct protocol checks above establish this disposable endpoint before opting this Test host into real SDK DI.
             await using var host=f.Factory.WithWebHostBuilder(b=>b.ConfigureAppConfiguration((_,cfg)=>cfg.AddInMemoryCollection(new Dictionary<string,string?>{{"Storage:Enabled","true"},{"Storage:RuntimeVerified","true"},{"Storage:Endpoint",endpoint},{"Storage:AccessKey",key},{"Storage:SecretKey",secret},{"Storage:Bucket",bucket}})));using var c=host.CreateClient();await CoreFixture.Csrf(c);Assert.Equal(HttpStatusCode.OK,(await c.PostAsJsonAsync("/api/auth/login",new{username="fixture-director",password=f.Changed})).StatusCode);await CoreFixture.Csrf(c);

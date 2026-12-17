@@ -10,6 +10,8 @@ public static class LocalSafety
     // Foundation is Local/Test only. Production configuration requires a later acceptance gate.
     public static void Validate(IConfiguration config, string environment)
     {
+        if (environment == "Packaging") { PackagingSafety.Validate(config); return; }
+        if (environment is "Staging" or "Production") { DeploymentSafety.Validate(config); return; }
         if (environment is not ("Development" or "Test" or "Demo"))
             throw new InvalidOperationException("Only Development/Test is supported in Phase 01.");
         var urls = config["urls"];

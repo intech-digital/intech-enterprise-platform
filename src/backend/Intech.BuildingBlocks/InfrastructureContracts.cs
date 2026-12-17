@@ -9,7 +9,7 @@ public interface ICacheConnection
     Task<TimeSpan> PingAsync(CancellationToken cancellationToken);
 }
 
-public sealed class RedisConnection(string host, int port) : ICacheConnection, IAsyncDisposable
+public sealed class RedisConnection(string host, int port, bool tls = false, string? password = null, string? user = null) : ICacheConnection, IAsyncDisposable
 {
     private ConnectionMultiplexer? connection;
     public async Task<TimeSpan> PingAsync(CancellationToken cancellationToken)
@@ -17,7 +17,8 @@ public sealed class RedisConnection(string host, int port) : ICacheConnection, I
         cancellationToken.ThrowIfCancellationRequested();
         connection ??= await ConnectionMultiplexer.ConnectAsync(new ConfigurationOptions
         {
-            EndPoints = { { host, port } }, ConnectTimeout = 2000, AsyncTimeout = 2000, AbortOnConnectFail = true
+            EndPoints = { { host, port } }, ConnectTimeout = 2000, AsyncTimeout = 2000, AbortOnConnectFail = true,
+            Ssl = tls, SslHost = tls ? host : null, Password = password, User = user
         });
         return await connection.GetDatabase().PingAsync().WaitAsync(cancellationToken);
     }

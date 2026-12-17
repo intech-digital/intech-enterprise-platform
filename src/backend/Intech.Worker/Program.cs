@@ -10,7 +10,15 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+if(args.SequenceEqual(new[]{"--container-health"}))
+{
+    var heartbeat=Environment.GetEnvironmentVariable("INTECH_HEARTBEAT_PATH");
+    Environment.ExitCode=heartbeat is not null&&File.Exists(heartbeat)&&DateTime.UtcNow-File.GetLastWriteTimeUtc(heartbeat)<TimeSpan.FromSeconds(30)?0:1;
+    return;
+}
 var builder=Host.CreateApplicationBuilder(args);
+PackagingSafety.Load(builder.Configuration,builder.Environment.EnvironmentName);
+PackagingSafety.AddProtection(builder.Services,builder.Configuration,builder.Environment.EnvironmentName);
 if(builder.Environment.IsDevelopment())builder.Configuration.AddJsonFile("appsettings.Local.json",optional:true).AddEnvironmentVariables();
 LocalSafety.Validate(builder.Configuration,builder.Environment.EnvironmentName);
 ReportingRuntime.Validate(builder.Configuration,builder.Environment.EnvironmentName);
@@ -33,8 +41,9 @@ public sealed class PlatformWorker(ILogger<PlatformWorker> logger,IServiceScopeF
         logger.LogInformation(new EventId(100),"{Code}","worker_started_v0.1.0");
         var reporting=config.GetValue<bool>("Reporting:WorkerEnabled");var notifications=config.GetValue<bool>("Notifications:WorkerEnabled");
         try{
-            if(!reporting&&!notifications)await Task.Delay(Timeout.InfiniteTimeSpan,stoppingToken);
-            else do{
+            do{
+                var heartbeat=Environment.GetEnvironmentVariable("INTECH_HEARTBEAT_PATH");
+                if(heartbeat=="/tmp/intech-worker-heartbeat")await File.WriteAllTextAsync(heartbeat,"alive",stoppingToken);
                 if(reporting)try{
                     await using var scope=scopes.CreateAsyncScope();var s=scope.ServiceProvider.GetRequiredService<ReportCoordinator>();
                     await s.EvaluateSchedules(stoppingToken);await s.RefreshConfiguredAlerts(stoppingToken);

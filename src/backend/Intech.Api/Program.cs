@@ -16,8 +16,25 @@ using Intech.Sales.Application;
 using Intech.Sales.Domain;
 using Intech.Api.Sales;
 using Intech.Sales.Automation;
+using Microsoft.AspNetCore.HttpOverrides;
 
+if (args.SequenceEqual(new[] { "--container-health" }))
+{
+    try { using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(3) }; Environment.ExitCode = (await client.GetAsync("http://127.0.0.1:8080/health/live")).IsSuccessStatusCode ? 0 : 1; }
+    catch { Environment.ExitCode = 1; }
+    return;
+}
 var builder = WebApplication.CreateBuilder(args);
+PackagingSafety.Load(builder.Configuration, builder.Environment.EnvironmentName);
+PackagingSafety.AddProtection(builder.Services, builder.Configuration, builder.Environment.EnvironmentName);
+if (builder.Environment.EnvironmentName is "Staging" or "Production")
+    builder.Services.Configure<ForwardedHeadersOptions>(o =>
+    {
+        o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        o.ForwardLimit = 1;
+        o.KnownProxies.Clear(); o.KnownIPNetworks.Clear();
+        o.KnownProxies.Add(System.Net.IPAddress.Parse(builder.Configuration["Deployment:TrustedProxy"]!));
+    });
 // No legacy env files, cloud credentials, developer exception page or remote telemetry exporter.
 if (builder.Environment.IsDevelopment()) builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true).AddEnvironmentVariables();
 builder.Logging.ClearProviders();
@@ -49,7 +66,7 @@ builder.Services.AddScoped<SalesAssistant>();
 builder.Services.AddSingleton<ICacheConnection>(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
-    return new RedisConnection(config["Redis:Host"]!, config.GetValue<int>("Redis:Port"));
+    return new RedisConnection(config["Redis:Host"]!, config.GetValue<int>("Redis:Port"), config.GetValue<bool>("Redis:Tls"), config["Redis:Password"], config["Redis:User"]);
 });
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {
@@ -64,6 +81,11 @@ var app = builder.Build();
 ReportingRuntime.Validate(app.Configuration,app.Environment.EnvironmentName);
 app.Services.GetRequiredService<NotificationRuntime>().Validate();
 LocalSafety.Validate(app.Configuration, app.Environment.EnvironmentName);
+if (app.Environment.EnvironmentName is "Staging" or "Production")
+{
+    app.UseForwardedHeaders();
+    app.Use(async (context, next) => { if (!context.Request.IsHttps && !context.Request.Path.StartsWithSegments("/health")) { context.Response.StatusCode = 400; return; } await next(context); });
+}
 app.Use(async (context, next) =>
 {
     var supplied = context.Request.Headers["X-Correlation-ID"].ToString();
