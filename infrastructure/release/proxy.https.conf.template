@@ -5,8 +5,10 @@ pid /tmp/nginx.pid;
 error_log /dev/null crit;
 events { worker_connections 1024; }
 http {
+  add_header_inherit merge;
   log_format safe_json '{"code":"proxy_response","status":$status,"duration":$request_time,"correlationId":"$request_id"}';
   access_log /dev/stdout safe_json;
+  proxy_hide_header X-Content-Type-Options;
   server_tokens off;
   client_body_temp_path /tmp/client;
   proxy_temp_path /tmp/proxy;

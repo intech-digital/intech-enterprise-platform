@@ -20,6 +20,7 @@ function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');pas
     if(result.mustChangePassword){check('mandatory password change',(await api('/api/auth/password','POST',{oldPassword:a.password,password:a.changedPassword})).status()===204);changed.push(username);fs.writeFileSync(changedFile,JSON.stringify(changed),{mode:0o600});await json('/api/auth/login','POST',{username,password:a.changedPassword});}
   }
   const ready=await request.get('/health/ready');check('readiness postgres redis',(await ready.json()).status==='Healthy');
+  check('API security headers survive cache location',ready.headers()['x-frame-options']==='DENY');
   check('anonymous business denied',(await request.get('/api/sales/customers')).status()===401);
   check('csrf enforced',(await request.post('/api/auth/login',{data:{username:'synthetic',password:'synthetic'}})).status()===400);
   check('internal administration restricted',(await request.get('/openapi/v1.json')).status()===404);
@@ -47,6 +48,7 @@ function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');pas
   for(const url of ['/notifications/sw.js','/notifications/manifest.webmanifest']){const response=await request.get(url);check('PWA file '+url,response.status()===200&&!response.headers()['content-type'].includes('text/html'));check('PWA cache '+url,(response.headers()['cache-control']||'').includes('no-store'));}
   await page.goto('/notifications');await page.waitForFunction(()=>navigator.serviceWorker.getRegistration('/notifications/').then(r=>!!r));check('packaged service worker registration',true);
   const asset=(await page.locator('script[src]').first().getAttribute('src'));check('hashed asset immutable',(await request.get(asset)).headers()['cache-control'].includes('immutable'));
+  check('static security headers survive asset cache location',(await request.get(asset)).headers()['x-content-type-options']==='nosniff');
   compose(['restart','intech-api','intech-worker','intech-storage']);
   let healthy=0;for(let n=0;n<60;n++){try{healthy=(await request.get('/health/ready')).status()===200?healthy+1:0;if(healthy===3)break;}catch{healthy=0;}await new Promise(r=>setTimeout(r,500));if(n===59)throw Error('Readiness timeout');}
   await json('/api/auth/me');check('cookie data protection survives restart',true);
