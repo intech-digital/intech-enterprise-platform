@@ -13,6 +13,8 @@ export function SessionLinks() {
 export function CoreGuard({ admin = false }: { admin?: boolean }) {
   const s = useSession();
   if (s.isPending) return <LinearProgress aria-label="Đang tải phiên"/>;
+  if (!s.data && s.error && !(s.error instanceof CoreError && s.error.status === 401))
+    return <Alert severity="error" action={<Button color="inherit" onClick={() => { void s.refetch(); }}>Thử lại phiên</Button>}>Chưa xác minh được phiên đăng nhập. Kiểm tra kết nối và thử lại.</Alert>;
   if (!s.data) return <Navigate to="/login" replace/>;
   if (s.data.user.mustChangePassword) return <Navigate to="/password" replace/>;
   if (admin && !['director', 'admin'].includes(s.data.user.role)) return <Alert severity="error">Bạn không có quyền truy cập trang này.</Alert>;
