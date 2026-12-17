@@ -21,6 +21,12 @@ def inspect(ids):
     if not ids:return []
     require(all(re.fullmatch('[a-f0-9]{64}',value) for value in ids))
     return [json.loads(line) for line in execute(['docker','inspect','--format',INSPECT,*ids]).decode().splitlines()]
+
+def preservation_value(field,value):
+    # Docker's Mounts array has no stable ordering. Compare every mount attribute
+    # while retaining multiplicity; never discard source, destination or RW mode.
+    if field=='mounts' and isinstance(value,list):return sorted(json.dumps(item,sort_keys=True) for item in value)
+    return value
 def cpu_sample():
     def sample():
         values=list(map(int,pathlib.Path('/proc/stat').read_text().splitlines()[0].split()[1:]));return sum(values[:8]),values[3]+values[4],values[4]
@@ -61,7 +67,7 @@ class Project:
         current={c['id']:c for c in inspect(list(old))};changed=[]
         for identity,before in old.items():
             for field in ['name','project','state','health','restartCount','startedAt','image','networks','mounts','ports','limits']:
-                if identity not in current or before[field]!=current[identity].get(field):changed.append({'containerId':identity,'field':field})
+                if identity not in current or preservation_value(field,before[field])!=preservation_value(field,current[identity].get(field)):changed.append({'containerId':identity,'field':field})
         report={'compared':len(old),'changed':changed,'matched':not changed,'functionalSmokeOfOtherApplications':'NOT RUN; only defined container health and resource observations'};self.record('existing-systems',report);require(not changed);return report
     def validate(self):
         spec=json.loads(self.compose('--profile','maintenance','config','--format','json'));services=spec['services'];require(set(services)=={'intech-api','intech-web','intech-worker','intech-nginx','intech-postgres','intech-redis','intech-storage','maintenance'})

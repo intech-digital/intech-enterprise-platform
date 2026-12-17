@@ -1,4 +1,4 @@
-import importlib.util,ipaddress,pathlib,re,sys,unittest,tempfile,secrets,types
+import importlib.util,ipaddress,pathlib,re,sys,unittest,tempfile,secrets,types,json,copy
 from unittest.mock import patch
 root=pathlib.Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'infrastructure/staging'))
 from configure import STAGING_SCHEMAS
@@ -8,6 +8,19 @@ from manage import Project
 from configure import Refused
 
 class StagingConfigurationTests(unittest.TestCase):
+    def preservation_case(self,mutate):
+        before={'id':'a'*64,'name':'synthetic-existing','project':'synthetic-other','state':'running','health':'healthy','restartCount':0,'startedAt':'synthetic','image':'sha256:'+'b'*64,'networks':{},'ports':{},'limits':{},'mounts':[{'Source':'/synthetic/a','Destination':'/data','RW':False},{'Source':'/synthetic/b','Destination':'/config','RW':False}]}
+        after=copy.deepcopy(before);mutate(after)
+        with tempfile.TemporaryDirectory(prefix='intech-preservation-') as d:
+            directory=pathlib.Path(d);(directory/'existing-systems-baseline.json').write_text(json.dumps({'containers':{'output':[before]}}))
+            project=self.resource_project(False)
+            with patch('manage.ROOT',directory),patch('manage.inspect',return_value=[after]):return project.preserved()
+    def test_docker_mount_order_does_not_change_preservation_result(self):
+        report=self.preservation_case(lambda item:item['mounts'].reverse());self.assertTrue(report['matched'])
+    def test_mount_source_mode_destination_and_removal_still_block_operations(self):
+        for key,value in [('Source','/synthetic/other'),('Destination','/other'),('RW',True)]:
+            with self.subTest(field=key),self.assertRaises(Refused):self.preservation_case(lambda item:item['mounts'][0].update({key:value}))
+        with self.assertRaises(Refused):self.preservation_case(lambda item:item['mounts'].pop())
     def resource_project(self,local):
         project=Project.__new__(Project);project.local=local;project.directory=root
         project.state={'resourceBudget':{'storageGiB':40}};project.record=lambda name,value:None
