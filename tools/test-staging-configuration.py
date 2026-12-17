@@ -115,6 +115,20 @@ class StagingConfigurationTests(unittest.TestCase):
             self.assertFalse(restored.exists())
 
 class LanAccessTests(unittest.TestCase):
+    def candidate(self):return {'gitCommit':'d'*40,'version':'v0.1.0-rc.3','productionReady':False,'repository':'https://github.com/intech-digital/intech-enterprise-platform','migrations':{'synthetic':['unchanged']},'images':[{'name':'intech-'+name,'visibility':'private','pull':'PASS','digest':'sha256:'+'e'*64,'immutable':'ghcr.io/intech-digital/intech-'+name+'@sha256:'+'e'*64} for name in ['api','web','worker','maintenance']]}
+    def test_candidate_upgrade_keeps_exact_schema_and_private_image_targets(self):
+        from upgrade import candidate
+        value=self.candidate();refs=candidate(value,{'migrations':value['migrations']},'d'*40)
+        self.assertEqual(set(refs),{'API_IMAGE','WEB_IMAGE','WORKER_IMAGE','MAINTENANCE_IMAGE'})
+    def test_candidate_upgrade_rejects_schema_revision_or_image_target_drift(self):
+        from upgrade import candidate
+        current={'migrations':self.candidate()['migrations']}
+        for key,value in [('gitCommit','a'*40),('migrations',{'synthetic':['changed']}),('version','v0.1.0-rc.2'),('productionReady',True),('repository','https://github.com/foreign/repository')]:
+            manifest=self.candidate();manifest[key]=value
+            with self.subTest(field=key),self.assertRaises(Refused):candidate(manifest,current,'d'*40)
+        for change in [{'visibility':'public'},{'immutable':'ghcr.io/foreign/intech-api@sha256:'+'e'*64},{'pull':'FAIL'},{'digest':'latest'}]:
+            manifest=self.candidate();manifest['images'][0].update(change)
+            with self.subTest(image=change),self.assertRaises(Refused):candidate(manifest,current,'d'*40)
     def receipt(self):return {'approved':True,'mode':'LanTls','instance':'a'*32,'machineIdSha256':'b'*64,'address':'192.168.20.15','sourceNetworks':['192.168.20.0/24','100.64.0.0/10']}
     def test_approved_lan_keeps_exact_bindings_and_host_allowlist(self):
         from access import lan_receipt

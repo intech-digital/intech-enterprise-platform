@@ -12,7 +12,7 @@ Người dùng đã duyệt mở link chung cho đội test trong LAN/VPN công 
 
 ## Triển khai
 
-Sau khi RC.3 Private đã qua CI, pull theo digest và triển khai ở chế độ loopback với cùng database/volumes/keys, chạy operator từ project scripts bằng quyền operator đã duyệt:
+Sau khi RC.3 Private đã qua CI, dùng `upgrade.py` với manifest riêng trong project releases, expected source SHA và SHA256 của manifest. Operator xác minh cùng schema/migration IDs, bốn Private immutable refs, OCI source/version labels rồi pull theo digest; giữ env/manifest cũ để rollback cấu hình/binary nếu cần. Không chạy migration hoặc seed, giữ database/volumes/keys. Khi loopback RC.3 healthy, chạy operator bằng quyền đã duyệt:
 
 ```text
 python3 scripts/staging/lan_access.py --address <IP-LAN-đã-gán> --source-network <CIDR-LAN> --source-network <CIDR-VPN>
