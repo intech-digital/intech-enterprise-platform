@@ -14,7 +14,8 @@ test('01 authenticated dashboard reconciles the persisted synthetic fixture and 
   const golden=JSON.parse(fs.readFileSync(path.resolve('../../../tests/fixtures/sales-kpi.golden.json'),'utf8')) as {periods:{asOf:string;team:{name:string;mAct:number;yAct:number;mTg:number;yTg:number}[]}[]};
   for(const row of golden.periods.find(p=>p.asOf==='2026-12-16')!.team){const tableRow=page.getByRole('table',{name:'Doanh số nhân viên'}).getByRole('row').filter({hasText:row.name}); await expect(tableRow).toContainText(money(String(row.mAct))); await expect(tableRow).toContainText(money(String(row.yAct))); await expect(tableRow).toContainText(money(String(row.yTg)));}
   await shot(page,'desktop-dashboard'); await select(page,'Công ty','INSTI'); await expect.poll(async()=>{const r=await api<Dashboard>(page,'/api/sales/dashboard?year=2026&month=12&companyId='+co2);return r.data.customerCount;}).toBe(6);
-  await expect(page.locator('main').getByText('Khách hàng',{exact:true}).locator('..')).toContainText('6');
+  const customerCard = page.locator('main').getByText('Khách hàng',{exact:true}).locator('..').filter({has:page.getByText('Snapshot hiện tại',{exact:true})});
+  await expect(customerCard.getByText('6',{exact:true})).toBeVisible();
   await page.goto('/sales/trends?year=2026&month=12'); await expect(page.getByRole('heading',{name:'Xu hướng khách hàng',exact:true})).toBeVisible(); await shot(page,'desktop-trends');
 });
 
