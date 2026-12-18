@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),server=process.env.INTECH_STAGING_SERVER_REVIEW==='true',staging=server||process.env.INTECH_STAGING_REHEARSAL==='true',harness=require(server?'./staging-server-review.cjs':staging?'./staging-rehearsal.cjs':'./release-package.cjs'),{state,compose,root}=harness;
+if(server)throw Error('Write-heavy and precision regression checks require an isolated disposable rehearsal. Use read-only runtime checks on shared Staging.');
 const origin=staging?'https://localhost:18081':'http://127.0.0.1:5188',reportFile=server?'artifacts/phase10-server-functional.json':staging?'artifacts/phase10-staging-smoke.json':'artifacts/phase101-packaged-smoke.json';
 const {chromium}=require(path.join(root,'src/frontend/enterprise-web/node_modules/playwright'));
 let checkpoint='start',browser;const passed=[];

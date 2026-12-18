@@ -10,7 +10,7 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
   const diagnostics=(r.stderr||'').split('\n').filter(line=>/denied|unauthorized|forbidden|quota|billing|error|failed|timeout|invalid|unknown/i.test(line)).slice(-4).join('\n').replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g,'[REDACTED]');
   console.error('Registry '+args[0]+' exit '+r.status+' '+diagnostics.slice(0,1200));throw Error('Registry operation failed');}return r.stdout;}
 (async()=>{
-  if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REF!=='refs/heads/main'||process.env.GITHUB_REPOSITORY!==repository||!['v0.1.0-rc.1','v0.1.0-rc.2','v0.1.0-rc.3'].includes(version)||!/^[a-f0-9]{40}$/.test(sha||''))throw Error('Untrusted release context');
+  if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REF!=='refs/heads/main'||process.env.GITHUB_REPOSITORY!==repository||!['v0.1.0-rc.1','v0.1.0-rc.2','v0.1.0-rc.3','v0.1.0-rc.4'].includes(version)||!/^[a-f0-9]{40}$/.test(sha||''))throw Error('Untrusted release context');
   const repo=await api('/repos/'+repository);if(repo.private!==true||repo.full_name!==repository)throw Error('Repository visibility mismatch');
   if(sha!==process.env.GITHUB_SHA){const comparison=await api('/repos/'+repository+'/compare/'+sha+'...'+process.env.GITHUB_SHA);if(comparison.status!=='ahead'&&comparison.status!=='identical')throw Error('Release source is not an approved main ancestor');}
   const runs=await api('/repos/'+repository+'/actions/runs?head_sha='+sha+'&per_page=100');
