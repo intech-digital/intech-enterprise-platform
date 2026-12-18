@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Manual environment-scoped operations."""
-import argparse, contextlib, hashlib, ipaddress, json, os, pathlib, re, shutil, socket, ssl, subprocess, sys, time, urllib.error, urllib.request
+import argparse, contextlib, hashlib, http.client, ipaddress, json, os, pathlib, re, shutil, socket, ssl, subprocess, sys, time, urllib.error, urllib.request
 from configure import PRODUCTION_HOST, Refused, machine_hash, require
 from networking import occupied,validate_proxy_reservation
 
@@ -163,13 +163,17 @@ class Project:
         self.record('resources',report);return report
     def health(self):
         if self.production:
-            host=PRODUCTION_HOST
-            args=['curl','--fail','--silent','--noproxy','*','--cacert',str(self.private/'ca.crt'),'--resolve',host+':'+self.port+':127.0.0.1','--max-time','5','https://'+host+':'+self.port+'/health/ready']
+            context=ssl.create_default_context(cafile=str(self.private/'ca.crt'))
             for attempt in range(20):
                 try:
-                    require(json.loads(execute(args,timeout=8))['status']=='Healthy')
+                    with socket.create_connection(('127.0.0.1',int(self.port)),timeout=5) as tcp:
+                        with context.wrap_socket(tcp,server_hostname=PRODUCTION_HOST) as tls:
+                            tls.sendall(f'GET /health/ready HTTP/1.1\r\nHost: {PRODUCTION_HOST}\r\nConnection: close\r\n\r\n'.encode('ascii'))
+                            with http.client.HTTPResponse(tls) as response:
+                                response.begin()
+                                require(response.status==200 and json.loads(response.read(4096))['status']=='Healthy')
                     return
-                except (Refused,subprocess.TimeoutExpired,ValueError):
+                except (Refused,OSError,http.client.HTTPException,ValueError):
                     if attempt==19:raise
                     time.sleep(2)
         context=ssl.create_default_context(cafile=str(self.private/'ca.crt'))

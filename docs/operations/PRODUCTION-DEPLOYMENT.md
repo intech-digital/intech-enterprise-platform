@@ -20,7 +20,7 @@ Mẫu [virtual host](../../infrastructure/staging/production-edge.nginx.conf.tem
 ## Backup, monitoring và rollback
 
 - Chạy `run_recovery.py backup --production` hoặc `run_recovery.py restore --production` trong scope được giới hạn. Backup mã hóa dump, storage, key ring và cấu hình tại `backups/production`. Restore tạo database và volume mới và đối chiếu fingerprint, bytes và key. Bản triển khai nội bộ dùng bộ backup nhỏ có giới hạn kích thước. Cần thiết kế backup phù hợp khối lượng, đích ngoài server, escrow, retention và RPO/RTO trước Go-live.
-- Kiểm tra `production.py status`, disk/inode, Docker health/restart và log JSON trước/sau thao tác. Đo latency và HTTP error của gateway từ log đã lọc. Theo dõi kết nối và kích thước PostgreSQL, Redis, storage và tuổi backup. Cảnh báo lịch tự động và bên nhận báo cáo phải được duyệt riêng.
+- Chạy `production.py observe` để ghi disk/inode, Docker health/restart, latency và HTTP error từ mẫu log đã lọc, PostgreSQL, Redis, storage, tuổi backup và hạn chứng chỉ. Cảnh báo tự động và bên nhận báo cáo phải được duyệt riêng.
 - Nếu cần dừng lần triển khai đầu, `production.py park` chỉ dừng container có ownership Production. Volume và manifest được giữ để chẩn đoán hoặc phục hồi. RC.4 là phiên bản Staging, chưa qua kiểm Production loopback này. Chỉ đổi sang bản Production tương thích khi có manifest và migration gate. Giữ nguyên dữ liệu đang có.
 
 ## Điều kiện trước Go-live

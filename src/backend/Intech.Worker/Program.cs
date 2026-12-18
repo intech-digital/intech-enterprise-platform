@@ -38,6 +38,12 @@ public sealed class PlatformWorker(ILogger<PlatformWorker> logger,IServiceScopeF
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (config["Deployment:AccessMode"] == "ProductionLoopback")
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            if (!await scope.ServiceProvider.GetRequiredService<FoundationDbContext>().Database.CanConnectAsync(stoppingToken))
+                throw new InvalidOperationException("Production worker cannot connect to its database.");
+        }
         logger.LogInformation(new EventId(100),"{Code}","worker_started_v0.1.0");
         var reporting=config.GetValue<bool>("Reporting:WorkerEnabled");var notifications=config.GetValue<bool>("Notifications:WorkerEnabled");
         try{
