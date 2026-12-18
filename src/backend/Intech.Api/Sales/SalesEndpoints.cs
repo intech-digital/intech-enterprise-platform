@@ -56,9 +56,28 @@ public static class SalesEndpoints
             g.MapPost("/" + resource + "/{id:guid}/archive", async (Guid id, ArchiveInput i, SalesService s, HttpContext c) => View(c, await s.Archive(id, customer, i, Version(c), await Actor(c))));
         }
         g.MapGet("/dashboard", async (SalesReports r, HttpContext c, int year, int month, Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null) => Results.Ok(await r.Dashboard(await Actor(c), year, month, companyId, businessUnitId, ownerId)));
-        g.MapGet("/targets", async (SalesReports r, HttpContext c, int year, int page = 1, int size = 100, Guid? ownerId = null) => { SalesService.Bounds(page, size); if (year is < 2000 or > 2200) throw new SalesFault(400, "invalid_period", "Năm không hợp lệ"); var q = r.Targets(await Actor(c)).Where(t => t.Year == year); if (ownerId != null) q = q.Where(t => t.OwnerId == ownerId); return Results.Ok(new Page<SalesTarget>(page, size, await q.CountAsync(), await q.OrderBy(t => t.OwnerId).ThenBy(t => t.Month).Skip((page - 1) * size).Take(size).ToArrayAsync())); });
+        g.MapGet("/sales-activity", async (SalesReports reports, HttpContext c, Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null) =>
+            Results.Ok(await reports.Activity(await Actor(c), companyId, businessUnitId, ownerId)));
+        g.MapGet("/sales-revenue", async (SalesReports reports, HttpContext c, string period = "year", Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null) =>
+            Results.Ok(await reports.Revenue(await Actor(c), period, companyId, businessUnitId, ownerId)));
+        g.MapGet("/targets", async (SalesReports reports, HttpContext c, int year, int page = 1, int size = 100, Guid? ownerId = null, Guid? companyId = null, Guid? businessUnitId = null, bool exactUnit = false) =>
+        {
+            SalesService.Bounds(page, size);
+            if (year is < 2000 or > 2200) throw new SalesFault(400, "invalid_period", "Năm không hợp lệ");
+            var query = reports.Targets(await Actor(c)).Where(row => row.Year == year);
+            if (ownerId != null) query = query.Where(row => row.OwnerId == ownerId);
+            if (companyId != null) query = query.Where(row => row.CompanyId == companyId);
+            if (exactUnit || businessUnitId != null) query = query.Where(row => row.BusinessUnitId == businessUnitId);
+            return Results.Ok(new Page<SalesTarget>(page, size, await query.CountAsync(), await query.OrderBy(row => row.OwnerId).ThenBy(row => row.Month).ThenBy(row => row.Id).Skip((page - 1) * size).Take(size).ToArrayAsync()));
+        });
         g.MapPut("/targets", async (TargetUpdate i, SalesReports r, HttpContext c) => Results.Ok(await r.SetTarget(i.Target, i.Versions, await Actor(c))));
+        g.MapGet("/targets/actuals", async (SalesReports reports, HttpContext c, int year, Guid companyId, Guid ownerId, Guid? businessUnitId = null) =>
+            Results.Ok(await reports.TargetActuals(await Actor(c), year, companyId, businessUnitId, ownerId)));
         g.MapGet("/trends", async (SalesReports r, HttpContext c, int year, int month, string dimension = "source", Guid? companyId = null, Guid? businessUnitId = null, int months = 12, Guid? ownerId = null) => Results.Ok(await r.Trends(await Actor(c), year, month, dimension, companyId, businessUnitId, months, ownerId)));
+        g.MapGet("/customers/{id:guid}/timeline", async (Guid id, SalesService service, HttpContext c, string? category = null, int page = 1, int size = 20, Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null) =>
+            Results.Ok(await service.CustomerTimeline(id, category, page, size, await Actor(c), companyId, businessUnitId, ownerId)));
+        g.MapGet("/customers/history-index", async (SalesService service, HttpContext c, string? search = null, int page = 1, int size = 15, Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null) =>
+            Results.Ok(await service.HistoryCustomers(search, page, size, await Actor(c), companyId, businessUnitId, ownerId)));
     }
     private static void ValidateInput(object? argument)
     {
@@ -80,14 +99,29 @@ public static class SalesEndpoints
         var total = await q.CountAsync(); q = sort switch { "name" => q.OrderBy(d => d.NormalizedName).ThenBy(d => d.Id), "-name" => q.OrderByDescending(d => d.NormalizedName).ThenBy(d => d.Id), "created" => q.OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id), _ => throw new SalesFault(400, "invalid_sort", "Trường sắp xếp không hợp lệ") };
         return Results.Ok(new Page<CustomerRow>(page, size, total, await q.Skip((page - 1) * size).Take(size).Select(d => new CustomerRow(d.Id, d.CompanyId, d.BusinessUnitId, d.OwnerId, d.Name, d.TaxCode, d.Industry, d.Region, d.Source, d.Archived, d.Version)).ToArrayAsync()));
     }
-    private static async Task<IResult> Opportunities(HttpContext c, SalesService s, int page = 1, int size = 25, string? search = null, Guid? customerId = null, Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null, string? stage = null, string? service = null, DateOnly? closeFrom = null, DateOnly? closeTo = null, string sort = "updated", bool archived = false, string? classification = null)
+    private static async Task<IResult> Opportunities(HttpContext c, SalesService s, Intech.Sales.Automation.AlertEngine alerts, int page = 1, int size = 25, string? search = null, Guid? customerId = null, Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null, string? stage = null, string? service = null, DateOnly? closeFrom = null, DateOnly? closeTo = null, string sort = "updated", bool archived = false, string? classification = null, bool includeSummary = false, bool activeOnly = false)
     {
-        SalesService.Bounds(page, size); var q = s.Opportunities(await Actor(c)).AsNoTracking().Where(d => d.Archived == archived);
-        if (search != null) { var text = SalesRules.Text(search, 200).ToLowerInvariant(); q = q.Where(d => d.Name.ToLower().Contains(text)); }
+        SalesService.Bounds(page, size);
+        var actor = await Actor(c);
+        var visibleCustomers = s.Customers(actor).AsNoTracking();
+        var q = s.Opportunities(actor).AsNoTracking().Where(d => d.Archived == archived);
+        if (activeOnly) q = q.Where(d => SalesRules.Open.Contains(d.Stage));
+        if (search != null)
+        {
+            var text = SalesRules.Text(search, 200).ToLowerInvariant();
+            q = q.Where(d => d.Name.ToLower().Contains(text) || visibleCustomers.Any(customer => customer.Id == d.CustomerId && customer.NormalizedName.Contains(text)));
+        }
         if (classification != null) { if (classification == "unclassified") q=q.Where(d=>d.Classification==null); else { SalesRules.Classification(classification); q=q.Where(d=>d.Classification==classification); } }
         if (customerId != null) q = q.Where(d => d.CustomerId == customerId); if (companyId != null) q = q.Where(d => d.CompanyId == companyId); if (businessUnitId != null) q = q.Where(d => d.BusinessUnitId == businessUnitId); if (ownerId != null) q = q.Where(d => d.OwnerId == ownerId);
-        if (stage != null) q = q.Where(d => d.Stage == stage); if (service != null) q = q.Where(d => d.Service == service); if (closeFrom != null) q = q.Where(d => d.CloseDate >= closeFrom); if (closeTo != null) q = q.Where(d => d.CloseDate <= closeTo);
-        var total = await q.CountAsync(); q = sort switch { "updated" => q.OrderByDescending(d => d.UpdatedAt).ThenBy(d => d.Id), "value" => q.OrderByDescending(d => d.Value).ThenBy(d => d.Id), "close" => q.OrderBy(d => d.CloseDate).ThenBy(d => d.Id), _ => throw new SalesFault(400, "invalid_sort", "Trường sắp xếp không hợp lệ") };
-        return Results.Ok(new Page<OpportunityRow>(page, size, total, await q.Skip((page - 1) * size).Take(size).Select(d => new OpportunityRow(d.Id, d.CustomerId, d.CompanyId, d.BusinessUnitId, d.OwnerId, d.Name, d.Stage, d.Value, d.CloseDate, d.NextAction, d.NextDate, d.Version, d.Classification)).ToArrayAsync()));
+        if (service != null) q = q.Where(d => d.Service == service); if (closeFrom != null) q = q.Where(d => d.CloseDate >= closeFrom); if (closeTo != null) q = q.Where(d => d.CloseDate <= closeTo);
+        var stages = includeSummary ? await q.GroupBy(d => d.Stage).Select(g => new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Stage == "trung" && d.ContractValue != 0 ? d.ContractValue : d.Value))).ToArrayAsync() : null;
+        if (stage != null) q = q.Where(d => d.Stage == stage);
+        var total = await q.CountAsync();
+        q = sort switch { "updated" => q.OrderByDescending(d => d.UpdatedAt).ThenBy(d => d.Id), "value" => q.OrderByDescending(d => d.Value).ThenBy(d => d.Id), "close" => q.OrderBy(d => d.CloseDate).ThenBy(d => d.Id), _ => throw new SalesFault(400, "invalid_sort", "Trường sắp xếp không hợp lệ") };
+        var items = await q.Skip((page - 1) * size).Take(size).Select(d => new OpportunityRow(d.Id, d.CustomerId, d.CompanyId, d.BusinessUnitId, d.OwnerId, d.Name, d.Stage, d.Value, d.CloseDate, d.NextAction, d.NextDate, d.Version, d.Classification,
+            visibleCustomers.Where(customer => customer.Id == d.CustomerId).Select(customer => customer.Name).FirstOrDefault(), d.Team, d.Service, d.Source, d.SourceDetail, d.ContactName, d.ContactPosition, d.ContactPhone, d.ContactEmail, d.UpdatedAt, d.ContractValue)).ToArrayAsync();
+        if (stages == null) return Results.Ok(new Page<OpportunityRow>(page, size, total, items));
+        var findings = await alerts.Current(actor, resources: items.Select(item => item.Id).ToArray());
+        return Results.Ok(new { PageNumber = page, PageSize = size, Total = total, Items = items, Stages = stages, TotalValue = stages.Where(s => stage == null || s.Key == stage).Sum(s => s.Value), Alerts = findings });
     }
 }

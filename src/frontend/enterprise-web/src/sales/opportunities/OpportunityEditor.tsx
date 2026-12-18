@@ -1,7 +1,7 @@
 import { useDraftSession } from './DraftSession';
 import { classificationOptions } from '../classification';
-import { useState } from 'react';
-import { Alert, Button, Stack, TextField } from '@mui/material';
+import { useRef, useState } from 'react';
+import { Alert, Box, Button, Stack, TextField } from '@mui/material';
 import { useQueryClient } from '@tanstack/react-query';
 import { salesApi, useCatalogs, useLookups, useSalesQuery, queryString } from '../api';
 import type { Customer, Opportunity, OpportunityInput, Page } from '../contracts';
@@ -16,8 +16,64 @@ export default function OpportunityEditor({ opportunity, onSaved }: { opportunit
   const [values, setValues] = useState<Record<string, string>>(() => opportunity ? toValues(opportunityPayload(toValues(opportunity))) : { classification:'', customerId: '', companyId: '', businessUnitId: '', ownerId: '', name: '', value: '', closeDate: vietnamToday(), service: '', team: '', source: '', sourceDetail: '', contactName: '', contactPosition: '', contactPhone: '', contactEmail: '', request: '', note: '', nextAction: '', nextDate: '' });
   const [pending, setPending] = useState(false); const [error, setError] = useState<Error | null>(null);
   const draft=useDraftSession(values,setValues,!opportunity);
-  const selectCustomer = async (id: string) => { try { const c = await salesApi<Customer>('/customers/' + id); setValues(v => ({ ...v, customerId: id, companyId: c.companyId, businessUnitId: c.businessUnitId || '', ownerId: lookup.data?.currentUser.id || '', contactName: c.contactName, contactPosition: c.contactPosition, contactPhone: c.contactPhone, contactEmail: c.email, source: c.source, sourceDetail: c.sourceDetail })); } catch (e) { setError(e instanceof Error ? e : new Error()); } };
+  const customerRequest = useRef(0);
+  const [loadingCustomer, setLoadingCustomer] = useState(false);
+  const selectedCustomer = useSalesQuery<Customer>(['draft-customer', values.customerId], '/customers/' + values.customerId, !opportunity && !!values.customerId);
+  const selectCustomer = async (id: string) => {
+    const request = ++customerRequest.current;
+    const before = values;
+    if (!id) { setValues(v => ({ ...v, customerId: '' })); setLoadingCustomer(false); return; }
+    setLoadingCustomer(true);
+    try {
+      const c = await salesApi<Customer>('/customers/' + id);
+      if (request !== customerRequest.current) return;
+      setValues(v => {
+        if (v.companyId !== before.companyId || v.businessUnitId !== before.businessUnitId) return v;
+        const defaults = { ownerId: lookup.data?.currentUser.id || '', contactName: c.contactName, contactPosition: c.contactPosition, contactPhone: c.contactPhone, contactEmail: c.email, source: c.source, sourceDetail: c.sourceDetail };
+        const unchanged = Object.fromEntries(Object.entries(defaults).filter(([key]) => v[key] === before[key] && !v[key]));
+        return { ...v, ...unchanged, customerId: id, companyId: c.companyId, businessUnitId: c.businessUnitId || '' };
+      });
+    } catch (reason) { if (request === customerRequest.current) setError(reason instanceof Error ? reason : new Error()); }
+    finally { if (request === customerRequest.current) setLoadingCustomer(false); }
+  };
   if (!lookup.data || !catalog.data) return <QueryState pending error={lookup.error || catalog.error}/>;
-  const specs: FieldSpec[] = [{name:'classification',label:'Phân loại dự án',type:'select',options:classificationOptions},{ name: 'name', label: 'Tên cơ hội / dự án', required: true, wide: true }, ...(!opportunity ? [{ name: 'customerId', label: 'Khách hàng', required: true, type: 'select' as const, wide: true, options: customers.data?.items.map(c => ({ value: c.id, label: c.name })) || [] }] : []), ...scopeFields(lookup.data, values, !!opportunity), { name: 'value', label: 'Giá trị dự kiến', type: 'money', required: true }, { name: 'closeDate', label: 'Ngày chốt dự kiến', type: 'date', required: true }, { name: 'service', label: 'Dịch vụ', type: 'select', required: true, options: catalog.data.services.map(s => ({ value: s, label: s })) }, { name: 'team', label: 'Đội kinh doanh', type: 'select', required: true, options: catalog.data.teams.map(s => ({ value: s, label: s })) }, { name: 'source', label: 'Nguồn cơ hội', type: 'select', required: true, options: catalog.data.sources.map(s => ({ value: s, label: sourceLabels[s] || s })) }, { name: 'sourceDetail', label: 'Chi tiết nguồn' }, { name: 'contactName', label: 'Đầu mối liên hệ', required: true }, { name: 'contactPosition', label: 'Chức vụ', required: true }, { name: 'contactPhone', label: 'Điện thoại liên hệ', required: true }, { name: 'contactEmail', label: 'Email liên hệ', type: 'email' }, { name: 'request', label: 'Yêu cầu khách hàng', type: 'textarea', wide: true }, { name: 'nextAction', label: 'Việc tiếp theo', wide: true }, { name: 'nextDate', label: 'Hạn việc tiếp theo', type: 'date' }, { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true }];
-  return <Panel title={opportunity ? 'Sửa cơ hội' : 'Tiếp nhận cơ hội mới'}>{!opportunity && <Stack direction="row" gap={1} mb={2}><TextField fullWidth label="Tìm khách hàng để chọn" value={search} onChange={e => setSearch(e.target.value)}/><Button onClick={() => setCustomerSearch(search)}>Tìm khách</Button></Stack>}{draft.ui}<Stack component="form" gap={2} sx={{mt:opportunity?0:2}} onSubmit={async e => { e.preventDefault(); setPending(true); setError(null); try { if(opportunity)await salesApi('/opportunities/'+opportunity.id,'PUT',opportunityPayload(values),version);else await draft.promote();draft.markClean(); await cache.invalidateQueries({ queryKey: ['sales'] }); onSaved(); } catch (err) { setError(err instanceof Error ? err : new Error()); } finally { setPending(false); } }}><Fields specs={specs} values={values} onChange={(key, value) => { if (key === 'customerId') { void selectCustomer(value); } else setValues(v => ({ ...v, [key]: value, ...(key === 'companyId' ? { businessUnitId: '' } : {}) })); }}/><QueryState error={error}/><Button variant="contained" type="submit" disabled={pending||(!opportunity&&!draft.ready)}>{pending ? 'Đang lưu…' : opportunity ? 'Lưu cơ hội' : 'Tạo cơ hội'}</Button>{!opportunity&&<Button disabled={draft.saving||!draft.ready} onClick={async()=>{try{await draft.save();draft.markClean();onSaved();}catch(e){setError(e as Error);}}}>Lưu nháp và thoát</Button>}{error && <Alert severity="info">Nội dung vẫn được giữ để bạn đối chiếu và sửa. Chưa có ghi đè dữ liệu.</Alert>}</Stack></Panel>;
+  const customerOptions = customers.data?.items ?? [];
+  const visibleCustomers = selectedCustomer.data && !customerOptions.some(customer => customer.id === selectedCustomer.data?.id)
+    ? [selectedCustomer.data, ...customerOptions] : customerOptions;
+  const specs: FieldSpec[] = [{name:'classification',label:'Phân loại dự án',type:'select',options:classificationOptions},{ name: 'name', label: 'Tên cơ hội / dự án', required: true, wide: true }, ...(!opportunity ? [{ name: 'customerId', label: 'Khách hàng', required: true, type: 'select' as const, wide: true, options: visibleCustomers.map(c => ({ value: c.id, label: c.name })) }] : []), ...scopeFields(lookup.data, values, !!opportunity), { name: 'value', label: 'Giá trị dự kiến', type: 'money', required: true }, { name: 'closeDate', label: 'Ngày chốt dự kiến', type: 'date', required: true }, { name: 'service', label: 'Dịch vụ', type: 'select', required: true, options: catalog.data.services.map(s => ({ value: s, label: s })) }, { name: 'team', label: 'Đội kinh doanh', type: 'select', required: true, options: catalog.data.teams.map(s => ({ value: s, label: s })) }, { name: 'source', label: 'Nguồn cơ hội', type: 'select', required: true, options: catalog.data.sources.map(s => ({ value: s, label: sourceLabels[s] || s })) }, { name: 'sourceDetail', label: 'Chi tiết nguồn' }, { name: 'contactName', label: 'Đầu mối liên hệ', required: true }, { name: 'contactPosition', label: 'Chức vụ', required: true }, { name: 'contactPhone', label: 'Điện thoại liên hệ', required: true }, { name: 'contactEmail', label: 'Email liên hệ', type: 'email' }, { name: 'request', label: 'Yêu cầu khách hàng', type: 'textarea', wide: true }, { name: 'nextAction', label: 'Việc tiếp theo', wide: true }, { name: 'nextDate', label: 'Hạn việc tiếp theo', type: 'date' }, { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true }];
+  return <Panel title={opportunity ? 'Sửa cơ hội' : 'Thông tin tiếp nhận'}>
+    {draft.ui}
+    {(opportunity || draft.ready) && <Stack component="form" gap={2} sx={{ mt: opportunity ? 0 : 2 }} onSubmit={async event => {
+      event.preventDefault();
+      if (pending || loadingCustomer) return;
+      setPending(true);
+      setError(null);
+      try {
+        if (opportunity) await salesApi('/opportunities/' + opportunity.id, 'PUT', opportunityPayload(values), version);
+        else await draft.promote();
+        draft.markClean();
+        await cache.invalidateQueries({ queryKey: ['sales'] });
+        onSaved();
+      } catch (reason) { setError(reason instanceof Error ? reason : new Error()); }
+      finally { setPending(false); }
+    }}>
+      {!opportunity && <Stack direction="row" gap={1}>
+        <TextField fullWidth label="Tìm khách hàng để chọn" value={search} onChange={event => setSearch(event.target.value)}/>
+        <Button type="button" onClick={() => setCustomerSearch(search)}>Tìm khách</Button>
+      </Stack>}
+      <Box component="fieldset" disabled={pending} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+        <Fields specs={specs} values={values} onChange={(key, value) => {
+          if (key === 'customerId') void selectCustomer(value);
+          else setValues(current => ({ ...current, [key]: value, ...(key === 'companyId' ? { businessUnitId: '' } : {}) }));
+        }}/>
+      </Box>
+      <QueryState error={error}/>
+      {error && <Alert severity="info">Nội dung vẫn được giữ để bạn đối chiếu và sửa.</Alert>}
+      <Stack direction="row" justifyContent="flex-end" sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', py: 1, zIndex: 1 }}>
+        <Button variant="contained" type="submit" disabled={pending || loadingCustomer}>
+          {pending ? 'Đang lưu…' : opportunity ? 'Lưu cơ hội' : 'Tạo cơ hội'}
+        </Button>
+      </Stack>
+    </Stack>}
+  </Panel>;
 }

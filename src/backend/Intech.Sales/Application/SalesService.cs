@@ -191,5 +191,58 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
         var q = db.History.AsNoTracking().Where(h => customer ? h.CustomerId == id || h.OpportunityId != null && visibleOpps.Contains(h.OpportunityId.Value) : h.OpportunityId == id);
         return new(page, size, await q.CountAsync(), await q.OrderByDescending(h => h.At).ThenBy(h => h.Id).Skip((page - 1) * size).Take(size).ToArrayAsync());
     }
+    private static readonly string[] CareHistoryActions = ["care_saved", "care_completed", "Gọi điện", "Gặp mặt", "Khảo sát hiện trường", "Gửi báo giá", "Email / Zalo", "Đàm phán", "Nhắn tin", "Gặp trực tiếp"];
+
+    private IQueryable<Opportunity> HistoryProjects(SalesActor actor, Guid? company, Guid? unit, Guid? owner)
+    {
+        var projects = Opportunities(actor).AsNoTracking();
+        if (company != null) projects = projects.Where(d => d.CompanyId == company);
+        if (unit != null) projects = projects.Where(d => d.BusinessUnitId == unit);
+        if (owner != null) projects = projects.Where(d => d.OwnerId == owner);
+        return projects;
+    }
+
+    public async Task<object> HistoryCustomers(string? search, int page, int size, SalesActor actor, Guid? company, Guid? unit, Guid? owner)
+    {
+        Bounds(page, size);
+        var customers = Customers(actor).AsNoTracking().Where(row => !row.Archived);
+        var projects = HistoryProjects(actor, company, unit, owner).Where(row => !row.Archived);
+        if (company != null) customers = customers.Where(row => row.CompanyId == company);
+        if (unit != null) customers = customers.Where(row => row.BusinessUnitId == unit);
+        if (owner != null) customers = customers.Where(row => row.OwnerId == owner || projects.Any(project => project.CustomerId == row.Id));
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var text = SalesRules.Text(search, 200).ToLowerInvariant();
+            customers = customers.Where(row => row.NormalizedName.Contains(text) || row.TaxCode.Contains(text) || row.ContactName.ToLower().Contains(text) ||
+                projects.Any(project => project.CustomerId == row.Id && project.Name.ToLower().Contains(text)));
+        }
+        var history = db.History.AsNoTracking().Where(log => !log.Text.StartsWith("Chuyển từ CRM"));
+        var rows = customers.Select(row => new
+        {
+            row.Id, row.Name, row.NormalizedName,
+            Projects = projects.Count(project => project.CustomerId == row.Id),
+            Open = projects.Count(project => project.CustomerId == row.Id && SalesRules.Open.Contains(project.Stage)),
+            Care = history.Count(log => CareHistoryActions.Contains(log.Action) && projects.Any(project => project.CustomerId == row.Id && project.Id == log.OpportunityId)),
+            LastActivity = history.Where(log => log.OpportunityId == null ? log.CustomerId == row.Id : projects.Any(project => project.CustomerId == row.Id && project.Id == log.OpportunityId))
+                .Select(log => (DateTimeOffset?)log.At).Max() ?? row.CreatedAt
+        });
+        return new { Total = await customers.CountAsync(), Items = await rows.OrderByDescending(row => row.LastActivity).ThenByDescending(row => row.Open)
+            .ThenBy(row => row.NormalizedName).ThenBy(row => row.Id).Skip((page - 1) * size).Take(size).ToArrayAsync() };
+    }
+
+    public async Task<object> CustomerTimeline(Guid id, string? category, int page, int size, SalesActor actor, Guid? company, Guid? unit, Guid? owner)
+    {
+        await Customer(id, actor);
+        Bounds(page, size);
+        if (category is not (null or "care" or "opportunity" or "customer")) throw new SalesFault(400, "timeline_category", "Loại hoạt động không hợp lệ");
+        var projects = HistoryProjects(actor, company, unit, owner).Where(d => d.CustomerId == id);
+        var logs = db.History.AsNoTracking().Where(h => h.OpportunityId == null ? h.CustomerId == id : !h.Text.StartsWith("Chuyển từ CRM") && projects.Any(d => d.Id == h.OpportunityId));
+        var categorized = logs.Select(h => new { History = h, Category = h.OpportunityId == null ? "customer" : CareHistoryActions.Contains(h.Action) ? "care" : "opportunity" });
+        var counts = await categorized.GroupBy(x => x.Category).Select(g => new { Category = g.Key, Count = g.Count() }).ToArrayAsync();
+        var selected = category == null ? categorized : categorized.Where(h => h.Category == category);
+        var items = await selected.OrderByDescending(x => x.History.At).ThenBy(x => x.History.Id).Skip((page - 1) * size).Take(size)
+            .Select(x => new { x.Category, x.History, OpportunityName = projects.Where(d => d.Id == x.History.OpportunityId).Select(d => d.Name).FirstOrDefault() }).ToArrayAsync();
+        return new { Items = items, Counts = counts, Total = counts.Where(row => category == null || row.Category == category).Sum(row => row.Count) };
+    }
     public static void Bounds(int page, int size) { if (page is < 1 or > 1000000 || size is < 1 or > 100) throw new SalesFault(400, "invalid_pagination", "Trang cần dương, kích thước tối đa 100"); }
 }

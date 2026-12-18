@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Intech.Sales.Application;
 
-public sealed record DraftInput(Guid? CompanyId, Guid? BusinessUnitId, Dictionary<string, string> Fields);
+public sealed record DraftInput(Guid? CompanyId, Guid? BusinessUnitId, Dictionary<string, string> Fields, Guid? CreationId = null);
 public sealed record DraftView(Guid Id, Guid? CompanyId, Guid? BusinessUnitId, Dictionary<string, string> Fields, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, long Version, Guid? PromotedOpportunityId, bool Discarded);
 public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext core, SalesService sales, TimeProvider clock)
 {
@@ -21,10 +21,23 @@ public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext cor
     }
     private async Task Scope(Guid? company, Guid? unit, SalesActor a)
     {
-        SalesService.Demand(a.User.Active && a.User.Role != "viewer");
+        DemandEditor(a);
         if (company == null) { if (unit != null) throw new SalesFault(400, "draft_scope", "Chọn công ty trước đơn vị"); return; }
         SalesService.Demand(CorePolicy.InScope(a.User, a.Grants, company.Value, unit));
         if (!await core.Companies.AnyAsync(c => c.Id == company && c.Active) || unit != null && !await core.BusinessUnits.AnyAsync(u => u.Id == unit && u.CompanyId == company && u.Active)) throw new SalesFault(400, "draft_scope", "Đơn vị không hợp lệ");
+    }
+    public static void DemandEditor(SalesActor a) => SalesService.Demand(a.User.Active && a.User.Role != "viewer");
+
+    public async Task<DraftView?> Latest(SalesActor actor, Guid? companyId, Guid? businessUnitId)
+    {
+        DemandEditor(actor);
+        if (businessUnitId != null) await Scope(companyId, businessUnitId, actor);
+        if (companyId != null && actor.User.Role != "director") SalesService.Demand(actor.Grants.Any(g => g.CompanyId == companyId));
+        var drafts = Owned(actor).AsNoTracking().Where(d => !d.Discarded && d.PromotedOpportunityId == null);
+        if (companyId != null) drafts = drafts.Where(d => d.CompanyId == companyId || d.CompanyId == null);
+        if (businessUnitId != null) drafts = drafts.Where(d => d.BusinessUnitId == businessUnitId || d.CompanyId == null);
+        var draft = await drafts.OrderByDescending(d => d.UpdatedAt).ThenByDescending(d => d.Id).FirstOrDefaultAsync();
+        return draft == null ? null : View(draft);
     }
     public async Task<OpportunityDraft> Get(Guid id, SalesActor a)
     {
@@ -34,15 +47,34 @@ public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext cor
     public async Task<DraftView> Save(Guid? id, DraftInput i, long version, SalesActor a)
     {
         await Scope(i.CompanyId, i.BusinessUnitId, a);
+        if (i.CreationId == Guid.Empty || id != null && i.CreationId != null) throw new SalesFault(400, "draft_creation", "Mã tạo bản nháp không hợp lệ");
         if (i.Fields == null || i.Fields.Count > Keys.Count || i.Fields.Any(p => !Keys.Contains(p.Key) || p.Value == null || p.Value.Length > 4000)) throw new SalesFault(400, "draft_payload", "Bản nháp có trường không hợp lệ hoặc quá dài");
         if (i.Fields.TryGetValue("classification", out var classification)) SalesRules.Classification(classification.Length == 0 ? null : classification);
         if (i.Fields.GetValueOrDefault("companyId", "") != (i.CompanyId?.ToString() ?? "") || i.Fields.GetValueOrDefault("businessUnitId", "") != (i.BusinessUnitId?.ToString() ?? "")) throw new SalesFault(400, "draft_scope", "Phạm vi bản nháp không khớp nội dung");
         var payload = JsonSerializer.Serialize(i.Fields); if (payload.Length > 32000) throw new SalesFault(400, "draft_size", "Bản nháp vượt giới hạn32k ký tự");
-        var d = id == null ? new OpportunityDraft { UserId = a.User.Id, CreatedAt = clock.GetUtcNow(), UpdatedAt = clock.GetUtcNow() } : await Get(id.Value, a);
+        // Retry the same creation after a lost response without writing over a newer revision.
+        await using var creation = i.CreationId == null ? null : await db.Database.BeginTransactionAsync();
+        if (i.CreationId is Guid key)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key.ToString()}, 905002))");
+            if (await db.Set<OpportunityDraft>().AnyAsync(d => d.Id == key))
+            {
+                var existing = await Get(key, a);
+                if (existing.Discarded || existing.PromotedOpportunityId != null) throw new SalesFault(409, "draft_closed", "Bản nháp đã được tiếp nhận hoặc bỏ");
+                var existingFields = View(existing).Fields;
+                if (existingFields.Count != i.Fields.Count || i.Fields.Any(field => existingFields.GetValueOrDefault(field.Key) != field.Value)
+                    || existing.CompanyId != i.CompanyId || existing.BusinessUnitId != i.BusinessUnitId)
+                    throw new SalesFault(412, "draft_creation_changed", "Bản nháp đã thay đổi sau khi tạo");
+                return View(existing);
+            }
+        }
+        var d = id == null ? new OpportunityDraft { Id = i.CreationId ?? Guid.NewGuid(), UserId = a.User.Id, CreatedAt = clock.GetUtcNow(), UpdatedAt = clock.GetUtcNow() } : await Get(id.Value, a);
         if (id != null) SalesService.Match(version, d.Version);
         if (d.Discarded || d.PromotedOpportunityId != null) throw new SalesFault(409, "draft_closed", "Bản nháp đã được tiếp nhận hoặc bỏ");
         d.CompanyId = i.CompanyId; d.BusinessUnitId = i.BusinessUnitId; d.Payload = payload; if (id == null) db.Add(d);
-        await db.SaveChangesAsync(); return View(d);
+        await db.SaveChangesAsync();
+        if (creation != null) await creation.CommitAsync();
+        return View(d);
     }
     public async Task Discard(Guid id, long version, SalesActor a)
     {

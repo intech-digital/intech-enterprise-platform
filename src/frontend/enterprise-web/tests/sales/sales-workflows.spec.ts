@@ -18,13 +18,40 @@ test('01 authenticated dashboard reconciles the persisted synthetic fixture and 
   await page.goto('/sales/trends?year=2026&month=12'); await expect(page.getByRole('heading',{name:'Xu hướng khách hàng',exact:true})).toBeVisible(); await shot(page,'desktop-trends');
 });
 
+test('Phase 10.3 keeps company scope across the register, activity, revenue, trends and timeline', async ({ page }) => {
+  await login(page, 'director-demo');
+  await page.goto('/sales/opportunities');
+  const company = page.getByRole('group', { name: 'Công ty kinh doanh' });
+  await company.getByRole('button', { name: 'INSTI', exact: true }).click();
+  const companyId = new URL(page.url()).searchParams.get('companyId');
+  expect(companyId).toBeTruthy();
+  const summary = await api<SalesPage<Opportunity> & { stages: { key:string; count:number }[] }>(page, '/api/sales/opportunities?includeSummary=true&companyId='+companyId);
+  expect(summary.status).toBe(200);
+  expect(summary.data.stages.reduce((sum, row) => sum + row.count, 0)).toBe(summary.data.total);
+  expect(summary.data.items.every(row => row.companyId === companyId)).toBe(true);
+  const menu = page.getByRole('navigation', { name:'Điều hướng chính' });
+  await menu.getByRole('link', { name:'Tình trạng sale', exact:true }).click();
+  await expect(page.getByRole('table', { name:'Tình trạng làm việc của sale' })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('companyId')).toBe(companyId);
+  await menu.getByRole('link', { name:'Doanh số từng sale', exact:true }).click();
+  await expect(page.getByRole('table', { name:'Doanh số từng sale' })).toContainText('Tổng cộng');
+  await menu.getByRole('link', { name:'Xu hướng khách hàng', exact:true }).click();
+  await expect(page.getByRole('region', { name:'Biểu đồ khách hàng mới theo tháng' })).toBeVisible();
+  await menu.getByRole('link', { name:'Lịch sử khách hàng', exact:true }).click();
+  await expect(page.getByRole('heading', { name:'Timeline chăm sóc', exact:true })).toBeVisible();
+  await expect(page.getByRole('button', { name:/^Thông tin KH \([1-9]/ })).toBeVisible();
+  await page.getByRole('button', { name:/^Thông tin KH \(/ }).click();
+  await expect(page.getByText('Thông tin KH', { exact:true }).first()).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('companyId')).toBe(companyId);
+});
+
 test('02 customer and complete opportunity workflow persists through refresh and API restart', async ({ page }) => {
   test.setTimeout(180000); await login(page,'sale-isv-01'); const name='UI Synthetic Customer 01';
   async function customerForm(){await field(page,'Tên khách hàng').fill(name);await field(page,'Mã số thuế').fill('0000999001');await field(page,'Điện thoại').fill('0000000000');await select(page,'Lĩnh vực','Dược phẩm');await select(page,'Khu vực','Hà Nội');await select(page,'Nguồn khách hàng','Website');await page.getByLabel('Chi tiết nguồn / website').fill('example.invalid');await field(page,'Địa chỉ').fill('Synthetic address');await field(page,'Đầu mối liên hệ').fill('UI Synthetic Contact');await field(page,'Chức vụ').fill('Engineer');await field(page,'Điện thoại liên hệ').fill('0000000000');await field(page,'Email').fill('ui@example.invalid');}
   await page.goto('/sales/customers/new'); await customerForm(); const created=page.waitForResponse(r=>r.url().endsWith('/api/sales/customers')&&r.request().method()==='POST'); await page.getByRole('button',{name:'Tạo khách hàng',exact:true}).click(); const customerResponse=await created;expect(customerResponse.status()).toBe(200); const c=await customerResponse.json() as Customer; saveRecords({customer:c.id});
   await page.goto('/sales/customers/'+c.id);await page.getByRole('button',{name:'Sửa khách hàng',exact:true}).click();await field(page,'Điện thoại').fill('0000000001');await page.getByRole('button',{name:'Lưu khách hàng',exact:true}).click();await expect(page.getByRole('button',{name:'Sửa khách hàng',exact:true})).toBeVisible();await page.reload();await expect(page.getByText('0000000001',{exact:true})).toBeVisible();await shot(page,'desktop-customer-detail');
   await page.goto('/sales/customers/new');await customerForm();const duplicate=page.waitForResponse(r=>r.url().endsWith('/api/sales/customers')&&r.request().method()==='POST');await page.getByRole('button',{name:'Tạo khách hàng',exact:true}).click();expect((await duplicate).status()).toBe(409);await expect(page.getByRole('alert').first()).toContainText('trùng');await expect(field(page,'Tên khách hàng')).toHaveValue(name);
-  await page.goto('/sales/opportunities/new');await page.getByLabel('Tìm khách hàng để chọn').fill(name);await page.getByRole('button',{name:'Tìm khách',exact:true}).click();await select(page,'Khách hàng',name);await expect(field(page,'Đầu mối liên hệ')).toHaveValue('UI Synthetic Contact');await page.getByLabel('Tên cơ hội / dự án').fill('UI Synthetic Opportunity 01');await page.getByLabel('Giá trị dự kiến').fill('9007199254740993.01');await page.getByLabel('Ngày chốt dự kiến').fill('2026-12-30');await select(page,'Dịch vụ','Phòng sạch');await select(page,'Đội kinh doanh','IFS');await field(page,'Việc tiếp theo').fill('UI first follow-up');await field(page,'Hạn việc tiếp theo').fill('2026-12-20');const newOpportunity=page.waitForResponse(r=>r.url().endsWith('/api/sales/opportunities')&&r.request().method()==='POST');await page.getByRole('button',{name:'Tạo cơ hội',exact:true}).click();const createdD=await newOpportunity;expect(createdD.status()).toBe(200);const raw=await createdD.text();expect(raw).toContain('9007199254740993.01');const id=(JSON.parse(raw)as Opportunity).id;saveRecords({opportunity:id});
+  await page.goto('/sales/opportunities/new');await page.getByLabel('Tìm khách hàng để chọn').fill(name);await page.getByRole('button',{name:'Tìm khách',exact:true}).click();await select(page,'Khách hàng',name);await expect(field(page,'Đầu mối liên hệ')).toHaveValue('UI Synthetic Contact');await page.getByLabel('Tên cơ hội / dự án').fill('UI Synthetic Opportunity 01');await page.getByLabel('Giá trị dự kiến').fill('9007199254740993.01');await page.getByLabel('Ngày chốt dự kiến').fill('2026-12-30');await select(page,'Dịch vụ','Phòng sạch');await select(page,'Đội kinh doanh','IFS');await field(page,'Việc tiếp theo').fill('UI first follow-up');await field(page,'Hạn việc tiếp theo').fill('2026-12-20');const newOpportunity=page.waitForResponse(r=>/\/api\/sales\/drafts\/[\da-f-]+\/promote$/.test(r.url())&&r.request().method()==='POST');await page.getByRole('button',{name:'Tạo cơ hội',exact:true}).click();const createdD=await newOpportunity;expect(createdD.status()).toBe(200);const raw=await createdD.text();expect(raw).toContain('9007199254740993.01');const id=(JSON.parse(raw)as Opportunity).id;saveRecords({opportunity:id});
   await page.goto('/sales/opportunities/'+id);await expect(page.getByRole('button',{name:'Chuyển sang: Khảo sát',exact:true})).toBeDisabled();const illegal=await api(page,'/api/sales/opportunities/'+id+'/transitions','POST',{stage:'trung',reason:''},1);expect(illegal.status).toBe(409);
   await page.getByRole('tab',{name:'Tiếp nhận',exact:true}).click();await expect(page.getByRole('definition').filter({hasText:money('9007199254740993.01')})).toBeVisible();await page.getByRole('button',{name:'Cập nhật đánh giá tiếp nhận',exact:true}).click();await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();await expect(page.getByRole('button',{name:'Cập nhật đánh giá tiếp nhận',exact:true})).toBeVisible();await transition(page,'Chuyển sang: Khảo sát');
   await page.getByRole('tab',{name:'Khảo sát',exact:true}).click();await page.getByRole('button',{name:'Cập nhật khảo sát',exact:true}).click();await page.getByLabel('Ngày khảo sát').fill('2026-12-16');await page.getByLabel('Người quyết định').fill('UI Synthetic Buyer');await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();await expect(page.getByRole('button',{name:'Chuyển sang: Báo giá',exact:true})).toBeEnabled();await transition(page,'Chuyển sang: Báo giá');

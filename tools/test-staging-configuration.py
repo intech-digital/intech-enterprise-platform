@@ -134,11 +134,12 @@ class LanAccessTests(unittest.TestCase):
     def candidate(self):return {'gitCommit':'d'*40,'version':'v0.1.0-rc.3','productionReady':False,'repository':'https://github.com/intech-digital/intech-enterprise-platform','migrations':{'synthetic':['unchanged']},'images':[{'name':'intech-'+name,'visibility':'private','pull':'PASS','digest':'sha256:'+'e'*64,'immutable':'ghcr.io/intech-digital/intech-'+name+'@sha256:'+'e'*64} for name in ['api','web','worker','maintenance']]}
     def test_candidate_upgrade_keeps_exact_schema_and_private_image_targets(self):
         from upgrade import candidate
-        value=self.candidate();refs=candidate(value,{'migrations':value['migrations']},'d'*40)
+        value=self.candidate();refs=candidate(value,{'version':'v0.1.0-rc.2','migrations':value['migrations']},'d'*40)
         self.assertEqual(set(refs),{'API_IMAGE','WEB_IMAGE','WORKER_IMAGE','MAINTENANCE_IMAGE'})
+        value['version']='v0.1.0-rc.4';self.assertEqual(set(candidate(value,{'version':'v0.1.0-rc.3','migrations':value['migrations']},'d'*40)),set(refs))
     def test_candidate_upgrade_rejects_schema_revision_or_image_target_drift(self):
         from upgrade import candidate
-        current={'migrations':self.candidate()['migrations']}
+        current={'version':'v0.1.0-rc.2','migrations':self.candidate()['migrations']}
         for key,value in [('gitCommit','a'*40),('migrations',{'synthetic':['changed']}),('version','v0.1.0-rc.2'),('productionReady',True),('repository','https://github.com/foreign/repository')]:
             manifest=self.candidate();manifest[key]=value
             with self.subTest(field=key),self.assertRaises(Refused):candidate(manifest,current,'d'*40)

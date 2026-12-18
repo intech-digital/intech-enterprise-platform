@@ -50,10 +50,11 @@ public static class AlertRules
 public sealed class AlertEngine(SalesDbContext db,SalesService sales,TimeProvider clock)
 {
     public async Task<ReportingSettings> Settings(Guid company,Guid? unit){var row=await db.Set<AlertThreshold>().AsNoTracking().Where(r=>r.CompanyId==company&&(r.BusinessUnitId==unit||r.BusinessUnitId==null)).OrderByDescending(r=>r.BusinessUnitId!=null).FirstOrDefaultAsync();return row==null?new():new(row.DueDays,row.SlowHours,row.StaleDays);}
-    public async Task<AlertFinding[]> Current(SalesActor actor,Guid? company=null,Guid? unit=null,Guid? owner=null,DateOnly? asOf=null,Guid? resource=null)
+    public async Task<AlertFinding[]> Current(SalesActor actor,Guid? company=null,Guid? unit=null,Guid? owner=null,DateOnly? asOf=null,Guid? resource=null,IReadOnlyCollection<Guid>? resources=null)
     {
         var query=sales.Opportunities(actor).AsNoTracking();if(company!=null)query=query.Where(d=>d.CompanyId==company);if(unit!=null)query=query.Where(d=>d.BusinessUnitId==unit);if(owner!=null)query=query.Where(d=>d.OwnerId==owner);
         if(resource!=null)query=query.Where(d=>d.Id==resource);
+        if(resources!=null)query=query.Where(d=>resources.Contains(d.Id));
         var rows=await query.Where(d=>!d.Archived&&SalesRules.Open.Contains(d.Stage)).OrderBy(d=>d.Id).Take(5001).ToArrayAsync();if(rows.Length>5000)throw new SalesFault(409,"alert_batch_limit","Phạm vi vượt5000cơ hội; thu hẹp công ty/đơn vị trước khi báo cáo");
         var ids=rows.Select(d=>d.OwnerId).Distinct().ToArray();var active=await db.Set<CoreUser>().Where(u=>ids.Contains(u.Id)&&u.Active).Select(u=>u.Id).ToArrayAsync();var result=new List<AlertFinding>();
         foreach(var group in rows.GroupBy(d=>(d.CompanyId,d.BusinessUnitId))){var settings=await Settings(group.Key.CompanyId,group.Key.BusinessUnitId);foreach(var d in group)foreach(var code in AlertRules.Detect(d,clock.GetUtcNow(),asOf??SalesRules.VietnamDate(clock.GetUtcNow()),settings,active.Contains(d.OwnerId))){var rule=AlertRules.Codes[code];result.Add(new(AlertRules.Identity(d.Id,code),d.Id,d.Name,d.OwnerId,d.Stage,code,rule.Category,rule.Action,d.NextDate));}}

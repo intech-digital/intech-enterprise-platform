@@ -1,0 +1,73 @@
+import { useSearchParams } from 'react-router-dom';
+import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { queryString, useSalesQuery } from '../api';
+import { businessDate, compactMoney, money, moneyCents } from '../money';
+import { DataTable, DetailLink, Heading, Panel, QueryState, useNames } from '../shared';
+
+type RevenueRow = { ownerId: string; won: number; lost: number; open: number; waiting: number; wonValue: string; lostValue: string; openValue: string; waitingValue: string };
+type Revenue = { year: number; month: number; rows: RevenueRow[]; totals: RevenueRow };
+type Activity = { ownerId: string; open: number; openValue: string; won: number; wonValue: string; lost: number; noFollow: number; winRate: number | null; overdue: number; due: number; stale: number; care7Days: number; lastActivity: string | null };
+
+const shortMoney = (value: string) => <span title={money(value)}>{compactMoney(value)}</span>;
+const countAndValue = (count: number, value: string) => <>{count}<Typography display="block" variant="caption" color="text.secondary">{shortMoney(value)}</Typography></>;
+const scope = (params: URLSearchParams) => ({ companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') });
+
+export function ActivityPage() {
+  const [params] = useSearchParams();
+  const filters = scope(params);
+  const names = useNames();
+  const query = useSalesQuery<Activity[]>(['sales-activity', filters], '/sales-activity' + queryString(filters));
+  return <Stack gap={2}>
+    <Heading title="Tình trạng sale"/>
+    <Panel title="Tình trạng làm việc của sale">
+      <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
+      {query.data && <DataTable label="Tình trạng làm việc của sale" rows={query.data.map(row => ({ ...row, id: row.ownerId }))} columns={[
+        { label: 'Sale', render: row => <DetailLink to={'/sales/opportunities' + queryString({ ...filters, ownerId: row.ownerId })}>{names.person(row.ownerId)}</DetailLink> },
+        { label: 'Đang theo', right: true, render: row => row.open },
+        { label: 'Giá trị đang theo', right: true, render: row => shortMoney(row.openValue) },
+        { label: 'Trúng', right: true, render: row => countAndValue(row.won, row.wonValue) },
+        { label: 'Mất', right: true, render: row => row.lost },
+        { label: 'Không chăm sóc', right: true, render: row => row.noFollow },
+        { label: 'Tỷ lệ thắng', right: true, render: row => row.winRate == null ? '—' : `${row.winRate}%` },
+        { label: 'Quá hạn', right: true, render: row => row.overdue ? <Chip size="small" label={row.overdue} color="error"/> : 0 },
+        { label: 'Đến hạn', right: true, render: row => row.due ? <Chip size="small" label={row.due} color="warning"/> : 0 },
+        { label: 'Đứng lâu', right: true, render: row => row.stale },
+        { label: 'Chăm sóc 7 ngày', right: true, render: row => row.care7Days },
+        { label: 'Hoạt động cuối', render: row => businessDate(row.lastActivity) },
+      ]}/>}
+      <Typography variant="caption" color="text.secondary">Chăm sóc 7 ngày đếm hoạt động trong nhật ký dự án. Cảnh báo theo ngưỡng của công ty hoặc đơn vị kinh doanh.</Typography>
+    </Panel>
+  </Stack>;
+}
+
+export function RevenuePage() {
+  const [params, setParams] = useSearchParams();
+  const period = params.get('period') || 'year';
+  const names = useNames();
+  const filters = { ...scope(params), period };
+  const query = useSalesQuery<Revenue>(['sales-revenue', filters], '/sales-revenue' + queryString(filters));
+  const max = (query.data?.rows ?? []).reduce((value, row) => moneyCents(row.wonValue) > value ? moneyCents(row.wonValue) : value, 1n);
+  return <Stack gap={2}>
+    <Heading title="Doanh số từng sale"/>
+    <Panel title="Tổng hợp doanh số từng sale" action={<TextField select size="small" label="Kỳ doanh số" value={period} onChange={event => {
+      const next = new URLSearchParams(params); next.set('period', event.target.value); setParams(next);
+    }}>
+      {[['month', 'Tháng này'], ['quarter', 'Quý này'], ['year', 'Năm nay'], ['previous-year', 'Năm trước'], ['all', 'Tất cả']].map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
+    </TextField>}>
+      <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
+      {query.data && <DataTable label="Doanh số từng sale" rows={[...query.data.rows, query.data.totals].map((row, index) => ({ ...row, id: row.ownerId, total: index === query.data!.rows.length }))} columns={[
+        { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <DetailLink to={'/sales/opportunities' + queryString({ ...scope(params), ownerId: row.ownerId })}>{names.person(row.ownerId)}</DetailLink> },
+        { label: 'Doanh số', right: true, render: row => <strong>{money(row.wonValue)}</strong> },
+        { label: 'So sánh', render: row => row.total ? null : <Box title={money(row.wonValue)} sx={{ minWidth: 60, width: '100%', bgcolor: 'action.hover', height: 8, mt: 1, borderRadius: 1 }}>
+          <Box sx={{ width: `${Number(moneyCents(row.wonValue) * 10_000n / max) / 100}%`, bgcolor: 'success.main', height: '100%', borderRadius: 1 }}/>
+        </Box> },
+        { label: 'Số HĐ trúng', right: true, render: row => row.won },
+        { label: 'Mất', right: true, render: row => countAndValue(row.lost, row.lostValue) },
+        { label: 'Tỷ lệ thắng', right: true, render: row => row.won + row.lost ? `${Math.round(row.won * 100 / (row.won + row.lost))}%` : '—' },
+        { label: 'Chờ xác nhận', right: true, render: row => countAndValue(row.waiting, row.waitingValue) },
+        { label: 'Đang theo', right: true, render: row => countAndValue(row.open, row.openValue) },
+      ]}/>}
+      <Typography variant="caption" color="text.secondary">Doanh số là giá trị hợp đồng của dự án trúng trong kỳ. Đang theo là số hiện tại, gồm cơ hội chờ xác nhận.</Typography>
+    </Panel>
+  </Stack>;
+}

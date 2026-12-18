@@ -1,0 +1,16 @@
+# Render only after the company approves a dedicated tunnel and hostname.
+# This template is not loaded by the LAN Compose profile.
+tunnel: '${APPROVED_TUNNEL_UUID}'
+credentials-file: /run/secrets/project-tunnel.json
+no-autoupdate: true
+protocol: http2
+ingress:
+  - hostname: '${APPROVED_STAGING_HOSTNAME}'
+    service: https://intech-nginx:8444
+    originRequest:
+      originServerName: '${APPROVED_STAGING_HOSTNAME}'
+      httpHostHeader: '${APPROVED_STAGING_HOSTNAME}'
+      caPool: /run/secrets/project-ca.crt
+      noTLSVerify: false
+      connectTimeout: 5s
+  - service: http_status:404
