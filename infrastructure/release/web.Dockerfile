@@ -7,8 +7,8 @@ RUN npm run typecheck && npm run build
 
 FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 RUN apk add --no-cache --repositories-file /dev/null \
-    --repository https://dl-2.alpinelinux.org/alpine/v3.23/main \
-    busybox=1.37.0-r34 busybox-binsh=1.37.0-r34 ssl_client=1.37.0-r34 zlib=1.4-r0
+    --repository https://dl-2.alpinelinux.org/alpine/v3.24/main \
+    busybox=1.37.0-r35 busybox-binsh=1.37.0-r35 ssl_client=1.37.0-r35 zlib=1.4-r0
 ARG VERSION=v0.1.0-rc.1
 ARG REVISION=local
 LABEL org.opencontainers.image.source="https://github.com/intech-digital/intech-enterprise-platform" org.opencontainers.image.version=$VERSION org.opencontainers.image.revision=$REVISION
