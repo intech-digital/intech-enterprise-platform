@@ -1,6 +1,6 @@
 // Decimal values remain lexical strings from the JSON response, before JS Number can round them.
 class JsonNumber { constructor(readonly source: string) {} }
-const decimalKeys = new Set(['value', 'amount', 'quoteValue', 'priceAsked', 'priceOffered', 'contractValue', 'monthActual', 'ytdActual', 'yearActual', 'monthTarget', 'ytdTarget', 'yearTarget', 'pipeline', 'nearValue', 'wonValue', 'activePipeline', 'waitingValue', 'explicitWonYear', 'months']);
+const decimalKeys = new Set(['value', 'amount', 'quoteValue', 'priceAsked', 'priceOffered', 'contractValue', 'monthActual', 'ytdActual', 'yearActual', 'monthTarget', 'ytdTarget', 'yearTarget', 'pipeline', 'nearValue', 'wonValue', 'lostValue', 'totalValue', 'openValue', 'waitingValue', 'activePipeline', 'explicitWonYear', 'months']);
 export function decodeSalesJson(text: string): unknown {
   const raw: unknown = JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) => {
     if (typeof value !== 'number') return value;
@@ -17,9 +17,26 @@ export function decodeSalesJson(text: string): unknown {
 }
 export function validMoney(value: string): boolean { return /^(0|[1-9]\d{0,17})(\.\d{1,2})?$/.test(value); }
 export function money(value?: string | null): string {
-  if (value == null || !validMoney(value)) return '—';
+  if (value == null || !/^\d{1,29}(?:\.\d{1,2})?$/.test(value)) return '—';
   const [whole, fraction = ''] = value.split('.');
   return new Intl.NumberFormat('vi-VN').format(BigInt(whole)) + (fraction && /[1-9]/.test(fraction) ? ',' + fraction.padEnd(2, '0') : '') + ' ₫';
+}
+export function moneyCents(value: string): bigint {
+  const [whole, fraction = ''] = value.split('.');
+  return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
+}
+export function fromMoneyCents(cents: bigint): string {
+  return `${cents / 100n}.${(cents % 100n).toString().padStart(2, '0')}`;
+}
+export function compactMoney(value: string): string {
+  if (!/^\d{1,29}(?:\.\d{1,2})?$/.test(value)) return '—';
+  const cents = moneyCents(value);
+  const billion = cents >= 100_000_000_000n;
+  if (!billion && cents < 100_000_000n) return money(value);
+  const denomination = billion ? 1_000_000_000n : 1_000_000n;
+  const hundredths = (cents + denomination / 2n) / denomination;
+  const remainder = (hundredths % 100n).toString().padStart(2, '0').replace(/0+$/, '');
+  return new Intl.NumberFormat('vi-VN').format(hundredths / 100n) + (remainder ? ',' + remainder : '') + (billion ? ' tỷ' : ' tr');
 }
 export function businessDate(value?: string | null): string {
   if (!value) return '—';

@@ -17,6 +17,87 @@ public sealed record Dashboard(int Year, int Month, IReadOnlyList<AmountGroup> S
 
 public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, SalesService service, TimeProvider clock, AlertEngine? alerts=null)
 {
+    private IQueryable<Opportunity> ScopedOpportunities(SalesActor actor, Guid? company, Guid? unit, Guid? owner)
+    {
+        var query = service.Opportunities(actor).AsNoTracking().Where(row => !row.Archived);
+        if (company != null) query = query.Where(row => row.CompanyId == company);
+        if (unit != null) query = query.Where(row => row.BusinessUnitId == unit);
+        if (owner != null) query = query.Where(row => row.OwnerId == owner);
+        return query;
+    }
+
+    public async Task<object> Activity(SalesActor actor, Guid? company, Guid? unit, Guid? owner)
+    {
+        var now = clock.GetUtcNow();
+        var projects = ScopedOpportunities(actor, company, unit, owner);
+        var figures = await projects.GroupBy(row => row.OwnerId).Select(group => new
+        {
+            Owner = group.Key, Open = group.Count(row => SalesRules.Open.Contains(row.Stage)),
+            OpenValue = group.Sum(row => SalesRules.Open.Contains(row.Stage) ? row.Value : 0),
+            Won = group.Count(row => row.Stage == "trung"), Lost = group.Count(row => row.Stage == "mat"), NoFollow = group.Count(row => row.Stage == "khong_cs"),
+            WonValue = group.Sum(row => row.Stage == "trung" ? row.ContractValue != 0 ? row.ContractValue : row.Value : 0),
+            LastStageDate = group.Max(row => row.StageDate)
+        }).OrderByDescending(row => row.OpenValue).ThenBy(row => row.Owner).ToArrayAsync();
+        var events = await (from log in db.History.AsNoTracking()
+                            join project in projects on log.OpportunityId equals project.Id
+                            where !log.Text.StartsWith("Chuyển từ CRM")
+                            group log by project.OwnerId into owned
+                            select new { Owner = owned.Key, Care7Days = owned.Count(log => log.At >= now.AddDays(-7) && log.At <= now), Last = owned.Max(log => log.At) })
+            .ToDictionaryAsync(row => row.Owner);
+        var findings = await (alerts ?? new AlertEngine(db, service, clock)).Current(actor, company, unit, owner);
+        var status = findings.GroupBy(row => row.OwnerId).ToDictionary(group => group.Key, group =>
+        {
+            var overdue = group.Where(row => row.Category == "over").Select(row => row.OpportunityId).ToHashSet();
+            return new { Overdue = overdue.Count, Due = group.Where(row => row.Category == "due" && !overdue.Contains(row.OpportunityId)).Select(row => row.OpportunityId).Distinct().Count(), Stale = group.Where(row => row.Category == "stale").Select(row => row.OpportunityId).Distinct().Count() };
+        });
+        return figures.Select(row =>
+        {
+            var log = events.GetValueOrDefault(row.Owner);
+            var state = status.GetValueOrDefault(row.Owner);
+            var eventDay = log == null ? null : (DateOnly?)SalesRules.VietnamDate(log.Last);
+            var last = eventDay == null || row.LastStageDate > eventDay ? row.LastStageDate : eventDay;
+            return new { OwnerId = row.Owner, row.Open, row.OpenValue, row.Won, row.WonValue, row.Lost, row.NoFollow,
+                WinRate = SalesRules.WinRate(row.Won, row.Lost), Overdue = state?.Overdue ?? 0, Due = state?.Due ?? 0,
+                Stale = state?.Stale ?? 0, Care7Days = log?.Care7Days ?? 0, LastActivity = last };
+        }).ToArray();
+    }
+
+    public async Task<object> Revenue(SalesActor actor, string period, Guid? company, Guid? unit, Guid? owner)
+    {
+        var today = SalesRules.VietnamDate(clock.GetUtcNow());
+        var month = new DateOnly(today.Year, today.Month, 1);
+        var quarter = new DateOnly(today.Year, (today.Month - 1) / 3 * 3 + 1, 1);
+        var year = new DateOnly(today.Year, 1, 1);
+        var (start, end) = period switch
+        {
+            "month" => (month, month.AddMonths(1)), "quarter" => (quarter, quarter.AddMonths(3)),
+            "year" => (year, year.AddYears(1)), "previous-year" => (year.AddYears(-1), year),
+            "all" => (DateOnly.MinValue, DateOnly.MaxValue),
+            _ => throw new SalesFault(400, "revenue_period", "Kỳ doanh số không hợp lệ")
+        };
+        var values = ScopedOpportunities(actor, company, unit, owner).Select(row => new
+        {
+            row.OwnerId, row.Value, row.Stage,
+            Won = row.Stage == "trung" && (row.WonDate ?? row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime)) >= start
+                && (row.WonDate ?? row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime)) < end,
+            Lost = row.Stage == "mat" && (row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime)) >= start
+                && (row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime)) < end,
+            Contract = row.ContractValue != 0 ? row.ContractValue : row.Value,
+            Open = SalesRules.Open.Contains(row.Stage), Waiting = row.Stage == "ket_thuc"
+        });
+        var figures = await values.GroupBy(row => row.OwnerId).Select(group => new
+        {
+            OwnerId = group.Key, Won = group.Count(row => row.Won), Lost = group.Count(row => row.Lost),
+            Open = group.Count(row => row.Open), Waiting = group.Count(row => row.Waiting),
+            WonValue = group.Sum(row => row.Won ? row.Contract : 0), LostValue = group.Sum(row => row.Lost ? row.Value : 0),
+            OpenValue = group.Sum(row => row.Open ? row.Value : 0), WaitingValue = group.Sum(row => row.Waiting ? row.Value : 0)
+        }).Where(row => row.Won + row.Lost + row.Open + row.Waiting > 0).OrderByDescending(row => row.WonValue).ThenByDescending(row => row.OpenValue).ThenBy(row => row.OwnerId).ToArrayAsync();
+        var won = figures.Sum(row => row.Won);
+        var lost = figures.Sum(row => row.Lost);
+        return new { Year = today.Year, Month = today.Month, Rows = figures,
+            Totals = new { OwnerId = Guid.Empty, Won = won, Lost = lost, Open = figures.Sum(row => row.Open), Waiting = figures.Sum(row => row.Waiting),
+                WonValue = figures.Sum(row => row.WonValue), LostValue = figures.Sum(row => row.LostValue), OpenValue = figures.Sum(row => row.OpenValue), WaitingValue = figures.Sum(row => row.WaitingValue) } };
+    }
     public async Task<Dashboard> Dashboard(SalesActor a, int year, int month, Guid? company, Guid? bu, Guid? owner)
     {
         if (year is < 2000 or > 2200 || month is < 1 or > 12) throw new SalesFault(400, "invalid_period", "Năm hoặc tháng không hợp lệ");
@@ -68,6 +149,19 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         if (!a.User.Active) return q.Where(_ => false); if (a.User.Role == "director") return q;
         var wide = a.Grants.Where(g => g.BusinessUnitId == null).Select(g => g.CompanyId).ToArray(); var units = a.Grants.Where(g => g.BusinessUnitId != null).Select(g => g.BusinessUnitId!.Value).ToArray();
         return q.Where(t => wide.Contains(t.CompanyId) || t.BusinessUnitId != null && units.Contains(t.BusinessUnitId.Value));
+    }
+    public async Task<AmountGroup[]> TargetActuals(SalesActor actor, int year, Guid company, Guid? unit, Guid owner)
+    {
+        if (year is < 2000 or > 2200) throw new SalesFault(400, "invalid_period", "Năm không hợp lệ");
+        var start = new DateOnly(year, 1, 1);
+        var end = start.AddYears(1);
+        var projects = ScopedOpportunities(actor, company, unit, owner).Where(row => row.Stage == "trung");
+        return await projects.Select(row => new
+        {
+            Date = row.WonDate ?? row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime),
+            Value = row.ContractValue != 0 ? row.ContractValue : row.Value
+        }).Where(row => row.Date >= start && row.Date < end).GroupBy(row => row.Date.Month)
+            .Select(group => new AmountGroup(group.Key.ToString(), group.Count(), group.Sum(row => row.Value))).ToArrayAsync();
     }
     public async Task<IReadOnlyList<TrendRow>> Trends(SalesActor a, int year, int month, string dimension, Guid? company, Guid? bu, int months = 12, Guid? owner = null)
     {
