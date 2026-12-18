@@ -60,6 +60,8 @@ public static class SalesEndpoints
             Results.Ok(await reports.Activity(await Actor(c), companyId, businessUnitId, ownerId)));
         g.MapGet("/sales-revenue", async (SalesReports reports, HttpContext c, string period = "year", Guid? companyId = null, Guid? businessUnitId = null, Guid? ownerId = null) =>
             Results.Ok(await reports.Revenue(await Actor(c), period, companyId, businessUnitId, ownerId)));
+        g.MapGet("/sales-revenue/details", async (SalesReports reports, HttpContext c, Guid ownerId, string period = "year", string result = "won", Guid? companyId = null, Guid? businessUnitId = null, int page = 1, int size = 20) =>
+            Results.Ok(await reports.RevenueDetails(await Actor(c), period, result, ownerId, companyId, businessUnitId, page, size)));
         g.MapGet("/targets", async (SalesReports reports, HttpContext c, int year, int page = 1, int size = 100, Guid? ownerId = null, Guid? companyId = null, Guid? businessUnitId = null, bool exactUnit = false) =>
         {
             SalesService.Bounds(page, size);

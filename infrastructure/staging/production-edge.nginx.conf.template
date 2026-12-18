@@ -1,0 +1,33 @@
+# Proposal for the existing host Nginx. Activation requires separate approval.
+# Publish only a maintenance response before Go-live.
+server {
+    listen ${APPROVED_PRODUCTION_LAN_IP}:443 ssl;
+    server_name erp.intechservice.vn;
+    ssl_certificate /opt/intech-enterprise-platform/production/edge-tls/fullchain.pem;
+    ssl_certificate_key /opt/intech-enterprise-platform/production/edge-tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    server_tokens off;
+    access_log off;
+    if ($host != erp.intechservice.vn) { return 444; }
+    add_header Cache-Control no-store always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    default_type text/plain;
+    location / { return 503 "INTECH ERP - maintenance\n"; }
+}
+
+# A distinct internal-only change can replace the location above after approval:
+#   allow ${APPROVED_PRODUCTION_LAN_CIDR};
+#   deny all;
+#   client_max_body_size 4m;
+#   proxy_pass https://127.0.0.1:18080;
+#   proxy_ssl_trusted_certificate /opt/intech-enterprise-platform/production/runtime/secrets/ca.crt;
+#   proxy_ssl_verify on;
+#   proxy_ssl_server_name on;
+#   proxy_ssl_name erp.intechservice.vn;
+#   proxy_set_header Host erp.intechservice.vn;
+#   proxy_set_header Forwarded "";
+#   proxy_set_header X-Forwarded-Host "";
+#   proxy_set_header X-Forwarded-For $remote_addr;
+#   proxy_set_header X-Forwarded-Proto https;

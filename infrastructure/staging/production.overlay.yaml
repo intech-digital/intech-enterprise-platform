@@ -1,5 +1,5 @@
 # Render with the common isolated service topology and an independent Production release.env.
-# Configuration preparation only. Do not start this profile before Phase11 approval.
+# Internal runtime only. Public traffic requires separate approval.
 x-production: &production
   DOTNET_ENVIRONMENT: Production
   ASPNETCORE_ENVIRONMENT: Production
@@ -19,8 +19,15 @@ services:
   maintenance:
     environment: *production
     labels: {com.intech.environment: Production}
-    command: [migrate]
+    command: [status]
+    secrets: !override
+      - {source: migration-config, target: config.json}
+      - {source: ca, target: project-ca.crt}
+      - {source: protection, target: protection.pfx}
+      - {source: push, target: push-keys.json}
   intech-web: {labels: {com.intech.environment: Production}}
   intech-nginx:
     labels: {com.intech.environment: Production}
     ports: !override ['127.0.0.1:18080:8443']
+secrets:
+  seed: !reset null

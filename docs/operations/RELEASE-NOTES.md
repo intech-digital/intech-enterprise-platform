@@ -1,4 +1,10 @@
-# v0.1.0-rc.4 — Giao diện Sales và tự lưu bản đang nhập
+# v0.1.0-rc.5 — Production nội bộ trước Go-live
+
+Release candidate cho runtime Production độc lập, gateway HTTPS loopback, schema riêng và storage private. Foundation và Packaging CI cùng rehearsal Production là điều kiện phát hành. Manifest ghi các image ứng dụng Private GHCR, archive dependency đã quét và digest dùng để đối chiếu trên server. PostgreSQL giữ phiên bản 17.12 với BusyBox cập nhật theo nhánh Alpine 3.25. Giao diện doanh số thêm chi tiết dự án theo sale, nhóm kết quả và kỳ.
+
+Điều kiện Production Go-live tiếp tục theo [runbook](PRODUCTION-DEPLOYMENT.md). Lưu lượng Internet, dữ liệu thật, tài khoản nhân viên và phát gửi nghiệp vụ chờ nghiệm thu riêng.
+
+## v0.1.0-rc.4 — Giao diện Sales và tự lưu bản đang nhập
 
 Release candidate cho Staging synthetic. Form tạo cơ hội tự khôi phục nháp theo người dùng và phạm vi. Đóng biểu mẫu chờ máy chủ xác nhận. Khi mất phản hồi, lần thử lại dùng cùng mã tạo bản nháp. Pipeline, lịch sử khách hàng, hoạt động sale, doanh số, xu hướng, chỉ tiêu và cấu hình báo cáo được cập nhật theo đối chiếu Legacy. Giữ schema hiện tại và nâng RC.3 trên LAN theo manifest cùng migration IDs. Public Internet còn phụ thuộc hostname và tunnel công ty. Xem [Phase 10.3](PHASE-10.3.md).
 

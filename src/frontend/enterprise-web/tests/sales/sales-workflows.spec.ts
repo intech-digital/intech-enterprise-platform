@@ -14,7 +14,8 @@ test('01 authenticated dashboard reconciles the persisted synthetic fixture and 
   const golden=JSON.parse(fs.readFileSync(path.resolve('../../../tests/fixtures/sales-kpi.golden.json'),'utf8')) as {periods:{asOf:string;team:{name:string;mAct:number;yAct:number;mTg:number;yTg:number}[]}[]};
   for(const row of golden.periods.find(p=>p.asOf==='2026-12-16')!.team){const tableRow=page.getByRole('table',{name:'Doanh số nhân viên'}).getByRole('row').filter({hasText:row.name}); await expect(tableRow).toContainText(money(String(row.mAct))); await expect(tableRow).toContainText(money(String(row.yAct))); await expect(tableRow).toContainText(money(String(row.yTg)));}
   await shot(page,'desktop-dashboard'); await select(page,'Công ty','INSTI'); await expect.poll(async()=>{const r=await api<Dashboard>(page,'/api/sales/dashboard?year=2026&month=12&companyId='+co2);return r.data.customerCount;}).toBe(6);
-  await expect(page.locator('main').getByText('Khách hàng',{exact:true}).locator('..')).toContainText('6');
+  const customerCard = page.locator('main').getByText('Khách hàng',{exact:true}).locator('..').filter({has:page.getByText('Snapshot hiện tại',{exact:true})});
+  await expect(customerCard.getByText('6',{exact:true})).toBeVisible();
   await page.goto('/sales/trends?year=2026&month=12'); await expect(page.getByRole('heading',{name:'Xu hướng khách hàng',exact:true})).toBeVisible(); await shot(page,'desktop-trends');
 });
 
@@ -30,11 +31,28 @@ test('Phase 10.3 keeps company scope across the register, activity, revenue, tre
   expect(summary.data.stages.reduce((sum, row) => sum + row.count, 0)).toBe(summary.data.total);
   expect(summary.data.items.every(row => row.companyId === companyId)).toBe(true);
   const menu = page.getByRole('navigation', { name:'Điều hướng chính' });
-  await menu.getByRole('link', { name:'Tình trạng sale', exact:true }).click();
+  // Wait for the location-dependent sidebar to render the committed scope.
+  const activityLink = menu.getByRole('link', { name:'Tình trạng sale', exact:true });
+  await expect(company.getByRole('button', { name:'INSTI', exact:true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(activityLink).toHaveAttribute('href', '/sales/salespeople?companyId='+companyId);
+  await activityLink.click();
   await expect(page.getByRole('table', { name:'Tình trạng làm việc của sale' })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('companyId')).toBe(companyId);
   await menu.getByRole('link', { name:'Doanh số từng sale', exact:true }).click();
-  await expect(page.getByRole('table', { name:'Doanh số từng sale' })).toContainText('Tổng cộng');
+  const revenue = page.getByRole('table', { name:'Doanh số từng sale' });
+  await expect(revenue).toContainText('Tổng cộng');
+  await revenue.getByRole('button').first().click();
+  const detail = page.getByRole('table', { name:'Chi tiết doanh số' });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('link').first()).toBeVisible();
+  const current = new URL(page.url());
+  const detailOwner = current.searchParams.get('detailSale');
+  expect(detailOwner).toBeTruthy();
+  expect(current.searchParams.get('companyId')).toBe(companyId);
+  const wonDetails = await api<SalesPage<Opportunity>>(page, '/api/sales/sales-revenue/details?period=year&result=won&companyId='+companyId+'&ownerId='+detailOwner);
+  expect(wonDetails.status).toBe(200);
+  expect(wonDetails.data.items.length).toBeGreaterThan(0);
+  expect(wonDetails.data.items.every(row => row.stage === 'trung')).toBe(true);
   await menu.getByRole('link', { name:'Xu hướng khách hàng', exact:true }).click();
   await expect(page.getByRole('region', { name:'Biểu đồ khách hàng mới theo tháng' })).toBeVisible();
   await menu.getByRole('link', { name:'Lịch sử khách hàng', exact:true }).click();

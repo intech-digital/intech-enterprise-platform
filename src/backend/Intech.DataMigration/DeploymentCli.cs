@@ -21,7 +21,10 @@ public static class DeploymentCli
             var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
             if (command is not ("migrate" or "seed" or "status" or "storage-smoke" or "storage-fingerprint" or "key-proof-write" or "key-proof-read") || environment is not ("Staging" or "Production")) throw new ArgumentException();
             var config = new ConfigurationManager(); PackagingSafety.Load(config, environment); DeploymentSafety.Validate(config, environment);
-            if (command != "migrate" && !DeploymentSafety.IsSynthetic(config, environment)) throw new ArgumentException();
+            var productionLoopback = DeploymentSafety.IsProductionLoopback(config, environment);
+            if (command != "migrate" && !DeploymentSafety.IsSynthetic(config, environment) && !productionLoopback) throw new ArgumentException();
+            if (command == "seed" && !DeploymentSafety.IsSynthetic(config, environment)) throw new ArgumentException();
+            if (productionLoopback && new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres")).Username != "intech_migration") throw new ArgumentException();
             await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres")); await connection.OpenAsync();
             // A DBA must provision this receipt separately during Phase 10.2. Never adopt an arbitrary database.
             await using var receipt = new NpgsqlCommand("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()", connection);
@@ -67,7 +70,7 @@ public static class DeploymentCli
                 }
                 await core.SaveChangesAsync(); await tx.CommitAsync();
             }
-            var storage = command.StartsWith("storage-", StringComparison.Ordinal) ? await DeploymentStorageProof.Run(config, command) : null;
+            var storage = command.StartsWith("storage-", StringComparison.Ordinal) ? await DeploymentStorageProof.Run(config, command, productionLoopback) : null;
             Console.WriteLine(JsonSerializer.Serialize(new { status = "PASS", command, coreMigrations = (await core.Database.GetAppliedMigrationsAsync()).Count(), salesMigrations = (await sales.Database.GetAppliedMigrationsAsync()).Count(), notificationMigrations = (await notifications.Database.GetAppliedMigrationsAsync()).Count(), customers = await sales.Customers.CountAsync(), opportunities = await sales.Opportunities.CountAsync(), users = await core.Users.CountAsync(), storage })); return 0;
         }
         catch { Console.Error.WriteLine("Deployment migration refused or failed; private details suppressed."); return 2; }

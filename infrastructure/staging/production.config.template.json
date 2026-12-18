@@ -1,10 +1,11 @@
 {
-  "AllowedHosts": "portal.intechservice.vn",
+  "AllowedHosts": "erp.intechservice.vn",
   "Deployment": {
     "Approved": false,
     "Instance": "REPLACE_INDEPENDENT_32_HEX",
     "Synthetic": false,
-    "PublicOrigin": "https://portal.intechservice.vn",
+    "AccessMode": "ProductionLoopback",
+    "PublicOrigin": "https://erp.intechservice.vn",
     "TrustedProxy": "REPLACE_PRODUCTION_PROXY_IP",
     "PostgresHost": "intech-postgres",
     "Database": "intech_production_REPLACE_INDEPENDENT_32_HEX",

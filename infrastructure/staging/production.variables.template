@@ -1,8 +1,8 @@
 PROJECT=intech-production
 INSTANCE=REPLACE_INDEPENDENT_32_HEX
-PUBLIC_HOST=portal.intechservice.vn
-SECRET_DIR=/opt/intech-enterprise-platform/production/secrets
-ASSET_DIR=/opt/intech-enterprise-platform/scripts/staging
+PUBLIC_HOST=erp.intechservice.vn
+SECRET_DIR=/opt/intech-enterprise-platform/production/runtime/secrets
+ASSET_DIR=/opt/intech-enterprise-platform/scripts/production/infrastructure/staging
 EDGE_SUBNET=REPLACE_COLLISION_CHECKED_EDGE_CIDR
 EDGE_DYNAMIC_RANGE=REPLACE_EDGE_UPPER_HALF_CIDR
 DATA_SUBNET=REPLACE_COLLISION_CHECKED_DATA_CIDR

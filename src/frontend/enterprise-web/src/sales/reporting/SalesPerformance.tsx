@@ -1,16 +1,19 @@
 import { useSearchParams } from 'react-router-dom';
-import { Box, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { queryString, useSalesQuery } from '../api';
+import type { Page } from '../contracts';
 import { businessDate, compactMoney, money, moneyCents } from '../money';
-import { DataTable, DetailLink, Heading, Panel, QueryState, useNames } from '../shared';
+import { DataTable, DetailLink, Heading, Pager, Panel, QueryState, Stage, useNames } from '../shared';
 
 type RevenueRow = { ownerId: string; won: number; lost: number; open: number; waiting: number; wonValue: string; lostValue: string; openValue: string; waitingValue: string };
 type Revenue = { year: number; month: number; rows: RevenueRow[]; totals: RevenueRow };
+type RevenueOpportunity = { id: string; name: string; stage: string; value: string; resultDate: string | null };
 type Activity = { ownerId: string; open: number; openValue: string; won: number; wonValue: string; lost: number; noFollow: number; winRate: number | null; overdue: number; due: number; stale: number; care7Days: number; lastActivity: string | null };
 
 const shortMoney = (value: string) => <span title={money(value)}>{compactMoney(value)}</span>;
 const countAndValue = (count: number, value: string) => <>{count}<Typography display="block" variant="caption" color="text.secondary">{shortMoney(value)}</Typography></>;
 const scope = (params: URLSearchParams) => ({ companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') });
+const resultLabels = { won: 'Trúng', lost: 'Mất', waiting: 'Chờ xác nhận', open: 'Đang theo' };
 
 export function ActivityPage() {
   const [params] = useSearchParams();
@@ -46,17 +49,25 @@ export function RevenuePage() {
   const names = useNames();
   const filters = { ...scope(params), period };
   const query = useSalesQuery<Revenue>(['sales-revenue', filters], '/sales-revenue' + queryString(filters));
+  const selected = query.data?.rows.find(row => row.ownerId === params.get('detailSale'));
+  const openDetails = (ownerId: string) => {
+    const next = new URLSearchParams(params);
+    next.set('detailSale', ownerId);
+    next.delete('detailResult');
+    next.delete('detailPage');
+    setParams(next);
+  };
   const max = (query.data?.rows ?? []).reduce((value, row) => moneyCents(row.wonValue) > value ? moneyCents(row.wonValue) : value, 1n);
   return <Stack gap={2}>
     <Heading title="Doanh số từng sale"/>
     <Panel title="Tổng hợp doanh số từng sale" action={<TextField select size="small" label="Kỳ doanh số" value={period} onChange={event => {
-      const next = new URLSearchParams(params); next.set('period', event.target.value); setParams(next);
+      const next = new URLSearchParams(params); next.set('period', event.target.value); next.delete('detailPage'); setParams(next);
     }}>
       {[['month', 'Tháng này'], ['quarter', 'Quý này'], ['year', 'Năm nay'], ['previous-year', 'Năm trước'], ['all', 'Tất cả']].map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
     </TextField>}>
       <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
       {query.data && <DataTable label="Doanh số từng sale" rows={[...query.data.rows, query.data.totals].map((row, index) => ({ ...row, id: row.ownerId, total: index === query.data!.rows.length }))} columns={[
-        { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <DetailLink to={'/sales/opportunities' + queryString({ ...scope(params), ownerId: row.ownerId })}>{names.person(row.ownerId)}</DetailLink> },
+        { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <Button size="small" onClick={() => openDetails(row.ownerId)} aria-expanded={selected?.ownerId === row.ownerId} aria-controls="revenue-details">{names.person(row.ownerId)}</Button> },
         { label: 'Doanh số', right: true, render: row => <strong>{money(row.wonValue)}</strong> },
         { label: 'So sánh', render: row => row.total ? null : <Box title={money(row.wonValue)} sx={{ minWidth: 60, width: '100%', bgcolor: 'action.hover', height: 8, mt: 1, borderRadius: 1 }}>
           <Box sx={{ width: `${Number(moneyCents(row.wonValue) * 10_000n / max) / 100}%`, bgcolor: 'success.main', height: '100%', borderRadius: 1 }}/>
@@ -69,5 +80,39 @@ export function RevenuePage() {
       ]}/>}
       <Typography variant="caption" color="text.secondary">Doanh số là giá trị hợp đồng của dự án trúng trong kỳ. Đang theo là số hiện tại, gồm cơ hội chờ xác nhận.</Typography>
     </Panel>
+    {selected && <RevenueDetails params={params} setParams={setParams} ownerId={selected.ownerId} name={names.person(selected.ownerId)} period={period}/>}
   </Stack>;
+}
+
+function RevenueDetails({ params, setParams, ownerId, name, period }: {
+  params: URLSearchParams; setParams: (next: URLSearchParams) => void; ownerId: string; name: string; period: string;
+}) {
+  const rawResult = params.get('detailResult') || 'won';
+  const result = Object.hasOwn(resultLabels, rawResult) ? rawResult : 'won';
+  const rawPage = Number(params.get('detailPage') || '1');
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 10_000 ? rawPage : 1;
+  const filters = { ...scope(params), ownerId, period, result, page };
+  const query = useSalesQuery<Page<RevenueOpportunity>>(['sales-revenue-details', filters], '/sales-revenue/details' + queryString(filters));
+  const update = (key: 'detailResult' | 'detailPage', value: string) => {
+    const next = new URLSearchParams(params);
+    next.set(key, value);
+    if (key === 'detailResult') next.delete('detailPage');
+    setParams(next);
+  };
+  return <Box id="revenue-details"><Panel title={`Cơ hội của ${name}`} action={
+    <TextField select size="small" label="Nhóm cơ hội" value={result} onChange={event => update('detailResult', event.target.value)}>
+      {Object.entries(resultLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+    </TextField>
+  }>
+    <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
+    {query.data && <>
+      <DataTable label="Chi tiết doanh số" rows={query.data.items} columns={[
+        { label: 'Dự án', render: row => <DetailLink to={'/sales/opportunities/' + row.id + queryString(scope(params))}>{row.name}</DetailLink> },
+        { label: 'Giai đoạn', render: row => <Stage value={row.stage}/> },
+        { label: 'Ngày kết quả', render: row => businessDate(row.resultDate) },
+        { label: 'Giá trị', right: true, render: row => money(row.value) },
+      ]}/>
+      <Pager page={page} size={query.data.pageSize} total={query.data.total} onPage={value => update('detailPage', String(value))}/>
+    </>}
+  </Panel></Box>;
 }

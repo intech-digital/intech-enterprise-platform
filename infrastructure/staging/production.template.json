@@ -3,7 +3,7 @@
   "startAuthorized": false,
   "project": "intech-production",
   "gatewayBinding": "127.0.0.1:18080",
-  "publicOrigin": "https://portal.intechservice.vn",
+  "publicOrigin": "https://erp.intechservice.vn",
   "domainAndDnsVerified": false,
   "configurationSource": "infrastructure/release/config.template.json with DeploymentSafety Production validation",
   "requiredIndependentResources": ["PostgreSQL instance and owner/migration/app/backup roles", "Redis TLS instance and credential", "S3 HTTPS instance/bucket/credentials", "edge/data/ingress networks", "persistent volumes", "DataProtection certificate and Core/Notifications key rings", "backup destination and key escrow", "secret directory and registry configuration", "resource budget approved for simultaneous Staging and Production"],
