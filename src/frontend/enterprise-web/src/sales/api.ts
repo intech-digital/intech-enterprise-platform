@@ -3,7 +3,7 @@ import { coreApi, csrfToken, CoreError } from '../core-api';
 import { useSession } from '../session';
 import { decodeSalesJson } from './money';
 import type { Capabilities, Catalogs, Lookups } from './contracts';
-export const salesApi = <T,>(path: string, method = 'GET', body?: unknown, version?: number): Promise<T> => coreApi<T>('/api/sales' + path, method, body, version, decodeSalesJson);
+export const salesApi = <T,>(path: string, method = 'GET', body?: unknown, version?: number, signal?: AbortSignal): Promise<T> => coreApi<T>('/api/sales' + path, method, body, version, decodeSalesJson, signal);
 export function queryString(values: Record<string, string | number | boolean | null | undefined>): string {
   const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value != null && value !== '') params.set(key, String(value)); }); return '?' + params.toString();
 }
