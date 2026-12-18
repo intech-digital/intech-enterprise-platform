@@ -65,6 +65,7 @@ jobs:
       - run: node tools/staging-rehearsal.cjs session
       - run: node tools/staging-rehearsal.cjs acceptance
       - run: node tools/staging-rehearsal.cjs recovery
+      - run: python3 tools/test-production-rehearsal.py
       - name: Safe image and rehearsal evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -82,6 +83,7 @@ jobs:
             artifacts/phase10-staging-smoke.json
             artifacts/phase10-staging-session.json
             artifacts/phase10-staging-acceptance.json
+            artifacts/production-rehearsal.json
             artifacts/phase10-staging-recovery.json
       - if: always()
         run: node tools/staging-rehearsal.cjs stop

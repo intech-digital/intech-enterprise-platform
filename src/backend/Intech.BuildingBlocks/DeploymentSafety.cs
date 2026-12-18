@@ -17,7 +17,8 @@ public static class DeploymentSafety
             if (environment is not ("Staging" or "Production")) throw new ArgumentException();
             var loopbackTls = environment == "Staging" && config["Deployment:AccessMode"] == "LoopbackTls";
             var lanTls = environment == "Staging" && config["Deployment:AccessMode"] == "LanTls";
-            if (config["Deployment:AccessMode"] is not null && !loopbackTls && !lanTls) throw new ArgumentException();
+            var productionLoopback = environment == "Production" && config["Deployment:AccessMode"] == "ProductionLoopback";
+            if (config["Deployment:AccessMode"] is not null && !loopbackTls && !lanTls && !productionLoopback) throw new ArgumentException();
             var origin = new Uri(config["Deployment:PublicOrigin"]!);
             if (origin.Scheme != "https" || origin.AbsolutePath != "/" || origin.Query != "" || origin.Fragment != "" || origin.UserInfo != "") throw new ArgumentException();
             if (lanTls)
@@ -45,6 +46,16 @@ public static class DeploymentSafety
                 if (config.GetValue<bool>("Storage:Enabled") && (config["Storage:Endpoint"] != "https://intech-storage:9000" || config["Storage:Bucket"] != "intech-staging-" + config["Deployment:Instance"])) throw new ArgumentException();
             }
             else if (config.GetValue<bool>("Reporting:WorkerEnabled") || config.GetValue<bool>("Notifications:WorkerEnabled") || config["Reporting:Transport"] is not (null or "Disabled") || config["Notifications:Transport"] is not (null or "Disabled")) throw new ArgumentException();
+            if (productionLoopback)
+            {
+                var instance = config["Deployment:Instance"];
+                if (origin.AbsoluteUri != "https://erp.intechservice.vn/" || pg.Database != "intech_production_" + instance ||
+                    pg.Host != "intech-postgres" || pg.Port != 5432 || pg.RootCertificate != "/run/secrets/project-ca.crt" ||
+                    pg.Username is not ("intech_app" or "intech_migration")) throw new ArgumentException();
+                if (!config.GetValue<bool>("Redis:Enabled") || config["Redis:Host"] != "intech-redis" || config.GetValue<int>("Redis:Port") != 6379 ||
+                    !config.GetValue<bool>("Storage:Enabled") || config["Storage:Endpoint"] != "https://intech-storage:9000" ||
+                    config["Storage:Bucket"] != "intech-production-" + instance) throw new ArgumentException();
+            }
             if (config["DataProtection:Path"] != "/var/intech/keys/core" || config["Notifications:KeyRingPath"] != "/var/intech/keys/notifications" || config["DataProtection:CertificateFile"] != "/run/secrets/protection.pfx" || string.IsNullOrWhiteSpace(config["DataProtection:CertificatePassword"])) throw new ArgumentException();
             if (config["urls"] is not (null or "http://+:8080" or "http://0.0.0.0:8080")) throw new ArgumentException();
         }
@@ -61,6 +72,8 @@ public static class DeploymentSafety
         if (environment != "Staging") return false;
         try { Validate(config, environment); return config.GetValue<bool>("Deployment:Synthetic"); } catch { return false; }
     }
+    public static bool IsProductionLoopback(IConfiguration config, string environment) =>
+        environment == "Production" && config["Deployment:AccessMode"] == "ProductionLoopback";
     public static void Protect(IDataProtectionBuilder builder, IConfiguration config)
     {
         var certificate = X509CertificateLoader.LoadPkcs12FromFile(config["DataProtection:CertificateFile"]!, config["DataProtection:CertificatePassword"]);

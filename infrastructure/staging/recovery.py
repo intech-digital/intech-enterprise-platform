@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Encrypted synthetic Staging backup and restore to new owned targets only."""
+"""Encrypted initial-runtime backup and restore to new owned targets only."""
 import argparse,hashlib,hmac,json,os,pathlib,re,secrets,subprocess,sys,time
-from manage import Project,exclusive,execute,require
+from manage import ROOT,Project,exclusive,execute,require
 STAGE='target'
 
-def maintenance_limits(group=None,base=pathlib.Path('/sys/fs/cgroup')):
+def maintenance_limits(group=None,base=pathlib.Path('/sys/fs/cgroup'),profile='staging'):
     if group is None:group=next(line[3:] for line in pathlib.Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::'))
-    require(re.fullmatch(r'intech-staging-maintenance-[a-f0-9]{32}\.scope',pathlib.PurePosixPath(group).name))
+    require(profile in ('staging','production') and re.fullmatch(r'intech-'+profile+r'-maintenance-[a-f0-9]{32}\.scope',pathlib.PurePosixPath(group).name))
     directory=(base/group.lstrip('/')).resolve();require(directory.is_relative_to(base.resolve()))
     cpu=(directory/'cpu.max').read_text().split();memory=(directory/'memory.max').read_text().strip();pids=(directory/'pids.max').read_text().strip()
     require(len(cpu)==2 and all(value.isdecimal() for value in cpu) and int(cpu[0])>0 and int(cpu[1])>0 and int(cpu[0])/int(cpu[1])<=0.1+1e-9)
@@ -47,18 +47,26 @@ def configuration_archive(project):
     release_files=[project.directory/name for name in ['release-manifest.json','dependency-images.json']]
     if not project.local:require(all(file.is_file() for file in release_files))
     access_files=[project.directory/name for name in ['lan-access.json','lan.overlay.yaml']] if project.access['mode']=='LanTls' else []
+    if getattr(project,'production',False) and not project.local:access_files.extend([project.directory/'production.overlay.yaml',project.directory.parent/'resource-approval.json'])
     require(all(file.is_file() and not file.is_symlink() for file in access_files))
     config=io.BytesIO()
     with tarfile.open(fileobj=config,mode='w') as tar:
         for file in [project.directory/'release.env',project.directory/'ownership.json',project.directory/'compose.yml',*release_files,*access_files,*project.private.iterdir()]:
             require(not file.is_symlink())
-            if file.is_file():tar.add(file,arcname=str(file.relative_to(project.directory)))
+            if file.is_file():
+                archive_name=str(file.relative_to(project.directory)) if file.is_relative_to(project.directory) else file.name
+                tar.add(file,arcname=archive_name)
     return config.getvalue()
+
+def backup_directory(project):
+    if project.local:return project.directory/'backups'
+    return ROOT/'backups'/('production' if project.production else 'staging')
 
 def backup(project):
     checkpoint('backup-preflight')
-    project.resource_check();project.preserved();require(project.state['synthetic'] is True)
-    directory=(project.directory/'backups') if project.local else project.directory.parent/'backups/staging'
+    project.resource_check();project.preserved();require(project.state['synthetic'] is True or project.production)
+    directory=backup_directory(project)
+    require(directory==directory.resolve() and not directory.is_symlink())
     directory.mkdir(mode=0o700,exist_ok=True);target=directory/('backup-'+secrets.token_hex(16));target.mkdir(mode=0o700);start=time.monotonic()
     stopped=False
     try:
@@ -66,7 +74,7 @@ def backup(project):
         require(int(project.pg_owner('SELECT pg_database_size(current_database());').decode().strip())<128*1024**2)
         checkpoint('key-proof-write');proof_output=project.compose('run','--rm','--no-deps','maintenance','key-proof-write').decode()
         proof=json.loads([line for line in proof_output.splitlines() if line.startswith('{')][-1]);require(proof['status']=='PASS')
-        checkpoint('fingerprint');project.record('recovery-progress',{'stage':'fingerprint'});fp=fingerprint(project,'intech_staging_'+project.instance)
+        checkpoint('fingerprint');project.record('recovery-progress',{'stage':'fingerprint'});fp=fingerprint(project,project.database)
         project.record('recovery-progress',{'stage':'dump'})
         checkpoint('postgres-dump');dump=project.compose('exec','-T','intech-postgres','/bin/sh','-c','cp /run/secrets/backup-pgpass /tmp/intech-backup.pgpass; chmod 600 /tmp/intech-backup.pgpass; PGPASSFILE=/tmp/intech-backup.pgpass pg_dump -h intech-postgres -U intech_backup -d "$POSTGRES_DB" -Fc --no-owner --no-acl')
         project.record('recovery-progress',{'stage':'volume-archives'})
@@ -95,7 +103,8 @@ def backup(project):
 def restore(project):
     checkpoint('restore-preflight')
     project.resource_check();project.preserved();manifest=json.loads((project.directory/'evidence/backup-latest.json').read_text());require(manifest['status']=='PASS' and manifest['instance']==project.instance)
-    source=pathlib.Path(manifest['directory']).resolve();expected=(project.directory/'backups' if project.local else project.directory.parent/'backups/staging').resolve();require(source.parent==expected and source.name.startswith('backup-'))
+    source=pathlib.Path(manifest['directory']).resolve();expected=backup_directory(project)
+    require(expected==expected.resolve() and source.parent==expected and re.fullmatch('backup-[a-f0-9]{32}',source.name))
     for name,digest in manifest['encryptedSha256'].items():require(hashlib.sha256((source/name).read_bytes()).hexdigest()==digest)
     token=secrets.token_hex(16);target=source/('restore-'+token);target.mkdir(mode=0o700);database='intech_restore_'+token;start=time.monotonic()
     for name,digest in manifest['plaintextSha256'].items():
@@ -129,11 +138,12 @@ def restore(project):
     project.record('restore-latest',result);project.preserved();return result
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('operation',choices=['backup','restore']);parser.add_argument('--directory',default='/opt/intech-enterprise-platform/staging');parser.add_argument('--local',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('operation',choices=['backup','restore']);parser.add_argument('--directory');parser.add_argument('--local',action='store_true');parser.add_argument('--production',action='store_true');args=parser.parse_args()
     try:
-        p=Project(args.directory,args.local)
+        target=args.directory or (ROOT/'production'/'runtime' if args.production else ROOT/'staging')
+        p=Project(target,args.local,production=args.production)
         if not args.local:
-            checkpoint('maintenance-boundary');p.record('maintenance-bounds',maintenance_limits())
+            checkpoint('maintenance-boundary');p.record('maintenance-bounds',maintenance_limits(profile='production' if args.production else 'staging'))
         with exclusive(p):
             p.validate();result=backup(p) if args.operation=='backup' else restore(p)
         print(json.dumps({'status':'PASS','operation':args.operation,'sameServerOnly':True,'durationSeconds':result['durationSeconds'],'tablesMatched':result.get('postgresTablesMatched'),'restoredKeyDecryptsOriginalProof':result.get('restoredKeyDecryptsOriginalProof')}))

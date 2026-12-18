@@ -11,6 +11,7 @@ public sealed record AmountGroup(string Key, int Count, decimal Value);
 public sealed record OwnerResult(Guid OwnerId, int Won, int Lost, decimal MonthActual, decimal YtdActual, decimal YearActual, decimal MonthTarget, decimal YtdTarget, decimal YearTarget, int Open, decimal Pipeline, decimal NearValue, decimal? WinRate, int Slow = 0, decimal Idle = 0, string Risk = "", string Load = "", decimal AverageOpen = 0);
 public sealed record ReportingSettings(int DueDays = 3, int SlowHours = 24, int StaleDays = 30);
 public sealed record TrendRow(string Key, int Year, int Month, int Count);
+public sealed record RevenueOpportunity(Guid Id, string Name, string Stage, DateOnly? ResultDate, decimal Value);
 public sealed record BlockResult(Guid CompanyId, int Salespeople, int Open, decimal Pipeline, int Slow, decimal MonthActual, decimal MonthTarget, decimal YtdActual, decimal YtdTarget, decimal NearValue, string Risk);
 public sealed record BreakdownResult(string Key, int Open, decimal Pipeline, int Won, int Lost, decimal WonValue, decimal? WinRate);
 public sealed record Dashboard(int Year, int Month, IReadOnlyList<AmountGroup> Stages, int Won, int Lost, decimal WonValue, decimal? WinRate, decimal ActivePipeline, decimal WaitingValue, decimal ExplicitWonYear, int CustomerCount, IReadOnlyList<OwnerResult> Salespeople, IReadOnlyList<AmountGroup> Services, IReadOnlyList<AmountGroup> Sources, IReadOnlyList<AmountGroup> Companies, IReadOnlyList<AmountGroup> BusinessUnits, IReadOnlyList<AmountGroup> CustomerMonths, IReadOnlyList<AmountGroup> OpportunityMonths, IReadOnlyList<BlockResult> Blocks, IReadOnlyList<BreakdownResult> ServiceStats, IReadOnlyList<BreakdownResult> SourceStats, IReadOnlyList<AmountGroup> CustomerSources);
@@ -62,19 +63,24 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         }).ToArray();
     }
 
-    public async Task<object> Revenue(SalesActor actor, string period, Guid? company, Guid? unit, Guid? owner)
+    private static (DateOnly Start, DateOnly End) RevenuePeriod(string period, DateOnly today)
     {
-        var today = SalesRules.VietnamDate(clock.GetUtcNow());
         var month = new DateOnly(today.Year, today.Month, 1);
         var quarter = new DateOnly(today.Year, (today.Month - 1) / 3 * 3 + 1, 1);
         var year = new DateOnly(today.Year, 1, 1);
-        var (start, end) = period switch
+        return period switch
         {
             "month" => (month, month.AddMonths(1)), "quarter" => (quarter, quarter.AddMonths(3)),
             "year" => (year, year.AddYears(1)), "previous-year" => (year.AddYears(-1), year),
             "all" => (DateOnly.MinValue, DateOnly.MaxValue),
             _ => throw new SalesFault(400, "revenue_period", "Kỳ doanh số không hợp lệ")
         };
+    }
+
+    public async Task<object> Revenue(SalesActor actor, string period, Guid? company, Guid? unit, Guid? owner)
+    {
+        var today = SalesRules.VietnamDate(clock.GetUtcNow());
+        var (start, end) = RevenuePeriod(period, today);
         var values = ScopedOpportunities(actor, company, unit, owner).Select(row => new
         {
             row.OwnerId, row.Value, row.Stage,
@@ -97,6 +103,34 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         return new { Year = today.Year, Month = today.Month, Rows = figures,
             Totals = new { OwnerId = Guid.Empty, Won = won, Lost = lost, Open = figures.Sum(row => row.Open), Waiting = figures.Sum(row => row.Waiting),
                 WonValue = figures.Sum(row => row.WonValue), LostValue = figures.Sum(row => row.LostValue), OpenValue = figures.Sum(row => row.OpenValue), WaitingValue = figures.Sum(row => row.WaitingValue) } };
+    }
+
+    public async Task<Page<RevenueOpportunity>> RevenueDetails(SalesActor actor, string period, string result, Guid owner, Guid? company, Guid? unit, int page, int size)
+    {
+        SalesService.Bounds(page, size);
+        var (start, end) = RevenuePeriod(period, SalesRules.VietnamDate(clock.GetUtcNow()));
+        var opportunities = ScopedOpportunities(actor, company, unit, owner);
+        var details = opportunities.Select(row => new
+        {
+            row.Id, row.Name, row.Stage, row.Value, row.UpdatedAt,
+            WonDate = row.WonDate ?? row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime),
+            LostDate = row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime),
+            WonValue = row.ContractValue != 0 ? row.ContractValue : row.Value
+        });
+        var matched = result switch
+        {
+            "won" => details.Where(row => row.Stage == "trung" && row.WonDate >= start && row.WonDate < end),
+            "lost" => details.Where(row => row.Stage == "mat" && row.LostDate >= start && row.LostDate < end),
+            "waiting" => details.Where(row => row.Stage == "ket_thuc"),
+            "open" => details.Where(row => SalesRules.Open.Contains(row.Stage)),
+            _ => throw new SalesFault(400, "revenue_result", "Nhóm doanh số không hợp lệ")
+        };
+        var total = await matched.CountAsync();
+        var rows = await matched.OrderByDescending(row => result == "won" ? row.WonDate : result == "lost" ? row.LostDate : DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime))
+            .ThenBy(row => row.Id).Skip((page - 1) * size).Take(size)
+            .Select(row => new RevenueOpportunity(row.Id, row.Name, row.Stage, result == "won" ? row.WonDate : result == "lost" ? row.LostDate : null,
+                result == "won" ? row.WonValue : row.Value)).ToArrayAsync();
+        return new(page, size, total, rows);
     }
     public async Task<Dashboard> Dashboard(SalesActor a, int year, int month, Guid? company, Guid? bu, Guid? owner)
     {

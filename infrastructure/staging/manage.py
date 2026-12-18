@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Manual project-scoped operations. Production start is deliberately unsupported."""
+"""Manual environment-scoped operations."""
 import argparse, contextlib, hashlib, ipaddress, json, os, pathlib, re, shutil, socket, ssl, subprocess, sys, time, urllib.error, urllib.request
-from configure import Refused, machine_hash, require
+from configure import PRODUCTION_HOST, Refused, machine_hash, require
 from networking import occupied,validate_proxy_reservation
 
 ROOT=pathlib.Path('/opt/intech-enterprise-platform')
@@ -33,22 +33,37 @@ def cpu_sample():
     a=sample();time.sleep(1);b=sample();total=max(1,b[0]-a[0]);return {'busyPercent':100*(1-(b[1]-a[1])/total),'ioWaitPercent':100*(b[2]-a[2])/total}
 
 class Project:
-    def __init__(self,directory,local=False):
+    def __init__(self,directory,local=False,production=False):
         self.directory=pathlib.Path(directory).absolute();require(self.directory==self.directory.resolve() and not self.directory.is_symlink())
         self.state=json.loads((self.directory/'ownership.json').read_text());self.local=local
         self.instance=self.state['instance'];self.name=self.state['project'];require(re.fullmatch('[a-f0-9]{32}',self.instance))
-        if local:require(self.state.get('localRehearsal') is True and self.name=='intech-staging-local-'+self.instance and self.directory.is_relative_to(pathlib.Path.cwd().resolve()/'.local'/'phase10'))
+        self.production=production
+        profile='production' if production else 'staging'
+        self.port='18080' if production else '18081'
+        self.database='intech_'+profile+'_'+self.instance
+        if local:require(self.state.get('localRehearsal') is True and self.name=='intech-'+profile+'-local-'+self.instance and self.directory.is_relative_to(pathlib.Path.cwd().resolve()/'.local'/'phase10') and self.directory.name==profile+'-'+self.instance)
+        elif production:
+            from production_approval import approved_budget
+            require(self.directory==ROOT/'production'/'runtime' and self.name=='intech-production' and not self.state['localRehearsal'] and os.geteuid()==0)
+            require(self.state['resourceBudget']==approved_budget(self.directory.parent))
         else:
             require(self.directory==ROOT/'staging' and self.name=='intech-staging' and self.state.get('localRehearsal') is False and os.geteuid()==0)
             approval=json.loads((ROOT/'approval.json').read_text());require(approval.get('stagingApproved') is True and approval.get('resourceBudgetApproved') is True and approval['machineIdSha256']==machine_hash())
-        require(self.state['environment']=='Staging' and self.state['synthetic'] is True and self.state['machineIdSha256']==machine_hash())
+        require(self.state['environment']==profile.title() and self.state['synthetic'] is (not production) and self.state['machineIdSha256']==machine_hash())
         self.variables=parse_env(self.directory/'release.env');require(self.variables['PROJECT']==self.name and self.variables['INSTANCE']==self.instance)
         self.env={**os.environ,**self.variables}
-        if not local:self.env['DOCKER_CONFIG']=str(self.directory/'registry')
+        if not local and not production:self.env['DOCKER_CONFIG']=str(self.directory/'registry')
         require(execute(['docker','info','--format','{{.ID}}'],self.env).decode().strip()==self.state['dockerEngineId'])
         self.compose_args=['docker','compose','--env-file',str(self.directory/'release.env'),'-p',self.name,'-f',str(self.directory/'compose.yml')]
-        from access import read_access
-        self.access=read_access(self.directory,self.state)
+        if production:
+            overlay=self.directory/'production.overlay.yaml'
+            require(not overlay.is_symlink() and overlay.read_bytes()==pathlib.Path(__file__).with_name(overlay.name).read_bytes())
+            require(self.variables.get('PUBLIC_HOST')==PRODUCTION_HOST)
+            self.compose_args+=['-f',str(overlay)]
+            self.access={'mode':'ProductionLoopback','origin':'https://'+PRODUCTION_HOST,'allowedHosts':PRODUCTION_HOST,'bindings':['127.0.0.1']}
+        else:
+            from access import read_access
+            self.access=read_access(self.directory,self.state)
         if self.access['mode']=='LanTls':
             overlay=self.directory/'lan.overlay.yaml';require(not overlay.is_symlink() and overlay.read_bytes()==(pathlib.Path(__file__).parent/'lan.overlay.yaml').read_bytes())
             self.env['LAN_BIND_IP']=self.access['address'];self.compose_args+=['-f',str(overlay)]
@@ -68,7 +83,8 @@ class Project:
         require(all(x['project']==self.name and x['instance']==self.instance for x in result));return result
     def preserved(self):
         if self.local:return {'scope':'Local-owned rehearsal; no server baseline assertion'}
-        baseline=json.loads((ROOT/'existing-systems-baseline.json').read_text())['containers']['output'];old={c['id']:c for c in baseline}
+        file=self.directory/'preservation-baseline.json' if getattr(self,'production',False) else ROOT/'existing-systems-baseline.json'
+        baseline=json.loads(file.read_text())['containers']['output'];old={c['id']:c for c in baseline}
         current={c['id']:c for c in inspect(list(old))};changed=[]
         for identity,before in old.items():
             for field in ['name','project','state','health','restartCount','startedAt','image','networks','mounts','ports','limits']:
@@ -83,7 +99,8 @@ class Project:
             require('no-new-privileges:true' in s.get('security_opt',[]) and 'ALL' in s.get('cap_drop',[]))
             cpu+=float(s['cpus']);memory+=int(s['mem_limit'])
             ports=s.get('ports',[])
-            require(not ports or name=='intech-nginx' and len(ports)==len(self.access['bindings']) and sorted(item['host_ip'] for item in ports)==sorted(self.access['bindings']) and all(str(item['published'])=='18081' and item['target']==8443 for item in ports))
+            require(bool(ports)==(name=='intech-nginx'))
+            require(not ports or len(ports)==len(self.access['bindings']) and sorted(item['host_ip'] for item in ports)==sorted(self.access['bindings']) and all(str(item['published'])==self.port and item['target']==8443 for item in ports))
             for volume in s.get('volumes',[]):require(volume.get('source') not in ['/','/opt','/var/www','/var/run/docker.sock'] and '/docker.sock' not in volume.get('target',''))
         budget=self.state['resourceBudget'];require(cpu<=budget['cpu']+0.0001 and memory<=budget['memoryGiB']*1024**3)
         edge=spec['networks']['edge'];data=spec['networks']['data'];require(edge['internal'] is True and data['internal'] is True)
@@ -91,13 +108,18 @@ class Project:
         for name,s in services.items():require('ingress' not in s.get('networks',{}) or name=='intech-nginx')
         config=json.loads((self.private/'config.json').read_text());require(config['Deployment']['Instance']==self.instance and config['Deployment']['PublicOrigin']==self.access['origin'] and config['Deployment']['TrustedProxy']==str(proxy) and config['AllowedHosts']==self.access['allowedHosts'] and config['Deployment']['AccessMode']==self.access['mode'])
         if self.access['mode']=='LanTls':require(config['Deployment'].get('LanAccessApproved') is True and config['Deployment'].get('LanAddress')==self.access['address'] and config['Deployment'].get('Synthetic') is True)
+        if self.production:
+            require(config['Deployment'].get('Synthetic') is False and config['Deployment']['Database']==self.database)
+            require(all(services[name]['environment']['DOTNET_ENVIRONMENT']=='Production' for name in ['intech-api','intech-worker','maintenance']))
+            require(not (self.private/'seed.json').exists())
+            require(all(config[name]['Transport']=='Disabled' and config[name]['WorkerEnabled'] is False for name in ('Reporting','Notifications')))
         if not self.local:
             manifest=json.loads((self.directory/'release-manifest.json').read_text());require(re.fullmatch('[a-f0-9]{40}',manifest['gitCommit']) and manifest['version']!='v0.1.0-rc.1')
             refs={i['name']:i['immutable'] for i in manifest['images']};require(set(refs)=={'intech-api','intech-web','intech-worker','intech-maintenance'})
             for name,key in [('intech-api','API_IMAGE'),('intech-web','WEB_IMAGE'),('intech-worker','WORKER_IMAGE'),('intech-maintenance','MAINTENANCE_IMAGE')]:require(self.variables[key]==refs[name] and re.fullmatch('ghcr.io/intech-digital/'+name+'@sha256:[a-f0-9]{64}',refs[name]))
             dependencies=json.loads((self.directory/'dependency-images.json').read_text())
             for name in ['POSTGRES_IMAGE','REDIS_IMAGE','STORAGE_IMAGE']:require(self.variables[name]==dependencies[name] and re.fullmatch('sha256:[a-f0-9]{64}',dependencies[name]))
-        self.record('configuration',{'status':'PASS','cpuCapIncludingMaintenance':cpu,'memoryCapIncludingMaintenance':memory,'gatewayLoopbackOnly':self.access['mode']=='LoopbackTls','accessMode':self.access['mode'],'proxyOutsideDynamicRange':True,'dataAndApplicationInternal':True});return spec
+        self.record('configuration',{'status':'PASS','cpuCapIncludingMaintenance':cpu,'memoryCapIncludingMaintenance':memory,'gatewayLoopbackOnly':self.access['bindings']==['127.0.0.1'],'accessMode':self.access['mode'],'proxyOutsideDynamicRange':True,'dataAndApplicationInternal':True});return spec
     def network_check(self):
         names=[];devices=[]
         for suffix in ['edge','data','ingress']:
@@ -123,6 +145,7 @@ class Project:
             available=int(re.search(r'^MemAvailable:\s+(\d+)',pathlib.Path('/proc/meminfo').read_text(),re.M)[1])*1024;report['hostMemoryAvailable']=available;require(available>=12*1024**3)
             fs=os.statvfs(self.directory);require(fs.f_favail/max(1,fs.f_files)>=0.1);report['cpu']=cpu_sample();require(report['cpu']['busyPercent']<80 and report['cpu']['ioWaitPercent']<30)
             paths=[str(self.directory.parent)]
+            if getattr(self,'production',False):paths.append(str(ROOT/'backups'/'production'))
             volumes=execute(['docker','volume','ls','-q','--filter','label=com.intech.instance='+self.instance],self.env).decode().splitlines()
             for volume in volumes:
                 metadata=json.loads(execute(['docker','volume','inspect',volume,'--format','{{json .}}'],self.env).decode());require(metadata['Labels'].get('com.intech.instance')==self.instance and metadata['Mountpoint'].startswith('/var/lib/docker/volumes/'))
@@ -139,6 +162,16 @@ class Project:
             report['imageLayerAccounting']='Sum unique owned image sizes conservatively double-counts shared layers; not an independent filesystem quota'
         self.record('resources',report);return report
     def health(self):
+        if self.production:
+            host=PRODUCTION_HOST
+            args=['curl','--fail','--silent','--noproxy','*','--cacert',str(self.private/'ca.crt'),'--resolve',host+':'+self.port+':127.0.0.1','--max-time','5','https://'+host+':'+self.port+'/health/ready']
+            for attempt in range(20):
+                try:
+                    require(json.loads(execute(args,timeout=8))['status']=='Healthy')
+                    return
+                except (Refused,subprocess.TimeoutExpired,ValueError):
+                    if attempt==19:raise
+                    time.sleep(2)
         context=ssl.create_default_context(cafile=str(self.private/'ca.crt'))
         for attempt in range(30):
             try:
@@ -153,8 +186,9 @@ class Project:
         containers=self.containers();running=[c for c in containers if c['service']!='maintenance'];require(len(running)==7)
         for c in running:
             require(c['state']=='running' and c['health']=='healthy' and c['limits']['nanoCpus']>0 and c['limits']['memory']>0 and c['limits']['pids']>0)
-            bindings=c['ports'] or {};expected=[{'HostIp':address,'HostPort':'18081'} for address in self.access['bindings']]
-            require(not bindings or c['service']=='intech-nginx' and set(bindings)=={'8443/tcp'} and sorted(bindings['8443/tcp'],key=lambda x:x['HostIp'])==sorted(expected,key=lambda x:x['HostIp']))
+            bindings=c['ports'] or {};expected=[{'HostIp':address,'HostPort':self.port} for address in self.access['bindings']]
+            require(bool(bindings)==(c['service']=='intech-nginx'))
+            require(not bindings or set(bindings)=={'8443/tcp'} and sorted(bindings['8443/tcp'],key=lambda x:x['HostIp'])==sorted(expected,key=lambda x:x['HostIp']))
             require(all(name in [self.name+'_edge',self.name+'_data',self.name+'_ingress'] for name in c['networks']))
             require(not c['security']['privileged'] and c['security']['pidMode']!='host' and c['security']['networkMode']!='host')
             if not self.local:
@@ -162,12 +196,12 @@ class Project:
                 expected=execute(['docker','image','inspect',self.variables[key],'--format','{{.Id}}'],self.env).decode().strip();require(c['image']==expected)
         self.record('runtime',{'status':'PASS','containers':running});return running
     def maintenance(self,command):
-        require(command in ['migrate','seed','status','storage-smoke','storage-fingerprint']);output=self.compose('run','--rm','--no-deps','maintenance',command)
+        require(command in ['migrate','seed','status','storage-smoke','storage-fingerprint'] and not (self.production and command=='seed'));output=self.compose('run','--rm','--no-deps','maintenance',command)
         lines=[line for line in output.decode().splitlines() if line.startswith('{')];require(lines);report=json.loads(lines[-1]);require(report['status']=='PASS');self.record('maintenance-'+command,report);return report
     def revoke_history_writes(self):
         sql='REVOKE INSERT,UPDATE,DELETE ON public."__EFMigrationsHistory",sales."__SalesMigrationsHistory",notifications."__NotificationMigrationsHistory" FROM intech_app;'
         self.pg_owner(sql)
-    def pg_owner(self,sql):return execute([*self.compose_args,'exec','-T','intech-postgres','psql','-XAt','-v','ON_ERROR_STOP=1','-U','intech_owner','-d','intech_staging_'+self.instance],self.env,input=sql.encode())
+    def pg_owner(self,sql):return execute([*self.compose_args,'exec','-T','intech-postgres','psql','-XAt','-v','ON_ERROR_STOP=1','-U','intech_owner','-d',self.database],self.env,input=sql.encode())
     def migration_gate(self):
         count=int(self.pg_owner("SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');").decode().strip())
         if count==0 or self.local:return

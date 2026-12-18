@@ -10,7 +10,7 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
   const diagnostics=(r.stderr||'').split('\n').filter(line=>/denied|unauthorized|forbidden|quota|billing|error|failed|timeout|invalid|unknown/i.test(line)).slice(-4).join('\n').replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g,'[REDACTED]');
   console.error('Registry '+args[0]+' exit '+r.status+' '+diagnostics.slice(0,1200));throw Error('Registry operation failed');}return r.stdout;}
 (async()=>{
-  if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REF!=='refs/heads/main'||process.env.GITHUB_REPOSITORY!==repository||!['v0.1.0-rc.1','v0.1.0-rc.2','v0.1.0-rc.3','v0.1.0-rc.4'].includes(version)||!/^[a-f0-9]{40}$/.test(sha||''))throw Error('Untrusted release context');
+  if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_REF!=='refs/heads/main'||process.env.GITHUB_REPOSITORY!==repository||!['v0.1.0-rc.1','v0.1.0-rc.2','v0.1.0-rc.3','v0.1.0-rc.4','v0.1.0-rc.5'].includes(version)||!/^[a-f0-9]{40}$/.test(sha||''))throw Error('Untrusted release context');
   const repo=await api('/repos/'+repository);if(repo.private!==true||repo.full_name!==repository)throw Error('Repository visibility mismatch');
   if(sha!==process.env.GITHUB_SHA){const comparison=await api('/repos/'+repository+'/compare/'+sha+'...'+process.env.GITHUB_SHA);if(comparison.status!=='ahead'&&comparison.status!=='identical')throw Error('Release source is not an approved main ancestor');}
   const runs=await api('/repos/'+repository+'/actions/runs?head_sha='+sha+'&per_page=100');
@@ -39,6 +39,12 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
     if(recovery.status!=='PASS'||recovery.restore.tablesMatched!==40||recovery.restore.restoredKeyDecryptsOriginalProof!==true)throw Error('Certificate-protected restore key recovery evidence missing');
     if(acceptance.status!=='PASS'||acceptance.rolesVerified!==5)throw Error('Staging role/Worker evidence missing');
     actualTests.stagingTlsChecks=stagingEvidence.passed;
+  }
+  let productionRuntimeEligible=false;
+  if(version==='v0.1.0-rc.5'){
+    const rehearsal=find('production-rehearsal.json');
+    if(rehearsal.status!=='PASS'||rehearsal.environment!=='Production'||rehearsal.disposable!==true||rehearsal.services!==7||rehearsal.businessRows!==0||rehearsal.anonymousStorageDenied!==true||rehearsal.temporaryObjectRemoved!==true||rehearsal.loopbackPort!==18080)throw Error('Production rehearsal evidence missing');
+    productionRuntimeEligible=true;
   }
   const images=[];
   for(const name of ['api','web','worker','maintenance']){
@@ -73,5 +79,6 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
     migrations[module]=[...ids].sort();if(ids.size!==count)throw Error('Migration inventory mismatch');
   }
   const manifest={version,gitCommit:sha,releaseAutomationCommit:process.env.GITHUB_SHA,repository:'https://github.com/'+repository,productionReady:false,images,migrations,tests:actualTests,rehearsal:{backupRestoreTables:backup.postgresTablesMatched,restoredS3ObjectsMatched:backup.restoredS3ObjectsMatched,keyRingArchiveMatched:backup.archiveContentsMatched,rollback:rollback.scope,historicBinaryCompatibility:rollback.historicBinaryCompatibility,stagingTls:stagingEvidence!==null,sessionRecovery:stagingEvidence!==null},ci:['Foundation CI: PASS exact SHA','Packaging CI: PASS exact SHA'],configuration:'infrastructure/staging and infrastructure/release; approved private configuration and actual server acceptance required',limitations:['QA-05 directory pagination acceptance pending','QA-06/QA-07 P3 review open','Phase07 DEFERRED','Phase08/08.1 PARTIAL','Business UAT PENDING','Actual identities/files inactive/pending','External delivery NOT RUN','Server acceptance recorded separately from release CI','Phase11 NOT STARTED']};
+  if(productionRuntimeEligible)manifest.productionRuntimeEligible=true;
   fs.mkdirSync('artifacts',{recursive:true});fs.writeFileSync('artifacts/release-manifest.json',JSON.stringify(manifest,null,2));
 })().catch(()=>{console.error('FAIL: trusted release failed at '+stage+'; no credentials emitted.');process.exitCode=1;});
