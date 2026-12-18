@@ -60,8 +60,16 @@ def provision(manifest_path, digest):
     require(not execute(['ss','-Hln','sport = :18080']).strip())
     staging=Project(ROOT/'staging')
     staging.validate();staging.health();staging.runtime();staging.preserved()
-    image_ids=json.loads((staging.directory/'dependency-images.json').read_bytes())
-    require(all(re.fullmatch('sha256:[a-f0-9]{64}',image_ids[key]) and staging.variables[key]==image_ids[key] for key in DEPENDENCIES))
+    dependencies=manifest['productionDependencies']['images']
+    require(set(dependencies)==set(DEPENDENCIES))
+    image_ids={}
+    for key in DEPENDENCIES:
+        item=dependencies[key]
+        name=key.removesuffix('_IMAGE').lower()
+        tag='intech-local/intech-'+name+':production-rc5-dependency'
+        require(item['tag']==tag and re.fullmatch('sha256:[a-f0-9]{64}',item['id']))
+        require(execute(['docker','image','inspect',tag,'--format','{{.Id}}']).decode().strip()==item['id'])
+        image_ids[key]=item['id']
     inventory=inspect(execute(['docker','ps','-aq','--no-trunc']).decode().splitlines())
     nets=choose(occupied())
     backup=ROOT/'backups'/'production'
@@ -134,7 +142,7 @@ def observe(project):
             continue
         if event.get('code')=='proxy_response' and isinstance(event.get('status'),int) and isinstance(event.get('duration'),(int,float)):
             responses.append(event)
-    certificate=execute(['openssl','x509','-in',str(project.private/'gateway.crt'),'-noout','-enddate']).decode().strip().removeprefix('notAfter=')
+    certificate=execute([os.environ.get('INTECH_OPENSSL','openssl'),'x509','-in',str(project.private/'gateway.crt'),'-noout','-enddate']).decode().strip().removeprefix('notAfter=')
     db=json.loads(project.pg_owner("""SELECT json_build_object(
         'connections',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()),
         'bytes',pg_database_size(current_database()),

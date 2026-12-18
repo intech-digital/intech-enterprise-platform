@@ -48,6 +48,19 @@ jobs:
           docker build -f release-source/infrastructure/release/web.Dockerfile --build-arg "REVISION=$RELEASE_SOURCE_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA" release-source
       - name: Vulnerability gate and SBOM for exact release images
         run: node tools/scan-images.cjs ghcr.io/intech-digital/intech-api:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-worker:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-maintenance:$RELEASE_SOURCE_SHA
+      - name: Build, scan and archive Production dependency images
+        if: inputs.version == 'v0.1.0-rc.5'
+        shell: bash
+        run: |
+          set -euo pipefail
+          refs=()
+          for dependency in postgres redis storage; do
+            ref="intech-local/intech-$dependency:production-rc5-dependency"
+            docker build --platform linux/amd64 -f "release-source/infrastructure/release/$dependency.Dockerfile" -t "$ref" release-source
+            refs+=("$ref")
+          done
+          node tools/scan-images.cjs "${refs[@]}"
+          docker image save "${refs[@]}" | gzip -n > artifacts/production-dependencies.tar.gz
       - name: Ephemeral registry login
         shell: bash
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -56,7 +69,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SOURCE_SHA" --prerelease --title "$RELEASE_VERSION — controlled Staging candidate" --notes-file docs/operations/RELEASE-NOTES.md artifacts/release-manifest.json artifacts/intech-*-sbom.cdx.json artifacts/intech-*-vulnerabilities.json
+          attachments=(artifacts/release-manifest.json artifacts/intech-*-sbom.cdx.json artifacts/intech-*-vulnerabilities.json)
+          if [ "$RELEASE_VERSION" = v0.1.0-rc.5 ]; then attachments+=(artifacts/production-dependencies.tar.gz); fi
+          gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SOURCE_SHA" --prerelease --title "$RELEASE_VERSION — controlled deployment candidate" --notes-file docs/operations/RELEASE-NOTES.md "${attachments[@]}"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

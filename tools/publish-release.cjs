@@ -1,6 +1,6 @@
 'use strict';
 // Called only by the protected, manually dispatched release workflow after both CI workflows succeed.
-const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
+const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path'),crypto=require('node:crypto');
 const {verifyPackage,decideTags}=require('./release-package-policy.cjs');
 let stage='trust';
 const repository='intech-digital/intech-enterprise-platform',version=process.env.RELEASE_VERSION,sha=process.env.RELEASE_SOURCE_SHA||process.env.GITHUB_SHA,sourceRoot=process.env.RELEASE_SOURCE_ROOT||'.';
@@ -79,6 +79,18 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
     migrations[module]=[...ids].sort();if(ids.size!==count)throw Error('Migration inventory mismatch');
   }
   const manifest={version,gitCommit:sha,releaseAutomationCommit:process.env.GITHUB_SHA,repository:'https://github.com/'+repository,productionReady:false,images,migrations,tests:actualTests,rehearsal:{backupRestoreTables:backup.postgresTablesMatched,restoredS3ObjectsMatched:backup.restoredS3ObjectsMatched,keyRingArchiveMatched:backup.archiveContentsMatched,rollback:rollback.scope,historicBinaryCompatibility:rollback.historicBinaryCompatibility,stagingTls:stagingEvidence!==null,sessionRecovery:stagingEvidence!==null},ci:['Foundation CI: PASS exact SHA','Packaging CI: PASS exact SHA'],configuration:'infrastructure/staging and infrastructure/release; approved private configuration and actual server acceptance required',limitations:['QA-05 directory pagination acceptance pending','QA-06/QA-07 P3 review open','Phase07 DEFERRED','Phase08/08.1 PARTIAL','Business UAT PENDING','Actual identities/files inactive/pending','External delivery NOT RUN','Server acceptance recorded separately from release CI','Phase11 NOT STARTED']};
-  if(productionRuntimeEligible)manifest.productionRuntimeEligible=true;
+  if(productionRuntimeEligible){
+    const images={};
+    for(const name of ['postgres','redis','storage']){
+      const tag='intech-local/intech-'+name+':production-rc5-dependency';
+      const id=run(['image','inspect',tag,'--format','{{.Id}}']).trim();
+      if(!/^sha256:[a-f0-9]{64}$/.test(id))throw Error('Dependency image ID missing');
+      images[name.toUpperCase()+'_IMAGE']={tag,id,scan:'intech-'+name+'-vulnerabilities.json',sbom:'intech-'+name+'-sbom.cdx.json'};
+    }
+    const archive='production-dependencies.tar.gz',hash=crypto.createHash('sha256');
+    for await(const chunk of fs.createReadStream(path.join('artifacts',archive)))hash.update(chunk);
+    manifest.productionRuntimeEligible=true;
+    manifest.productionDependencies={archive,sha256:hash.digest('hex'),images};
+  }
   fs.mkdirSync('artifacts',{recursive:true});fs.writeFileSync('artifacts/release-manifest.json',JSON.stringify(manifest,null,2));
 })().catch(()=>{console.error('FAIL: trusted release failed at '+stage+'; no credentials emitted.');process.exitCode=1;});
