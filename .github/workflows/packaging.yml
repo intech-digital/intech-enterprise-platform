@@ -65,7 +65,7 @@ jobs:
       - run: node tools/staging-rehearsal.cjs session
       - run: node tools/staging-rehearsal.cjs acceptance
       - run: node tools/staging-rehearsal.cjs recovery
-      - run: python3 tools/test-production-rehearsal.py
+      - run: sudo -n python3 tools/test-production-rehearsal.py
       - name: Safe image and rehearsal evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

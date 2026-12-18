@@ -14,6 +14,10 @@ from production import DEPENDENCIES, RELEASE_IMAGES, SERVICES, HISTORY
 
 
 def main():
+    # Align the file ownership of bind-mounted TLS/DB credentials with the
+    # runtime service UIDs, as in the existing Linux Staging rehearsal.
+    if os.name != 'nt':
+        require(os.geteuid()==0)
     instance=secrets.token_hex(16)
     directory=ROOT/'.local'/'phase10'/('production-'+instance)
     directory.parent.mkdir(parents=True,exist_ok=True)
@@ -60,6 +64,7 @@ if __name__=='__main__':
     try:main()
     except Exception as error:
         import traceback
-        frame=traceback.extract_tb(error.__traceback__)[-1]
-        print(json.dumps({'status':'FAIL','errorClass':type(error).__name__,'file':pathlib.Path(frame.filename).name,'line':frame.lineno}),file=sys.stderr)
+        frames=[{'file':pathlib.Path(item.filename).name,'line':item.lineno}
+                for item in traceback.extract_tb(error.__traceback__)]
+        print(json.dumps({'status':'FAIL','errorClass':type(error).__name__,'frames':frames}),file=sys.stderr)
         sys.exit(2)

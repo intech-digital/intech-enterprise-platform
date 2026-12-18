@@ -30,7 +30,11 @@ test('Phase 10.3 keeps company scope across the register, activity, revenue, tre
   expect(summary.data.stages.reduce((sum, row) => sum + row.count, 0)).toBe(summary.data.total);
   expect(summary.data.items.every(row => row.companyId === companyId)).toBe(true);
   const menu = page.getByRole('navigation', { name:'Điều hướng chính' });
-  await menu.getByRole('link', { name:'Tình trạng sale', exact:true }).click();
+  // Wait for the location-dependent sidebar to render the committed scope.
+  const activityLink = menu.getByRole('link', { name:'Tình trạng sale', exact:true });
+  await expect(company.getByRole('button', { name:'INSTI', exact:true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(activityLink).toHaveAttribute('href', '/sales/salespeople?companyId='+companyId);
+  await activityLink.click();
   await expect(page.getByRole('table', { name:'Tình trạng làm việc của sale' })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('companyId')).toBe(companyId);
   await menu.getByRole('link', { name:'Doanh số từng sale', exact:true }).click();
