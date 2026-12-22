@@ -6,7 +6,7 @@ Merge PR từ nhánh cùng repository vào `develop` để kiểm tra Foundation
 
 Merge PR từ `develop` vào `main` để chạy CI cho commit merge và tạo yêu cầu Production khi cây Git trùng với bản đã kiểm ở Staging. Production lấy chính bốn digest đang hoạt động trên Staging, đối chiếu receipt trên server rồi thay image. Khi cập nhật schema, cần một đợt migration có kiểm chứng riêng.
 
-Tác vụ triển khai trong LAN đọc các ref `delivery/staging` và `delivery/production` bằng deploy key chỉ đọc của repository. Các ref chỉ chứa manifest và metadata. Server dùng registry credential Staging để kéo image theo digest. Production dùng lại image theo digest đã kiểm chứng trong Docker host hiện tại. Timer thuộc riêng dự án, không cần mở cổng inbound từ GitHub.
+Tác vụ triển khai trong LAN đọc các ref `delivery/staging` và `delivery/production` bằng GitHub App với quyền Contents chỉ đọc trên repository hoặc fine-grained token tương đương. Các ref chỉ chứa manifest và metadata. Credential nằm trong thư mục riêng của tác vụ trên server. Server dùng registry credential Staging để kéo image theo digest. Production dùng lại image theo digest đã kiểm chứng trong Docker host hiện tại. Timer thuộc riêng dự án, không cần mở cổng inbound từ GitHub.
 
 Đã thử cấu hình main protection: GitHub HTTP403 yêu cầu nâng gói hoặc chuyển public. Giữ Private; branch protection BLOCKED bởi gói hiện tại. Không tự nâng gói hoặc đổi visibility. PR/CI và exact-SHA release gate vẫn hoạt động, nhưng chưa phải server-enforced branch protection.
 

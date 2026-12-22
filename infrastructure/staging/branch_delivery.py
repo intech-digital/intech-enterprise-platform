@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Poll a Private delivery record and replace only an owned environment's app images."""
+import base64
 import fcntl
 import hashlib
 import json
@@ -8,6 +9,8 @@ import pathlib
 import re
 import secrets
 import sys
+import time
+import urllib.request
 
 from configure import require, write
 from manage import ROOT, PRESERVATION_FIELDS, Project, exclusive, execute, inspect, preservation_value
@@ -26,8 +29,12 @@ def hex_id(value, size):
 
 
 def locked_file(path):
-    require(path.is_file() and path.resolve() == path and path.stat().st_uid == 0 and path.stat().st_mode & 0o077 == 0)
+    verify_private_file(path)
     return path.read_bytes()
+
+
+def verify_private_file(path):
+    require(path.is_file() and path.resolve() == path and path.stat().st_uid == 0 and path.stat().st_mode & 0o077 == 0)
 
 
 def replace(target, data):
@@ -44,10 +51,51 @@ def replace(target, data):
             temporary.unlink()
 
 
+def github_token():
+    credential = json.loads(locked_file(DIRECTORY / 'git-auth.json'))
+    if credential.get('kind') == 'fine-grained-token':
+        token = locked_file(DIRECTORY / 'github-token').decode().strip()
+        require(re.fullmatch(r'github_pat_[A-Za-z0-9_]+', token))
+        return token
+    require(credential.get('kind') == 'app' and type(credential.get('appId')) is int and
+            type(credential.get('installationId')) is int)
+    private_key = DIRECTORY / 'github-app.pem'
+    verify_private_file(private_key)
+    def base64url(data):
+        return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+    now = int(time.time())
+    header = base64url(b'{"alg":"RS256","typ":"JWT"}')
+    claim = base64url(json.dumps({'iss':credential['appId'],'iat':now-30,'exp':now+300}).encode())
+    unsigned = (header + '.' + claim).encode()
+    signature = execute(['/usr/bin/openssl','dgst','-sha256','-sign',str(private_key)],input=unsigned,timeout=10)
+    request = urllib.request.Request(
+        'https://api.github.com/app/installations/' + str(credential['installationId']) + '/access_tokens',
+        data=json.dumps({'repositories':[REPOSITORY.split('/')[1]],'permissions':{'contents':'read'}}).encode(),
+        headers={'Authorization':'Bearer '+unsigned.decode()+'.'+base64url(signature),
+                 'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'},
+        method='POST')
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+    with urllib.request.build_opener(NoRedirect()).open(request,timeout=12) as response:
+        result=json.load(response)
+    require(result['permissions'].get('contents') == 'read' and re.fullmatch(r'[A-Za-z0-9_]+', result['token']))
+    return result['token']
+
+
 def git(args):
     env = {'PATH': os.environ['PATH'], 'HOME': str(DIRECTORY), 'GIT_TERMINAL_PROMPT': '0',
            'GIT_SSH_COMMAND': f'/usr/bin/ssh -F {DIRECTORY}/ssh.conf'}
-    return execute(['/usr/bin/git', '--git-dir', str(DIRECTORY / 'repository.git'), *args], env, timeout=40).decode()
+    prefix = ['/usr/bin/git', '--git-dir', str(DIRECTORY / 'repository.git')]
+    if (DIRECTORY / 'git-auth.json').is_file():
+        requirement = 'https://github.com/' + REPOSITORY + '.git'
+        require(execute([*prefix,'remote','get-url','origin'],env,timeout=10).decode().strip() == requirement)
+        env.update({'GIT_CONFIG_GLOBAL':'/dev/null','GIT_CONFIG_SYSTEM':'/dev/null',
+                    'GIT_ASKPASS':str(DIRECTORY / 'operator' / 'delivery-askpass.sh')})
+        if args[0] in ('fetch','ls-remote'):
+            env['INTECH_DELIVERY_TOKEN'] = github_token()
+        prefix += ['-c','credential.helper=','-c','http.followRedirects=false']
+    return execute([*prefix,*args], env, timeout=40).decode()
 
 
 def synchronize():
