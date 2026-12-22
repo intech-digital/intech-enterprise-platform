@@ -2,7 +2,11 @@
 
 Company repository Private đã duyệt: [intech-enterprise-platform](https://github.com/intech-digital/intech-enterprise-platform). Legacy giữ read-only. Baseline dd679104411b1e0450448c84f93bab70dbc568e6, Conventional Commits/PR template, không force push hoặc rewrite.
 
-main giữ source đã kiểm, develop tích hợp khi cần, feature/* và release/* dùng thực tế. Không bắt buộc nhiều tầng merge cho nhóm nhỏ. Branch protection chỉ ghi PASS khi API xác nhận quyền/gói hỗ trợ; không coi admin permission là bằng chứng protection đã bật.
+Merge PR từ nhánh cùng repository vào `develop` để kiểm tra Foundation CI và Packaging CI, phát hành bốn image Private theo digest và tạo yêu cầu triển khai Staging. GitHub Actions xác minh PR đã merge và đối chiếu đúng commit của nhánh đích trước khi tạo yêu cầu. Push trực tiếp vẫn chạy CI theo nhánh, không tạo yêu cầu triển khai.
+
+Merge PR từ `develop` vào `main` để chạy CI cho commit merge và tạo yêu cầu Production khi cây Git trùng với bản đã kiểm ở Staging. Production lấy chính bốn digest đang hoạt động trên Staging, đối chiếu receipt trên server rồi thay image. Khi cập nhật schema, cần một đợt migration có kiểm chứng riêng.
+
+Tác vụ triển khai trong LAN đọc các ref `delivery/staging` và `delivery/production` bằng deploy key chỉ đọc của repository. Các ref chỉ chứa manifest và metadata. Server dùng registry credential Staging để kéo image theo digest. Production dùng lại image theo digest đã kiểm chứng trong Docker host hiện tại. Timer thuộc riêng dự án, không cần mở cổng inbound từ GitHub.
 
 Đã thử cấu hình main protection: GitHub HTTP403 yêu cầu nâng gói hoặc chuyển public. Giữ Private; branch protection BLOCKED bởi gói hiện tại. Không tự nâng gói hoặc đổi visibility. PR/CI và exact-SHA release gate vẫn hoạt động, nhưng chưa phải server-enforced branch protection.
 

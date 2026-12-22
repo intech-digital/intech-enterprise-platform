@@ -1,7 +1,7 @@
 name: Foundation CI
 on:
   push:
-    branches: [main, 'feature/**', 'fix/**', 'chore/**', 'docs/**', 'refactor/**']
+    branches: [main, develop, 'feature/**', 'fix/**', 'chore/**', 'docs/**', 'refactor/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -43,6 +43,7 @@ jobs:
       - run: node tools/check-nuget-audit.cjs
       - run: node tools/check-repository.cjs
       - run: node tools/test-demo-accounts.cjs
+      - run: node --test tools/test-branch-delivery.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: {name: backend-tests-evidence, path: artifacts/backend-evidence.json, retention-days: 14}
   frontend:
