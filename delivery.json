@@ -1,0 +1,151 @@
+{
+  "branch": "main",
+  "commit": "888aa69a7778a7b6cfdb0d59f764973008124208",
+  "target": "production",
+  "pull": 13,
+  "source": "b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+  "ci": {
+    "foundation": 51015612989,
+    "packaging": 51015612989
+  },
+  "repository": "intech-digital/intech-enterprise-platform",
+  "manifest": {
+    "version": "ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+    "gitCommit": "b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+    "releaseAutomationCommit": "b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+    "repository": "https://github.com/intech-digital/intech-enterprise-platform",
+    "productionReady": false,
+    "images": [
+      {
+        "name": "intech-api",
+        "source": "ghcr.io/intech-digital/intech-api:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-api:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:c5de48751380399426b22829508fad7e5a453685967e71cd2fe9249e53aa995d",
+        "immutable": "ghcr.io/intech-digital/intech-api@sha256:c5de48751380399426b22829508fad7e5a453685967e71cd2fe9249e53aa995d",
+        "visibility": "private",
+        "pull": "PASS",
+        "access": {
+          "visibility": "private",
+          "owner": "intech-digital",
+          "repositoryMetadata": null,
+          "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+          "credential": "repository-scoped GITHUB_TOKEN"
+        },
+        "sbom": "intech-api-sbom.cdx.json",
+        "scan": "intech-api-vulnerabilities.json"
+      },
+      {
+        "name": "intech-web",
+        "source": "ghcr.io/intech-digital/intech-web:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-web:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:33fb3b3a1b3741b9310afee054bdbbf91a0bfcc217f31514681c9b4e3a7a953a",
+        "immutable": "ghcr.io/intech-digital/intech-web@sha256:33fb3b3a1b3741b9310afee054bdbbf91a0bfcc217f31514681c9b4e3a7a953a",
+        "visibility": "private",
+        "pull": "PASS",
+        "access": {
+          "visibility": "private",
+          "owner": "intech-digital",
+          "repositoryMetadata": null,
+          "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+          "credential": "repository-scoped GITHUB_TOKEN"
+        },
+        "sbom": "intech-web-sbom.cdx.json",
+        "scan": "intech-web-vulnerabilities.json"
+      },
+      {
+        "name": "intech-worker",
+        "source": "ghcr.io/intech-digital/intech-worker:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-worker:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:05a99e9a3d64322c5c426d81a0aec298a26a350d65f301a724ca63636863d7b8",
+        "immutable": "ghcr.io/intech-digital/intech-worker@sha256:05a99e9a3d64322c5c426d81a0aec298a26a350d65f301a724ca63636863d7b8",
+        "visibility": "private",
+        "pull": "PASS",
+        "access": {
+          "visibility": "private",
+          "owner": "intech-digital",
+          "repositoryMetadata": null,
+          "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+          "credential": "repository-scoped GITHUB_TOKEN"
+        },
+        "sbom": "intech-worker-sbom.cdx.json",
+        "scan": "intech-worker-vulnerabilities.json"
+      },
+      {
+        "name": "intech-maintenance",
+        "source": "ghcr.io/intech-digital/intech-maintenance:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-maintenance:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:8125a39e3c501c63bea01e13c8741582c2b725c621f9479f008e9e0141c776d9",
+        "immutable": "ghcr.io/intech-digital/intech-maintenance@sha256:8125a39e3c501c63bea01e13c8741582c2b725c621f9479f008e9e0141c776d9",
+        "visibility": "private",
+        "pull": "PASS",
+        "access": {
+          "visibility": "private",
+          "owner": "intech-digital",
+          "repositoryMetadata": null,
+          "sourceLabel": "https://github.com/intech-digital/intech-enterprise-platform",
+          "credential": "repository-scoped GITHUB_TOKEN"
+        },
+        "sbom": "intech-maintenance-sbom.cdx.json",
+        "scan": "intech-maintenance-vulnerabilities.json"
+      }
+    ],
+    "migrations": {
+      "core": [
+        "202612160001_FoundationBaseline",
+        "20261216031250_CoreIdentity",
+        "20261216031300_AuditAppendOnly",
+        "20261216033306_CoreStorageSettings",
+        "20261216034142_AuditRelationships",
+        "20261216041434_SalesResourceBoundary"
+      ],
+      "sales": [
+        "20261216041445_SalesFoundation",
+        "20261216042405_SalesActivitySummary",
+        "20261216051744_SalesAssistance",
+        "20261216055604_SalesAssistantLegacyQuota",
+        "20261216064511_SalesDraftClassification",
+        "20261216065900_SalesReportingAutomation"
+      ],
+      "notifications": [
+        "20261216081006_NotificationPlatform"
+      ]
+    },
+    "tests": {
+      "backendUnit": 194,
+      "postgresIntegration": 114,
+      "frontendUnit": 32,
+      "browser": 33,
+      "totalRegression": 373,
+      "failed": 0,
+      "skipped": 0,
+      "packagedChecks": 59,
+      "stagingTlsChecks": 59
+    },
+    "rehearsal": {
+      "backupRestoreTables": 40,
+      "restoredS3ObjectsMatched": 1,
+      "keyRingArchiveMatched": true,
+      "rollback": "same-schema image/routing rollback and return; identical application source, distinct OCI versions",
+      "historicBinaryCompatibility": "NOT RUN - first packaged release",
+      "stagingTls": true,
+      "sessionRecovery": true,
+      "productionIsolated": true
+    },
+    "ci": [
+      "Foundation CI: PASS exact SHA",
+      "Packaging CI: PASS exact SHA"
+    ],
+    "configuration": "infrastructure/staging and infrastructure/release; approved private configuration and actual server acceptance required",
+    "limitations": [
+      "QA-05 directory pagination acceptance pending",
+      "QA-06/QA-07 P3 review open",
+      "Phase07 DEFERRED",
+      "Phase08/08.1 PARTIAL",
+      "Business UAT PENDING",
+      "Actual identities/files inactive/pending",
+      "External delivery NOT RUN",
+      "Server acceptance recorded separately from release CI",
+      "Phase11 NOT STARTED"
+    ]
+  }
+}
