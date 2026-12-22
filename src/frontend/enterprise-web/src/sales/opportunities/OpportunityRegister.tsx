@@ -12,10 +12,13 @@ const results = ['trung', 'mat', 'khong_cs'];
 export function StageNavigation({ groups, selected, onSelect }: { groups: Group[]; selected: string; onSelect: (stage: string) => void }) {
   const label = (stage: string) => `${stageLabels[stage]} (${groups.find(row => row.key === stage)?.count ?? 0})`;
   const button = (stage: string, text: string) => <Button key={stage} aria-pressed={selected === stage} onClick={() => onSelect(stage)}
-    variant={selected === stage ? 'contained' : 'outlined'} size="small" sx={{ minHeight: 34 }}>{text}</Button>;
+    variant={selected === stage ? 'contained' : 'outlined'} color={stage === 'trung' ? 'success' : stage === 'mat' ? 'error' : 'primary'} size="small" sx={{ borderRadius: 8 }}>{text}</Button>;
   return <Stack gap={1} aria-label="Lọc nhanh theo giai đoạn">
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(3,minmax(0,1fr))', lg: 'repeat(6,minmax(0,1fr))' }, gap: .75 }}>
-      {stages.map((stage, index) => button(stage, `${index + 1}. ${label(stage)}`))}
+      {stages.map((stage, index) => <Button key={stage} aria-pressed={selected === stage} onClick={() => onSelect(stage)}
+        sx={{ minHeight: 40, px: 1, gap: .75, color: selected === stage ? 'white' : 'text.primary', bgcolor: selected === stage ? '#111d25' : '#e9eef3', '&:hover': { bgcolor: selected === stage ? '#203541' : '#dfe8ee' } }}>
+        <Box component="span" sx={{ display: 'grid', placeItems: 'center', flexShrink: 0, borderRadius: '50%', width: 20, height: 20, bgcolor: selected === stage ? 'primary.main' : 'white' }}>{index + 1}</Box>{label(stage)}
+      </Button>)}
     </Box>
     <Stack direction="row" gap={.75} flexWrap="wrap">
       {button('', 'Tất cả')}{results.map(stage => button(stage, label(stage)))}
@@ -48,8 +51,7 @@ export function OpportunityRegister({ data }: { data: RegisterPage }) {
       </> },
       { label: 'Cảnh báo', render: row => <Stack direction="row" flexWrap="wrap" gap={.5}>
         {data.alerts.filter(alert => alert.opportunityId === row.id).map(alert => <Chip size="small" key={alert.issueId}
-          color={alert.category === 'over' ? 'error' : alert.category === 'due' ? 'warning' : 'default'}
-          label={alert.action} sx={{ height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: .25 } }}/>)}</Stack> },
+          label={alert.action} sx={{ bgcolor: alert.category === 'over' ? 'error.light' : alert.category === 'due' ? 'warning.light' : 'grey.100', color: alert.category === 'over' ? 'error.main' : 'text.primary', height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: .25 } }}/>)}</Stack> },
     ]}/>
   </Stack>;
 }

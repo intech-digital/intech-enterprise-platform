@@ -18,7 +18,11 @@ public sealed record ArchiveInput(bool Archived, string Reason);
 public sealed record TargetInput(Guid CompanyId, Guid? BusinessUnitId, Guid OwnerId, int Year, decimal[] Months);
 public sealed record TargetYear(Guid OwnerId, int Year, decimal[] Months, long[] Versions);
 public sealed record Page<T>(int PageNumber, int PageSize, int Total, IReadOnlyList<T> Items);
-public sealed record CustomerRow(Guid Id, Guid CompanyId, Guid? BusinessUnitId, Guid OwnerId, string Name, string TaxCode, string Industry, string Region, string Source, bool Archived, long Version);
+public sealed record CustomerRow(Guid Id, Guid CompanyId, Guid? BusinessUnitId, Guid OwnerId, string Name, string TaxCode, string Industry, string Region, string Source, bool Archived, long Version)
+{
+    public CustomerRegisterSummary? Summary { get; init; }
+}
+public sealed record CustomerRegisterSummary(string Phone, string ContactName, string ContactPhone, string SourceDetail, int Open, decimal OpenValue, int Won, bool? Overdue);
 public sealed record OpportunityRow(Guid Id, Guid CustomerId, Guid CompanyId, Guid? BusinessUnitId, Guid OwnerId, string Name, string Stage, decimal Value, DateOnly? CloseDate, string NextAction, DateOnly? NextDate, long Version, string? Classification = null, string? CustomerName = null, string? Team = null, string? Service = null, string? Source = null, string? SourceDetail = null, string? ContactName = null, string? ContactPosition = null, string? ContactPhone = null, string? ContactEmail = null, DateTimeOffset? UpdatedAt = null, decimal? ContractValue = null);
 public sealed record OpportunityDetail(Opportunity Opportunity, Intake? Intake, IReadOnlyList<QuoteRound> Quotes, IReadOnlyList<CareActivity> Cares);
 public interface ISalesService

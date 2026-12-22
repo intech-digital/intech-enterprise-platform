@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Intech Staging and Production deployment requests
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+Unit=intech-branch-delivery.service
+
+[Install]
+WantedBy=timers.target

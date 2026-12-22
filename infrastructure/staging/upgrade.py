@@ -5,7 +5,11 @@ from configure import require,write
 from manage import Project,ROOT,exclusive,execute
 
 KEYS={'intech-api':'API_IMAGE','intech-web':'WEB_IMAGE','intech-worker':'WORKER_IMAGE','intech-maintenance':'MAINTENANCE_IMAGE'}
-APPROVED_UPGRADES={('v0.1.0-rc.2','v0.1.0-rc.3'):{'LoopbackTls'},('v0.1.0-rc.3','v0.1.0-rc.4'):{'LoopbackTls','LanTls'}}
+APPROVED_UPGRADES={
+    ('v0.1.0-rc.2','v0.1.0-rc.3'):{'LoopbackTls'},
+    ('v0.1.0-rc.3','v0.1.0-rc.4'):{'LoopbackTls','LanTls'},
+    ('v0.1.0-rc.4','v0.1.0-rc.6'):{'LoopbackTls','LanTls'},
+}
 
 def candidate(manifest,current,sha):
     require(re.fullmatch('[a-f0-9]{40}',sha) and manifest.get('gitCommit')==sha and (current.get('version'),manifest.get('version')) in APPROVED_UPGRADES and manifest.get('productionReady') is False)

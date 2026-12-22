@@ -23,7 +23,7 @@ node tools/verify-sales-demo.cjs
 node tools/demo.cjs start
 ```
 
-Web http://127.0.0.1:5183/sales · login http://127.0.0.1:5183/login · API http://127.0.0.1:5182/health/ready · OpenAPI http://127.0.0.1:5182/openapi/v1.json. Giữ terminal chạy `start`; từ terminal khác dừng bằng `node tools/demo.cjs stop`. Stop chỉ dừng đúng API/Vite/container theo manifest và ownership labels; giữ named volume/dữ liệu. Không dùng compose down/reset/delete volume. Trước khi build lại Debug API đang chạy, stop Demo để tránh khóa DLL.
+Web http://127.0.0.1:5183/sales · login http://127.0.0.1:5183/login · API http://127.0.0.1:5182/health/ready · OpenAPI http://127.0.0.1:5182/openapi/v1.json. Giữ terminal chạy `start`. Khi sửa backend, chạy `node tools/demo.cjs stop` từ terminal khác rồi chạy lại `node tools/demo.cjs start`. Lệnh `start` kiểm tra hai cổng Demo và build lại mã .NET với lockfile trước khi mở dịch vụ. Lệnh `stop` xác minh quyền sở hữu API, Vite, Worker và container, đồng thời giữ nguyên volume và dữ liệu.
 
 Setup tạo database `intech_demo_<32hex>`, container/volume riêng có label database/profile, PostgreSQL pinned17.9/digest giống baseline, cổng55433 loopback; API5182/Web5183. Không thay `intech_foundation`55432 hoặc Redis56379, không reset Local admin. Cổng bận thì fail; không chiếm resource dự án khác. Runtime no-auto-migrate; setup CLI explicit thực hiện migrations/import vào đúng UUID owned DB. Guard từ chối remote/non-Demo database cho Demo profile.
 

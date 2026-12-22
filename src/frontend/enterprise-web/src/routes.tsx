@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssBaseline, ThemeProvider, Alert } from '@mui/material';
 import { Layout, Home } from './App';
@@ -25,18 +25,23 @@ const router = createBrowserRouter([{ element: <Layout/>, errorElement: <Alert s
       { path: 'new', lazy: async () => { const m = await import('./sales/opportunities/Opportunities'); return { Component: () => <m.OpportunityDrawer create/> }; } },
       { path: ':id', lazy: async () => ({ Component: (await import('./sales/opportunities/Opportunities')).OpportunityDrawer }) },
     ] },
-    { path: '/sales/drafts', lazy: async () => ({ Component:(await import('./sales/opportunities/Drafts')).default }) },
+    { path: '/sales/drafts', element: <Navigate to="/sales/opportunities" replace/> },
     { path: '/sales/results', lazy: async () => ({ Component: (await import('./sales/reporting/SalesPerformance')).RevenuePage }) },
     { path: '/sales/salespeople', lazy: async () => ({ Component: (await import('./sales/reporting/SalesPerformance')).ActivityPage }) },
     { path:'/sales/reports',lazy:async()=>({Component:(await import('./sales/automation/Reports')).default}) },
-    { path: '/sales/trends', lazy: async () => ({ Component: (await import('./sales/reporting/Dashboard')).Trends }) },
+    { path: '/sales/trends', lazy: async () => ({ Component: (await import('./sales/reporting/Trends')).default }) },
     { path: '/sales/targets', lazy: async () => ({ Component: (await import('./sales/reporting/Targets')).default }) },
     { path: '/sales/catalogs', lazy: async () => ({ Component: (await import('./sales/configuration/Configuration')).CatalogPage }) },
     { path: '/sales/history', lazy: async () => ({ Component: (await import('./sales/customers/CustomerHistoryPage')).default }) },
-    { path: '/sales/alerts', lazy: async () => ({ Component: (await import('./sales/automation/Alerts')).default }) },
+    { path: '/sales/alerts', lazy: async () => ({ Component: (await import('./sales/automation/Alerts')).default }), children: [
+      { path: ':id', lazy: async () => { const { OpportunityDrawer } = await import('./sales/opportunities/Opportunities'); return { Component: () => <OpportunityDrawer returnTo="/sales/alerts"/> }; } },
+    ] },
     { path: '/sales/assistant', lazy: async () => ({ Component: (await import('./sales/assistance/Assistant')).default }) },
+    { path: '/sales/settings', lazy: async () => ({ Component: (await import('./sales/configuration/SalesSettings')).default }) },
+    { path: '/sales/settings/alerts', lazy: async () => ({ Component: (await import('./sales/configuration/SalesSettings')).AlertSettings }) },
   ] },
   { element: <CoreGuard admin/>, children: [
+    { path: '/sales/personnel-care', lazy: async () => ({ Component: (await import('./sales/assistance/Assistant')).PersonnelCare }) },
     { path: '/users', lazy: async () => ({ Component: (await import('./CorePages')).UsersPage }) },
     { path: '/organization', lazy: async () => ({ Component: (await import('./CorePages')).OrganizationPage }) },
     { path: '/audit', lazy: async () => ({ Component: (await import('./CorePages')).AuditPage }) },

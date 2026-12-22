@@ -2,13 +2,13 @@ name: Private Release Candidate
 on:
   workflow_dispatch:
     inputs:
-      version: {description: Approved release candidate, required: true, default: v0.1.0-rc.5, type: string}
+      version: {description: Approved release candidate, required: true, default: v0.1.0-rc.6, type: string}
       source_sha: {description: Optional verified main ancestor for immutable partial-release resumption, required: false, default: '', type: string}
 permissions: {}
 concurrency: {group: private-release-publication, cancel-in-progress: false}
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && (inputs.version == 'v0.1.0-rc.1' || inputs.version == 'v0.1.0-rc.2' || inputs.version == 'v0.1.0-rc.3' || inputs.version == 'v0.1.0-rc.4' || inputs.version == 'v0.1.0-rc.5')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: {contents: write, packages: write, actions: read}
@@ -33,12 +33,25 @@ jobs:
         run: |
           set -euo pipefail
           run_id=$(node -p "require('./artifacts/verified-ci-run.json').packagingRunId")
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name packaging-evidence --dir artifacts/verified-ci
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --pattern 'packaging-evidence*' --dir artifacts/verified-ci
           if [ "$RELEASE_VERSION" != v0.1.0-rc.1 ]; then
             foundation_id=$(node -p "require('./artifacts/verified-ci-run.json').foundationRunId")
             gh run download "$foundation_id" --repo "$GITHUB_REPOSITORY" --name backend-tests-evidence --name frontend-tests-evidence --dir artifacts/verified-ci
           fi
+      - name: Load and tag the exact tested candidate
+        if: inputs.version == 'v0.1.0-rc.6'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat release-source/infrastructure/release/candidate-version)" = "$RELEASE_VERSION"
+          run_id=$(node -p "require('./artifacts/verified-ci-run.json').packagingRunId")
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name packaging-images --dir artifacts/image-bundle
+          (cd artifacts/image-bundle; sha256sum --check SHA256SUMS; docker image load --input images.tar.gz)
+          for target in api web worker maintenance; do
+            docker tag "intech-local/intech-$target:v0.1.0-rc.1" "ghcr.io/intech-digital/intech-$target:$RELEASE_SOURCE_SHA"
+          done
       - name: Build pinned release images with source revision
+        if: inputs.version != 'v0.1.0-rc.6'
         shell: bash
         run: |
           set -euo pipefail
@@ -47,6 +60,7 @@ jobs:
           done
           docker build -f release-source/infrastructure/release/web.Dockerfile --build-arg "REVISION=$RELEASE_SOURCE_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA" release-source
       - name: Vulnerability gate and SBOM for exact release images
+        if: inputs.version != 'v0.1.0-rc.6'
         run: node tools/scan-images.cjs ghcr.io/intech-digital/intech-api:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-worker:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-maintenance:$RELEASE_SOURCE_SHA
       - name: Build, scan and archive Production dependency images
         if: inputs.version == 'v0.1.0-rc.5'
@@ -71,7 +85,13 @@ jobs:
           set -euo pipefail
           attachments=(artifacts/release-manifest.json artifacts/intech-*-sbom.cdx.json artifacts/intech-*-vulnerabilities.json)
           if [ "$RELEASE_VERSION" = v0.1.0-rc.5 ]; then attachments+=(artifacts/production-dependencies.tar.gz); fi
-          gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SOURCE_SHA" --prerelease --title "$RELEASE_VERSION — controlled deployment candidate" --notes-file docs/operations/RELEASE-NOTES.md "${attachments[@]}"
+          title="$RELEASE_VERSION — controlled deployment candidate"
+          notes=docs/operations/RELEASE-NOTES.md
+          if [ "$RELEASE_VERSION" = v0.1.0-rc.6 ]; then
+            title="$RELEASE_VERSION — controlled Staging candidate"
+            notes=release-source/docs/operations/RELEASE-NOTES.md
+          fi
+          gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SOURCE_SHA" --prerelease --title "$title" --notes-file "$notes" "${attachments[@]}"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -11,6 +11,10 @@ public sealed record AmountGroup(string Key, int Count, decimal Value);
 public sealed record OwnerResult(Guid OwnerId, int Won, int Lost, decimal MonthActual, decimal YtdActual, decimal YearActual, decimal MonthTarget, decimal YtdTarget, decimal YearTarget, int Open, decimal Pipeline, decimal NearValue, decimal? WinRate, int Slow = 0, decimal Idle = 0, string Risk = "", string Load = "", decimal AverageOpen = 0);
 public sealed record ReportingSettings(int DueDays = 3, int SlowHours = 24, int StaleDays = 30);
 public sealed record TrendRow(string Key, int Year, int Month, int Count);
+public sealed record TrendGroup(string Key, int Customers, int NewCustomers, int Opportunities, int Won, decimal OpenValue, decimal WonValue);
+public sealed record TrendCustomer(Guid Id, string Name, string Industry, string Region, string Source, int NewOpportunities, int Opportunities, int Won, decimal Value);
+public sealed record TrendSummary(IReadOnlyList<TrendGroup> Groups, IReadOnlyList<TrendCustomer> TopCustomers);
+public sealed record TargetMatrixRow(Guid CompanyId, Guid? BusinessUnitId, Guid OwnerId, string Name, decimal[] Months, long[] Versions, decimal[] ActualMonths, bool CanEdit);
 public sealed record RevenueOpportunity(Guid Id, string Name, string Stage, DateOnly? ResultDate, decimal Value);
 public sealed record BlockResult(Guid CompanyId, int Salespeople, int Open, decimal Pipeline, int Slow, decimal MonthActual, decimal MonthTarget, decimal YtdActual, decimal YtdTarget, decimal NearValue, string Risk);
 public sealed record BreakdownResult(string Key, int Open, decimal Pipeline, int Won, int Lost, decimal WonValue, decimal? WinRate);
@@ -197,21 +201,155 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         }).Where(row => row.Date >= start && row.Date < end).GroupBy(row => row.Date.Month)
             .Select(group => new AmountGroup(group.Key.ToString(), group.Count(), group.Sum(row => row.Value))).ToArrayAsync();
     }
+
+    private sealed record TargetScope(Guid CompanyId, Guid? BusinessUnitId, Guid OwnerId, string Name)
+    {
+        public (Guid Company, Guid? Unit, Guid Owner) Key => (CompanyId, BusinessUnitId, OwnerId);
+    }
+
+    public async Task<Page<TargetMatrixRow>> TargetMatrix(SalesActor actor, int year, Guid? company, Guid? unit, Guid? owner, int page, int size, CancellationToken ct)
+    {
+        SalesService.Bounds(page, size);
+        if (year is < 2000 or > 2200) throw new SalesFault(400, "invalid_period", "Năm không hợp lệ");
+        if (unit is Guid unitId)
+        {
+            var unitCompany = await core.BusinessUnits.Where(b => b.Id == unitId && b.Active).Select(b => (Guid?)b.CompanyId).SingleOrDefaultAsync(ct);
+            if (unitCompany == null || company != null && company != unitCompany) throw new SalesFault(400, "invalid_unit", "Đơn vị không thuộc công ty đã chọn");
+            SalesService.Demand(CorePolicy.InScope(actor.User, actor.Grants, unitCompany.Value, unitId));
+            company = unitCompany;
+        }
+
+        var director = actor.User.Role == "director";
+        var wide = actor.Grants.Where(m => m.BusinessUnitId == null).Select(m => m.CompanyId).ToArray();
+        var allowedUnits = actor.Grants.Where(m => m.BusinessUnitId != null).Select(m => m.BusinessUnitId!.Value).ToArray();
+        var memberships = from grant in core.Memberships.AsNoTracking()
+                          join person in core.Users.AsNoTracking() on grant.UserId equals person.Id
+                          where person.Active && person.Role == "sale" && (company == null || grant.CompanyId == company) && (owner == null || person.Id == owner)
+                              && (unit == null || grant.BusinessUnitId == null || grant.BusinessUnitId == unit)
+                              && (director || wide.Contains(grant.CompanyId) || unit != null || grant.BusinessUnitId != null && allowedUnits.Contains(grant.BusinessUnitId.Value))
+                              && core.Companies.Any(c => c.Id == grant.CompanyId && c.Active)
+                              && (grant.BusinessUnitId == null || core.BusinessUnits.Any(b => b.Id == grant.BusinessUnitId && b.Active))
+                          select new { grant.CompanyId, BusinessUnitId = unit ?? grant.BusinessUnitId, OwnerId = person.Id, Name = person.DisplayName };
+        var available = await memberships.Distinct().Take(1001).ToArrayAsync(ct);
+        var stored = Targets(actor).Where(t => t.Year == year);
+        if (company != null) stored = stored.Where(t => t.CompanyId == company);
+        if (unit != null) stored = stored.Where(t => t.BusinessUnitId == unit);
+        if (owner != null) stored = stored.Where(t => t.OwnerId == owner);
+        var history = await (from target in stored
+                             join person in db.Set<CoreUser>() on target.OwnerId equals person.Id
+                             select new { target.CompanyId, target.BusinessUnitId, target.OwnerId, Name = person.DisplayName })
+            .Distinct().Take(1001).ToArrayAsync(ct);
+        var candidates = available.Select(row => new TargetScope(row.CompanyId, row.BusinessUnitId, row.OwnerId, row.Name)).ToArray();
+        var writable = candidates.Select(row => row.Key).ToHashSet();
+        var scopes = candidates.Concat(history.Select(row => new TargetScope(row.CompanyId, row.BusinessUnitId, row.OwnerId, row.Name))).DistinctBy(row => row.Key).ToArray();
+        if (scopes.Length > 1000) throw new SalesFault(409, "target_scope_limit", "Thu hẹp công ty hoặc nhân viên để xem chỉ tiêu");
+        var visible = scopes.OrderBy(row => row.Name).ThenBy(row => row.OwnerId).ThenBy(row => row.CompanyId).ThenBy(row => row.BusinessUnitId).Skip((page - 1) * size).Take(size).ToArray();
+        if (visible.Length == 0) return new(page, size, scopes.Length, []);
+
+        var owners = visible.Select(row => row.OwnerId).Distinct().ToArray();
+        var targets = (await stored.Where(t => owners.Contains(t.OwnerId)).ToArrayAsync(ct))
+            .ToLookup(t => (t.CompanyId, t.BusinessUnitId, t.OwnerId));
+        var start = new DateOnly(year, 1, 1);
+        var end = start.AddYears(1);
+        var actuals = (await ScopedOpportunities(actor, company, unit, owner).Where(row => owners.Contains(row.OwnerId) && row.Stage == "trung")
+            .Select(row => new {
+                row.CompanyId, row.BusinessUnitId, row.OwnerId,
+                Date = row.WonDate ?? row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime),
+                Value = row.ContractValue != 0 ? row.ContractValue : row.Value
+            }).Where(row => row.Date >= start && row.Date < end)
+            .GroupBy(row => new { row.CompanyId, row.BusinessUnitId, row.OwnerId, row.Date.Month })
+            .Select(group => new { group.Key.CompanyId, group.Key.BusinessUnitId, group.Key.OwnerId, group.Key.Month, Value = group.Sum(row => row.Value) })
+            .ToArrayAsync(ct)).ToLookup(row => (row.CompanyId, row.OwnerId));
+
+        var editor = actor.User.Role is "director" or "admin" or "manager";
+        var rows = visible.Select(row => {
+            var monthly = targets[row.Key].ToDictionary(t => t.Month);
+            var achieved = actuals[(row.CompanyId, row.OwnerId)].Where(a => row.BusinessUnitId == null || a.BusinessUnitId == row.BusinessUnitId)
+                .GroupBy(a => a.Month).ToDictionary(g => g.Key, g => g.Sum(a => a.Value));
+            return new TargetMatrixRow(row.CompanyId, row.BusinessUnitId, row.OwnerId, row.Name,
+                Enumerable.Range(1, 12).Select(month => monthly.GetValueOrDefault(month)?.Amount ?? 0).ToArray(),
+                Enumerable.Range(1, 12).Select(month => monthly.GetValueOrDefault(month)?.Version ?? 0).ToArray(),
+                Enumerable.Range(1, 12).Select(month => achieved.GetValueOrDefault(month)).ToArray(),
+                editor && writable.Contains(row.Key) && CorePolicy.InScope(actor.User, actor.Grants, row.CompanyId, row.BusinessUnitId));
+        }).ToArray();
+        return new(page, size, scopes.Length, rows);
+    }
     public async Task<IReadOnlyList<TrendRow>> Trends(SalesActor a, int year, int month, string dimension, Guid? company, Guid? bu, int months = 12, Guid? owner = null)
+    {
+        var (fromUtc, until) = TrendPeriod(year, month, months);
+        var customers = TrendCustomers(a, dimension, company, bu, owner);
+        return await customers.Where(c => c.CreatedAt >= fromUtc && c.CreatedAt < until)
+            .GroupBy(c => new { c.Key, c.CreatedAt.Year, c.CreatedAt.Month })
+            .OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month).ThenBy(g => g.Key.Key)
+            .Select(g => new TrendRow(g.Key.Key, g.Key.Year, g.Key.Month, g.Count())).ToArrayAsync();
+    }
+
+    private static (DateTimeOffset From, DateTimeOffset Until) TrendPeriod(int year, int month, int months)
     {
         if (year is < 2000 or > 2200 || month is < 1 or > 12) throw new SalesFault(400, "invalid_period", "Kỳ không hợp lệ");
         if (months is not (6 or 12 or 24)) throw new SalesFault(400, "invalid_window", "Khoảng thời gian phải là 6, 12 hoặc 24 tháng");
-        var until = new DateTimeOffset(year, month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1); var fromUtc = until.AddMonths(-months);
+        var until = new DateTimeOffset(year, month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1);
+        return (until.AddMonths(-months), until);
+    }
+
+    private sealed class TrendCustomerRow
+    {
+        public Guid Id { get; init; }
+        public required string Key { get; init; }
+        public required string Name { get; init; }
+        public required string Industry { get; init; }
+        public required string Region { get; init; }
+        public required string Source { get; init; }
+        public DateTimeOffset CreatedAt { get; init; }
+    }
+
+    private IQueryable<TrendCustomerRow> TrendCustomers(SalesActor a, string dimension, Guid? company, Guid? bu, Guid? owner)
+    {
+        if (dimension is not ("source" or "industry" or "region" or "company" or "line" or "location"))
+            throw new SalesFault(400, "invalid_dimension", "Chiều thống kê không hợp lệ");
         var customers = service.Customers(a).AsNoTracking().Where(c => !c.Archived);
         if (company != null) customers = customers.Where(c => c.CompanyId == company); if (bu != null) customers = customers.Where(c => c.BusinessUnitId == bu);
         if (owner != null) customers = customers.Where(c => c.OwnerId == owner);
-        var rows = from c in customers
-                   join unit in db.Set<BusinessUnit>() on c.BusinessUnitId equals unit.Id into units
-                   from u in units.DefaultIfEmpty()
-                   where c.CreatedAt >= fromUtc && c.CreatedAt < until
-                   select new { Key = dimension == "source" ? c.Source : dimension == "industry" ? c.Industry : dimension == "region" ? c.Region : dimension == "company" ? c.CompanyId.ToString() : dimension == "line" ? (u == null ? "unassigned" : u.Line) : (u == null ? "unassigned" : u.Location), Year = c.CreatedAt.Year, Month = c.CreatedAt.Month };
-        if (dimension is not ("source" or "industry" or "region" or "company" or "line" or "location")) throw new SalesFault(400, "invalid_dimension", "Chiều thống kê không hợp lệ");
-        return await rows.GroupBy(r => new { r.Key, r.Year, r.Month }).OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month).ThenBy(g => g.Key.Key).Select(g => new TrendRow(g.Key.Key, g.Key.Year, g.Key.Month, g.Count())).ToArrayAsync();
+        return from c in customers
+               join unit in db.Set<BusinessUnit>() on c.BusinessUnitId equals unit.Id into units
+               from u in units.DefaultIfEmpty()
+               select new TrendCustomerRow
+               {
+                   Id = c.Id, Name = c.Name, Industry = c.Industry, Region = c.Region, Source = c.Source, CreatedAt = c.CreatedAt,
+                   Key = dimension == "source" ? c.Source : dimension == "industry" ? c.Industry : dimension == "region" ? c.Region : dimension == "company" ? c.CompanyId.ToString() : dimension == "line" ? (u == null ? "unassigned" : u.Line) : (u == null ? "unassigned" : u.Location)
+               };
+    }
+
+    public async Task<TrendSummary> TrendsSummary(SalesActor a, int year, int month, string dimension, Guid? company, Guid? bu, int months, Guid? owner)
+    {
+        var (fromUtc, until) = TrendPeriod(year, month, months);
+        var customers = TrendCustomers(a, dimension, company, bu, owner);
+        var projects = ScopedOpportunities(a, company, bu, owner);
+        var startDate = DateOnly.FromDateTime(fromUtc.UtcDateTime);
+        var endDate = DateOnly.FromDateTime(until.UtcDateTime);
+        var totals = from d in projects
+                     group d by d.CustomerId into g
+                     select new
+                     {
+                         CustomerId = g.Key, Opportunities = g.Count(),
+                         NewOpportunities = g.Count(d => (d.ReceivedDate ?? DateOnly.FromDateTime(d.CreatedAt.UtcDateTime)) >= startDate && (d.ReceivedDate ?? DateOnly.FromDateTime(d.CreatedAt.UtcDateTime)) < endDate),
+                         Won = g.Count(d => d.Stage == "trung"),
+                         OpenValue = g.Sum(d => SalesRules.Open.Contains(d.Stage) ? d.Value : 0),
+                         WonValue = g.Sum(d => d.Stage == "trung" ? d.ContractValue != 0 ? d.ContractValue : d.Value : 0)
+                     };
+        var groups = await (from customer in customers
+                            join total in totals on customer.Id equals total.CustomerId into stats
+                            from total in stats.DefaultIfEmpty()
+                            group new { customer, total } by customer.Key into g
+                            select new TrendGroup(g.Key, g.Count(), g.Count(row => row.customer.CreatedAt >= fromUtc && row.customer.CreatedAt < until),
+                                g.Sum(row => (int?)row.total!.Opportunities) ?? 0, g.Sum(row => (int?)row.total!.Won) ?? 0,
+                                g.Sum(row => (decimal?)row.total!.OpenValue) ?? 0, g.Sum(row => (decimal?)row.total!.WonValue) ?? 0)).ToArrayAsync();
+        var top = await (from customer in customers
+                         join total in totals on customer.Id equals total.CustomerId
+                         orderby total.NewOpportunities descending, total.OpenValue + total.WonValue descending, customer.Id
+                         select new TrendCustomer(customer.Id, customer.Name, customer.Industry, customer.Region, customer.Source,
+                             total.NewOpportunities, total.Opportunities, total.Won, total.OpenValue + total.WonValue)).Take(15).ToArrayAsync();
+        return new(groups.OrderByDescending(g => g.NewCustomers).ThenByDescending(g => g.Customers).ThenBy(g => g.Key).ToArray(), top);
     }
     public async Task<TargetYear> SetTarget(TargetInput i, long[] versions, SalesActor a)
     {

@@ -1,28 +1,111 @@
-import SalesScope, { salesScopeSearch, supportsSalesScope } from './sales/SalesScope';
-import NotificationEntry from './notifications/NotificationEntry';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link as RouterLink, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Box, Button, Chip, Collapse, Drawer, Link, List, ListItemButton, ListItemText, Stack, SvgIcon, Typography } from '@mui/material';
+import { Box, Button, Chip, Drawer, Link, List, ListItemButton, ListItemText, Stack, SvgIcon, Typography } from '@mui/material';
+import NotificationEntry from './notifications/NotificationEntry';
+import { queryString, useSalesQuery } from './sales/api';
+import SalesScope, { salesScopeSearch, supportsSalesScope } from './sales/SalesScope';
 import { SessionLinks, useSession } from './session';
 
+const AssistantWidget = lazy(async () => ({ default: (await import('./sales/assistance/Assistant')).AssistantWidget }));
 const sections = [
-  ['Tổng quan', [['/sales','Tổng quan','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z']]],
-  ['Kinh doanh', [['/sales/opportunities','Cơ hội & chăm sóc','M4 4h16v4H4zM6 8v12h12V8M10 12h4'], ['/sales/drafts','Bản nháp cơ hội','M4 3h12l4 4v14H4zM8 10h8M8 14h8'], ['/sales/history','Lịch sử khách hàng','M12 7v5l3 2M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0']]],
-  ['Phân tích', [['/sales/salespeople','Tình trạng sale','M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6M3 20c0-7 12-7 12 0M16 11l2 2 4-4'], ['/sales/trends','Xu hướng khách hàng','M3 17l6-6 4 4 8-8M15 7h6v6'], ['/sales/reports','Báo cáo','M3 5h18v14H3zM3 7l9 6 9-6'], ['/sales/targets','Chỉ tiêu doanh số','M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0'], ['/sales/results','Doanh số từng sale','M4 20V10M10 20V4M16 20v-7M22 20H2']]],
-  ['Theo dõi', [['/notifications','Thông báo','M6 9a6 6 0 0 1 12 0v7l2 2H4l2-2V9m4 12h4'], ['/sales/customers','Khách hàng','M3 21V7l9-4 9 4v14M9 21v-6h6v6'], ['/sales/assistant','Trợ lý AI','M4 5h16v11H9l-5 4zM9 10h6'], ['/sales/alerts','Cảnh báo','M12 3l10 18H2zM12 10v5M12 18v1']]],
-  ['Hệ thống', [['/sales/catalogs','Danh mục kinh doanh','M4 4h16v16H4zM8 8h8M8 12h8M8 16h5'], ['/profile','Hồ sơ của tôi','M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4 21c0-9 16-9 16 0'], ['/','Nền tảng & kết nối','M3 12h4l3-7 4 14 3-7h4']]],
+  ['Tổng quan', [['/sales', 'Tổng quan', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z']]],
+  ['Kinh doanh', [['/sales/opportunities', 'Cơ hội & chăm sóc', 'M4 4h16v4H4zM6 8v12h12V8M10 12h4'], ['/sales/history', 'Lịch sử khách hàng', 'M12 7v5l3 2M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0']]],
+  ['Phân tích', [
+    ['/sales/salespeople', 'Tình trạng sale', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6M3 20c0-7 12-7 12 0M16 11l2 2 4-4'],
+    ['/sales/trends', 'Xu hướng khách hàng', 'M3 17l6-6 4 4 8-8M15 7h6v6'],
+    ['/sales/reports', 'Báo cáo', 'M3 5h18v14H3zM3 7l9 6 9-6'],
+    ['/sales/targets', 'Chỉ tiêu doanh số', 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0'],
+    ['/sales/results', 'Doanh số từng sale', 'M4 20V10M10 20V4M16 20v-7M22 20H2'],
+  ]],
+  ['Theo dõi', [
+    ['/notifications', 'Thông báo', 'M6 9a6 6 0 0 1 12 0v7l2 2H4l2-2V9m4 12h4'],
+    ['/sales/customers', 'Khách hàng', 'M3 21V7l9-4 9 4v14M9 21v-6h6v6'],
+    ['/sales/assistant', 'Trợ lý', 'M4 5h16v11H9l-5 4zM9 10h6'],
+    ['/sales/alerts', 'Cảnh báo', 'M12 3l10 18H2zM12 10v5M12 18v1'],
+    ['/sales/personnel-care', 'Chăm sóc nhân sự', 'M12 20C8 17 4 13 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 4-4 8-8 11z'],
+  ]],
+  ['Hệ thống', [
+    ['/sales/settings', 'Cài đặt', 'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8'],
+    ['/', 'Nền tảng & kết nối', 'M3 12h4l3-7 4 14 3-7h4'],
+  ]],
 ] as const;
-const adminLinks = [['/users','Đăng ký tài khoản'],['/organization','Công ty & đơn vị'],['/files','Tệp quản trị'],['/settings','Cài đặt Core'],['/audit','Nhật ký kiểm toán'],['/sales/transfer','Sao lưu & nhập dữ liệu']];
+
+const settingsTitles = [['/profile', 'Hồ sơ của tôi'], ['/password', 'Đổi mật khẩu'], ['/users', 'Quản lý tài khoản'], ['/organization', 'Công ty & đơn vị'], ['/files', 'Tệp quản trị'], ['/settings', 'Chính sách tệp'], ['/audit', 'Nhật ký kiểm toán'], ['/sales/transfer', 'Sao lưu & nhập dữ liệu'], ['/sales/catalogs', 'Danh mục kinh doanh'], ['/sales/settings/alerts', 'Ngưỡng cảnh báo'], ['/notifications/settings', 'Cài đặt thông báo']];
+const routeTitles = [...sections.flatMap(([, links]) => links.map(([to, label]) => [to, label])), ...settingsTitles].sort((a, b) => b[0].length - a[0].length);
+const demoProfiles = ['Demo', 'Test', 'Staging', 'Packaging'];
+
+function OutlineIcon({ path }: { path: string }) {
+  return <SvgIcon sx={{ width: 18, height: 18 }} viewBox="0 0 24 24"><path d={path} stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round"/></SvgIcon>;
+}
+
 export function Layout() {
-  const session = useSession(); const location = useLocation(); const [open, setOpen] = useState(false); const gate = location.pathname === '/login';
-  const [settingsExpanded, setSettingsExpanded] = useState(() => adminLinks.some(([to]) => location.pathname === to));
+  const session = useSession();
+  const location = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [assistantAt, setAssistantAt] = useState<string | null>(null);
+  const gate = location.pathname === '/login';
+  const user = session.data?.user;
+  const admin = user?.role === 'admin' || user?.role === 'director';
+  const salesPage = location.pathname === '/sales' || location.pathname.startsWith('/sales/');
+  const canUseSales = !!user && !user.mustChangePassword && salesPage;
   const scopeSearch = salesScopeSearch(location.search);
-  const role = session.data?.user.role;
-  const roleName = role ? ({ director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Sale', viewer: 'Chỉ xem' }[role] || role) : '';
-  const environment = useQuery({ queryKey: ['environment'], queryFn: async () => { const r = await fetch('/api/environment'); if (!r.ok) return { profile: 'Local' }; return await r.json() as { profile: string }; }, retry: false });
-  const profile = environment.data?.profile || '';
-  const active = [...sections.flatMap(([, links]) => links.map(([to, label]) => ({ to, label }))), ...adminLinks.map(([to, label]) => ({ to, label }))].sort((a, b) => b.to.length - a.to.length).find(p => location.pathname === p.to || p.to !== '/' && location.pathname.startsWith(p.to + '/'));
-  const nav = <Box sx={{ p: 1.25, display: 'flex', flexDirection: 'column', minHeight: '100%' }}><Box sx={{ textAlign: 'center', py: 2, borderBottom: '1px solid #1d2a30' }}><Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: 160, maxWidth: '100%', height: 'auto', mb: 1 }}/><Typography fontSize={14} fontWeight={800} color="white">QUẢN LÝ KINH DOANH</Typography><Typography fontSize={11} color="#8fa0a7" mt={.5}>Khách hàng · Cơ hội · Chăm sóc</Typography></Box><List component="div" sx={{ flex: 1 }}>{session.data ? sections.map(([group, links]) => <Box key={group}><Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.06em', color: '#8fa0a7', px: 1.5, pt: 2, pb: .5 }}>{group.toUpperCase()}</Typography>{links.map(([to, label, path]) => <ListItemButton key={to} component={NavLink} to={supportsSalesScope(to) ? { pathname: to, search: scopeSearch } : to} end={to === '/sales'} onClick={() => setOpen(false)} sx={{ borderRadius: 1, py: .9, px: 1.5, gap: 1.5, color: '#c9d3d8', '&:hover': { bgcolor: '#16242a', color: 'white' }, '&.active': { bgcolor: '#153b36', color: 'white', boxShadow: 'inset 3px 0 #2dd4bf', '& svg': { color: '#2dd4bf' } } }}><SvgIcon sx={{ width: 18, height: 18 }} viewBox="0 0 24 24"><path d={path} stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round"/></SvgIcon><ListItemText primary={label} slotProps={{ primary: { fontSize: 13.5, fontWeight: 500 } }}/></ListItemButton>)}</Box>) : <ListItemButton component={RouterLink} to="/" sx={{ color: '#c9d3d8' }}><ListItemText primary="Tổng quan nền tảng"/></ListItemButton>}{session.data && ['director','admin'].includes(session.data.user.role) && <Box sx={{ pl: 1, mt: 1, borderTop: '1px solid #22333a' }}><Button fullWidth onClick={() => setSettingsExpanded(value => !value)} aria-expanded={settingsExpanded} aria-controls="sales-settings-menu" sx={{ justifyContent: 'flex-start', color: '#c9d3d8', px: 1.5 }}>Cài đặt</Button><Collapse in={settingsExpanded} id="sales-settings-menu">{adminLinks.map(([to,label]) => <ListItemButton key={to} component={NavLink} to={to} onClick={() => setOpen(false)} sx={{ py: .5, color: '#c9d3d8', borderRadius: 1, '&.active': { bgcolor: '#153b36', color: 'white' } }}><ListItemText primary={label} slotProps={{ primary: { fontSize: 12 } }}/></ListItemButton>)}</Collapse></Box>}</List><Box sx={{ display: { xs: 'block', md: 'none' }, color: 'white', pb: 2 }}><SessionLinks/></Box><Typography sx={{ color: '#8fa0a7', fontSize: 11, borderTop: '1px solid #1d2a30', pt: 2, mt: 1 }}>© Intech · Quản lý Kinh doanh</Typography></Box>;
-  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: gate ? 'minmax(0,1fr)' : '250px minmax(0,1fr)' } }}><Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>{!gate && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100vh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#0e1619' }}>{nav}</Box>}<Drawer open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: { width: 280, bgcolor: '#0e1619' } } }}>{nav}</Drawer><Box sx={{ minWidth: 0 }}><Box component="header" sx={{ position: 'sticky', top: 0, bgcolor: 'white', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: 2, py: 1.25 }}><Stack direction="row" alignItems="center" gap={1} flexWrap="wrap"><Button onClick={() => setOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><SvgIcon viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" strokeWidth="2"/></SvgIcon></Button><Box sx={{ minWidth: 120 }}><Typography fontSize={14} color="text.secondary">Trang chủ / <Box component="strong" color="text.primary">{active?.label || (gate ? 'Đăng nhập' : 'Quản lý kinh doanh')}</Box></Typography><Typography fontSize={11.5} color="text.secondary">{session.data ? 'INTECH · Kinh doanh dự án' : 'Đăng nhập để tiếp tục'}</Typography></Box>{session.data && !session.data.user.mustChangePassword && supportsSalesScope(location.pathname) && <SalesScope/>}<Box sx={{ flex: 1 }}/>{session.data&&!session.data.user.mustChangePassword&&<NotificationEntry/>}{profile && <Chip label={['Demo','Test','Staging','Packaging'].includes(profile) ? profile.toUpperCase()+' · Dữ liệu giả lập' : profile.toUpperCase()} size="small" variant="outlined"/>}{roleName && <Chip label={roleName} size="small" color="primary" variant="outlined"/>}<Box sx={{ display: { xs: 'none', md: 'flex' } }}><SessionLinks/></Box></Stack></Box><Box component="main" id="main-content" sx={{ p: { xs: 1.25, md: 2 }, maxWidth: 1500, width: '100%', mx: 'auto', minWidth: 0 }}><Outlet/></Box></Box></Box>;
+  const active = routeTitles.find(([to]) => location.pathname === to || to !== '/' && location.pathname.startsWith(to + '/'));
+  const roleName = user && ({ director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Sale', viewer: 'Chỉ xem' }[user.role] || user.role);
+  const environment = useQuery({ queryKey: ['environment'], queryFn: async () => {
+    const response = await fetch('/api/environment');
+    return response.ok ? await response.json() as { profile: string } : { profile: 'Local' };
+  }, retry: false });
+  const profile = environment.data?.profile;
+  const params = new URLSearchParams(scopeSearch);
+  const scope = { companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') };
+  const overdue = useSalesQuery<{ total: number }>(['dashboard-actions', 'over', scope], '/actions' + queryString({ ...scope, kind: 'over', size: 6 }), canUseSales);
+
+  const nav = <Stack minHeight="100%" sx={{ p: 1.25 }}>
+    <Box textAlign="center" sx={{ py: 1.75, borderBottom: '1px solid #233139' }}>
+      <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: 158, maxWidth: '100%', height: 'auto', mb: .75 }}/>
+      <Typography fontSize={14} fontWeight={800} color="white">QUẢN LÝ KINH DOANH</Typography>
+      <Typography variant="caption" color="#8fa0a7">Khách hàng · Cơ hội · Chăm sóc</Typography>
+    </Box>
+    <List component="div" sx={{ flex: 1 }}>
+      {user ? sections.map(([group, links]) => <Box key={group}>
+        <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: '#9baeb7', px: 1.5, pt: 1.5, pb: .5 }}>{group.toUpperCase()}</Typography>
+        {links.filter(([to]) => to !== '/sales/personnel-care' || admin).map(([to, label, path]) => <ListItemButton key={to}
+          component={NavLink} to={supportsSalesScope(to) ? { pathname: to, search: scopeSearch } : to} end={to === '/sales' || to === '/'} onClick={() => setMobileOpen(false)}
+          sx={{ borderRadius: 1, px: 1.5, py: .55, gap: 1, color: '#d0dade', '&:hover': { bgcolor: '#192a32', color: 'white' }, '&.active': { bgcolor: '#14312e', color: 'white', boxShadow: 'inset 3px 0 #2dd4bf', '& svg': { color: '#2dd4bf' } } }}>
+          <OutlineIcon path={path}/><ListItemText primary={label} slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
+          {(to === '/sales/alerts' || to === '/sales/opportunities') && !!overdue.data?.total && <Chip size="small" label={overdue.data.total} title={`${overdue.data.total} cơ hội quá hạn hoặc chậm`} aria-hidden="true" sx={{ bgcolor: '#b42318', color: 'white', height: 20 }}/>}
+        </ListItemButton>)}
+      </Box>) : <ListItemButton component={RouterLink} to="/" sx={{ color: '#d0dade' }}><ListItemText primary="Tổng quan nền tảng"/></ListItemButton>}
+    </List>
+    <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
+    <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Kinh doanh</Typography>
+  </Stack>;
+
+  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: gate ? 'minmax(0,1fr)' : '238px minmax(0,1fr)' } }}>
+    <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
+    {!gate && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{nav}</Box>}
+    <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{nav}</Drawer>
+    <Box sx={{ minWidth: 0 }}>
+      <Box component="header" sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
+        <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+          <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>
+          <Box><Typography fontSize={14} color="text.secondary">Trang chủ / <Box component="strong" color="text.primary">{active?.[1] || (gate ? 'Đăng nhập' : 'Quản lý kinh doanh')}</Box></Typography></Box>
+          {canUseSales && supportsSalesScope(location.pathname) && <SalesScope onlySales={location.pathname === '/sales/targets'}/>}
+          <Box sx={{ flex: 1 }}/>
+          {user && !user.mustChangePassword && <NotificationEntry/>}
+          {profile && <Chip label={demoProfiles.includes(profile) ? profile.toUpperCase() + ' · Dữ liệu giả lập' : profile.toUpperCase()} size="small" variant="outlined"/>}
+          {roleName && <Chip label={roleName} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.main', fontWeight: 600 }}/>}
+          {canUseSales && location.pathname !== '/sales/assistant' && <Button variant="outlined" onClick={() => setAssistantAt(location.key)} sx={{ display: { xs: 'inline-flex', md: 'none' } }}>Trợ lý</Button>}
+          <Box sx={{ display: { xs: 'none', md: 'flex' } }}><SessionLinks/></Box>
+        </Stack>
+      </Box>
+      <Box component="main" id="main-content" sx={{ p: { xs: 1.25, md: 2 }, pb: canUseSales ? 8 : undefined, maxWidth: 1500, width: '100%', mx: 'auto', minWidth: 0 }}><Outlet/></Box>
+    </Box>
+    {canUseSales && location.pathname !== '/sales/assistant' && <Button variant="contained" onClick={() => setAssistantAt(location.key)}
+      sx={{ display: { xs: 'none', md: 'inline-flex' }, position: 'fixed', right: 20, bottom: 20, zIndex: 11, borderRadius: 6, px: 2, gap: .75, bgcolor: '#111d25', '&:hover': { bgcolor: '#27414c' } }}>
+      <OutlineIcon path="M4 5h16v11H9l-5 4zM9 10h6"/>Trợ lý
+    </Button>}
+    {canUseSales && assistantAt === location.key && <Suspense fallback={null}><AssistantWidget onClose={() => setAssistantAt(null)}/></Suspense>}
+  </Box>;
 }

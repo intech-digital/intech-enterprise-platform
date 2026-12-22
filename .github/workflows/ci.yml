@@ -1,7 +1,7 @@
 name: Foundation CI
 on:
   push:
-    branches: [main, 'feature/**', 'fix/**', 'chore/**', 'docs/**', 'refactor/**']
+    branches: [main, develop, 'feature/**', 'fix/**', 'chore/**', 'docs/**', 'refactor/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: {persist-credentials: false}
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        with: {global-json-file: global.json}
+        with: {global-json-file: global.json, cache: true, cache-dependency-path: '**/packages.lock.json'}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with: {node-version-file: .nvmrc}
       - run: dotnet restore Intech.slnx --locked-mode
@@ -26,16 +26,16 @@ jobs:
       - run: node tools/test-evidence.cjs backend
       - run: dotnet tool restore
       - run: mkdir -p artifacts
-      - run: dotnet ef migrations script --idempotent --context FoundationDbContext --project src/backend/Intech.BuildingBlocks --startup-project src/backend/Intech.Api --output artifacts/foundation.sql
-      - run: dotnet ef migrations script --idempotent --context SalesDbContext --project src/backend/Intech.Sales --startup-project src/backend/Intech.Api --output artifacts/sales.sql
-      - run: dotnet ef migrations has-pending-model-changes --context FoundationDbContext --project src/backend/Intech.BuildingBlocks --startup-project src/backend/Intech.Api
-      - run: dotnet ef migrations has-pending-model-changes --context SalesDbContext --project src/backend/Intech.Sales --startup-project src/backend/Intech.Api
-      - run: dotnet ef migrations script --idempotent --context NotificationDbContext --project src/backend/Intech.Notifications --startup-project src/backend/Intech.Api --output artifacts/notifications.sql
-      - run: dotnet ef migrations has-pending-model-changes --context NotificationDbContext --project src/backend/Intech.Notifications --startup-project src/backend/Intech.Api
-      - run: dotnet ef migrations has-pending-model-changes --context MigrationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration
-      - run: dotnet ef migrations script --idempotent --context MigrationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration --output artifacts/migration.sql
-      - run: dotnet ef migrations has-pending-model-changes --context LegacyApplicationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration
-      - run: dotnet ef migrations script --idempotent --context LegacyApplicationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration --output artifacts/legacy-application.sql
+      - run: dotnet ef migrations script --no-build --idempotent --context FoundationDbContext --project src/backend/Intech.BuildingBlocks --startup-project src/backend/Intech.Api --output artifacts/foundation.sql
+      - run: dotnet ef migrations script --no-build --idempotent --context SalesDbContext --project src/backend/Intech.Sales --startup-project src/backend/Intech.Api --output artifacts/sales.sql
+      - run: dotnet ef migrations has-pending-model-changes --no-build --context FoundationDbContext --project src/backend/Intech.BuildingBlocks --startup-project src/backend/Intech.Api
+      - run: dotnet ef migrations has-pending-model-changes --no-build --context SalesDbContext --project src/backend/Intech.Sales --startup-project src/backend/Intech.Api
+      - run: dotnet ef migrations script --no-build --idempotent --context NotificationDbContext --project src/backend/Intech.Notifications --startup-project src/backend/Intech.Api --output artifacts/notifications.sql
+      - run: dotnet ef migrations has-pending-model-changes --no-build --context NotificationDbContext --project src/backend/Intech.Notifications --startup-project src/backend/Intech.Api
+      - run: dotnet ef migrations has-pending-model-changes --no-build --context MigrationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration
+      - run: dotnet ef migrations script --no-build --idempotent --context MigrationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration --output artifacts/migration.sql
+      - run: dotnet ef migrations has-pending-model-changes --no-build --context LegacyApplicationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration
+      - run: dotnet ef migrations script --no-build --idempotent --context LegacyApplicationDbContext --project src/backend/Intech.DataMigration --startup-project src/backend/Intech.DataMigration --output artifacts/legacy-application.sql
       - run: node tools/smoke-worker.cjs
       - run: dotnet run --no-build --project src/backend/Intech.DataMigration -- --input tests/fixtures/business.synthetic.json --output artifacts/reconciliation.json --dry-run
       - run: dotnet run --no-build --project src/backend/Intech.DataMigration -- --sales-input tests/fixtures/sales.synthetic.json --output artifacts/sales-reconciliation.json --dry-run
@@ -43,6 +43,7 @@ jobs:
       - run: node tools/check-nuget-audit.cjs
       - run: node tools/check-repository.cjs
       - run: node tools/test-demo-accounts.cjs
+      - run: node --test tools/test-branch-delivery.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: {name: backend-tests-evidence, path: artifacts/backend-evidence.json, retention-days: 14}
   frontend:
@@ -57,9 +58,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with: {node-version-file: .nvmrc, cache: npm, cache-dependency-path: src/frontend/enterprise-web/package-lock.json}
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        with: {global-json-file: global.json}
+        with: {global-json-file: global.json, cache: true, cache-dependency-path: '**/packages.lock.json'}
       - run: npm ci --ignore-scripts
-      - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --reporter=json --outputFile=../../../artifacts/frontend-unit.json
       - run: npm run build

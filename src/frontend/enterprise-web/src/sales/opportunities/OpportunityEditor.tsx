@@ -1,4 +1,5 @@
 import { useDraftSession } from './DraftSession';
+import { useFormContinuation } from './formContinuation';
 import { classificationOptions } from '../classification';
 import { useRef, useState } from 'react';
 import { Alert, Box, Button, Stack, TextField } from '@mui/material';
@@ -11,9 +12,11 @@ import { vietnamToday } from '../money';
 
 export function opportunityPayload(v: Record<string, string>): OpportunityInput { return { classification:v.classification||null, customerId: v.customerId, companyId: v.companyId, businessUnitId: v.businessUnitId || null, ownerId: v.ownerId, name: v.name, value: v.value, closeDate: v.closeDate, service: v.service, team: v.team, source: v.source, sourceDetail: v.sourceDetail, contactName: v.contactName, contactPosition: v.contactPosition, contactPhone: v.contactPhone, contactEmail: v.contactEmail, request: v.request, note: v.note, nextAction: v.nextAction, nextDate: v.nextDate || null }; }
 export default function OpportunityEditor({ opportunity, onSaved }: { opportunity?: Opportunity; onSaved: () => void }) {
-  const lookup = useLookups(); const catalog = useCatalogs(); const cache = useQueryClient(); const [version] = useState(opportunity?.version); const [search, setSearch] = useState(''); const [customerSearch, setCustomerSearch] = useState('');
+  const lookup = useLookups(); const catalog = useCatalogs(); const cache = useQueryClient(); const [search, setSearch] = useState(''); const [customerSearch, setCustomerSearch] = useState('');
   const customers = useSalesQuery<Page<Customer>>(['customer-selector', customerSearch], '/customers' + queryString({ search: customerSearch, page: 1, size: 25 }), !opportunity);
-  const [values, setValues] = useState<Record<string, string>>(() => opportunity ? toValues(opportunityPayload(toValues(opportunity))) : { classification:'', customerId: '', companyId: '', businessUnitId: '', ownerId: '', name: '', value: '', closeDate: vietnamToday(), service: '', team: '', source: '', sourceDetail: '', contactName: '', contactPosition: '', contactPhone: '', contactEmail: '', request: '', note: '', nextAction: '', nextDate: '' });
+  const initial = opportunity ? toValues(opportunityPayload(toValues(opportunity))) : { classification:'', customerId: '', companyId: '', businessUnitId: '', ownerId: '', name: '', value: '', closeDate: vietnamToday(), service: '', team: '', source: '', sourceDetail: '', contactName: '', contactPosition: '', contactPhone: '', contactEmail: '', request: '', note: '', nextAction: '', nextDate: '' };
+  const form = useFormContinuation(initial, opportunity?.version, opportunity && `PUT:/opportunities/${opportunity.id}`);
+  const { values, setValues } = form;
   const [pending, setPending] = useState(false); const [error, setError] = useState<Error | null>(null);
   const draft=useDraftSession(values,setValues,!opportunity);
   const customerRequest = useRef(0);
@@ -40,17 +43,39 @@ export default function OpportunityEditor({ opportunity, onSaved }: { opportunit
   const customerOptions = customers.data?.items ?? [];
   const visibleCustomers = selectedCustomer.data && !customerOptions.some(customer => customer.id === selectedCustomer.data?.id)
     ? [selectedCustomer.data, ...customerOptions] : customerOptions;
-  const specs: FieldSpec[] = [{name:'classification',label:'Phân loại dự án',type:'select',options:classificationOptions},{ name: 'name', label: 'Tên cơ hội / dự án', required: true, wide: true }, ...(!opportunity ? [{ name: 'customerId', label: 'Khách hàng', required: true, type: 'select' as const, wide: true, options: visibleCustomers.map(c => ({ value: c.id, label: c.name })) }] : []), ...scopeFields(lookup.data, values, !!opportunity), { name: 'value', label: 'Giá trị dự kiến', type: 'money', required: true }, { name: 'closeDate', label: 'Ngày chốt dự kiến', type: 'date', required: true }, { name: 'service', label: 'Dịch vụ', type: 'select', required: true, options: catalog.data.services.map(s => ({ value: s, label: s })) }, { name: 'team', label: 'Đội kinh doanh', type: 'select', required: true, options: catalog.data.teams.map(s => ({ value: s, label: s })) }, { name: 'source', label: 'Nguồn cơ hội', type: 'select', required: true, options: catalog.data.sources.map(s => ({ value: s, label: sourceLabels[s] || s })) }, { name: 'sourceDetail', label: 'Chi tiết nguồn' }, { name: 'contactName', label: 'Đầu mối liên hệ', required: true }, { name: 'contactPosition', label: 'Chức vụ', required: true }, { name: 'contactPhone', label: 'Điện thoại liên hệ', required: true }, { name: 'contactEmail', label: 'Email liên hệ', type: 'email' }, { name: 'request', label: 'Yêu cầu khách hàng', type: 'textarea', wide: true }, { name: 'nextAction', label: 'Việc tiếp theo', wide: true }, { name: 'nextDate', label: 'Hạn việc tiếp theo', type: 'date' }, { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true }];
+  const specs: FieldSpec[] = [
+    { name: 'name', label: 'Tên cơ hội / dự án', required: true, wide: true },
+    ...(!opportunity ? [{ name: 'customerId', label: 'Khách hàng', required: true, type: 'select' as const, wide: true, options: visibleCustomers.map(c => ({ value: c.id, label: c.name })) }] : []),
+    ...scopeFields(lookup.data, values, !!opportunity),
+    { name: 'classification', label: 'Phân loại dự án', type: 'select', options: classificationOptions },
+    { name: 'service', label: 'Dịch vụ', type: 'select', required: true, options: catalog.data.services.map(s => ({ value: s, label: s })) },
+    { name: 'team', label: 'Đội kinh doanh', type: 'select', required: true, options: catalog.data.teams.map(s => ({ value: s, label: s })) },
+    { name: 'value', label: 'Giá trị dự kiến', type: 'money', required: true },
+    { name: 'closeDate', label: 'Ngày chốt dự kiến', type: 'date', required: true },
+    { name: 'source', label: 'Nguồn cơ hội', type: 'select', required: true, options: catalog.data.sources.map(s => ({ value: s, label: sourceLabels[s] || s })) },
+    { name: 'sourceDetail', label: 'Chi tiết nguồn' },
+    { name: 'contactName', label: 'Đầu mối liên hệ', required: true },
+    { name: 'contactPosition', label: 'Chức vụ', required: true },
+    { name: 'contactPhone', label: 'Điện thoại liên hệ', required: true },
+    { name: 'contactEmail', label: 'Email liên hệ', type: 'email' },
+    { name: 'request', label: 'Yêu cầu khách hàng', type: 'textarea', wide: true },
+    { name: 'nextAction', label: 'Việc tiếp theo' },
+    { name: 'nextDate', label: 'Hạn việc tiếp theo', type: 'date' },
+    { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true },
+  ];
   return <Panel title={opportunity ? 'Sửa cơ hội' : 'Thông tin tiếp nhận'}>
     {draft.ui}
+    {opportunity && <Box sx={{ typography: 'caption', color: 'text.secondary' }}>Nội dung chưa lưu được giữ khi đóng biểu mẫu trong phiên này.</Box>}
+    {form.changedOnServer && <Alert severity="warning" action={<Button onClick={form.reset}>Nạp dữ liệu mới</Button>}>Cơ hội đã thay đổi trên máy chủ. Đối chiếu phần đang nhập trước khi nạp lại.</Alert>}
     {(opportunity || draft.ready) && <Stack component="form" gap={2} sx={{ mt: opportunity ? 0 : 2 }} onSubmit={async event => {
       event.preventDefault();
-      if (pending || loadingCustomer) return;
+      if (pending || loadingCustomer || form.changedOnServer) return;
       setPending(true);
       setError(null);
       try {
-        if (opportunity) await salesApi('/opportunities/' + opportunity.id, 'PUT', opportunityPayload(values), version);
+        if (opportunity) await salesApi('/opportunities/' + opportunity.id, 'PUT', opportunityPayload(values), form.baseVersion);
         else await draft.promote();
+        form.clear();
         draft.markClean();
         await cache.invalidateQueries({ queryKey: ['sales'] });
         onSaved();
@@ -70,7 +95,7 @@ export default function OpportunityEditor({ opportunity, onSaved }: { opportunit
       <QueryState error={error}/>
       {error && <Alert severity="info">Nội dung vẫn được giữ để bạn đối chiếu và sửa.</Alert>}
       <Stack direction="row" justifyContent="flex-end" sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', py: 1, zIndex: 1 }}>
-        <Button variant="contained" type="submit" disabled={pending || loadingCustomer}>
+        <Button variant="contained" color="success" type="submit" disabled={pending || loadingCustomer || form.changedOnServer}>
           {pending ? 'Đang lưu…' : opportunity ? 'Lưu cơ hội' : 'Tạo cơ hội'}
         </Button>
       </Stack>

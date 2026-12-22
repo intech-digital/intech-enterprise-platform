@@ -14,7 +14,7 @@ test('P09 accessibility keyboard safety and synthetic screenshots',async({page},
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
     if(name==='draft'){
       const input=field(page,'Tên cơ hội / dự án');await input.focus();await expect(input).toBeFocused();await page.keyboard.press('Tab');await expect(input).not.toBeFocused();
-      await input.fill('<img src=x onerror="window.__qaXss=1">');await expect(page.getByRole('status')).toContainText('Đã lưu bản nháp');await page.reload();await expect(input).toHaveValue('<img src=x onerror="window.__qaXss=1">');expect(await page.evaluate(()=>Reflect.get(window,'__qaXss'))).toBeUndefined();
+      await input.fill('<img src=x onerror="window.__qaXss=1">');await expect(page.getByRole('status')).toContainText('Đã tự lưu');await page.reload();await expect(input).toHaveValue('<img src=x onerror="window.__qaXss=1">');expect(await page.evaluate(()=>Reflect.get(window,'__qaXss'))).toBeUndefined();
     }
   }
   fs.writeFileSync(path.resolve('../../../artifacts/phase09-accessibility-'+info.project.name+'.json'),JSON.stringify({automatedScan:true,manualKeyboardByAutomation:true,independentVisualReview:false,checks},null,2));

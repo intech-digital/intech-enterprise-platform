@@ -1,0 +1,19 @@
+[Unit]
+Description=Intech verified branch delivery
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/intech-enterprise-platform/delivery
+ExecStart=/usr/bin/python3 -B /opt/intech-enterprise-platform/delivery/operator/branch_delivery.py
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+CPUQuota=20%
+MemoryMax=256M
+TasksMax=64
+TimeoutStartSec=15min

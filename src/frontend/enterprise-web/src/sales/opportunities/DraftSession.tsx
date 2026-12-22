@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useBlocker, useSearchParams } from 'react-router-dom';
+import { useBlocker, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import { CoreError } from '../../core-api';
 import { queryString, salesApi, salesError } from '../api';
@@ -45,7 +45,6 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
   const mounted = useRef(true);
   const finished = useRef(false);
   const promoting = useRef(false);
-  const discarding = useRef(false);
   const leaving = useRef(false);
   const [ready, setReady] = useState(!enabled || fresh && !requested);
   const [saving, setSaving] = useState(false);
@@ -54,7 +53,6 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
   const [savedAt, setSavedAt] = useState('');
   const [restored, setRestored] = useState(false);
   const [retryLoad, setRetryLoad] = useState(0);
-  const [discard, setDiscard] = useState(false);
   const [retry, setRetry] = useState(0);
   const currentSignature = signature(values);
   const dirty = enabled && ready && (currentSignature !== confirmed.current || firstWrite.current != null);
@@ -89,7 +87,7 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
   }, [company, enabled, fresh, requested, retryLoad, setParams, unit]);
 
   const save = useCallback(async (): Promise<DraftView | null> => {
-    if (!enabled || !ready || finished.current || discarding.current) return identity.current;
+    if (!enabled || !ready || finished.current) return identity.current;
     if (conflict.current) throw new Error('Hãy đối chiếu bản nháp trên máy chủ trước khi lưu tiếp.');
     if (!navigator.onLine) throw new TypeError('Mất kết nối');
     if (flight.current) return flight.current;
@@ -175,13 +173,13 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
       const next = new URLSearchParams(nextLocation.search);
       if (next.get('draft') === identity.current?.id || nextLocation.search === currentLocation.search) return false;
     }
-    const shouldFlush = promoting.current || discarding.current || Boolean(flight.current) || firstWrite.current != null || signature(latest.current) !== confirmed.current;
+    const shouldFlush = promoting.current || Boolean(flight.current) || firstWrite.current != null || signature(latest.current) !== confirmed.current;
     leaving.current = shouldFlush;
     return shouldFlush;
   });
   const [leaveError, setLeaveError] = useState<Error | null>(null);
   useEffect(() => {
-    if (blocker.state !== 'blocked' || promoting.current || discarding.current) return;
+    if (blocker.state !== 'blocked' || promoting.current) return;
     let active = true;
     void save().then(() => { if (active) blocker.proceed(); }).catch((reason: unknown) => {
       if (active) setLeaveError(reason instanceof Error ? reason : new Error('Không lưu được bản nháp'));
@@ -215,52 +213,27 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
     setSavedAt(draft.updatedAt);
     setError(null);
   };
-  const changeDraft = () => {
-    const next = new URLSearchParams(params);
-    next.delete('draft');
-    next.set('fresh', creationId());
-    setParams(next);
-  };
   const ui = enabled && <Stack gap={1}>
     <Typography role="status" variant="body2" color={error ? 'error.main' : 'text.secondary'}>
-      {!ready ? error ? 'Chưa mở được bản nháp' : 'Đang tìm bản đang nhập…'
+      {!ready ? error ? 'Chưa mở được nội dung đang nhập' : 'Đang khôi phục biểu mẫu…'
         : !online ? 'Mất mạng — thay đổi mới chưa được lưu'
-        : saving ? 'Đang lưu bản nháp…'
+        : saving ? 'Đang tự lưu…'
         : conflict.current ? 'Có thay đổi từ phiên khác'
         : error ? 'Không thể lưu thay đổi mới'
         : dirty ? 'Đang chờ tự lưu…'
-        : savedAt ? 'Đã lưu bản nháp lúc ' + new Date(savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-        : 'Thay đổi sẽ được lưu tự động'}
+        : savedAt ? 'Đã tự lưu lúc ' + new Date(savedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        : 'Tự lưu khi đang nhập'}
     </Typography>
     {restored && <Typography variant="caption">Đã khôi phục bản đang nhập.</Typography>}
     {error && <Alert severity="error">{salesError(error)} {conflict.current
       ? <Button onClick={() => { void reload().catch(setError); }}>Nạp bản máy chủ sau đối chiếu</Button>
       : <Button onClick={() => { if (ready) { setRetry(0); void save().catch(() => {}); } else setRetryLoad(n => n + 1); }}>Thử lại</Button>}</Alert>}
-    {(restored || requested || savedAt || !ready && error) && <Stack direction="row" flexWrap="wrap" gap={1}>
-      <Button component={Link} to="/sales/drafts">Chọn bản nháp khác</Button>
-      {(!fresh || requested) && <Button onClick={changeDraft}>Tạo bản mới</Button>}
-      {identity.current && <Button color="error" disabled={saving} onClick={() => setDiscard(true)}>Bỏ bản nháp</Button>}
-    </Stack>}
-    <Dialog open={discard} onClose={() => setDiscard(false)}>
-      <DialogTitle>Bỏ bản nháp?</DialogTitle>
-      <DialogContent>Dữ liệu đang nhập trong bản nháp này sẽ bị bỏ.</DialogContent>
-      <DialogActions>
-        <Button onClick={() => setDiscard(false)}>Giữ lại</Button>
-        <Button color="error" disabled={saving} onClick={() => {
-          const current = identity.current;
-          if (!current || flight.current || discarding.current) return;
-          discarding.current = true;
-          setSaving(true);
-          void salesApi('/drafts/' + current.id, 'DELETE', undefined, current.version).then(() => {
-            markClean();
-            changeDraft();
-          }).catch((reason: unknown) => {
-            if (reason instanceof CoreError && reason.status === 412) conflict.current = true;
-            setError(reason instanceof Error ? reason : new Error('Không bỏ được bản nháp'));
-          }).finally(() => { discarding.current = false; setSaving(false); setDiscard(false); });
-        }}>Xác nhận bỏ</Button>
-      </DialogActions>
-    </Dialog>
+    {!ready && error && requested && <Button onClick={() => {
+      const next = new URLSearchParams(params);
+      next.delete('draft');
+      next.delete('fresh');
+      setParams(next, { replace: true });
+    }}>Mở biểu mẫu hiện tại</Button>}
     <Dialog open={blocker.state === 'blocked' && Boolean(leaveError)}>
       <DialogTitle>Chưa lưu được thay đổi mới</DialogTitle>
       <DialogContent>{salesError(leaveError)} Nội dung vẫn còn trong biểu mẫu.</DialogContent>

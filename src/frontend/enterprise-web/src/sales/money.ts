@@ -1,6 +1,6 @@
 // Decimal values remain lexical strings from the JSON response, before JS Number can round them.
 class JsonNumber { constructor(readonly source: string) {} }
-const decimalKeys = new Set(['value', 'amount', 'quoteValue', 'priceAsked', 'priceOffered', 'contractValue', 'monthActual', 'ytdActual', 'yearActual', 'monthTarget', 'ytdTarget', 'yearTarget', 'pipeline', 'nearValue', 'wonValue', 'lostValue', 'totalValue', 'openValue', 'waitingValue', 'activePipeline', 'explicitWonYear', 'months']);
+const decimalKeys = new Set(['value', 'amount', 'quoteValue', 'priceAsked', 'priceOffered', 'contractValue', 'monthActual', 'ytdActual', 'yearActual', 'monthTarget', 'ytdTarget', 'yearTarget', 'pipeline', 'nearValue', 'wonValue', 'lostValue', 'totalValue', 'openValue', 'waitingValue', 'activePipeline', 'explicitWonYear', 'months', 'actualMonths']);
 export function decodeSalesJson(text: string): unknown {
   const raw: unknown = JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) => {
     if (typeof value !== 'number') return value;
