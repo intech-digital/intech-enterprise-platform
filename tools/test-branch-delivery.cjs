@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { checkManifest, mergeFor } = require('./branch-delivery.cjs');
+const { verifyBranchRun } = require('./branch-ci-proof.cjs');
 const repository = 'intech-digital/intech-enterprise-platform';
 const sha = 'a'.repeat(40);
 const repo = { full_name: repository };
@@ -35,4 +36,15 @@ test('Delivery accepts only the exact tested Private image digests', () => {
   assert.throws(() => checkManifest({ ...manifest, gitCommit: 'c'.repeat(40) }, sha));
   manifest.images[0].immutable = 'ghcr.io/intech-digital/intech-api:latest';
   assert.throws(() => checkManifest(manifest, sha));
+});
+
+test('Serial runner delivery waits for every reusable CI job before publication', async () => {
+  const run = { name: 'Branch Delivery', event: 'push', head_branch: 'develop', head_sha: sha, head_repository: repo };
+  const names = ['foundation / backend', 'foundation / frontend', 'foundation / secrets', 'packaging / containers',
+    'packaging / rehearsal (packaging)', 'packaging / rehearsal (staging)', 'packaging / rehearsal (production)'];
+  const jobs = names.map(name => ({ name, status: 'completed', conclusion: 'success' }));
+  const api = async route => route.includes('/jobs?') ? { jobs } : run;
+  assert.deepEqual(await verifyBranchRun(api, repository, 'develop', sha, '123'), { foundation: 123, packaging: 123 });
+  jobs[6].conclusion = 'failure';
+  await assert.rejects(verifyBranchRun(api, repository, 'develop', sha, '123'));
 });

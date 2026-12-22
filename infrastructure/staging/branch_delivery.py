@@ -150,7 +150,8 @@ def verify_historical(config, current, owned):
     require(baseline['originalSha256'] == hashlib.sha256(original.read_bytes()).hexdigest())
     historical = {row['id']: row for row in baseline['containers']['output'] if row['project'] not in owned}
     external = {key: row for key, row in current.items() if row['project'] not in owned}
-    unchanged(historical, external)
+    require(historical.keys() <= external.keys())
+    unchanged(historical, {key: external[key] for key in historical})
 
 
 def verify_runtime(project, migrations):

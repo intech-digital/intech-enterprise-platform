@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { verifyBranchRun } = require('./branch-ci-proof.cjs');
 
 const repository = 'intech-digital/intech-enterprise-platform';
 const targets = { develop: 'staging', main: 'production' };
@@ -54,22 +55,10 @@ async function plan(branch, sha) {
     console.log('No eligible merged pull request. Deployment request was not created.');
     return null;
   }
-  const workflows = ['Foundation CI', 'Packaging CI'];
-  const deadline = Date.now() + 20 * 60 * 1000;
-  while (Date.now() < deadline) {
-    if (await head(branch) !== sha) return null;
-    const runs = await api('/actions/runs?head_sha=' + sha + '&per_page=50');
-    const checks = workflows.map(name => runs.workflow_runs.find(run => run.name === name &&
-      run.event === 'push' && run.head_branch === branch && run.head_sha === sha &&
-      run.head_repository?.full_name === repository));
-    if (checks.some(run => run?.status === 'completed' && run.conclusion !== 'success')) throw Error('Required source CI failed');
-    if (checks.every(run => run?.status === 'completed' && run.conclusion === 'success')) {
-      return { branch, commit: sha, target: targets[branch], pull: merge.number, source: branch === 'main' ? merge.head.sha : sha,
-        ci: { foundation: checks[0].id, packaging: checks[1].id } };
-    }
-    await new Promise(resolve => setTimeout(resolve, 15000));
-  }
-  throw Error('Timed out waiting for exact-source CI');
+  if (await head(branch) !== sha) return null;
+  const ci = await verifyBranchRun(route => api(route.slice(endpoint.length)), repository, branch, sha, process.env.GITHUB_RUN_ID);
+  return { branch, commit: sha, target: targets[branch], pull: merge.number,
+    source: branch === 'main' ? merge.head.sha : sha, ci };
 }
 
 async function ledger(target) {
