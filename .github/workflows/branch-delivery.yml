@@ -8,13 +8,19 @@ concurrency:
   cancel-in-progress: true
 jobs:
   foundation:
+    if: github.ref == 'refs/heads/develop'
     permissions: {contents: read}
     uses: ./.github/workflows/ci.yml
   packaging:
+    if: github.ref == 'refs/heads/develop'
     permissions: {contents: read}
     uses: ./.github/workflows/packaging.yml
   queue:
     needs: [foundation, packaging]
+    if: >-
+      ${{ !cancelled() &&
+          ((github.ref == 'refs/heads/develop' && needs.foundation.result == 'success' && needs.packaging.result == 'success') ||
+           (github.ref == 'refs/heads/main' && needs.foundation.result == 'skipped' && needs.packaging.result == 'skipped')) }}
     runs-on: ${{ vars.INTECH_CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 28
     permissions: {contents: write, actions: read, packages: write, pull-requests: read}

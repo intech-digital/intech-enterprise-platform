@@ -31,6 +31,19 @@ public sealed class MigrationSnapshotTests
         var source=new Fake();await Assert.ThrowsAsync<MigrationFault>(()=>new SourceDiscovery(source,Approval with{BusinessExport=false}).Extract(Vault()));Assert.Equal(0,source.Calls);
     }
     [Fact]
+    public async Task Snapshot_comparison_reports_added_changed_removed_and_missing_collections_without_values()
+    {
+        var vault = Vault();
+        var before = await new SourceDiscovery(new Fake { Documents = "[\"0\",[\"removed\",\"old-only\",\"changed\",\"old\",\"same\",\"same\"]]" }, Approval).Extract(vault);
+        var after = await new SourceDiscovery(new Fake { Documents = "[\"0\",[\"added\",\"new-only\",\"changed\",\"new\",\"same\",\"same\"]]" }, Approval with { FileExport = false }).Extract(vault);
+        var report = SnapshotComparison.Compare(vault, before, after);
+        Assert.Equal(new CollectionDifference("docs", true, 1, 1, 1, 1), report.Collections.Single(x => x.Collection == "docs"));
+        Assert.Equal(new CollectionDifference("files", false, null, null, null, null), report.Collections.Single(x => x.Collection == "files"));
+        Assert.False(report.CompleteCoverage);
+        Assert.DoesNotContain("new-only", JsonSerializer.Serialize(report), StringComparison.Ordinal);
+        Assert.Throws<MigrationFault>(() => SnapshotComparison.Compare(vault, before, after with { SourceIdentity = new string('b', 64) }));
+    }
+    [Fact]
     public void CRM_flat_and_backup_preview_are_non_destructive_and_share_quality_rules()
     {
         var flat="{\"customers/synthetic\":{\"name\":\"Synthetic\",\"unit\":\"ISV\"}}"u8.ToArray();var one=MigrationCompatibility.PreviewCrm(flat);var backup=JsonSerializer.SerializeToUtf8Bytes(new{docs=JsonSerializer.Deserialize<JsonElement>(flat),more=false,upto=1});var two=MigrationCompatibility.PreviewCrm(backup);
@@ -46,6 +59,7 @@ public sealed class MigrationSnapshotTests
     private sealed class Fake:IReadOnlyRedis
     {
         public int Calls{get;private set;}public bool DenyHash{get;init;}public string Change{get;init;}="";private int hashReads,watermarks;
+        public string? Documents { get; init; }
         public Task<JsonElement> Read(string[] command,CancellationToken ct=default)
         {
             RedisSource.DemandCommand(command,"qlkd:");Calls++;var value="0";
@@ -55,6 +69,9 @@ public sealed class MigrationSnapshotTests
                 case "TTL":value="-1";break;
                 case "SCAN":value="[\"0\",[]]";break;
                 case "GET":value=Change=="watermark"&&++watermarks>2?"\"2\"":"\"1\"";break;
+                case "HLEN" when command[1] == "qlkd:docs" && Documents is not null:
+                    value = (JsonDocument.Parse(Documents).RootElement[1].GetArrayLength() / 2).ToString(System.Globalization.CultureInfo.InvariantCulture); break;
+                case "HSCAN" when command[1] == "qlkd:docs" && Documents is not null: value = Documents; break;
                 case "HSCAN":if(DenyHash)throw new MigrationFault("source_capability_denied");hashReads++;value=Change=="hash"&&hashReads>6?"[\"0\",[\"synthetic\",\"changed\"]]":"[\"0\",[]]";break;
             }
             return Task.FromResult(JsonDocument.Parse(value).RootElement.Clone());
