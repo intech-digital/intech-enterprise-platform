@@ -1,11 +1,14 @@
 [extend]
 useDefault = true
 
-# The deployment ledger records the immutable source tag of each private image.
+# The deployment ledger records commit-derived tags for each private image.
 [[allowlists]]
 description = "Generated CI image tags in the deployment ledger"
 targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^delivery\.json$''']
 regexTarget = "line"
-regexes = ['''^\s*"releaseCandidate": "ghcr\.io/intech-digital/intech-(api|maintenance|web|worker):ci-[a-f0-9]{40}",?\s*$''']
+regexes = [
+  '''^\s*"releaseCandidate": "ghcr\.io/intech-digital/intech-(api|maintenance|web|worker):ci-[a-f0-9]{40}",?\s*$''',
+  '''^\s*"source": "ghcr\.io/intech-digital/intech-(api|maintenance|web|worker):[a-f0-9]{40}",?\s*$''',
+]
