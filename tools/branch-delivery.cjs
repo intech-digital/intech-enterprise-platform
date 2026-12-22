@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { verifyBranchRun } = require('./branch-ci-proof.cjs');
+const { verifyBranchRun, verifyCompletedStagingRun } = require('./branch-ci-proof.cjs');
 
 const repository = 'intech-digital/intech-enterprise-platform';
 const targets = { develop: 'staging', main: 'production' };
@@ -56,9 +56,12 @@ async function plan(branch, sha) {
     return null;
   }
   if (await head(branch) !== sha) return null;
-  const ci = await verifyBranchRun(route => api(route.slice(endpoint.length)), repository, branch, sha, process.env.GITHUB_RUN_ID);
-  return { branch, commit: sha, target: targets[branch], pull: merge.number,
-    source: branch === 'main' ? merge.head.sha : sha, ci };
+  const context = { branch, commit: sha, target: targets[branch], pull: merge.number,
+    source: branch === 'main' ? merge.head.sha : sha };
+  if (branch === 'develop') {
+    context.ci = await verifyBranchRun(route => api(route.slice(endpoint.length)), repository, branch, sha, process.env.GITHUB_RUN_ID);
+  }
+  return context;
 }
 
 async function ledger(target) {
@@ -77,9 +80,11 @@ async function writeRequest(context) {
     manifest = JSON.parse(fs.readFileSync('artifacts/release-manifest.json'));
   } else {
     const staged = (await ledger('staging')).request;
-    if (staged?.target !== 'staging' || staged.commit !== context.source) throw Error('Merge source has no matching Staging candidate');
+    if (staged?.repository !== repository || staged.target !== 'staging' || staged.branch !== 'develop' ||
+        staged.commit !== context.source || staged.source !== context.source) throw Error('Merge source has no matching Staging candidate');
     const [staging, production] = await Promise.all([api('/git/commits/' + context.source), api('/git/commits/' + context.commit)]);
     if (staging.tree.sha !== production.tree.sha) throw Error('Production source differs from the staged tree');
+    context.ci = await verifyCompletedStagingRun(route => api(route.slice(endpoint.length)), repository, context.source, staged.ci);
     manifest = staged.manifest;
   }
   checkManifest(manifest, context.source);
