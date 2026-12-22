@@ -2,6 +2,7 @@
 // Called only by the protected, manually dispatched release workflow after both CI workflows succeed.
 const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path'),crypto=require('node:crypto');
 const {verifyPackage,decideTags}=require('./release-package-policy.cjs');
+const {verifyBranchRun}=require('./branch-ci-proof.cjs');
 let stage='trust';
 const repository='intech-digital/intech-enterprise-platform',version=process.env.RELEASE_VERSION,sha=process.env.RELEASE_SOURCE_SHA||process.env.GITHUB_SHA,sourceRoot=process.env.RELEASE_SOURCE_ROOT||'.';
 const branchDelivery=process.env.RELEASE_CHANNEL==='staging';
@@ -20,12 +21,14 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
   const repo=await api('/repos/'+repository);if(repo.private!==true||repo.full_name!==repository)throw Error('Repository visibility mismatch');
   if(sha!==process.env.GITHUB_SHA){const comparison=await api('/repos/'+repository+'/compare/'+sha+'...'+process.env.GITHUB_SHA);if(comparison.status!=='ahead'&&comparison.status!=='identical')throw Error('Release source is not an approved main ancestor');}
   const runs=await api('/repos/'+repository+'/actions/runs?head_sha='+sha+'&per_page=100');
-  for(const name of ['Foundation CI','Packaging CI'])if(!runs.workflow_runs.some(r=>r.name===name&&r.head_sha===sha&&r.event==='push'&&r.head_branch===sourceBranch&&r.status==='completed'&&r.conclusion==='success'))throw Error('Required exact-source CI is not successful');
+  let branchCi=null;
+  if(branchDelivery)branchCi=await verifyBranchRun(api,repository,sourceBranch,sha,process.env.GITHUB_RUN_ID);
+  else for(const name of ['Foundation CI','Packaging CI'])if(!runs.workflow_runs.some(r=>r.name===name&&r.head_sha===sha&&r.event==='push'&&r.head_branch===sourceBranch&&r.status==='completed'&&r.conclusion==='success'))throw Error('Required exact-source CI is not successful');
   if(sha!==process.env.GITHUB_SHA){const automation=await api('/repos/'+repository+'/actions/runs?head_sha='+process.env.GITHUB_SHA+'&per_page=100');for(const name of ['Foundation CI','Packaging CI'])if(!automation.workflow_runs.some(r=>r.name===name&&r.head_sha===process.env.GITHUB_SHA&&r.event==='push'&&r.head_branch==='main'&&r.conclusion==='success'))throw Error('Release automation CI has not passed');}
   if(process.argv[2]==='verify'){
     const packaging=runs.workflow_runs.find(r=>r.name==='Packaging CI'&&r.head_sha===sha&&r.event==='push'&&r.head_branch===sourceBranch&&r.conclusion==='success');
     const foundation=runs.workflow_runs.find(r=>r.name==='Foundation CI'&&r.head_sha===sha&&r.event==='push'&&r.head_branch===sourceBranch&&r.conclusion==='success');
-    fs.mkdirSync('artifacts',{recursive:true});fs.writeFileSync('artifacts/verified-ci-run.json',JSON.stringify({gitCommit:sha,packagingRunId:packaging.id,foundationRunId:foundation.id}));
+    fs.mkdirSync('artifacts',{recursive:true});fs.writeFileSync('artifacts/verified-ci-run.json',JSON.stringify({gitCommit:sha,packagingRunId:branchCi?.packaging??packaging.id,foundationRunId:branchCi?.foundation??foundation.id}));
     console.log('PASS: Private company repository and both exact-source trusted CI workflows verified.');return;
   }
   if(process.argv[2]!=='publish')throw Error('Unknown release operation');

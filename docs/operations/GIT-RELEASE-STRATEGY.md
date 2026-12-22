@@ -10,6 +10,8 @@ Tác vụ triển khai trong LAN đọc các ref `delivery/staging` và `deliver
 
 Đã thử cấu hình main protection: GitHub HTTP403 yêu cầu nâng gói hoặc chuyển public. Giữ Private; branch protection BLOCKED bởi gói hiện tại. Không tự nâng gói hoặc đổi visibility. PR/CI và exact-SHA release gate vẫn hoạt động, nhưng chưa phải server-enforced branch protection.
 
+Khi dùng runner CI riêng, hai bộ Foundation và Packaging được gọi lại như reusable workflows. Job phát hành phụ thuộc vào kết quả cả hai để một runner tuần tự không bị chiếm bởi job chờ. Runner nằm trong máy ảo Linux Docker riêng, 4 vCPU, giới hạn container 10 GiB RAM, đĩa ảo 38 GiB trong ngân sách 50 GiB; truy cập mạng nội bộ bị chặn tại namespace của container máy ảo. Biến repository `INTECH_CI_RUNNER` chọn runner. Bundle image dùng thư mục riêng theo run/attempt trên máy ảo, tránh upload lại tệp lớn. Kiểm thử PR từ nhánh cùng repository chỉ chạy trong phạm vi đó; mã từ fork không chạy trên runner riêng. Việc vận hành runner lâu dài vẫn cần kiểm soát quyền ghi của thành viên repository.
+
 Trước commit: actual staged paths/fixtures/diff secret scan; source và full history scan. Git ignore không bảo vệ tracked file; Docker context phải export/review riêng. Không actual data/config/approval/backup/log/trace trong source.
 
 RC v0.1.0-rc.1 là Private prerelease. Manual release workflow chỉ main, kiểm Foundation+Packaging CI PASS đúng SHA từ trusted push, build OCI revision, scan trước push. SHA/RC tags không dùng latest; kiểm Private identity, OCI provenance và pull bằng digest, đính kèm manifest/SBOM/scan sanitize. Workflow serialize, không ghi đè tag; chỉ reuse tag khi digest/provenance khớp. GHCR tags không phải khóa bất biến phía server, digest là định danh triển khai.

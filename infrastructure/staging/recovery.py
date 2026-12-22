@@ -96,7 +96,7 @@ def backup(project):
         project.record('backup-latest',manifest);return manifest
     finally:
         if stopped:
-            checkpoint('backup-resume');project.compose('start','--wait','--wait-timeout','180','intech-storage','intech-api','intech-worker')
+            checkpoint('backup-resume');project.compose('up','-d','--no-deps','--no-recreate','--wait','--wait-timeout','180','intech-storage','intech-api','intech-worker')
             checkpoint('backup-readiness');project.health()
         project.preserved()
 

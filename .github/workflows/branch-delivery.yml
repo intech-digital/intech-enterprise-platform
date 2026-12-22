@@ -7,8 +7,15 @@ concurrency:
   group: delivery-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  foundation:
+    permissions: {contents: read}
+    uses: ./.github/workflows/ci.yml
+  packaging:
+    permissions: {contents: read}
+    uses: ./.github/workflows/packaging.yml
   queue:
-    runs-on: ubuntu-latest
+    needs: [foundation, packaging]
+    runs-on: ${{ vars.INTECH_CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 28
     permissions: {contents: write, actions: read, packages: write, pull-requests: read}
     env:
@@ -24,6 +31,7 @@ jobs:
         shell: bash
         env:
           RELEASE_CHANNEL: staging
+          CI_RUNNER: ${{ vars.INTECH_CI_RUNNER }}
         run: |
           set -euo pipefail
           export RELEASE_VERSION="ci-$GITHUB_SHA"
@@ -32,7 +40,12 @@ jobs:
           foundation=$(node -p "require('./artifacts/verified-ci-run.json').foundationRunId")
           gh run download "$packaging" --repo "$GITHUB_REPOSITORY" --pattern 'packaging-evidence*' --dir artifacts/verified-ci
           gh run download "$foundation" --repo "$GITHUB_REPOSITORY" --name backend-tests-evidence --name frontend-tests-evidence --dir artifacts/verified-ci
-          gh run download "$packaging" --repo "$GITHUB_REPOSITORY" --name packaging-images --dir artifacts/image-bundle
+          if [ -n "$CI_RUNNER" ]; then
+            mkdir -p artifacts/image-bundle
+            cp "/var/lib/intech-ci-handoff/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/"{SHA256SUMS,images.tar.gz} artifacts/image-bundle/
+          else
+            gh run download "$packaging" --repo "$GITHUB_REPOSITORY" --name packaging-images --dir artifacts/image-bundle
+          fi
           (cd artifacts/image-bundle; sha256sum --check SHA256SUMS; docker image load --input images.tar.gz)
           for target in api web worker maintenance; do
             docker tag "intech-local/intech-$target:v0.1.0-rc.1" "ghcr.io/intech-digital/intech-$target:$GITHUB_SHA"
