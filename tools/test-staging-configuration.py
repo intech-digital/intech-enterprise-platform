@@ -36,7 +36,7 @@ class StagingConfigurationTests(unittest.TestCase):
     def test_restore_cleanup_removes_only_proof_container_and_resumes_original_services(self):
         project,active,metadata,identity,image=self.restore_cleanup_fixture()
         with patch('restore_runtime.execute',side_effect=[(identity+'\n').encode(),json.dumps(metadata).encode(),image.encode(),b'',b'']) as docker,patch('restore_runtime.fingerprint',return_value=active['sourceFingerprints']):restore_runtime.cleanup(project,active)
-        project.compose.assert_called_once_with('start','--wait','--wait-timeout','120','intech-api','intech-worker')
+        project.compose.assert_called_once_with('up','-d','--no-deps','--no-recreate','--wait','--wait-timeout','120','intech-api','intech-worker')
         self.assertEqual([call.args[0] for call in docker.call_args_list if call.args[0][1] in ['stop','rm']],[['docker','stop','--time','30',identity],['docker','rm',identity]])
         self.assertEqual(active['status'],'FINISHED');project.preserved.assert_called_once()
     def test_changed_original_data_is_retained_and_reported_as_refused(self):

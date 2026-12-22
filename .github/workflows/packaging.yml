@@ -1,16 +1,16 @@
 name: Packaging CI
 on:
-  push:
-    branches: [main, develop, 'feature/**', 'release/**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions: {contents: read}
 concurrency:
   group: packaging-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   containers:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ vars.INTECH_CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -30,7 +30,14 @@ jobs:
           docker buildx create --name "intech-packaging-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --driver docker-container --driver-opt default-load=true --driver-opt memory=4g --driver-opt cpu-period=100000 --driver-opt cpu-quota=200000 --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
           echo 'created=true' >> "$GITHUB_OUTPUT"
       - name: Build the candidate once
-        run: node tools/release-package.cjs build --build-arg "REVISION=$GITHUB_SHA" --build-arg "VERSION=$(cat infrastructure/release/candidate-version)"
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat infrastructure/release/candidate-version)
+          if [ "$GITHUB_REF" = refs/heads/develop ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            version="ci-$GITHUB_SHA"
+          fi
+          node tools/release-package.cjs build --build-arg "REVISION=$GITHUB_SHA" --build-arg "VERSION=$version"
         env:
           BUILDX_BUILDER: intech-packaging-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Release only this run's build cache
@@ -51,6 +58,7 @@ jobs:
           cd artifacts/image-bundle
           sha256sum images.tar.gz > SHA256SUMS
       - name: Upload shared container bundle
+        if: vars.INTECH_CI_RUNNER == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: packaging-images
@@ -58,6 +66,14 @@ jobs:
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
+      - name: Store the bundle on the isolated CI runner
+        if: vars.INTECH_CI_RUNNER != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="/var/lib/intech-ci-handoff/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$bundle"
+          cp artifacts/image-bundle/{SHA256SUMS,images.tar.gz} "$bundle/"
       - name: Upload safe build and scan evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -71,7 +87,7 @@ jobs:
             artifacts/phase101-layer-review.json
   rehearsal:
     needs: containers
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.INTECH_CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -83,7 +99,15 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with: {node-version-file: .nvmrc, cache: npm, cache-dependency-path: src/frontend/enterprise-web/package-lock.json}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: vars.INTECH_CI_RUNNER == ''
         with: {name: packaging-images, path: artifacts/image-bundle}
+      - name: Read the run-specific bundle on the isolated runner
+        if: vars.INTECH_CI_RUNNER != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/image-bundle
+          cp "/var/lib/intech-ci-handoff/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/"{SHA256SUMS,images.tar.gz} artifacts/image-bundle/
       - name: Load the verified container bundle
         shell: bash
         working-directory: artifacts/image-bundle

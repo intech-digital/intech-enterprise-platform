@@ -17,7 +17,7 @@ def cleanup(p,active,aborted=False):
   expected=execute(['docker','image','inspect',p.variables['API_IMAGE'],'--format','{{.Id}}'],p.env).decode().strip();require(info['image']==expected)
   execute(['docker','stop','--time','30',identity],p.env);execute(['docker','rm',identity],p.env)
  before=active.get('sourceFingerprints');unchanged=fingerprint(p,'intech_staging_'+p.instance)==before if before else None
- p.containers();p.compose('start','--wait','--wait-timeout','120','intech-api','intech-worker');p.health();p.runtime();p.preserved()
+ p.containers();p.compose('up','-d','--no-deps','--no-recreate','--wait','--wait-timeout','120','intech-api','intech-worker');p.health();p.runtime();p.preserved()
  status='ABORTED' if aborted else 'PASS' if unchanged is True else 'REFUSED'
  p.record('runtime-restore-finished',{'status':status,'originalDatabaseFingerprintsUnchanged':unchanged,'temporaryApiRemoved':True,'restoredDatabaseRetained':active['restoredDatabase'],'originalStackResumed':True})
  active['status']='ABORTED' if aborted else 'FINISHED' if unchanged is True else 'FAILED';p.record('runtime-restore-active',active)
