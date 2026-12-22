@@ -79,7 +79,7 @@ def github_token():
             return None
     with urllib.request.build_opener(NoRedirect()).open(request,timeout=12) as response:
         result=json.load(response)
-    require(result['permissions'].get('contents') == 'read' and re.fullmatch(r'[A-Za-z0-9_]+', result['token']))
+    require(result['permissions'].get('contents') == 'read' and re.fullmatch(r'[A-Za-z0-9_.-]+', result['token']))
     return result['token']
 
 
