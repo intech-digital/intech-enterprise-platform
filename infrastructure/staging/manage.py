@@ -5,6 +5,8 @@ from configure import PRODUCTION_HOST, Refused, machine_hash, require
 from networking import occupied,validate_proxy_reservation
 
 ROOT=pathlib.Path('/opt/intech-enterprise-platform')
+PRESERVATION_FIELDS=('name','project','state','health','restartCount','startedAt','image','networks','mounts','ports','limits')
+SUPPLEMENT_NAME='preservation-rc.6.json'
 INSPECT='{"id":{{json .Id}},"name":{{json .Name}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"instance":{{json (index .Config.Labels "com.intech.instance")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"state":{{json .State.Status}},"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},"restartCount":{{.RestartCount}},"startedAt":{{json .State.StartedAt}},"image":{{json .Image}},"networks":{{json .NetworkSettings.Networks}},"mounts":{{json .Mounts}},"ports":{{json .HostConfig.PortBindings}},"limits":{"nanoCpus":{{.HostConfig.NanoCpus}},"memory":{{.HostConfig.Memory}},"pids":{{json .HostConfig.PidsLimit}}},"security":{"privileged":{{.HostConfig.Privileged}},"pidMode":{{json .HostConfig.PidMode}},"networkMode":{{json .HostConfig.NetworkMode}},"capDrop":{{json .HostConfig.CapDrop}},"securityOpt":{{json .HostConfig.SecurityOpt}}}}'
 
 def execute(args,env=None,input=None,timeout=180):
@@ -84,12 +86,29 @@ class Project:
     def preserved(self):
         if self.local:return {'scope':'Local-owned rehearsal; no server baseline assertion'}
         file=self.directory/'preservation-baseline.json' if getattr(self,'production',False) else ROOT/'existing-systems-baseline.json'
-        baseline=json.loads(file.read_text())['containers']['output'];old={c['id']:c for c in baseline}
+        original=file.read_bytes()
+        baseline=json.loads(original)['containers']['output']
+        evidence='existing-systems'
+        digest=os.environ.get('INTECH_STAGING_PRESERVATION_SHA256')
+        if digest and not getattr(self,'production',False):
+            require(self.directory==ROOT/'staging' and re.fullmatch('[a-f0-9]{64}',digest))
+            supplement=self.directory/'evidence'/SUPPLEMENT_NAME
+            require(supplement.is_file() and supplement.resolve()==supplement and supplement.stat().st_uid==0 and supplement.stat().st_mode&0o077==0)
+            payload=supplement.read_bytes()
+            require(hashlib.sha256(payload).hexdigest()==digest)
+            approved=json.loads(payload)
+            require(approved['version']=='v0.1.0-rc.6' and approved['instance']==self.instance and approved['originalSha256']==hashlib.sha256(original).hexdigest())
+            replacement=approved['containers']['output']
+            require({c['id'] for c in baseline}.issubset({c['id'] for c in replacement}))
+            baseline=replacement
+            evidence='existing-systems-rc.6'
+        old={c['id']:c for c in baseline}
+        require(len(old)==len(baseline))
         current={c['id']:c for c in inspect(list(old))};changed=[]
         for identity,before in old.items():
-            for field in ['name','project','state','health','restartCount','startedAt','image','networks','mounts','ports','limits']:
+            for field in PRESERVATION_FIELDS:
                 if identity not in current or preservation_value(field,before[field])!=preservation_value(field,current[identity].get(field)):changed.append({'containerId':identity,'field':field})
-        report={'compared':len(old),'changed':changed,'matched':not changed,'functionalSmokeOfOtherApplications':'NOT RUN; only defined container health and resource observations'};self.record('existing-systems',report);require(not changed);return report
+        report={'compared':len(old),'changed':changed,'matched':not changed,'functionalSmokeOfOtherApplications':'NOT RUN; only defined container health and resource observations'};self.record(evidence,report);require(not changed);return report
     def validate(self):
         spec=json.loads(self.compose('--profile','maintenance','config','--format','json'));services=spec['services'];require(set(services)=={'intech-api','intech-web','intech-worker','intech-nginx','intech-postgres','intech-redis','intech-storage','maintenance'})
         cpu=0;memory=0

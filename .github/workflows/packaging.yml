@@ -11,62 +11,54 @@ concurrency:
 jobs:
   containers:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: {persist-credentials: false}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with: {node-version-file: .nvmrc}
-      - run: npm ci --ignore-scripts
-        working-directory: src/frontend/enterprise-web
-      - run: npx playwright install --with-deps chromium
-        working-directory: src/frontend/enterprise-web
       - run: node tools/release-package.cjs init
       - run: node tools/release-package.cjs validate
       - run: node tools/test-release-package-policy.cjs
       - run: docker build -f infrastructure/release/context.Dockerfile --output type=local,dest=artifacts/phase101-build-context-final .
       - run: node tools/review-release.cjs context
-      - name: Create run-owned build cache
+      - name: Create run-owned builder
         id: builder
         shell: bash
         run: |
           set -euo pipefail
           docker buildx create --name "intech-packaging-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --driver docker-container --driver-opt default-load=true --driver-opt memory=4g --driver-opt cpu-period=100000 --driver-opt cpu-quota=200000 --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
           echo 'created=true' >> "$GITHUB_OUTPUT"
-      - run: node tools/release-package.cjs build
+      - name: Build the candidate once
+        run: node tools/release-package.cjs build --build-arg "REVISION=$GITHUB_SHA" --build-arg "VERSION=$(cat infrastructure/release/candidate-version)"
         env:
           BUILDX_BUILDER: intech-packaging-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Release only this run's build cache
         if: always() && steps.builder.outputs.created == 'true'
+        run: docker buildx rm --force "intech-packaging-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - run: node tools/review-image-layers.cjs
+      - run: node tools/scan-images.cjs
+      - name: Save the scanned images
         shell: bash
         run: |
           set -euo pipefail
-          docker buildx rm --force "intech-packaging-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          df -h .
-      - run: node tools/review-image-layers.cjs
-      - run: node tools/scan-images.cjs
-      - run: node tools/release-package.cjs dependencies
-      - run: node tools/release-package.cjs migrate
-      - run: node tools/release-package.cjs seed
-      - run: node tools/release-package.cjs storage-smoke
-      - run: node tools/release-package.cjs start
-      - run: node tools/test-package.cjs
-      - run: node tools/package-backup.cjs
-      - run: node tools/package-rollback.cjs
-      - run: node tools/release-package.cjs stop
-      - run: python3 tools/test-staging-configuration.py
-      - run: node tools/staging-rehearsal.cjs init
-      - run: node tools/staging-rehearsal.cjs dependencies
-      - run: node tools/staging-rehearsal.cjs migrate
-      - run: node tools/staging-rehearsal.cjs seed
-      - run: node tools/staging-rehearsal.cjs storage-smoke
-      - run: node tools/staging-rehearsal.cjs start
-      - run: node tools/staging-rehearsal.cjs test
-      - run: node tools/staging-rehearsal.cjs session
-      - run: node tools/staging-rehearsal.cjs acceptance
-      - run: node tools/staging-rehearsal.cjs recovery
-      - run: sudo -n python3 tools/test-production-rehearsal.py
-      - name: Safe image and rehearsal evidence only
+          mkdir -p artifacts/image-bundle
+          docker image save \
+            intech-local/intech-api:v0.1.0-rc.1 intech-local/intech-web:v0.1.0-rc.1 \
+            intech-local/intech-worker:v0.1.0-rc.1 intech-local/intech-maintenance:v0.1.0-rc.1 \
+            intech-local/intech-postgres:17.12-patched intech-local/intech-redis:7.4.12-patched \
+            intech-local/intech-storage:rustfs1.0.7-patched | gzip -1 -n > artifacts/image-bundle/images.tar.gz
+          cd artifacts/image-bundle
+          sha256sum images.tar.gz > SHA256SUMS
+      - name: Upload shared container bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packaging-images
+          path: artifacts/image-bundle/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload safe build and scan evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -75,17 +67,48 @@ jobs:
           path: |
             artifacts/intech-*-vulnerabilities.json
             artifacts/intech-*-sbom.cdx.json
-            artifacts/phase101-packaged-smoke.json
-            artifacts/phase101-packaged-backup-restore.json
             artifacts/phase101-context-review.json
             artifacts/phase101-layer-review.json
+  rehearsal:
+    needs: containers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [packaging, staging, production]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with: {node-version-file: .nvmrc, cache: npm, cache-dependency-path: src/frontend/enterprise-web/package-lock.json}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: packaging-images, path: artifacts/image-bundle}
+      - name: Load the verified container bundle
+        shell: bash
+        working-directory: artifacts/image-bundle
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          docker image load --input images.tar.gz
+      - if: matrix.profile != 'production'
+        working-directory: src/frontend/enterprise-web
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+      - run: bash .github/scripts/rehearse.sh "${{ matrix.profile }}"
+      - name: Upload safe rehearsal evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packaging-evidence-${{ matrix.profile }}
+          retention-days: 14
+          path: |
+            artifacts/phase101-packaged-smoke.json
+            artifacts/phase101-packaged-backup-restore.json
             artifacts/phase101-rollback.json
             artifacts/phase10-staging-smoke.json
             artifacts/phase10-staging-session.json
             artifacts/phase10-staging-acceptance.json
-            artifacts/production-rehearsal.json
             artifacts/phase10-staging-recovery.json
-      - if: always()
-        run: node tools/staging-rehearsal.cjs stop
-      - if: always()
-        run: node tools/release-package.cjs stop
+            artifacts/production-rehearsal.json

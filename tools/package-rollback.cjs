@@ -3,7 +3,11 @@ const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_pro
 (async()=>{
   const s=r.state(),current='intech-local/intech-web:v0.1.0-rc.1',previous='intech-local/intech-web:v0.1.0-rc.0-rehearsal';
   // First release: a separately built label version exercises routing/volume mechanics, not historic binary compatibility.
-  const built=cp.spawnSync('docker',['build','-f','infrastructure/release/web.Dockerfile','--build-arg','VERSION=v0.1.0-rc.0-rehearsal','-t',previous,'.'],{cwd:r.root,stdio:'ignore',windowsHide:true});if(built.status!==0)throw Error('Rehearsal build failed');
+  const built=cp.spawnSync('docker',['build','-f','-','-t',previous,'.'],{
+    cwd:r.root,stdio:['pipe','ignore','ignore'],windowsHide:true,
+    input:'FROM '+current+'\nLABEL org.opencontainers.image.version=v0.1.0-rc.0-rehearsal\n',
+  });
+  if(built.status!==0)throw Error('Rehearsal image preparation failed');
   const id=ref=>cp.execFileSync('docker',['image','inspect',ref,'--format','{{.Id}}'],{encoding:'utf8'}).trim(),before=id(current),old=id(previous);
   if(before===old)throw Error('Distinct image identities required');
   const override=path.join(s.directory,'rollback.yaml');fs.writeFileSync(override,'services:\n  intech-web:\n    image: '+old+'\n  intech-nginx:\n    image: '+old+'\n',{mode:0o600});

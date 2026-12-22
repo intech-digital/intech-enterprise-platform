@@ -7,6 +7,7 @@ from recovery import crypt,maintenance_limits
 from manage import Project
 from configure import Refused
 import restore_runtime
+from prepare_baseline_rc6 import observed_drift
 
 class StagingConfigurationTests(unittest.TestCase):
     def test_host_recovery_scope_requires_actual_bounded_cgroup(self):
@@ -63,6 +64,17 @@ class StagingConfigurationTests(unittest.TestCase):
         for key,value in [('Source','/synthetic/other'),('Destination','/other'),('RW',True)]:
             with self.subTest(field=key),self.assertRaises(Refused):self.preservation_case(lambda item:item['mounts'][0].update({key:value}))
         with self.assertRaises(Refused):self.preservation_case(lambda item:item['mounts'].pop())
+    def test_rc6_baseline_accepts_only_the_reviewed_network_fields(self):
+        baseline={'id':'a'*64,'name':'other','project':'other','state':'running','health':'healthy','restartCount':0,
+                  'startedAt':'old','image':'sha256:'+'b'*64,'networks':{'net':{'EndpointID':'old','IPAddress':'old','Gateway':'gateway'}},
+                  'mounts':[],'ports':{},'limits':{}}
+        current=copy.deepcopy(baseline)
+        current['startedAt']='new'
+        current['networks']['net'].update(EndpointID='new',IPAddress='new')
+        self.assertEqual(observed_drift([baseline],{baseline['id']:current}),
+                         {'startedAt':1,'networks':1,'EndpointID':1,'IPAddress':1})
+        current['networks']['net']['Gateway']='unexpected'
+        with self.assertRaises(Refused):observed_drift([baseline],{baseline['id']:current})
     def resource_project(self,local):
         project=Project.__new__(Project);project.local=local;project.directory=root
         project.state={'resourceBudget':{'storageGiB':40}};project.record=lambda name,value:None
