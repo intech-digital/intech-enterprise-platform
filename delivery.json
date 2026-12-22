@@ -1,27 +1,27 @@
 {
   "branch": "develop",
-  "commit": "41e7b37e8e8c170710f84de8fe78f42e4176832b",
+  "commit": "b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
   "target": "staging",
-  "pull": 12,
-  "source": "41e7b37e8e8c170710f84de8fe78f42e4176832b",
+  "pull": 14,
+  "source": "b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
   "ci": {
-    "foundation": 50992202440,
-    "packaging": 50992202440
+    "foundation": 51004608501,
+    "packaging": 51004608501
   },
   "repository": "intech-digital/intech-enterprise-platform",
   "manifest": {
-    "version": "ci-41e7b37e8e8c170710f84de8fe78f42e4176832b",
-    "gitCommit": "41e7b37e8e8c170710f84de8fe78f42e4176832b",
-    "releaseAutomationCommit": "41e7b37e8e8c170710f84de8fe78f42e4176832b",
+    "version": "ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+    "gitCommit": "b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+    "releaseAutomationCommit": "b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
     "repository": "https://github.com/intech-digital/intech-enterprise-platform",
     "productionReady": false,
     "images": [
       {
         "name": "intech-api",
-        "source": "ghcr.io/intech-digital/intech-api:41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "releaseCandidate": "ghcr.io/intech-digital/intech-api:ci-41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "digest": "sha256:8f0269487ce22641860f1f14bff6f33186a45c90f22b209ccca76d7751bb36f9",
-        "immutable": "ghcr.io/intech-digital/intech-api@sha256:8f0269487ce22641860f1f14bff6f33186a45c90f22b209ccca76d7751bb36f9",
+        "source": "ghcr.io/intech-digital/intech-api:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-api:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:c5de48751380399426b22829508fad7e5a453685967e71cd2fe9249e53aa995d",
+        "immutable": "ghcr.io/intech-digital/intech-api@sha256:c5de48751380399426b22829508fad7e5a453685967e71cd2fe9249e53aa995d",
         "visibility": "private",
         "pull": "PASS",
         "access": {
@@ -36,10 +36,10 @@
       },
       {
         "name": "intech-web",
-        "source": "ghcr.io/intech-digital/intech-web:41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "releaseCandidate": "ghcr.io/intech-digital/intech-web:ci-41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "digest": "sha256:48dd2d235d8b29410f87b9aadd208b7f048a21e2dcc94533b63ca141cee859a8",
-        "immutable": "ghcr.io/intech-digital/intech-web@sha256:48dd2d235d8b29410f87b9aadd208b7f048a21e2dcc94533b63ca141cee859a8",
+        "source": "ghcr.io/intech-digital/intech-web:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-web:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:33fb3b3a1b3741b9310afee054bdbbf91a0bfcc217f31514681c9b4e3a7a953a",
+        "immutable": "ghcr.io/intech-digital/intech-web@sha256:33fb3b3a1b3741b9310afee054bdbbf91a0bfcc217f31514681c9b4e3a7a953a",
         "visibility": "private",
         "pull": "PASS",
         "access": {
@@ -54,10 +54,10 @@
       },
       {
         "name": "intech-worker",
-        "source": "ghcr.io/intech-digital/intech-worker:41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "releaseCandidate": "ghcr.io/intech-digital/intech-worker:ci-41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "digest": "sha256:b74dd654ceffd959013d9e1ef56080fc41aa69673ceeeefe43ef9ea7bab23bdb",
-        "immutable": "ghcr.io/intech-digital/intech-worker@sha256:b74dd654ceffd959013d9e1ef56080fc41aa69673ceeeefe43ef9ea7bab23bdb",
+        "source": "ghcr.io/intech-digital/intech-worker:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-worker:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:05a99e9a3d64322c5c426d81a0aec298a26a350d65f301a724ca63636863d7b8",
+        "immutable": "ghcr.io/intech-digital/intech-worker@sha256:05a99e9a3d64322c5c426d81a0aec298a26a350d65f301a724ca63636863d7b8",
         "visibility": "private",
         "pull": "PASS",
         "access": {
@@ -72,10 +72,10 @@
       },
       {
         "name": "intech-maintenance",
-        "source": "ghcr.io/intech-digital/intech-maintenance:41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "releaseCandidate": "ghcr.io/intech-digital/intech-maintenance:ci-41e7b37e8e8c170710f84de8fe78f42e4176832b",
-        "digest": "sha256:dda8e0159db6680a0d0f4ca3106c1f00539c0a690c88a0768a8a1aaf1ba5012e",
-        "immutable": "ghcr.io/intech-digital/intech-maintenance@sha256:dda8e0159db6680a0d0f4ca3106c1f00539c0a690c88a0768a8a1aaf1ba5012e",
+        "source": "ghcr.io/intech-digital/intech-maintenance:b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "releaseCandidate": "ghcr.io/intech-digital/intech-maintenance:ci-b058d5fd5bdf85295f3fd3858e5109d4c4c95d52",
+        "digest": "sha256:8125a39e3c501c63bea01e13c8741582c2b725c621f9479f008e9e0141c776d9",
+        "immutable": "ghcr.io/intech-digital/intech-maintenance@sha256:8125a39e3c501c63bea01e13c8741582c2b725c621f9479f008e9e0141c776d9",
         "visibility": "private",
         "pull": "PASS",
         "access": {
