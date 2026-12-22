@@ -2,8 +2,41 @@ import { Box, Stack, Typography } from '@mui/material';
 import type { Dashboard } from '../contracts';
 import { DataTable } from '../shared';
 
-export default function ContactChart({ dashboard:d }: { dashboard:Dashboard }) {
-  const rows=Array.from({length:12},(_,i)=>({key:String(i+1),customers:d.customerMonths.find(g=>g.key===String(i+1))?.count||0,opportunities:d.opportunityMonths.find(g=>g.key===String(i+1))?.count||0}));
-  const maximum=Math.max(1,...rows.flatMap(r=>[r.customers,r.opportunities]));
-  return <><Stack direction="row" gap={2} mb={2}><Typography variant="caption" color="primary.main">Khách hàng mới</Typography><Typography variant="caption" sx={{color:'#1d4ed8'}}>Cơ hội mới</Typography></Stack><Box role="img" aria-label="Biểu đồ khách hàng và cơ hội mới theo 12 tháng; số liệu chi tiết ở bảng bên dưới" sx={{display:'grid',gridTemplateColumns:'repeat(12,minmax(0,1fr))',gap:{xs:.3,sm:1},height:220,mb:2}}>{rows.map(r=><Box key={r.key} sx={{display:'flex',flexDirection:'column',minWidth:0}}><Box sx={{flex:1,display:'flex',alignItems:'flex-end',justifyContent:'center',gap:.25,borderBottom:'1px solid',borderColor:'divider'}}>{[['Khách hàng',r.customers,'#0f6b5c'],['Cơ hội',r.opportunities,'#1d4ed8']].map(([label,count,color])=><Box key={label} title={`${label}: ${count}`} sx={{bgcolor:color,width:'40%',height:Number(count)/maximum*100+'%',minHeight:Number(count)>0?2:0}}/>)}</Box><Typography textAlign="center" fontSize={11} mt={1}>T{r.key}</Typography></Box>)}</Box><Box component="details"><Box component="summary" sx={{cursor:'pointer',fontSize:13,color:'primary.main',py:1}}>Xem số liệu từng tháng</Box><DataTable label="Contact mới theo tháng" rows={rows} columns={[{label:'Tháng',render:r=>'T'+r.key},{label:'Khách mới',render:r=>r.customers,right:true},{label:'Cơ hội mới',render:r=>r.opportunities,right:true}]}/></Box></>;
+const series = [
+  { key: 'customers', name: 'Khách hàng mới', color: '#19845b' },
+  { key: 'opportunities', name: 'Cơ hội mới tiếp nhận', color: '#9aa5b1' },
+] as const;
+
+export default function ContactChart({ dashboard }: { dashboard: Dashboard }) {
+  const rows = Array.from({ length: 12 }, (_, i) => {
+    const key = String(i + 1);
+    return { key, customers: dashboard.customerMonths.find(group => group.key === key)?.count ?? 0, opportunities: dashboard.opportunityMonths.find(group => group.key === key)?.count ?? 0 };
+  });
+  const maximum = Math.max(1, ...rows.flatMap(row => [row.customers, row.opportunities]));
+  return <>
+    <Stack direction="row" flexWrap="wrap" gap={1.5} mb={1.5}>
+      {series.map(item => <Stack key={item.key} direction="row" gap={.5} alignItems="center">
+        <Box sx={{ width: 10, height: 10, borderRadius: .25, bgcolor: item.color }}/>
+        <Typography variant="caption">{item.name} ({rows.reduce((sum, row) => sum + row[item.key], 0)})</Typography>
+      </Stack>)}
+    </Stack>
+    <Box role="img" aria-label="Biểu đồ khách hàng và cơ hội mới theo 12 tháng. Bảng số liệu có thể mở phía dưới." sx={{ display: 'grid', gridTemplateColumns: 'repeat(12,minmax(0,1fr))', gap: .35, height: 220, mb: 1 }}>
+      {rows.map(row => <Stack key={row.key} minWidth={0}>
+        <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={.25} sx={{ flex: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
+          {series.map(item => <Box key={item.key} title={`${item.name}: ${row[item.key]}`} sx={{ position: 'relative', bgcolor: item.color, width: '45%', maxWidth: 20, borderRadius: '3px 3px 0 0', height: row[item.key] / maximum * 90 + '%' }}>
+            {row[item.key] > 0 && <Typography component="span" fontSize={10} sx={{ position: 'absolute', textAlign: 'center', left: '50%', transform: 'translateX(-50%)', bottom: '100%', display: { xs: 'none', sm: 'block' } }}>{row[item.key]}</Typography>}
+          </Box>)}
+        </Stack>
+        <Typography textAlign="center" fontSize={10} mt={.5}>T{row.key}</Typography>
+      </Stack>)}
+    </Box>
+    <Box component="details">
+      <Box component="summary" sx={{ cursor: 'pointer', fontSize: 13, color: 'primary.main', py: .5 }}>Xem số liệu từng tháng</Box>
+      <DataTable label="Contact mới theo tháng" rows={rows} columns={[
+        { label: 'Tháng', render: row => 'T' + row.key },
+        { label: 'Khách hàng mới', render: row => row.customers, right: true },
+        { label: 'Cơ hội mới', render: row => row.opportunities, right: true },
+      ]}/>
+    </Box>
+  </>;
 }

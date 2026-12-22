@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useCapabilities, useLookups, useSalesQuery, salesApi, queryString } from '../api';
 import { DataTable, Heading, Pager, Panel, QueryState, useNames } from '../shared';
 import type { Page } from '../contracts';
@@ -10,12 +10,44 @@ import ReportEditor from './ReportEditor';
 import { deliveryLabels, type ReportConfig, type ReportDelivery, type ReportRun } from './contracts';
 
 export default function Reports(){
-  const caps=useCapabilities();const [selected,setSelected]=useState('');const [editing,setEditing]=useState(false);const [creating,setCreating]=useState(false);const lookup=useLookups();
-  const status=useSalesQuery<{transport:string;workerEnabled:boolean;productionSmtpVerified:boolean}>(['reporting-status'],'/reporting/status');const list=useSalesQuery<ReportConfig[]>(['report-configurations'],'/reporting/configurations',!!caps.data?.canManageTargets);const detail=useSalesQuery<ReportConfig>(['report-configuration',selected],'/reporting/configurations/'+selected,!!selected);const cache=useQueryClient();
-  if(caps.data&&!caps.data.canManageTargets)return <Dashboard mode="reports"/>;
-  const row=detail.data;const today=vietnamToday();
-  return <Stack gap={2}><Heading title="Báo cáo kinh doanh" description="Cấu hình, xem trước và theo dõi báo cáo trong phạm vi được cấp." actions={!editing&&!creating&&<Button variant="contained" onClick={()=>{setCreating(true);setEditing(false);}}>Tạo cấu hình báo cáo</Button>}/><QueryState pending={caps.isPending||status.isPending||list.isPending} error={caps.error||status.error||list.error}/>{status.data&&<Alert severity={status.data.transport==='Disabled'?'warning':'info'}>{status.data.transport==='SyntheticFake'?'Vận chuyển giả lập cô lập — không gửi email thật.':status.data.transport==='LocalSmtpSink'?'Vận chuyển đến hộp thư kiểm thử Local riêng.':'Vận chuyển chưa khả dụng; bạn vẫn có thể xem trước.'} Worker {status.data.workerEnabled?'được bật trong môi trường kiểm thử':'chưa bật'}. Trạng thái chấp nhận vận chuyển chưa xác nhận email đến hộp thư thật.</Alert>}
-    {(creating||editing&&row)?<ReportEditor key={creating?'new':row!.id+':'+row!.version} existing={creating?undefined:row} onCancel={()=>{setEditing(false);setCreating(false);}} onSaved={id=>{setEditing(false);setCreating(false);setSelected(id);void cache.invalidateQueries({queryKey:['sales']});}}/>:<><Panel title="Cấu hình báo cáo"><Stack direction="row" gap={1} flexWrap="wrap"><TextField select label="Chọn cấu hình báo cáo" value={selected} sx={{minWidth:240,maxWidth:'100%'}} onChange={e=>setSelected(e.target.value)}><MenuItem value="">Chọn cấu hình</MenuItem>{list.data?.map(c=><MenuItem key={c.id} value={c.id}>{c.definition.name}</MenuItem>)}</TextField>{row&&<Button onClick={()=>setEditing(true)}>Sửa cấu hình báo cáo</Button>}</Stack>{list.data?.length===0&&<Typography mt={2} color="text.secondary">Chưa có cấu hình. Tạo cấu hình, chọn giờ và người nhận trước khi xem thử hoặc gửi.</Typography>}</Panel><QueryState pending={!!selected&&detail.isPending} error={detail.error}/>{row&&<><Panel title={row.definition.name}><Typography>{row.definition.enabled?'Lịch tự động đang bật':'Lịch tự động đang tắt'} · {row.definition.timeZone}</Typography><Typography variant="body2">Giờ: {row.definition.hours.map(h=>String(h).padStart(2,'0')+':00').join(', ')} · Ngày trong tuần: {row.definition.days.join(', ')}</Typography><Typography variant="caption">Công ty: {lookup.data?.companies.find(c=>c.id===row.definition.companyId)?.code} · Kỳ mặc định {today.slice(0,7)}</Typography></Panel><ReportExecution key={row.id} configuration={row} disabled={status.data?.transport==='Disabled'}/></>}</>}
+  const caps = useCapabilities();
+  const [selection, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const lookup = useLookups();
+  const status = useSalesQuery<{transport:string;workerEnabled:boolean}>(['reporting-status'], '/reporting/status');
+  const list = useSalesQuery<ReportConfig[]>(['report-configurations'], '/reporting/configurations', !!caps.data?.canManageTargets);
+  const selected = selection ?? (list.data?.length === 1 ? list.data[0].id : '');
+  const detail = useSalesQuery<ReportConfig>(['report-configuration', selected], '/reporting/configurations/' + selected, !!selected);
+  const cache = useQueryClient();
+  if (caps.data && !caps.data.canManageTargets) return <Dashboard mode="reports"/>;
+  const row = detail.data;
+  const dayName = (day: number) => day === 7 ? 'Chủ nhật' : `Thứ ${day + 1}`;
+  const transport = status.data?.transport;
+  return <Stack gap={2}>
+    <Heading title="Báo cáo kinh doanh" actions={caps.data?.canManageTargets && !editing && !creating && <Button variant="contained" color="success" onClick={() => setCreating(true)}>Tạo cấu hình báo cáo</Button>}/>
+    <QueryState pending={caps.isPending || status.isPending || (!!caps.data?.canManageTargets && list.isPending)} error={caps.error || status.error || list.error}/>
+    {status.data && <Alert severity={transport === 'Disabled' ? 'warning' : 'info'}>{transport === 'SyntheticFake' ? 'Gửi thử dùng vận chuyển giả lập.' : transport === 'LocalSmtpSink' ? 'Gửi thử tới hộp thư Local.' : 'Vận chuyển chưa khả dụng. Bạn vẫn có thể xem trước.'}</Alert>}
+    {(creating || editing && row) ? <ReportEditor key={creating ? 'new' : row!.id + ':' + row!.version} existing={creating ? undefined : row}
+      onCancel={() => { setEditing(false); setCreating(false); }}
+      onSaved={id => { setEditing(false); setCreating(false); setSelected(id); void cache.invalidateQueries({ queryKey: ['sales'] }); }}/>
+      : <>
+        <Panel title="Cấu hình báo cáo">
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            <TextField select label="Chọn cấu hình báo cáo" value={selected} sx={{ minWidth: 220, maxWidth: '100%' }} onChange={event => setSelected(event.target.value)}>
+              <MenuItem value="">Chọn cấu hình</MenuItem>{list.data?.map(config => <MenuItem key={config.id} value={config.id}>{config.definition.name}</MenuItem>)}
+            </TextField>
+            {row && <Button variant="outlined" onClick={() => setEditing(true)}>Sửa cấu hình báo cáo</Button>}
+          </Stack>
+          {list.data?.length === 0 && <Typography mt={1.5} color="text.secondary">Chưa có cấu hình báo cáo.</Typography>}
+          <QueryState pending={!!selected && detail.isPending} error={detail.error}/>
+          {row && <Stack direction="row" gap={1.5} flexWrap="wrap" mt={1.5} alignItems="center">
+            <Chip label={row.definition.enabled ? 'Lịch tự động đang bật' : 'Lịch tự động đang tắt'} color={row.definition.enabled ? 'success' : 'default'} size="small"/>
+            <Typography variant="body2">{lookup.data?.companies.find(company => company.id === row.definition.companyId)?.code} · {row.definition.hours.map(hour => `${String(hour).padStart(2, '0')}:00`).join(', ')} · {row.definition.days.map(dayName).join(', ')} (giờ Việt Nam)</Typography>
+          </Stack>}
+        </Panel>
+        {row && <ReportExecution key={row.id} configuration={row} disabled={!status.data || transport === 'Disabled' || !status.data.workerEnabled}/>}
+      </>}
   </Stack>;
 }
 function ReportExecution({configuration,disabled}:{configuration:ReportConfig;disabled:boolean}){
@@ -24,7 +56,41 @@ function ReportExecution({configuration,disabled}:{configuration:ReportConfig;di
   const people=(options.data||[]).filter(p=>configuration.definition.recipientIds.includes(p.id)||configuration.definition.ccIds.includes(p.id)||configuration.definition.recipientRoles.includes(p.role));
   const preview=useMutation({mutationFn:()=>salesApi<{report:{calculationVersion:string;sourceWatermark:string};rendered:{subject:string;html:string}}>('/reporting/configurations/'+configuration.id+'/preview','POST',{recipientId:recipient,year:Number(year),month:Number(month)})});
   const send=useMutation({mutationFn:()=>salesApi<ReportRun>('/reporting/configurations/'+configuration.id+'/execute','POST',{requestId:request}),onSuccess:()=>{setConfirm(false);setRequest(crypto.randomUUID());void cache.invalidateQueries({queryKey:['sales']});}});
-  return <><Panel title="Xem trước báo cáo"><Stack direction="row" gap={1} flexWrap="wrap" mb={2}><TextField select label="Người nhận xem trước" value={recipient} sx={{minWidth:230,maxWidth:'100%'}} onChange={e=>setRecipient(e.target.value)}><MenuItem value="">Chọn người nhận</MenuItem>{people.map(p=><MenuItem key={p.id} value={p.id}>{p.displayName}</MenuItem>)}</TextField><TextField label="Năm báo cáo" type="number" value={year} onChange={e=>setYear(e.target.value)} sx={{width:130}}/><TextField label="Tháng báo cáo" select value={month} onChange={e=>setMonth(e.target.value)} sx={{minWidth:130}}>{Array.from({length:12},(_,i)=><MenuItem key={i+1} value={String(i+1)}>Tháng {i+1}</MenuItem>)}</TextField><Button variant="outlined" disabled={!recipient||preview.isPending} onClick={()=>preview.mutate()}>Xem trước báo cáo</Button></Stack><QueryState error={options.error||preview.error}/>{preview.data&&<><Typography fontWeight={600} mb={1}>{preview.data.rendered.subject}</Typography><Box component="iframe" title="Nội dung xem trước báo cáo" sandbox="" srcDoc={preview.data.rendered.html} sx={{width:'100%',height:650,border:'1px solid',borderColor:'divider',bgcolor:'white'}}/><Typography variant="caption">Phiên bản tính toán: {preview.data.report.calculationVersion}. Xem trước không giữ slot, không ghi lịch sử gửi và không gửi email.</Typography></>}</Panel><Panel title="Thực thi thủ công"><Button variant="contained" disabled={disabled||send.isPending} onClick={()=>setConfirm(true)}>Tạo lượt gửi báo cáo kiểm thử</Button><QueryState error={send.error}/>{send.data&&<Alert severity="info" sx={{mt:2}}>Đã ghi yêu cầu vào hàng đợi. Theo dõi kết quả từng người nhận trong lịch sử bên dưới.</Alert>}</Panel><RunHistory configurationId={configuration.id}/><Dialog open={confirm} onClose={()=>setConfirm(false)}><DialogTitle>Tạo lượt gửi báo cáo kiểm thử?</DialogTitle><DialogContent>Hệ thống tạo báo cáo riêng cho người nhận còn quyền, sau đó Worker xử lý qua vận chuyển Local đã cấu hình. Thao tác này không phải gửi email Production.</DialogContent><DialogActions><Button onClick={()=>setConfirm(false)}>Hủy</Button><Button disabled={send.isPending} onClick={()=>send.mutate()}>Xác nhận tạo lượt gửi</Button></DialogActions></Dialog></>;
+  const roles: Record<string, string> = { director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Nhân viên kinh doanh' };
+  return <>
+    <Panel title="Người nhận báo cáo" action={<Chip label={`${people.length} người nhận`} size="small"/>}>
+      <QueryState pending={options.isPending} error={options.error} retry={options.refetch}/>
+      {options.data && <DataTable rows={people} label="Người nhận đã cấu hình" empty="Chưa có người nhận trong cấu hình này." columns={[
+        { label: 'Nhân sự', render: person => person.displayName },
+        { label: 'Vai trò', render: person => roles[person.role] || person.role },
+        { label: 'Hình thức nhận', render: person => configuration.definition.ccIds.includes(person.id) ? 'Bản sao' : 'Người nhận chính' },
+        { label: 'Xem theo người nhận', render: person => <Button disabled={preview.isPending} onClick={() => { preview.reset(); setRecipient(person.id); }}>Chọn {person.displayName}</Button> },
+      ]}/>}
+    </Panel>
+    <Panel title="Xem trước báo cáo">
+      <Stack direction="row" gap={1} flexWrap="wrap" mb={2}>
+        <TextField select label="Người nhận xem trước" value={recipient} disabled={preview.isPending} sx={{ minWidth: 220, maxWidth: '100%' }} onChange={event => { preview.reset(); setRecipient(event.target.value); }}>
+          <MenuItem value="">Chọn người nhận</MenuItem>{people.map(person => <MenuItem key={person.id} value={person.id}>{person.displayName}</MenuItem>)}
+        </TextField>
+        <TextField label="Năm báo cáo" type="number" value={year} disabled={preview.isPending} onChange={event => { preview.reset(); setYear(event.target.value); }} sx={{ width: 120 }}/>
+        <TextField label="Tháng báo cáo" select value={month} disabled={preview.isPending} onChange={event => { preview.reset(); setMonth(event.target.value); }} sx={{ minWidth: 125 }}>
+          {Array.from({ length: 12 }, (_, i) => <MenuItem key={i + 1} value={String(i + 1)}>Tháng {i + 1}</MenuItem>)}
+        </TextField>
+        <Button variant="outlined" disabled={!people.some(person => person.id === recipient) || preview.isPending} onClick={() => preview.mutate()}>Xem trước báo cáo</Button>
+      </Stack>
+      <QueryState error={preview.error}/>
+      {preview.data && <><Typography fontWeight={600} mb={1}>{preview.data.rendered.subject}</Typography><Box component="iframe" title="Nội dung xem trước báo cáo" sandbox="" srcDoc={preview.data.rendered.html} sx={{ width: '100%', height: 650, border: '1px solid', borderColor: 'divider', bgcolor: 'white' }}/></>}
+    </Panel>
+    <Panel title="Thực thi thủ công">
+      <Button variant="contained" disabled={disabled || send.isPending || !people.length} onClick={() => setConfirm(true)}>Tạo lượt gửi báo cáo kiểm thử</Button>
+      <QueryState error={send.error}/>{send.data && <Alert severity="info" sx={{ mt: 2 }}>Đã ghi yêu cầu vào hàng đợi. Theo dõi kết quả từng người nhận trong lịch sử bên dưới.</Alert>}
+    </Panel>
+    <RunHistory configurationId={configuration.id}/>
+    <Dialog open={confirm} onClose={() => { if (!send.isPending) setConfirm(false); }}>
+      <DialogTitle>Tạo lượt gửi báo cáo kiểm thử?</DialogTitle><DialogContent>Worker tạo báo cáo cho từng người nhận còn quyền và xử lý qua vận chuyển kiểm thử đã cấu hình.</DialogContent>
+      <DialogActions><Button onClick={() => setConfirm(false)} disabled={send.isPending}>Hủy</Button><Button disabled={disabled || send.isPending} onClick={() => send.mutate()}>Xác nhận tạo lượt gửi</Button></DialogActions>
+    </Dialog>
+  </>;
 }
 function RunHistory({configurationId}:{configurationId:string}){
   const [page,setPage]=useState(1);const [selected,setSelected]=useState('');const [retry,setRetry]=useState<ReportDelivery|null>(null);const [ack,setAck]=useState(false);const names=useNames();const cache=useQueryClient();

@@ -15,5 +15,5 @@ test('explicit save flushes edits made while the first autosave is in flight',as
     throw new Error('Unexpected request');
   }));render(<RouterProvider router={createMemoryRouter([{path:'/',element:<Harness/>}])}/>);
   await waitFor(()=>expect(screen.getByLabelText('Draft name')).toBeEnabled());fireEvent.change(screen.getByLabelText('Draft name'),{target:{value:'first'}});fireEvent.click(screen.getByText('Save'));await waitFor(()=>expect(writes).toHaveLength(1));fireEvent.change(screen.getByLabelText('Draft name'),{target:{value:'latest'}});
-  await act(async()=>{release(new Response(JSON.stringify({id:'draft',version:1,fields:{name:'first'},updatedAt:'2026-12-16T01:00:00Z'})));});await screen.findByText('Flush complete');expect(writes.map(w=>w.name)).toEqual(['first','latest']);expect(screen.getByRole('status')).toHaveTextContent('Đã lưu bản nháp');
+  await act(async()=>{release(new Response(JSON.stringify({id:'draft',version:1,fields:{name:'first'},updatedAt:'2026-12-16T01:00:00Z'})));});await screen.findByText('Flush complete');expect(writes.map(w=>w.name)).toEqual(['first','latest']);expect(screen.getByRole('status')).toHaveTextContent('Đã tự lưu');
 });

@@ -23,5 +23,30 @@ export function CareSection({ detail, capabilities }: { detail: OpportunityDetai
   const d = detail.opportunity; const catalog = useCatalogs(); const names = useNames(); const [editing, setEditing] = useState<{ care: Care | null; version: number } | null>(null);
   const people = [...new Map((names.lookup.data?.people || []).filter(p => p.role !== 'viewer' && p.companyId === d.companyId && (!p.businessUnitId || p.businessUnitId === d.businessUnitId)).map(p => [p.id, { value: p.id, label: p.displayName }])).values()];
   const specs: FieldSpec[] = [{ name: 'date', label: 'Ngày chăm sóc', type: 'date', required: true }, { name: 'type', label: 'Hình thức chăm sóc', type: 'select', required: true, options: catalog.data?.activities.map(s => ({ value: s, label: s })) }, { name: 'responsibleId', label: 'Người thực hiện', type: 'select', required: true, options: people }, { name: 'completed', label: 'Trạng thái hoạt động', type: 'select', required: true, options: [{ value: 'false', label: 'Đang chờ thực hiện' }, { value: 'true', label: 'Đã hoàn thành' }] }, { name: 'content', label: 'Nội dung / kết quả chăm sóc', type: 'textarea', required: true, wide: true }, { name: 'nextAction', label: 'Việc tiếp theo', wide: true }, { name: 'nextDate', label: 'Hạn việc tiếp theo', type: 'date' }];
-  return <Stack gap={2}><Panel title="Việc tiếp theo hiện tại"><Typography>{d.nextAction || 'Chưa có việc tiếp theo'}</Typography><Typography variant="body2" color="text.secondary">Hạn: {businessDate(d.nextDate)}</Typography></Panel><Panel title="Lịch sử chăm sóc" action={capabilities.canEdit && <Button variant="contained" onClick={() => setEditing({ care: null, version: d.version })}>Thêm chăm sóc</Button>}><DataTable rows={detail.cares} label="Các lần chăm sóc" columns={[{ label: 'Ngày / hình thức', render: c => <><Box component="span" sx={{whiteSpace:'nowrap'}}>{businessDate(c.date)}</Box><Typography display="block" variant="caption">{c.type}</Typography></> }, { label: 'Người thực hiện', render: c => names.person(c.responsibleId) }, { label: 'Nội dung / việc tiếp theo', render: c => <>{c.content}<Typography display="block" variant="caption" color="text.secondary">{c.nextAction} {businessDate(c.nextDate)}</Typography></> }, { label: 'Trạng thái', render: c => c.completed ? 'Đã hoàn thành' : 'Đang chờ' }, { label: 'Thao tác', render: c => !c.completed && capabilities.canEdit ? <Button aria-label={'Sửa chăm sóc ' + c.ordinal} onClick={() => setEditing({ care: c, version: d.version })}>Cập nhật</Button> : 'Lịch sử chỉ đọc' }]}/></Panel>{editing && <Panel title={editing.care ? 'Cập nhật chăm sóc' : 'Hoạt động chăm sóc mới'}><CommandForm key={editing.care?.id || 'new-care'} version={editing.version} method={editing.care ? 'PUT' : 'POST'} path={`/opportunities/${d.id}/cares` + (editing.care ? '/' + editing.care.id : '')} initial={{ date: editing.care?.date || vietnamToday(), type: editing.care?.type || catalog.data?.activities[0] || '', responsibleId: editing.care?.responsibleId || d.ownerId, content: editing.care?.content || '', nextAction: editing.care?.nextAction || '', nextDate: editing.care?.nextDate || '', completed: String(editing.care?.completed || false) }} specs={specs} transform={v => ({ ...v, completed: v.completed === 'true', nextDate: v.nextDate || null })} submit="Lưu chăm sóc" onSaved={() => setEditing(null)}/><Button onClick={() => setEditing(null)}>Đóng biểu mẫu chăm sóc</Button></Panel>}</Stack>;
+  return <Stack gap={2}>
+    <Panel title="Việc tiếp theo hiện tại" action={capabilities.canEdit && <Button variant="contained" color="success" onClick={() => setEditing({ care: null, version: d.version })}>Thêm chăm sóc</Button>}>
+      <Typography>{d.nextAction || 'Chưa có việc tiếp theo'}</Typography>
+      <Typography variant="body2" color="text.secondary">Hạn: {businessDate(d.nextDate)}</Typography>
+    </Panel>
+    {editing && capabilities.canEdit && <Panel title={editing.care ? 'Cập nhật chăm sóc' : 'Hoạt động chăm sóc mới'}>
+      <CommandForm key={editing.care?.id || 'new-care'} version={editing.version} method={editing.care ? 'PUT' : 'POST'}
+        path={`/opportunities/${d.id}/cares` + (editing.care ? '/' + editing.care.id : '')}
+        initial={{
+          date: editing.care?.date || vietnamToday(), type: editing.care?.type || catalog.data?.activities[0] || '',
+          responsibleId: editing.care?.responsibleId || d.ownerId, content: editing.care?.content || '',
+          nextAction: editing.care?.nextAction || '', nextDate: editing.care?.nextDate || '', completed: String(editing.care?.completed || false),
+        }}
+        specs={specs} transform={values => ({ ...values, completed: values.completed === 'true', nextDate: values.nextDate || null })}
+        submit="Lưu chăm sóc" continueInSession onSaved={() => setEditing(null)} onClose={() => setEditing(null)}/>
+    </Panel>}
+    <Panel title="Lịch sử chăm sóc">
+      <DataTable rows={detail.cares} label="Các lần chăm sóc" columns={[
+        { label: 'Ngày / hình thức', render: row => <><Box component="span" sx={{ whiteSpace: 'nowrap' }}>{businessDate(row.date)}</Box><Typography display="block" variant="caption">{row.type}</Typography></> },
+        { label: 'Người thực hiện', render: row => names.person(row.responsibleId) },
+        { label: 'Nội dung / việc tiếp theo', render: row => <>{row.content}<Typography display="block" variant="caption" color="text.secondary">{row.nextAction} {businessDate(row.nextDate)}</Typography></> },
+        { label: 'Trạng thái', render: row => row.completed ? 'Đã hoàn thành' : 'Đang chờ' },
+        { label: 'Thao tác', render: row => !row.completed && capabilities.canEdit ? <Button aria-label={'Sửa chăm sóc ' + row.ordinal} onClick={() => setEditing({ care: row, version: d.version })}>Cập nhật</Button> : 'Lịch sử chỉ đọc' },
+      ]}/>
+    </Panel>
+  </Stack>;
 }

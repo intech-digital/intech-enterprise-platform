@@ -1,9 +1,30 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
 const root=path.resolve(__dirname,'..');
+const demoPorts=Object.freeze([5182,5183]);
 const image='postgres:17.9-alpine@sha256:c7526c0f6c3f30260a563d7bcf8ad778effac59a44f8ffa86678c35418338609';
 const docker=args=>cp.execFileSync('docker',args,{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']});
 const shellEnv=()=>{const env={};for(const k of ['PATH','Path','SystemRoot','SYSTEMROOT','WINDIR','TEMP','TMP','DOTNET_ROOT'])if(process.env[k])env[k]=process.env[k];return env;};
+class DemoDockerError extends Error {}
+
+function requireLinuxDocker() {
+  const result = cp.spawnSync('docker', ['version', '--format', '{{.Server.Os}}'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 10000,
+    windowsHide: true,
+  });
+  if (result.error?.code === 'ENOENT') {
+    throw new DemoDockerError('Không tìm thấy lệnh docker trong PATH.');
+  }
+  if (result.status !== 0) {
+    throw new DemoDockerError('Docker Engine chưa sẵn sàng. Khởi động Docker rồi kiểm tra bằng docker version.');
+  }
+  if (result.stdout.trim() !== 'linux') {
+    throw new DemoDockerError('Demo yêu cầu Docker Engine chạy Linux containers.');
+  }
+}
+
 function privateDirectory(directory){
   const relative=path.relative(path.join(root,'.local'),directory);
   if(relative!=='demo'&&!/^sales-e2e-[a-f0-9]{32}$/.test(relative))throw Error('Unverified private directory');
@@ -20,13 +41,14 @@ function manifest(file,test,secure=true){
   if(fs.existsSync(file)){const m=JSON.parse(fs.readFileSync(file,'utf8'));verify(m,test);return m;}
   const suffix=crypto.randomBytes(16).toString('hex'),database='intech_'+(test?'test':'demo')+'_'+suffix,name='intech-sales-'+(test?'e2e':'demo')+'-'+suffix;
   const fixturePath=path.join(root,'tests/fixtures/sales.synthetic.json');const fixture=JSON.parse(fs.readFileSync(fixturePath,'utf8'));const accounts=fixture.docs['cfg/staff'].members.map(u=>({username:u.username,password:crypto.randomBytes(24).toString('base64url'),changedPassword:crypto.randomBytes(24).toString('base64url')}));
-  const m={synthetic:true,database,container:name,volume:test?null:'intech-sales-demo-pg-'+suffix,dbPort:test?null:55433,apiPort:test?5184:5182,webPort:test?5185:5183,fixturePath,accounts,connectionString:'',dbSecret:crypto.randomBytes(24).toString('hex')};
+  const m={synthetic:true,database,container:name,volume:test?null:'intech-sales-demo-pg-'+suffix,dbPort:test?null:55433,apiPort:test?5184:demoPorts[0],webPort:test?5185:demoPorts[1],fixturePath,accounts,connectionString:'',dbSecret:crypto.randomBytes(24).toString('hex')};
   fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(m,null,2),{flag:'wx',mode:0o600});return m;
 }
-function verify(m,test){if(!m.synthetic||!new RegExp('^intech_'+(test?'test':'demo')+'_[a-f0-9]{32}$').test(m.database)||m.container!=='intech-sales-'+(test?'e2e':'demo')+'-'+m.database.split('_').pop()||m.apiPort!==(test?5184:5182)||m.webPort!==(test?5185:5183))throw Error('Unverified Demo manifest');}
+function verify(m,test){if(!m.synthetic||!new RegExp('^intech_'+(test?'test':'demo')+'_[a-f0-9]{32}$').test(m.database)||m.container!=='intech-sales-'+(test?'e2e':'demo')+'-'+m.database.split('_').pop()||m.apiPort!==(test?5184:demoPorts[0])||m.webPort!==(test?5185:demoPorts[1]))throw Error('Unverified Demo manifest');}
 function inspect(m){try{return JSON.parse(docker(['inspect','--format','{{json .}}',m.container]));}catch{return null;}}
 function ownership(m,i){if(!i||i.Name!=='/'+m.container||i.Config.Labels['com.intech.synthetic.database']!==m.database||i.Config.Labels['com.intech.synthetic.profile']!==(m.volume?'demo':'test'))throw Error('Unverified container ownership');}
 async function prepare(file,test=false){
+  requireLinuxDocker();
   const m=manifest(file,test);verify(m,test);let existing=inspect(m);
   if(existing){ownership(m,existing);if(!existing.State.Running)docker(['start',m.container]);}
   else{
@@ -75,4 +97,4 @@ function stop(file,test=false){
   }
   const i=inspect(m);if(i){ownership(m,i);docker(['stop',m.container]);}console.log('Stopped owned '+(test?'Test':'Demo')+' resources; no database or volume reset.');
 }
-module.exports={root,prepare,serve,stop};
+module.exports={root,demoPorts,prepare,serve,stop,DemoDockerError};

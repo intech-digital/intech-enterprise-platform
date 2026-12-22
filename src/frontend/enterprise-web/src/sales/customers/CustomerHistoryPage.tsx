@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Box, Button, Chip, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, Chip, Stack, TextField, Typography } from '@mui/material';
 import type { Customer, History, Opportunity, Page } from '../contracts';
 import { queryString, useSalesQuery } from '../api';
 import { historyActions, historyText } from '../historyLabels';
@@ -24,6 +24,7 @@ function HistoryWorkspace({ scope }: { scope: Scope }) {
   const [applied, setApplied] = useState('');
   const [selection, setSelection] = useState('');
   const [page, setPage] = useState(1);
+  const list = useRef<HTMLUListElement>(null);
   const args = { ...scope, page, size: 15, search: applied };
   const query = useSalesQuery<{ total: number; items: CustomerSummary[] }>(['history-customers', args], '/customers/history-index' + queryString(args));
   const current = query.data?.items.find(customer => customer.id === selection) ?? query.data?.items[0];
@@ -31,21 +32,41 @@ function HistoryWorkspace({ scope }: { scope: Scope }) {
     <Heading title="Lịch sử khách hàng"/>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(235px, 320px) minmax(0,1fr)' }, gap: 2, alignItems: 'start' }}>
       <Panel title="Khách hàng">
-        <Stack component="form" direction="row" gap={1} mb={1} onSubmit={event => {
-          event.preventDefault(); setPage(1); setSelection(''); setApplied(search);
+        <Stack component="form" direction="row" gap={.75} mb={1} onSubmit={event => {
+          event.preventDefault(); setPage(1); setSelection(''); setApplied(search.trim());
+          if (list.current) list.current.scrollTop = 0;
         }}>
-          <TextField size="small" label="Tìm khách hàng, dự án, MST" value={search} onChange={event => setSearch(event.target.value)}/>
-          <Button type="submit">Tìm</Button>
+          <TextField fullWidth label="Tìm khách hàng" placeholder="Tên, dự án, mã số thuế" value={search} onChange={event => setSearch(event.target.value)} sx={{ minWidth: 0 }}/>
+          <Button type="submit" variant="outlined" sx={{ flexShrink: 0, minWidth: 46 }}>Tìm</Button>
         </Stack>
         <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
         {query.data && <>
           <Typography variant="caption" color="text.secondary">{query.data.total} khách hàng</Typography>
-          <Stack gap={.5} my={.75} sx={{ maxHeight: { xs: 340, md: '65vh' }, overflowY: 'auto' }}>
-            {query.data.items.map(customer => <Button key={customer.id} aria-pressed={current?.id === customer.id}
-              variant={current?.id === customer.id ? 'contained' : 'text'} onClick={() => setSelection(customer.id)}
-              sx={{ justifyContent: 'flex-start', textAlign: 'left' }}><Box><strong>{customer.name}</strong><Typography display="block" variant="caption" color="inherit">{customer.projects} dự án · {customer.open} đang theo · {customer.care} lần chăm sóc · {businessDate(customer.lastActivity)}</Typography></Box></Button>)}
-          </Stack>
-          <Pager page={page} size={15} total={query.data.total} onPage={setPage}/>
+          {query.data.items.length === 0 && <Typography variant="body2" color="text.secondary" mt={1}>Không có khách hàng phù hợp.</Typography>}
+          <Box component="ul" aria-label="Danh sách khách hàng có lịch sử" ref={list} sx={{
+            display: 'grid', alignContent: 'start', gridAutoRows: 'max-content', gap: .5,
+            maxHeight: { xs: 300, md: '65vh' }, overflowY: 'auto', listStyle: 'none', mx: 0, my: .75, p: .25, scrollbarGutter: 'stable',
+          }}>
+            {query.data.items.map(customer => <Box component="li" key={customer.id} sx={{ minWidth: 0 }}>
+              <ButtonBase type="button" aria-pressed={current?.id === customer.id} onClick={() => setSelection(customer.id)} sx={{
+                display: 'block', textAlign: 'left', width: '100%', px: 1, py: .85, borderRadius: .75, minHeight: 44,
+                border: '1px solid', borderColor: 'divider', borderInlineStart: '3px solid transparent', overflowWrap: 'anywhere',
+                '&:hover': { bgcolor: 'background.default' },
+                '&[aria-pressed="true"]': { bgcolor: 'primary.light', borderInlineStartColor: '#0f6b5c' },
+                '&.Mui-focusVisible': { outline: '2px solid #0f6b5c', outlineOffset: -2 },
+              }}>
+                <Typography component="span" variant="body2" display="block" fontWeight={700}>{customer.name}</Typography>
+                <Typography component="span" display="block" variant="caption" color="text.secondary" mt={.25}>
+                  {customer.projects} dự án · {customer.open} đang theo · {customer.care} lần chăm sóc
+                </Typography>
+                {customer.lastActivity && <Typography component="span" display="block" variant="caption" color="text.secondary">{businessDate(customer.lastActivity)}</Typography>}
+              </ButtonBase>
+            </Box>)}
+          </Box>
+          {query.data.total > 15 && <Pager page={page} size={15} total={query.data.total} onPage={value => {
+            setPage(value); setSelection('');
+            if (list.current) list.current.scrollTop = 0;
+          }}/>}
         </>}
       </Panel>
       {current && <CustomerTimeline key={current.id} id={current.id} scope={scope}/>}

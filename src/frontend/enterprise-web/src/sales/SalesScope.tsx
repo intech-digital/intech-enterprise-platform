@@ -15,13 +15,13 @@ export function salesScopeSearch(source: string) {
   return output.toString();
 }
 
-export default function SalesScope() {
+export default function SalesScope({ onlySales = false }: { onlySales?: boolean }) {
   const [params, setParams] = useSearchParams();
   const lookups = useLookups();
   if (!lookups.data) return null;
   const company = params.get('companyId') ?? '';
   const owner = params.get('ownerId') ?? '';
-  const people = [...new Map(lookups.data.people.filter(person => !company || person.companyId === company)
+  const people = [...new Map(lookups.data.people.filter(person => (!company || person.companyId === company) && (!onlySales || person.role === 'sale'))
     .map(person => [person.id, person])).values()].sort((a, b) => a.displayName.localeCompare(b.displayName, 'vi'));
   const apply = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -31,7 +31,7 @@ export default function SalesScope() {
       if (value && !lookups.data?.people.some(person => person.companyId === value && person.id === owner)) next.delete('ownerId');
     }
     next.delete('page');
-    setParams(next);
+    setParams(next, { flushSync: true });
   };
   return <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ maxWidth: '100%' }}>
     <ButtonGroup size="small" aria-label="Công ty kinh doanh" sx={{ flexWrap: 'wrap' }}>

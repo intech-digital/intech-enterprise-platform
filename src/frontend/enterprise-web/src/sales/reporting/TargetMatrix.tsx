@@ -1,60 +1,124 @@
 import { useState } from 'react';
-import { Box, Button, Stack, TextField, Typography } from '@mui/material';
-import { fromMoneyCents, money, moneyCents, validMoney } from '../money';
-import { useCommand, QueryState } from '../shared';
+import { Box, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { fromMoneyCents, money, moneyCents } from '../money';
 
-export type TargetSnapshot = { values: Record<string, string>; versions: number[]; company: string; unit: string; owner: string; year: string };
-const months = Array.from({ length: 12 }, (_, index) => index + 1);
-
-export function TargetMatrix({ amounts, actual, month }: { amounts: string[]; actual: string[]; month: number }) {
-  const annual = amounts.reduce((total, value) => total + moneyCents(value), 0n);
-  const achieved = actual.reduce((total, value) => total + moneyCents(value), 0n);
-  const planned = amounts.slice(0, month).reduce((total, value) => total + moneyCents(value), 0n);
-  const ytd = actual.slice(0, month).reduce((total, value) => total + moneyCents(value), 0n);
-  const gap = annual > achieved ? annual - achieved : 0n;
-  const percent = annual > 0n ? `${(100n * achieved + annual / 2n) / annual}%` : '—';
-  return <Stack gap={1.25}>
-    <Box role="region" aria-label="Bảng chỉ tiêu theo tháng" tabIndex={0} sx={{ overflowX: 'auto' }}>
-      <Box component="table" sx={{ minWidth: 940, width: '100%', borderCollapse: 'collapse', '& th, & td': { textAlign: 'right', p: .75, whiteSpace: 'nowrap', borderBottom: '1px solid', borderColor: 'divider' }, '& th:first-of-type': { textAlign: 'left' } }}>
-        <thead><tr><th scope="col">Cả năm</th>{months.map(value => <th key={value} scope="col">T{value}</th>)}<th scope="col">Tổng</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">Chỉ tiêu</th>{amounts.map((value, index) => <td key={index}>{money(value)}</td>)}<td>{money(fromMoneyCents(annual))}</td></tr>
-          <tr><th scope="row">Thực đạt</th>{actual.map((value, index) => <td key={index}>{money(value)}</td>)}<td>{money(fromMoneyCents(achieved))}</td></tr>
-        </tbody>
-      </Box>
-    </Box>
-    <Typography variant="body2">Lũy kế {money(fromMoneyCents(ytd))} / {money(fromMoneyCents(planned))} · Đạt năm {percent} · Còn thiếu {money(fromMoneyCents(gap))}</Typography>
-  </Stack>;
+export interface TargetRow {
+  companyId: string;
+  businessUnitId: string | null;
+  ownerId: string;
+  name: string;
+  months: string[];
+  versions: number[];
+  actualMonths: string[];
+  canEdit: boolean;
 }
 
-export function TargetEditor({ snapshot, onSaved }: { snapshot: TargetSnapshot; onSaved: () => void }) {
-  const [values, setValues] = useState(() => months.map(value => snapshot.values['m' + value]));
+const months = Array.from({ length: 12 }, (_, index) => index + 1);
+const millionInCents = 100_000_000n;
+const decimalFormat = new Intl.NumberFormat('vi-VN');
+const sum = (values: bigint[]) => values.reduce((total, value) => total + value, 0n);
+
+function asMillions(value: bigint, edit = false) {
+  const whole = value / millionInCents;
+  const fraction = (value % millionInCents).toString().padStart(8, '0').replace(/0+$/, '');
+  return (edit ? whole.toString() : decimalFormat.format(whole)) + (fraction ? ',' + fraction : '');
+}
+
+function fromTargetMillions(raw: string): bigint | null {
+  const value = raw.trim();
+  if (!value) return 0n;
+  if (!/^\d{1,12}([,.]\d{1,8})?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.split(/[,.]/);
+  return BigInt(whole) * millionInCents + BigInt(fraction.padEnd(8, '0'));
+}
+
+export const targetRowKey = (row: TargetRow) => `${row.companyId}/${row.businessUnitId ?? ''}/${row.ownerId}`;
+
+interface Draft { values: string[] }
+
+export function targetAmounts(draft: Draft) {
+  return draft.values.map(value => {
+    const cents = fromTargetMillions(value);
+    return cents == null ? null : fromMoneyCents(cents);
+  });
+}
+
+interface MatrixProps {
+  rows: TargetRow[];
+  month: number;
+  editing: boolean;
+  pending: boolean;
+  drafts: Record<string, Draft>;
+  scopeLabel: (row: TargetRow) => string;
+  change: (row: TargetRow, values: string[]) => void;
+}
+
+export function TargetMatrix({ rows, month, editing, pending, drafts, scopeLabel, change }: MatrixProps) {
+  return <Box role="region" aria-label="Bảng chỉ tiêu theo tháng" tabIndex={0} sx={{ overflowX: 'auto', maxWidth: '100%', pb: .5 }}>
+    <Table size="small" aria-label="Chỉ tiêu doanh số từng sale" sx={{ minWidth: editing ? 1200 : 990, '& th, & td': { px: .75, verticalAlign: 'top' }, '& thead th': { whiteSpace: 'nowrap' } }}>
+      <TableHead><TableRow>
+        <TableCell scope="col" sx={{ position: 'sticky', left: 0, zIndex: 2, minWidth: 168 }}>Sale</TableCell>
+        {editing && <TableCell scope="col" align="right">Cả năm</TableCell>}
+        {months.map(value => <TableCell key={value} scope="col" align="right">T{value}</TableCell>)}
+        <TableCell scope="col" align="right">Tổng năm</TableCell>
+        <TableCell scope="col" align="right">Lũy kế T1–T{month}</TableCell>
+      </TableRow></TableHead>
+      <TableBody>{rows.map(row => <MatrixRow key={targetRowKey(row)} row={row} month={month} editing={editing} pending={pending}
+        draft={drafts[targetRowKey(row)]} scope={scopeLabel(row)} onChange={values => change(row, values)}/>)}</TableBody>
+    </Table>
+  </Box>;
+}
+
+function MatrixRow({ row, month, editing, pending, draft, scope, onChange }: { row: TargetRow; month: number; editing: boolean; pending: boolean; draft?: Draft; scope: string; onChange: (values: string[]) => void }) {
   const [annual, setAnnual] = useState('');
-  const command = useCommand(onSaved);
-  const allocate = () => {
-    // Legacy rounds annual / 12 to the nearest tenth of a million VND per month.
-    const annualCents = moneyCents(annual);
-    const roundingUnit = 10_000_000n;
-    const denominator = 12n * roundingUnit;
-    const monthly = ((annualCents + denominator / 2n) / denominator) * roundingUnit;
-    setValues(months.map(() => fromMoneyCents(monthly)));
-  };
-  return <Stack component="form" gap={1.5} onSubmit={event => {
-    event.preventDefault();
-    if (command.isPending || !values.every(validMoney)) return;
-    command.mutate({ path: '/targets', body: { target: { companyId: snapshot.company, businessUnitId: snapshot.unit || null, ownerId: snapshot.owner, year: Number(snapshot.year), months: values }, versions: snapshot.versions } });
-  }}>
-    <Stack direction="row" gap={1} flexWrap="wrap">
-      <TextField size="small" label="Chỉ tiêu cả năm (VND)" value={annual} onChange={event => setAnnual(event.target.value)}/>
-      <Button type="button" disabled={!validMoney(annual) || command.isPending} onClick={allocate}>Chia cho 12 tháng</Button>
-    </Stack>
-    <Typography variant="caption" color="text.secondary">Mỗi tháng làm tròn đến 100.000 đồng theo Legacy. Bạn có thể chỉnh lại từng tháng trước khi lưu.</Typography>
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(4,minmax(0,1fr))', lg: 'repeat(6,minmax(0,1fr))' }, gap: 1 }}>
-      {months.map((month, index) => <TextField key={month} size="small" required label={`Tháng ${month}`} value={values[index]}
-        disabled={command.isPending} onChange={event => setValues(old => old.map((value, i) => i === index ? event.target.value : value))}
-        slotProps={{ htmlInput: { inputMode: 'decimal', maxLength: 21 } }}/>) }
-    </Box>
-    <QueryState error={command.error}/>
-    <Button type="submit" variant="contained" disabled={command.isPending || !values.every(validMoney)} sx={{ alignSelf: 'flex-start' }}>Lưu 12 tháng chỉ tiêu</Button>
-  </Stack>;
+  const annualAmount = fromTargetMillions(annual);
+  const values = draft?.values ?? row.months.map(value => asMillions(moneyCents(value), true));
+  const planned = values.map(fromTargetMillions);
+  const actual = row.actualMonths.map(moneyCents);
+  const valid = planned.every(value => value !== null);
+  const yearTarget = sum(planned.map(value => value ?? 0n));
+  const targetToDate = sum(planned.slice(0, month).map(value => value ?? 0n));
+  const actualToDate = sum(actual.slice(0, month));
+  const input = editing && row.canEdit;
+  const suffix = `${row.name} · ${scope}`;
+
+  return <TableRow hover>
+    <TableCell component="th" scope="row" sx={{ position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderInlineEnd: '1px solid #dde3eb' }}>
+      <Typography variant="body2" fontWeight={700}>{row.name}</Typography>
+      <Typography variant="caption" display="block" color="text.secondary">{scope}</Typography>
+    </TableCell>
+    {editing && <TableCell align="right">{input && <TextField value={annual} size="small" placeholder="Cả năm" disabled={pending} error={annualAmount == null} sx={{ width: 84 }}
+      onChange={event => setAnnual(event.target.value)}
+      onBlur={() => {
+        if (!annual.trim() || annualAmount == null || pending) return;
+        // Legacy divides the annual target and rounds each month to 100,000 VND.
+        const unit = 10_000_000n;
+        const monthly = ((annualAmount + 6n * unit) / (12n * unit)) * unit;
+        onChange(months.map(() => asMillions(monthly, true)));
+        setAnnual('');
+      }}
+      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.querySelector('input')?.blur(); } }}
+      slotProps={{ htmlInput: { 'aria-label': 'Cả năm ' + suffix, inputMode: 'decimal', maxLength: 21, style: { textAlign: 'right', paddingInline: 6 } } }}/>}</TableCell>}
+    {months.map((number, index) => <TableCell key={number} align="right">
+      {input ? <TextField size="small" value={values[index]} disabled={pending} error={planned[index] == null} sx={{ width: 65 }}
+        onChange={event => onChange(values.map((value, i) => i === index ? event.target.value : value))}
+        slotProps={{ htmlInput: { 'aria-label': `Tháng ${number} ${suffix}`, inputMode: 'decimal', maxLength: 21, style: { textAlign: 'right', paddingInline: 6 } } }}/>
+        : <Typography variant="body2" title={money(row.months[index])}>{planned[index] ? asMillions(planned[index]) : '—'}</Typography>}
+      <Typography variant="caption" display="block" title={money(row.actualMonths[index])} color={actual[index] > 0n && actual[index] >= (planned[index] ?? 0n) ? 'success.dark' : 'text.secondary'}>
+        {actual[index] === 0n ? '·' : asMillions(actual[index])}
+      </Typography>
+    </TableCell>)}
+    <TableCell align="right">
+      <Typography variant="body2" fontWeight={700}>{valid ? asMillions(yearTarget) : '—'}</Typography>
+      <Typography variant="caption" color="text.secondary" display="block">{asMillions(sum(actual))}</Typography>
+    </TableCell>
+    <TableCell align="right" sx={{ minWidth: 100 }}>
+      <Typography variant="body2" fontWeight={700} color={targetToDate > 0n ? actualToDate >= targetToDate ? 'success.dark' : 'error.dark' : 'text.secondary'}>
+        {valid && targetToDate > 0n ? `${(actualToDate * 100n + targetToDate / 2n) / targetToDate}%` : '—'}
+      </Typography>
+      {valid && targetToDate > 0n && <Typography variant="caption" color="text.secondary" display="block">
+        {actualToDate >= targetToDate ? 'Đạt' : 'Thiếu ' + asMillions(targetToDate - actualToDate)}
+      </Typography>}
+    </TableCell>
+  </TableRow>;
 }
