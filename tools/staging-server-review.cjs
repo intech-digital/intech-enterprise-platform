@@ -9,7 +9,7 @@ function compose(args){state();let op;
  if(JSON.stringify(args)===JSON.stringify(['exec','-T','-e','INTECH_HEALTH_HOST=localhost','intech-api','dotnet','Intech.Api.dll','--container-health']))op='api-health';
  else if(JSON.stringify(args)===JSON.stringify(['restart','intech-api','intech-worker','intech-storage']))op='restart-proof';
  else if(JSON.stringify(args)===JSON.stringify(['stop','--timeout','30','intech-api']))op='api-stop';
- else if(JSON.stringify(args)===JSON.stringify(['start','--wait','--wait-timeout','90','intech-api']))op='api-start';
+ else if(JSON.stringify(args)===JSON.stringify(['up','-d','--no-deps','--no-recreate','--wait','--wait-timeout','90','intech-api']))op='api-start';
  else throw Error('Review operation not allowed');
  const bridge=p.join(root,'.local/phase10/server-review-control.cjs'),r=cp.spawnSync(process.execPath,[bridge,op],{cwd:root,encoding:'utf8',windowsHide:true,timeout:180000});if(r.status!==0)throw Error('Project-owned review operation failed');return r;}
 function browserOptions(){state();const cert=new crypto.X509Certificate(fs.readFileSync(p.join(directory,'gateway.crt'))),pin=crypto.createHash('sha256').update(cert.publicKey.export({type:'spki',format:'der'})).digest('base64');return {headless:true,args:['--ignore-certificate-errors-spki-list='+pin]};}
