@@ -33,6 +33,7 @@ const router = createBrowserRouter([{ element: <Layout/>, errorElement: <Alert s
     { path: '/sales/targets', lazy: async () => ({ Component: (await import('./sales/reporting/Targets')).default }) },
     { path: '/sales/catalogs', lazy: async () => ({ Component: (await import('./sales/configuration/Configuration')).CatalogPage }) },
     { path: '/sales/history', lazy: async () => ({ Component: (await import('./sales/customers/CustomerHistoryPage')).default }) },
+    { path: '/sales/legacy-reconciliation', lazy: async () => ({ Component: (await import('./sales/LegacyReconciliation')).default }) },
     { path: '/sales/alerts', lazy: async () => ({ Component: (await import('./sales/automation/Alerts')).default }), children: [
       { path: ':id', lazy: async () => { const { OpportunityDrawer } = await import('./sales/opportunities/Opportunities'); return { Component: () => <OpportunityDrawer returnTo="/sales/alerts"/> }; } },
     ] },
