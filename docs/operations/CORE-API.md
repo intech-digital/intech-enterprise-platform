@@ -11,7 +11,7 @@ JSON cùng origin, cookie HttpOnly; mọi mutation cần X-CSRF-TOKEN từ GET /
 | /api/auth/password | POST oldPassword,password | Self; revoke all sessions via version, forced change cleared, logout |
 | /api/core/users | GET / POST UserInput | Admin list scoped; create username/displayName/role/active/memberships/initialPassword, forced change mặc định |
 | /api/core/users/{id} | GET / PUT UserInput | Detail/memberships; edit If-Match, no self elevation/deactivation, no admin→director, session invalidation |
-| /api/core/users/{id}/reset-password | POST password | Admin permitted target + If-Match, temporary password supplied privately; response204, force change/revoke |
+| /api/core/users/{id}/reset-password | POST password | Quản trị viên có quyền trên tài khoản và gửi If-Match. Cấp thông tin xác thực lần đầu nếu thiếu. Trả 204, xóa khóa do đăng nhập sai, thu hồi phiên và bắt buộc đổi mật khẩu. Trạng thái kích hoạt do chức năng chỉnh sửa tài khoản quản lý. |
 | /api/core/companies | GET / POST code,name,active | Scoped read; create director only |
 | /api/core/companies/{id} | GET / PUT code,name,active | Scoped detail; admin company-wide update/archive + If-Match; preserve ISV/INSTI codes |
 | /api/core/units | GET / POST companyId,code,name,line,location,active | Scoped read; admin company-wide create; company must active |

@@ -88,7 +88,17 @@ public static class CoreAdminEndpoints
             var a = await Current(db, ctx); var u = await db.Users.FindAsync(id) ?? throw new CoreFault(404, "Không tìm thấy tài khoản");
             Demand(CorePolicy.CanManage(a, u) && VisibleUser(a, u, await Grants(db, a.Id), await Grants(db, id))); Match(ctx, u.Version);
             if (!Passwords.ValidNew(input.Password)) throw new CoreFault(400, "Mật khẩu ban đầu phải có 12–128 ký tự");
-            (await db.Credentials.SingleAsync(c => c.UserId == id)).Hash = Passwords.Hash(u, input.Password); u.SessionVersion++; u.MustChangePassword = true;
+            var credential = await db.Credentials.SingleOrDefaultAsync(c => c.UserId == id);
+            if (credential is null)
+            {
+                credential = new Credential { UserId = u.Id };
+                db.Credentials.Add(credential);
+            }
+            credential.Hash = Passwords.Hash(u, input.Password);
+            u.SessionVersion++;
+            u.MustChangePassword = true;
+            u.FailedAttempts = 0;
+            u.LockedUntil = null;
             Audit(db, ctx, "password_reset", "user", id); await db.SaveChangesAsync(); return Results.NoContent();
         }).RequireAuthorization("Admin");
         core.MapGet("/audit", async (FoundationDbContext db, HttpContext ctx) => {
