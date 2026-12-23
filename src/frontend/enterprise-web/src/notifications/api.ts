@@ -9,7 +9,7 @@ export function useNotificationQuery<T>(key:readonly unknown[],path:string,enabl
 export interface InboxRow{id:string;category:string;code:string;createdAt:string;readAt:string|null;version:number}
 export interface Page<T>{page:number;size:number;total:number;items:T[]}
 export interface Status{status:{transport:string;workerEnabled:boolean;synthetic:boolean;externalPushAuthorized:boolean;physicalDeviceVerified:boolean};canManage:boolean}
-export interface Device{id:string;name:string;pushEnabled:boolean;version:number;createdAt:string;revokedAt:string|null;revocationReason:string|null;currentBrowser:boolean}
+export interface Device{id:string;name:string;pushEnabled:boolean;version:number;createdAt:string;revokedAt:string|null;revocationReason:string|null;currentBrowser:boolean;currentSession:boolean}
 export interface Preferences{version:number;inboxEnabled:boolean;pushEnabled:boolean;categories:string[]}
 export interface Delivery{id:string;deviceId:string;state:string;attemptCount:number;errorCode:string|null;nextAttemptAt:string;acceptedAt:string|null;version:number}
 export interface Detail extends InboxRow{title:string;issueId:string;occurrence:number;conditionActive:boolean;resource:{resourceId:string;resourceKind:string;url:string};deliveries:Delivery[]}

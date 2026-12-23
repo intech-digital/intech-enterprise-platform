@@ -7,7 +7,7 @@ import Inbox from './Inbox';
 import {clearCsrf} from '../core-api';
 import {clearNotificationClient,registerBrowserPush} from './pwa';
 
-afterEach(()=>{vi.unstubAllGlobals();clearCsrf();});
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();clearCsrf();});
 function context(ui:React.ReactNode){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>);}
 function mocks(){return vi.fn(async(url:string,init?:RequestInit)=>{
   if(url.endsWith('/me'))return new Response(JSON.stringify({user:{id:'synthetic-sale',displayName:'Synthetic Sale',role:'sale',mustChangePassword:false},memberships:[]}));
@@ -31,6 +31,29 @@ test('inbox marks only the selected item via CSRF and leaves business resolution
 });
 test('external subscribe is blocked before touching PushManager when not authorized',async()=>{
   const subscribe=vi.fn();await expect(registerBrowserPush({pushManager:{subscribe}} as unknown as ServiceWorkerRegistration,'unused',false,'Synthetic')).rejects.toThrow('chưa được phê duyệt');expect(subscribe).not.toHaveBeenCalled();
+});
+test('the Apple pilot sends a test only after an explicit action on the registered iPhone',async()=>{
+  vi.stubGlobal('Notification',{permission:'granted'});
+  vi.stubGlobal('PushManager',class{});
+  vi.stubGlobal('matchMedia',vi.fn(()=>({matches:true})));
+  vi.spyOn(navigator,'userAgent','get').mockReturnValue('iPhone');
+  const fallback=mocks();
+  const fetch=vi.fn((url:string,init?:RequestInit)=>{
+    if(url.endsWith('/public-key'))return Promise.resolve(new Response('{"publicKey":"test-key","externalPushAuthorized":true}'));
+    if(url.endsWith('/devices'))return Promise.resolve(new Response(JSON.stringify([
+      {id:'other-device',name:'Other iPhone',currentBrowser:false,pushEnabled:true,createdAt:'2026-12-16T00:00:00Z'},
+      {id:'current-device',name:'My iPhone',currentBrowser:true,currentSession:true,pushEnabled:true,createdAt:'2026-12-16T00:00:00Z'}
+    ])));
+    return fallback(url,init);
+  });
+  vi.stubGlobal('fetch',fetch);
+  context(<Settings/>);
+  const send=await screen.findByRole('button',{name:'Gửi thông báo thử'});
+  expect(fetch.mock.calls.some(([url])=>url.endsWith('/test'))).toBe(false);
+  fireEvent.click(send);
+  await screen.findByText(/Apple đã nhận tin gửi thử/);
+  expect(fetch.mock.calls.filter(([url])=>url.endsWith('/test')).map(([url])=>url))
+    .toEqual(['/api/notifications/devices/current-device/test']);
 });
 test('logout clears the browser subscription and asks the service worker to close safe notifications',async()=>{
   const unsubscribe=vi.fn(async()=>true);const postMessage=vi.fn();Object.defineProperty(navigator,'serviceWorker',{value:{getRegistration:vi.fn(async()=>({pushManager:{getSubscription:vi.fn(async()=>({unsubscribe}))},active:{postMessage}}))},configurable:true});await clearNotificationClient();expect(unsubscribe).toHaveBeenCalledOnce();expect(postMessage).toHaveBeenCalledWith({type:'INTECH_LOGOUT'});

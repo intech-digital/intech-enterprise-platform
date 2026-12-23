@@ -12,6 +12,7 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
     public string EnvironmentName=>environment;
     public string Mode=>config["Notifications:Transport"]??"Disabled";
     public bool WorkerEnabled=>config.GetValue<bool>("Notifications:WorkerEnabled");
+    public Guid? ApplePilotUserId=>Guid.TryParse(config["Notifications:ApplePilotUserId"],out var id)&&id!=Guid.Empty?id:null;
     public bool Synthetic
     {
         get{if(environment=="Packaging")return PackagingSafety.IsSynthetic(config,environment);if(environment=="Staging")return DeploymentSafety.IsSynthetic(config,environment);try{var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));return environment is "Demo" or "Test"&&LocalSafety.IsLoopback(c.Host)&&System.Text.RegularExpressions.Regex.IsMatch(c.Database??"","^intech_(demo|test)_[a-f0-9]{32}$");}catch{return false;}}
@@ -21,21 +22,40 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
         if(Mode is not("Disabled" or "SyntheticFake"))throw new InvalidOperationException("External push is not authorized in this phase");
         if((WorkerEnabled||Mode!="Disabled")&&!Synthetic)throw new InvalidOperationException("Notification execution requires owned synthetic Test/Demo");
         if(config["Notifications:FakeOutcome"] is not(null or "Accepted" or "Expired" or "Retryable" or "Failed" or "Ambiguous"))throw new InvalidOperationException("Unknown synthetic push outcome");
+        if(config["Notifications:ApplePilotUserId"] is null)return;
+        if(!ApplePilotUserId.HasValue||!DeploymentSafety.IsProductionLoopback(config,environment)||Mode!="Disabled"||WorkerEnabled
+            ||config["Notifications:VapidKeyFile"]!="/run/secrets/push-keys.json")
+            throw new InvalidOperationException("Apple Push pilot configuration is invalid");
+        DeploymentSafety.Validate(config,environment);
+        _=ReadVapidKeys();
     }
-    public object PublicStatus()=>new{transport=Mode,workerEnabled=WorkerEnabled,synthetic=Synthetic,externalPushAuthorized=false,physicalDeviceVerified=false};
+    public object PublicStatus(bool pilot=false)=>new{transport=Mode,workerEnabled=WorkerEnabled,synthetic=Synthetic,externalPushAuthorized=pilot,physicalDeviceVerified=false};
     public string? PublicKey()
     {
         var file=config["Notifications:VapidKeyFile"];if(string.IsNullOrEmpty(file))return null;
         try{using var json=JsonDocument.Parse(File.ReadAllBytes(file));var value=json.RootElement.GetProperty("publicKey").GetString()!;NotificationRules.Demand(NotificationRules.Decode(value).Length==65,500);return value;}catch{throw new InvalidOperationException("VAPID key configuration unavailable");}
     }
+    internal (string PublicKey,string PrivateKey) ReadVapidKeys()
+    {
+        try
+        {
+            using var json=JsonDocument.Parse(File.ReadAllBytes(config["Notifications:VapidKeyFile"]!));
+            var publicKey=json.RootElement.GetProperty("publicKey").GetString()!;
+            var privateKey=json.RootElement.GetProperty("privateKey").GetString()!;
+            NotificationRules.Demand(NotificationRules.Decode(publicKey) is {Length:65} point&&point[0]==4
+                &&NotificationRules.Decode(privateKey).Length==32);
+            return (publicKey,privateKey);
+        }
+        catch{throw new InvalidOperationException("VAPID key configuration unavailable");}
+    }
     public IDataProtectionProvider Protection()
     {
         // Dedicated key ring: never change the existing Core cookie application's protection purposes.
         var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));
-        if(!Synthetic)return new EphemeralDataProtectionProvider();
+        if(!Synthetic&&!ApplePilotUserId.HasValue)return new EphemeralDataProtectionProvider();
         var directory=config["Notifications:KeyRingPath"]??Path.Combine(Path.GetTempPath(),"intech-notification-keys-"+c.Database);
         Directory.CreateDirectory(directory);if(!OperatingSystem.IsWindows())File.SetUnixFileMode(directory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
-        return DataProtectionProvider.Create(new DirectoryInfo(directory),b=>{b.SetApplicationName("Intech.Notifications.v1");if(environment=="Staging")DeploymentSafety.Protect(b,config);else if(OperatingSystem.IsWindows())b.ProtectKeysWithDpapi();});
+        return DataProtectionProvider.Create(new DirectoryInfo(directory),b=>{b.SetApplicationName("Intech.Notifications.v1");if(environment is "Staging" or "Production")DeploymentSafety.Protect(b,config);else if(OperatingSystem.IsWindows())b.ProtectKeysWithDpapi();});
     }
 }
 public static class NotificationRegistration
@@ -44,6 +64,8 @@ public static class NotificationRegistration
     {
         services.AddSingleton(sp=>new NotificationRuntime(sp.GetRequiredService<IConfiguration>(),environment));
         services.AddSingleton<NotificationSecrets>();services.AddSingleton<INotificationPushTransport,SyntheticPushTransport>();
+        services.AddSingleton<ApplePilotPushTransport>();
+        services.AddScoped<ApplePilotPush>();
         services.AddScoped<NotificationDevices>();services.AddScoped<NotificationInboxService>();services.AddScoped<NotificationCoordinator>();return services;
     }
 }
