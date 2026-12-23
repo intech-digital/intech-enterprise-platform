@@ -50,10 +50,19 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
     if(acceptance.status!=='PASS'||acceptance.rolesVerified!==5)throw Error('Staging role/Worker evidence missing');
     actualTests.stagingTlsChecks=stagingEvidence.passed;
   }
+  const migrations={};
+  for(const [module,directory]of [['core','src/backend/Intech.BuildingBlocks/Migrations'],['sales','src/backend/Intech.Sales/Migrations'],['notifications','src/backend/Intech.Notifications/Migrations']]){
+    const ids=[];for(const file of fs.readdirSync(path.join(sourceRoot,directory)).filter(f=>f.endsWith('.cs')))
+      for(const match of fs.readFileSync(path.join(sourceRoot,directory,file),'utf8').matchAll(/\[Migration\("([^"]+)"\)\]/g))ids.push(match[1]);
+    if(ids.length===0||new Set(ids).size!==ids.length)throw Error('Invalid source migration inventory');
+    migrations[module]=ids.sort();
+  }
   let productionRuntimeEligible=false,productionRehearsal=false;
   if(version==='v0.1.0-rc.5'||branchDelivery){
     const rehearsal=find('production-rehearsal.json');
     if(rehearsal.status!=='PASS'||rehearsal.environment!=='Production'||rehearsal.disposable!==true||rehearsal.services!==7||rehearsal.businessRows!==0||rehearsal.anonymousStorageDenied!==true||rehearsal.temporaryObjectRemoved!==true||rehearsal.loopbackPort!==18080)throw Error('Production rehearsal evidence missing');
+    if(branchDelivery && Object.entries(migrations).some(([module,ids])=>
+      JSON.stringify(rehearsal.migrations?.[module])!==JSON.stringify(ids)))throw Error('Production rehearsal migration inventory mismatch');
     productionRehearsal=true;
     productionRuntimeEligible=!branchDelivery;
   }
@@ -94,12 +103,6 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
     images.push({name:packageName,source,releaseCandidate:ref+':'+version,digest:inspected.digest,immutable:ref+'@'+inspected.digest,visibility:'private',pull:'PASS',access:{...access,sourceLabel:'https://github.com/'+repository,credential:'repository-scoped GITHUB_TOKEN'},sbom:packageName+'-sbom.cdx.json',scan:packageName+'-vulnerabilities.json'});
     console.log('PASS: '+packageName+' published Private and pulled by digest.');
     fs.writeFileSync('artifacts/release-progress.json',JSON.stringify({sourceCommit:sha,automationCommit:process.env.GITHUB_SHA,version,images},null,2));
-  }
-  const migrations={};
-  for(const [module,directory,count]of [['core','src/backend/Intech.BuildingBlocks/Migrations',6],['sales','src/backend/Intech.Sales/Migrations',6],['notifications','src/backend/Intech.Notifications/Migrations',1]]){
-    const ids=new Set();for(const file of fs.readdirSync(path.join(sourceRoot,directory)).filter(f=>f.endsWith('.cs')))
-      for(const match of fs.readFileSync(path.join(sourceRoot,directory,file),'utf8').matchAll(/\[Migration\("([^"]+)"\)\]/g))ids.add(match[1]);
-    migrations[module]=[...ids].sort();if(ids.size!==count)throw Error('Migration inventory mismatch');
   }
   const manifest={version,gitCommit:sha,releaseAutomationCommit:process.env.GITHUB_SHA,repository:'https://github.com/'+repository,productionReady:false,images,migrations,tests:actualTests,rehearsal:{backupRestoreTables:backup.postgresTablesMatched,restoredS3ObjectsMatched:backup.restoredS3ObjectsMatched,keyRingArchiveMatched:backup.archiveContentsMatched,rollback:rollback.scope,historicBinaryCompatibility:rollback.historicBinaryCompatibility,stagingTls:stagingEvidence!==null,sessionRecovery:stagingEvidence!==null},ci:['Foundation CI: PASS exact SHA','Packaging CI: PASS exact SHA'],configuration:'infrastructure/staging and infrastructure/release; approved private configuration and actual server acceptance required',limitations:['QA-05 directory pagination acceptance pending','QA-06/QA-07 P3 review open','Phase07 DEFERRED','Phase08/08.1 PARTIAL','Business UAT PENDING','Actual identities/files inactive/pending','External delivery NOT RUN','Server acceptance recorded separately from release CI','Phase11 NOT STARTED']};
   if(branchDelivery)manifest.rehearsal.productionIsolated=productionRehearsal;
