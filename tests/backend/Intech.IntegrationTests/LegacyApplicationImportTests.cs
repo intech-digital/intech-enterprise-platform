@@ -45,6 +45,41 @@ public sealed class LegacyApplicationImportTests(MigrationFixture f):IClassFixtu
         var validation=await LegacyApplicationValidation.Verify(vault,plan,target.Database.ConnectionString);Assert.True(validation.ExactOriginalSourceChecksums);Assert.True(validation.NoQuarantinedBusinessRows);Assert.Equal(1,validation.QuarantinedCustomers);
     }
     [Fact]
+    public async Task Reviewed_relations_preserve_unassigned_records_and_the_original_company()
+    {
+        string customerPath = "", dealPath = "";
+        var (vault, snapshot) = SyntheticSnapshot(docs =>
+        {
+            var customer = docs.First(row => row.Key.StartsWith("customers/", StringComparison.Ordinal));
+            customerPath = customer.Key;
+            customer.Value!["sale"] = "";
+            var deal = docs.First(row => row.Key.StartsWith("deals/", StringComparison.Ordinal)
+                && row.Value!["cid"]!.GetValue<string>() == customer.Key[10..]);
+            dealPath = deal.Key;
+            var worker = docs["cfg/staff"]!["members"]!.AsArray().First(person =>
+                person!["co"]!.GetValue<string>() != deal.Value!["unit"]!.GetValue<string>() && person["co"]!.GetValue<string>() != "BGD")!;
+            deal.Value!["unit"] = worker["co"]!.DeepClone();
+            deal.Value["bu"] = worker["bu"]!.DeepClone();
+            deal.Value["sale"] = worker["name"]!.DeepClone();
+        });
+        var ordinary = LegacyPlanBuilder.Build(vault, snapshot);
+        Assert.DoesNotContain(ordinary.Batch.Customers, row => row.LegacyId == customerPath);
+        var reviewed = LegacyPlanBuilder.Build(vault, snapshot, preserveUnresolvedRelations: true);
+        var customer = Assert.Single(reviewed.Batch.Customers, row => row.LegacyId == customerPath);
+        var deal = Assert.Single(reviewed.Batch.Opportunities, row => row.LegacyId == dealPath);
+        Assert.Null(customer.OwnerId);
+        Assert.Null(deal.CustomerId);
+        Assert.NotEqual(customer.CompanyId, deal.CompanyId);
+        Assert.Contains("customer_scope_unapproved", Assert.Single(reviewed.Origins, row => row.SourcePath == dealPath).Reasons);
+
+        var target = await Target();
+        await LegacyApplicationImport.Import(vault, reviewed, Approve(reviewed, target), target);
+        await using var db = Sales(target.Database.ConnectionString);
+        Assert.Null((await db.Customers.SingleAsync(row => row.Id == customer.Id)).OwnerId);
+        Assert.Null((await db.Opportunities.SingleAsync(row => row.Id == deal.Id)).CustomerId);
+        Assert.All(reviewed.Batch.Users, user => Assert.False(user.Active));
+    }
+    [Fact]
     public async Task Approval_is_bound_to_exact_snapshot_version_plan_target_and_explicit_restrictive_policy()
     {
         var (vault,snapshot)=SyntheticSnapshot();var plan=LegacyPlanBuilder.Build(vault,snapshot);var target=await Target();var approval=Approve(plan,target);

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import { useSession } from '../session';
 import { queryString, useSalesQuery } from './api';
@@ -17,6 +18,7 @@ interface Entry {
   amount: string;
   reasons: string[];
   details: Record<string, string>;
+  imported: boolean;
 }
 
 const reasonLabels: Record<string, string> = {
@@ -45,7 +47,7 @@ export default function LegacyReconciliation() {
   if (!director) return <Alert severity="warning">Chỉ Giám đốc có quyền xem dữ liệu đối soát.</Alert>;
 
   return <Stack spacing={2}>
-    <Heading title="Đối soát dữ liệu cũ" description="Tra cứu hồ sơ đã nhập từ hệ thống cũ cần xác nhận trước khi đưa vào danh sách và báo cáo kinh doanh."/>
+    <Heading title="Đối soát dữ liệu cũ" description="Tra cứu thông tin nguồn và mở hồ sơ đã chuyển vào danh sách kinh doanh."/>
     <Panel>
       <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
       {query.data && <>
@@ -56,7 +58,10 @@ export default function LegacyReconciliation() {
           { label: 'Khách hàng liên quan', render: row => row.customer || '—' },
           { label: 'Giai đoạn', render: row => row.stage ? <Stage value={row.stage}/> : '—' },
           { label: 'Giá trị', right: true, render: row => money(row.amount) },
-          { label: 'Nội dung cần xác nhận', render: row => row.reasons.map(reason => reasonLabels[reason] ?? 'Thông tin nguồn cần đối soát').join(' · ') },
+          { label: 'Đối soát quan hệ', render: row => row.reasons.map(reason => reasonLabels[reason] ?? 'Thông tin nguồn cần đối soát').join(' · ') },
+          { label: 'Trạng thái', render: row => row.imported
+            ? <Button component={Link} to={'/sales/' + (row.category === 'customer' ? 'customers/' : 'opportunities/') + row.id}>Đã chuyển</Button>
+            : 'Chờ chuyển' },
         ]}/>
         {query.data.total > size && <Pager page={page} size={size} total={query.data.total} onPage={setPage}/>}
       </>}

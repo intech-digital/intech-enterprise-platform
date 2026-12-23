@@ -150,7 +150,7 @@ public static class SalesEndpoints
         if (includeSummary && rows.Length > 0 && !archived)
         {
             var customerIds = rows.Select(row => row.Id).ToArray();
-            var selectedProjects = await open.Where(row => customerIds.Contains(row.CustomerId))
+            var selectedProjects = await open.Where(row => row.CustomerId.HasValue && customerIds.Contains(row.CustomerId.Value))
                 .Select(row => new { row.Id, row.CustomerId }).Take(5001).ToArrayAsync(c.RequestAborted);
             // Use the same detector as Alerts within its batch bound. An unavailable indicator stays unknown.
             if (selectedProjects.Length <= 5000)
@@ -177,7 +177,9 @@ public static class SalesEndpoints
             q = q.Where(d => d.Name.ToLower().Contains(text) || visibleCustomers.Any(customer => customer.Id == d.CustomerId && customer.NormalizedName.Contains(text)));
         }
         if (classification != null) { if (classification == "unclassified") q=q.Where(d=>d.Classification==null); else { SalesRules.Classification(classification); q=q.Where(d=>d.Classification==classification); } }
-        if (customerId != null) q = q.Where(d => d.CustomerId == customerId); if (companyId != null) q = q.Where(d => d.CompanyId == companyId); if (businessUnitId != null) q = q.Where(d => d.BusinessUnitId == businessUnitId); if (ownerId != null) q = q.Where(d => d.OwnerId == ownerId);
+        if (customerId != null) q = q.Where(d => d.CustomerId == customerId); if (companyId != null) q = q.Where(d => d.CompanyId == companyId); if (businessUnitId != null) q = q.Where(d => d.BusinessUnitId == businessUnitId);
+        if (ownerId == Guid.Empty) q = q.Where(d => d.OwnerId == null);
+        else if (ownerId != null) q = q.Where(d => d.OwnerId == ownerId);
         if (service != null) q = q.Where(d => d.Service == service); if (closeFrom != null) q = q.Where(d => d.CloseDate >= closeFrom); if (closeTo != null) q = q.Where(d => d.CloseDate <= closeTo);
         var stages = includeSummary ? await q.GroupBy(d => d.Stage).Select(g => new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Stage == "trung" && d.ContractValue != 0 ? d.ContractValue : d.Value))).ToArrayAsync() : null;
         if (stage != null) q = q.Where(d => d.Stage == stage);

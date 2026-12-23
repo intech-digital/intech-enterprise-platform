@@ -35,7 +35,7 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
     {
         var now = clock.GetUtcNow();
         var projects = ScopedOpportunities(actor, company, unit, owner);
-        var figures = await projects.GroupBy(row => row.OwnerId).Select(group => new
+        var figures = await projects.GroupBy(row => row.OwnerId ?? Guid.Empty).Select(group => new
         {
             Owner = group.Key, Open = group.Count(row => SalesRules.Open.Contains(row.Stage)),
             OpenValue = group.Sum(row => SalesRules.Open.Contains(row.Stage) ? row.Value : 0),
@@ -46,7 +46,7 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         var events = await (from log in db.History.AsNoTracking()
                             join project in projects on log.OpportunityId equals project.Id
                             where !log.Text.StartsWith("Chuyển từ CRM")
-                            group log by project.OwnerId into owned
+                            group log by (project.OwnerId ?? Guid.Empty) into owned
                             select new { Owner = owned.Key, Care7Days = owned.Count(log => log.At >= now.AddDays(-7) && log.At <= now), Last = owned.Max(log => log.At) })
             .ToDictionaryAsync(row => row.Owner);
         var findings = await (alerts ?? new AlertEngine(db, service, clock)).Current(actor, company, unit, owner);
@@ -95,7 +95,7 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
             Contract = row.ContractValue != 0 ? row.ContractValue : row.Value,
             Open = SalesRules.Open.Contains(row.Stage), Waiting = row.Stage == "ket_thuc"
         });
-        var figures = await values.GroupBy(row => row.OwnerId).Select(group => new
+        var figures = await values.GroupBy(row => row.OwnerId ?? Guid.Empty).Select(group => new
         {
             OwnerId = group.Key, Won = group.Count(row => row.Won), Lost = group.Count(row => row.Lost),
             Open = group.Count(row => row.Open), Waiting = group.Count(row => row.Waiting),
@@ -113,7 +113,8 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
     {
         SalesService.Bounds(page, size);
         var (start, end) = RevenuePeriod(period, SalesRules.VietnamDate(clock.GetUtcNow()));
-        var opportunities = ScopedOpportunities(actor, company, unit, owner);
+        var opportunities = ScopedOpportunities(actor, company, unit, owner == Guid.Empty ? null : owner);
+        if (owner == Guid.Empty) opportunities = opportunities.Where(row => row.OwnerId == null);
         var details = opportunities.Select(row => new
         {
             row.Id, row.Name, row.Stage, row.Value, row.UpdatedAt,
@@ -150,20 +151,25 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         var values = q.Select(d => new { d.OwnerId, d.CompanyId, d.BusinessUnitId, d.Stage, d.Service, d.Value, WonValue = d.ContractValue != 0 ? d.ContractValue : d.Value, WonDate = d.WonDate ?? d.StageDate ?? DateOnly.FromDateTime(d.UpdatedAt.UtcDateTime), LostDate = d.StageDate ?? DateOnly.FromDateTime(d.UpdatedAt.UtcDateTime) });
         var stages = await q.GroupBy(d => d.Stage).Select(g => new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Value))).ToArrayAsync();
         var result = await values.Where(d => d.Stage == "trung" && d.WonDate >= monthStart && d.WonDate < monthEnd || d.Stage == "mat" && d.LostDate >= monthStart && d.LostDate < monthEnd).GroupBy(_ => 1).Select(g => new { Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Value = g.Sum(d => d.Stage == "trung" ? d.WonValue : 0) }).SingleOrDefaultAsync();
-        var owners = await values.GroupBy(d => d.OwnerId).Select(g => new { Owner = g.Key, Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Month = g.Sum(d => d.Stage == "trung" && d.WonDate >= monthStart && d.WonDate < monthEnd ? d.WonValue : 0), Ytd = g.Sum(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < monthEnd ? d.WonValue : 0), Year = g.Sum(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < end ? d.WonValue : 0), Open = g.Count(d => SalesRules.Open.Contains(d.Stage)), Pipeline = g.Sum(d => SalesRules.Open.Contains(d.Stage) ? d.Value : 0), Near = g.Sum(d => d.Stage == "thuong_thao" || d.Stage == "ket_thuc" ? d.Value : 0) }).ToArrayAsync();
+        var owners = await values.GroupBy(d => d.OwnerId ?? Guid.Empty).Select(g => new { Owner = g.Key, Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Month = g.Sum(d => d.Stage == "trung" && d.WonDate >= monthStart && d.WonDate < monthEnd ? d.WonValue : 0), Ytd = g.Sum(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < monthEnd ? d.WonValue : 0), Year = g.Sum(d => d.Stage == "trung" && d.WonDate >= start && d.WonDate < end ? d.WonValue : 0), Open = g.Count(d => SalesRules.Open.Contains(d.Stage)), Pipeline = g.Sum(d => SalesRules.Open.Contains(d.Stage) ? d.Value : 0), Near = g.Sum(d => d.Stage == "thuong_thao" || d.Stage == "ket_thuc" ? d.Value : 0) }).ToArrayAsync();
         var tq = Targets(a).Where(t => t.Year == year);
         if (company != null) tq = tq.Where(t => t.CompanyId == company); if (bu != null) tq = tq.Where(t => t.BusinessUnitId == bu); if (owner != null) tq = tq.Where(t => t.OwnerId == owner);
         var targets = await tq.GroupBy(t => t.OwnerId).Select(g => new { Owner = g.Key, Month = g.Sum(t => t.Month == month ? t.Amount : 0), Ytd = g.Sum(t => t.Month <= month ? t.Amount : 0), Year = g.Sum(t => t.Amount) }).ToArrayAsync();
         // Only aggregate rows are materialized; no per-opportunity N+1 queries.
         var overdueIds=(await (alerts??new AlertEngine(db,service,clock)).Current(a,company,bu,owner,asOf)).Where(r=>r.Category=="over").Select(r=>r.OpportunityId).Distinct().ToArray();
         var slowQuery = q.Where(d=>overdueIds.Contains(d.Id));
-        var slow = await slowQuery.GroupBy(d => d.OwnerId).Select(g => new { Owner = g.Key, Count = g.Count(), Idle = g.Average(d => d.LastActivityAt == null ? (double?)null : (now - d.LastActivityAt.Value).TotalDays) }).ToArrayAsync();
+        var slow = await slowQuery.GroupBy(d => d.OwnerId ?? Guid.Empty).Select(g => new { Owner = g.Key, Count = g.Count(), Idle = g.Average(d => d.LastActivityAt == null ? (double?)null : (now - d.LastActivityAt.Value).TotalDays) }).ToArrayAsync();
         var people = owners.Select(o => o.Owner).Union(targets.Select(t => t.Owner)).Select(id => { var o = owners.SingleOrDefault(x => x.Owner == id); var t = targets.SingleOrDefault(x => x.Owner == id); var sl = slow.SingleOrDefault(x => x.Owner == id); var gap = (t?.Ytd ?? 0) - (o?.Ytd ?? 0); return new OwnerResult(id, o?.Won ?? 0, o?.Lost ?? 0, o?.Month ?? 0, o?.Ytd ?? 0, o?.Year ?? 0, t?.Month ?? 0, t?.Ytd ?? 0, t?.Year ?? 0, o?.Open ?? 0, o?.Pipeline ?? 0, o?.Near ?? 0, SalesRules.WinRate(o?.Won ?? 0, o?.Lost ?? 0), sl?.Count ?? 0, (decimal)Math.Round(sl?.Idle ?? 0, 0, MidpointRounding.AwayFromZero), (t?.Ytd ?? 0) == 0 ? "" : gap <= 0 ? "low" : gap > (o?.Near ?? 0) ? "high" : "mid"); }).OrderBy(x => x.OwnerId).ToArray();
         var avg = people.Length == 0 ? 0 : people.Sum(p => p.Open) / (decimal)people.Length;
         people = people.Select(p => p with { Load = avg == 0 ? "" : p.Open >= avg * 1.5m && p.Open >= 3 ? "nhiều" : p.Open <= avg * .5m ? "ít" : "bình thường", AverageOpen = Math.Round(avg, 1, MidpointRounding.AwayFromZero) }).ToArray();
         var services = await values.GroupBy(d => d.Service).Select(g => new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Stage == "trung" ? d.WonValue : 0))).ToArrayAsync();
         // srcTable uses CUSTOMER source, not opportunity source.
-        var sources = await (from c in customers join d in q on c.Id equals d.CustomerId group d by c.Source into g select new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Stage == "trung" ? (d.ContractValue != 0 ? d.ContractValue : d.Value) : 0))).ToArrayAsync();
+        var classifiedSources = from d in q
+                                join customer in customers on d.CustomerId equals customer.Id into related
+                                from customer in related.DefaultIfEmpty()
+                                where customer != null || d.CustomerId == null
+                                select new { Key = customer == null ? d.Source : customer.Source, d.Stage, d.Value, d.ContractValue };
+        var sources = await classifiedSources.GroupBy(d => d.Key).Select(g => new AmountGroup(g.Key, g.Count(), g.Sum(d => d.Stage == "trung" ? (d.ContractValue != 0 ? d.ContractValue : d.Value) : 0))).ToArrayAsync();
         var companies = await values.GroupBy(d => d.CompanyId).Select(g => new AmountGroup(g.Key.ToString(), g.Count(), g.Sum(d => d.Stage == "trung" ? d.WonValue : 0))).ToArrayAsync();
         var units = await values.GroupBy(d => d.BusinessUnitId).Select(g => new AmountGroup(g.Key == null ? "unassigned" : g.Key.Value.ToString(), g.Count(), g.Sum(d => d.Stage == "trung" ? d.WonValue : 0))).ToArrayAsync();
         var fromUtc = new DateTimeOffset(year, 1, 1, 0, 0, 0, TimeSpan.Zero); var untilUtc = fromUtc.AddYears(1);
@@ -176,7 +182,7 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         var blocks = blockValues.Select(b => b.Company).Union(blockTargets.Select(b => b.Company)).Select(id => { var v = blockValues.SingleOrDefault(b => b.Company == id); var t = blockTargets.SingleOrDefault(b => b.Company == id); var sl = blockSlow.SingleOrDefault(b => b.Company == id); var gap = (t?.Ytd ?? 0) - (v?.Ytd ?? 0); return new BlockResult(id, t?.People ?? v?.People ?? 0, v?.Open ?? 0, v?.Pipeline ?? 0, sl?.Count ?? 0, v?.Month ?? 0, t?.Month ?? 0, v?.Ytd ?? 0, t?.Ytd ?? 0, v?.Near ?? 0, (t?.Ytd ?? 0) == 0 ? "" : gap <= 0 ? "low" : gap > (v?.Near ?? 0) ? "high" : "mid"); }).ToArray();
         var serviceRows = await values.GroupBy(d => d.Service).Select(g => new { Key = g.Key, Open = g.Count(d => SalesRules.Open.Contains(d.Stage)), Pipeline = g.Sum(d => SalesRules.Open.Contains(d.Stage) ? d.Value : 0), Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Revenue = g.Sum(d => d.Stage == "trung" ? d.WonValue : 0) }).ToArrayAsync();
         var serviceStats = serviceRows.Select(r => new BreakdownResult(r.Key, r.Open, r.Pipeline, r.Won, r.Lost, r.Revenue, SalesRules.WinRate(r.Won, r.Lost))).ToArray();
-        var sourceRows = await (from c in customers join d in q on c.Id equals d.CustomerId group d by c.Source into g select new { Key = g.Key, Open = g.Count(d => activeStages.Contains(d.Stage)), Pipeline = g.Sum(d => activeStages.Contains(d.Stage) ? d.Value : 0), Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Revenue = g.Sum(d => d.Stage == "trung" ? (d.ContractValue != 0 ? d.ContractValue : d.Value) : 0) }).ToArrayAsync();
+        var sourceRows = await classifiedSources.GroupBy(d => d.Key).Select(g => new { Key = g.Key, Open = g.Count(d => activeStages.Contains(d.Stage)), Pipeline = g.Sum(d => activeStages.Contains(d.Stage) ? d.Value : 0), Won = g.Count(d => d.Stage == "trung"), Lost = g.Count(d => d.Stage == "mat"), Revenue = g.Sum(d => d.Stage == "trung" ? (d.ContractValue != 0 ? d.ContractValue : d.Value) : 0) }).ToArrayAsync();
         var sourceStats = sourceRows.Select(r => new BreakdownResult(r.Key, r.Open, r.Pipeline, r.Won, r.Lost, r.Revenue, SalesRules.WinRate(r.Won, r.Lost))).ToArray();
         var customerSources = await customers.GroupBy(c => c.Source).Select(g => new AmountGroup(g.Key, g.Count(), 0)).ToArrayAsync();
         return new(year, month, stages, result?.Won ?? 0, result?.Lost ?? 0, result?.Value ?? 0, SalesRules.WinRate(result?.Won ?? 0, result?.Lost ?? 0), stages.Where(s => activeStages.Contains(s.Key)).Sum(s => s.Value), stages.Where(s => s.Key == "ket_thuc").Sum(s => s.Value), explicitYear, await customers.CountAsync(), people, services, sources, companies, units, cm, om, blocks, serviceStats, sourceStats, customerSources);
@@ -251,7 +257,7 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
             .ToLookup(t => (t.CompanyId, t.BusinessUnitId, t.OwnerId));
         var start = new DateOnly(year, 1, 1);
         var end = start.AddYears(1);
-        var actuals = (await ScopedOpportunities(actor, company, unit, owner).Where(row => owners.Contains(row.OwnerId) && row.Stage == "trung")
+        var actuals = (await ScopedOpportunities(actor, company, unit, owner).Where(row => row.OwnerId.HasValue && owners.Contains(row.OwnerId.Value) && row.Stage == "trung")
             .Select(row => new {
                 row.CompanyId, row.BusinessUnitId, row.OwnerId,
                 Date = row.WonDate ?? row.StageDate ?? DateOnly.FromDateTime(row.UpdatedAt.UtcDateTime),
