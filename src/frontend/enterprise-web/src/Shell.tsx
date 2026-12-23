@@ -10,7 +10,11 @@ import { SessionLinks, useSession } from './session';
 const AssistantWidget = lazy(async () => ({ default: (await import('./sales/assistance/Assistant')).AssistantWidget }));
 const sections = [
   ['Tổng quan', [['/sales', 'Tổng quan', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z']]],
-  ['Kinh doanh', [['/sales/opportunities', 'Cơ hội & chăm sóc', 'M4 4h16v4H4zM6 8v12h12V8M10 12h4'], ['/sales/history', 'Lịch sử khách hàng', 'M12 7v5l3 2M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0']]],
+  ['Kinh doanh', [
+    ['/sales/opportunities', 'Cơ hội & chăm sóc', 'M4 4h16v4H4zM6 8v12h12V8M10 12h4'],
+    ['/sales/history', 'Lịch sử khách hàng', 'M12 7v5l3 2M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0'],
+    ['/sales/legacy-reconciliation', 'Đối soát dữ liệu cũ', 'M5 3h14v18H5zM8 8h8M8 12h8M8 16h5'],
+  ]],
   ['Phân tích', [
     ['/sales/salespeople', 'Tình trạng sale', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6M3 20c0-7 12-7 12 0M16 11l2 2 4-4'],
     ['/sales/trends', 'Xu hướng khách hàng', 'M3 17l6-6 4 4 8-8M15 7h6v6'],
@@ -70,7 +74,7 @@ export function Layout() {
     <List component="div" sx={{ flex: 1 }}>
       {user ? sections.map(([group, links]) => <Box key={group}>
         <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: '#9baeb7', px: 1.5, pt: 1.5, pb: .5 }}>{group.toUpperCase()}</Typography>
-        {links.filter(([to]) => to !== '/sales/personnel-care' || admin).map(([to, label, path]) => <ListItemButton key={to}
+        {links.filter(([to]) => (to !== '/sales/personnel-care' || admin) && (to !== '/sales/legacy-reconciliation' || user.role === 'director')).map(([to, label, path]) => <ListItemButton key={to}
           component={NavLink} to={supportsSalesScope(to) ? { pathname: to, search: scopeSearch } : to} end={to === '/sales' || to === '/'} onClick={() => setMobileOpen(false)}
           sx={{ borderRadius: 1, px: 1.5, py: .55, gap: 1, color: '#d0dade', '&:hover': { bgcolor: '#192a32', color: 'white' }, '&.active': { bgcolor: '#14312e', color: 'white', boxShadow: 'inset 3px 0 #2dd4bf', '& svg': { color: '#2dd4bf' } } }}>
           <OutlineIcon path={path}/><ListItemText primary={label} slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
