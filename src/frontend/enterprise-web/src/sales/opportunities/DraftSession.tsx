@@ -126,7 +126,7 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
     setError(null);
     const request = operation().catch((reason: unknown) => {
       const failure = reason instanceof Error ? reason : new Error('Không lưu được bản nháp');
-      if (failure instanceof CoreError && [409, 412].includes(failure.status)) conflict.current = true;
+      if (failure instanceof CoreError && (failure.status === 412 || failure.status === 409 && failure.code !== 'draft_attachment_scope')) conflict.current = true;
       if (mounted.current) setError(failure);
       throw failure;
     }).finally(() => {

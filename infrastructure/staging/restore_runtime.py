@@ -26,9 +26,10 @@ def cleanup(p,active,aborted=False):
 def begin():
  p=Project('/opt/intech-enterprise-platform/staging');require(p.access['mode']=='LoopbackTls');p.validate();p.resource_check();p.preserved()
  with exclusive(p):
-  restored=json.loads((p.directory/'evidence/restore-latest.json').read_text());require(restored['status']=='PASS' and restored['instance']==p.instance and restored['postgresTablesMatched']==40 and restored['restoredKeyDecryptsOriginalProof'])
+  restored=json.loads((p.directory/'evidence/restore-latest.json').read_text());require(restored['status']=='PASS' and restored['instance']==p.instance and restored['restoredKeyDecryptsOriginalProof'])
   source=restored['restoreDatabase'];require(re.fullmatch(r'intech_restore_[a-f0-9]{32}',source))
   comment=p.pg_owner("SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname='"+source+"';").decode().strip();require(comment=='intech-restore:'+source.removeprefix('intech_restore_'))
+  require(len(fingerprint(p,source))==restored['postgresTablesMatched'])
   token=secrets.token_hex(16);db='intech_staging_'+token;project='intech-staging-recovery-'+token;name=project+'-api'
   p.record('runtime-restore-active',{'status':'INTENT','instance':p.instance,'proofInstance':token,'proofProject':project,'sourceFingerprints':None,'restoredDatabase':db})
   p.compose('stop','--timeout','30','intech-api','intech-worker');before=fingerprint(p,'intech_staging_'+p.instance)

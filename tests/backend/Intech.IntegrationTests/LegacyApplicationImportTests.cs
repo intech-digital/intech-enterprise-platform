@@ -131,7 +131,7 @@ public sealed class LegacyApplicationImportTests(MigrationFixture f):IClassFixtu
     {
         // This fixture owns this container/database; use its verified instance for the backup guard.
         var target=new ApplicationTarget(f.Target,Guid.NewGuid(),"LegacyApplicationImport");await LegacyApplicationImport.Migrate(target);var (vault,snapshot)=SyntheticSnapshot();var plan=LegacyPlanBuilder.Build(vault,snapshot);var approval=Approve(plan,target);await LegacyApplicationImport.Import(vault,plan,approval,target);await LegacyConfigurationMapping.Apply(vault,plan,approval,target);
-        var backup=await MigrationBackup.Rehearse(vault,f.Target);Assert.True(backup.LogicalTablesMatch);Assert.Equal(49,backup.TablesVerified);
+        var backup=await MigrationBackup.Rehearse(vault,f.Target);Assert.True(backup.LogicalTablesMatch);Assert.Equal(50,backup.TablesVerified);
         using var evidence=JsonDocument.Parse(vault.Read(backup.BackupId,"restore-evidence.protected"));var connection=new NpgsqlConnectionStringBuilder(f.Target.ConnectionString){Database=evidence.RootElement.GetProperty("restoredDatabase").GetString()};
         await using(var db=LegacyApplicationImport.Context(connection.ConnectionString)){Assert.Equal(plan.Origins.Count,await db.Origins.CountAsync());Assert.All(await db.Configurations.ToArrayAsync(),c=>Assert.False(c.Enabled));Assert.Single(await db.Executions.ToArrayAsync());}
         var comparison=await LegacyReconciliation.Compare(vault,plan,connection.ConnectionString,Repository(),new DateTimeOffset(2026,12,16,9,0,0,TimeSpan.Zero),onlyReferencePeriod:true);Assert.Equal(0,comparison.MappingOrFinancialDifferences);

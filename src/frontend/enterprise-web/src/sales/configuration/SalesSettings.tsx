@@ -1,54 +1,89 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink } from 'react-router-dom';
-import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, ButtonBase, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useSession } from '../../session';
+import { WorkspaceIcon } from '../../WorkspaceIcon';
 import { queryString, salesApi, useCapabilities, useLookups, useSalesQuery } from '../api';
+import { normalizeVietnamese } from '../liveFilters';
 import { Heading, Panel, QueryState, useCommand } from '../shared';
 
 type Destination = readonly [url: string, label: string, description: string];
+type SettingsSection = {
+  title: string;
+  icon: 'account' | 'sales' | 'organization' | 'data';
+  destinations: readonly Destination[];
+};
 
-function SettingsGroup({ title, destinations }: { title: string; destinations: readonly Destination[] }) {
-  return <Panel title={title}>
-    <Stack divider={<Box sx={{ borderTop: '1px solid', borderColor: 'divider' }}/>}>
-      {destinations.map(([url, label, description]) => <Stack key={url} direction={{ xs: 'column', sm: 'row' }} alignItems={{ xs: 'start', sm: 'center' }} justifyContent="space-between" gap={1} py={1.25}>
-        <Box><Typography component="h3" variant="body2" fontWeight={700}>{label}</Typography><Typography variant="caption" color="text.secondary">{description}</Typography></Box>
-        <Button component={RouterLink} to={url} variant="outlined" aria-label={'Mở ' + label}>Mở</Button>
-      </Stack>)}
+function SettingsGroup({ title, icon, destinations }: SettingsSection) {
+  return <Paper component="section" variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', height: '100%' }}>
+    <Stack direction="row" alignItems="center" gap={1.25} sx={{ px: 2, py: 1.5, bgcolor: '#f4f8f7', borderBottom: '1px solid', borderColor: 'divider' }}>
+      <Box sx={{ display: 'flex', p: 1, borderRadius: 1.25, color: 'primary.dark', bgcolor: 'primary.light' }}><WorkspaceIcon name={icon}/></Box>
+      <Typography component="h2" variant="h6">{title}</Typography>
     </Stack>
-  </Panel>;
+    <Box component="ul" sx={{ listStyle: 'none', p: .75, m: 0 }}>
+      {destinations.map(([url, label, description]) => <Box component="li" key={url}>
+        <ButtonBase component={RouterLink} to={url} aria-label={'Mở ' + label} sx={{
+          display: 'flex', width: '100%', justifyContent: 'space-between', textAlign: 'left', py: 1.4, px: 1.25, gap: 1,
+          borderRadius: 1.25, '&:hover': { bgcolor: 'action.hover' },
+          '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+        }}>
+          <Box component="span">
+            <Typography component="span" variant="body2" fontWeight={700} display="block">{label}</Typography>
+            <Typography component="span" variant="body2" color="text.secondary" display="block" mt={.35}>{description}</Typography>
+          </Box>
+          <Box component="span" sx={{ display: 'flex', color: 'primary.main' }}><WorkspaceIcon name="chevron"/></Box>
+        </ButtonBase>
+      </Box>)}
+    </Box>
+  </Paper>;
 }
 
 export default function SalesSettings() {
   const session = useSession();
   const caps = useCapabilities();
+  const [search, setSearch] = useState('');
   const admin = ['director', 'admin'].includes(session.data?.user.role ?? '');
   const automation: Destination[] = [['/sales/catalogs', 'Danh mục kinh doanh', 'Tra cứu loại dịch vụ, lĩnh vực và nguồn cơ hội.']];
   if (caps.data?.canManageTargets) automation.unshift(
     ['/sales/settings/alerts', 'Ngưỡng cảnh báo', 'Chọn thời gian sắp đến hạn, chậm cập nhật và đứng giai đoạn.'],
     ['/sales/reports', 'Báo cáo định kỳ', 'Cấu hình lịch, người nhận và mẫu báo cáo.'],
   );
-  return <Stack gap={2}>
-    <Heading title="Cài đặt"/>
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(2,minmax(0,1fr))' }, gap: 2, alignItems: 'start' }}>
-      <SettingsGroup title="Tài khoản của tôi" destinations={[
+  const sections: SettingsSection[] = [
+    { title: 'Tài khoản của tôi', icon: 'account', destinations: [
         ['/profile', 'Hồ sơ cá nhân', 'Xem thông tin tài khoản và vai trò.'],
         ['/password', 'Đổi mật khẩu', 'Đổi mật khẩu của tài khoản đang đăng nhập.'],
         ['/notifications/settings', 'Thông báo cá nhân', 'Chọn cách nhận thông báo và quản lý thiết bị.'],
-      ]}/>
-      <SettingsGroup title="Kinh doanh" destinations={automation}/>
-      {admin && <>
-        <SettingsGroup title="Tài khoản & tổ chức" destinations={[
+    ] },
+    { title: 'Kinh doanh', icon: 'sales', destinations: automation },
+  ];
+  if (admin) sections.push(
+    { title: 'Tài khoản & tổ chức', icon: 'organization', destinations: [
           ['/users', 'Quản lý tài khoản', 'Tạo, khóa, đặt lại mật khẩu và phân quyền theo phạm vi.'],
           ['/organization', 'Công ty & đơn vị', 'Quản lý cơ cấu và đơn vị kinh doanh.'],
           ['/audit', 'Nhật ký kiểm toán', 'Tra cứu các thay đổi đã ghi nhận.'],
-        ]}/>
-        <SettingsGroup title="Dữ liệu & tệp" destinations={[
-          ['/sales/transfer', 'Sao lưu & nhập dữ liệu', 'Xuất dữ liệu trong phạm vi và xem trước tệp nhập mẫu.'],
+    ] },
+    { title: 'Dữ liệu & tệp', icon: 'data', destinations: [
+          ['/sales/transfer', 'Xuất & nhập dữ liệu', 'Xuất dữ liệu trong phạm vi và xem trước tệp nhập mẫu.'],
           ['/settings', 'Chính sách tệp', 'Chọn loại và dung lượng tệp được phép tải lên.'],
           ['/files', 'Tệp quản trị', 'Xem các tệp được cấp quyền.'],
-        ]}/>
-      </>}
+    ] },
+  );
+  const filter = normalizeVietnamese(search);
+  const visible = sections.map(section => ({
+    ...section,
+    destinations: section.destinations.filter(([, label, description]) => normalizeVietnamese(`${section.title} ${label} ${description}`).includes(filter)),
+  })).filter(section => section.destinations.length);
+
+  return <Stack gap={{ xs: 2, md: 2.5 }}>
+    <Heading title="Cài đặt" actions={
+      <TextField type="search" label="Tìm cài đặt" placeholder="Ví dụ: mật khẩu, cảnh báo" value={search}
+        onChange={event => setSearch(event.target.value)} sx={{ width: { xs: '100%', sm: 310 }, bgcolor: 'background.paper' }}/>
+    }/>
+    <QueryState error={caps.error} retry={caps.refetch}/>
+    {visible.length === 0 && <Alert severity="info" action={<Button onClick={() => setSearch('')}>Xóa tìm kiếm</Button>}>Không tìm thấy mục cài đặt phù hợp.</Alert>}
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(2,minmax(0,1fr))' }, gap: 2 }}>
+      {visible.map(section => <SettingsGroup key={section.title} {...section}/>)}
     </Box>
   </Stack>;
 }

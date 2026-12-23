@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link as RouterLink, Outlet, useSearchParams } from 'react-router-dom';
 import { Box, Button, Chip, Stack, Typography } from '@mui/material';
+import { openRecordDetails, recordDetailsStyle } from '../../recordDetails';
 import { queryString, useCapabilities, useSalesQuery } from '../api';
 import type { Page } from '../contracts';
 import { businessDate } from '../money';
@@ -29,7 +30,7 @@ function AlertGroup({ kind, scope }: { kind: Kind; scope: string }) {
     <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
     {query.data && <>
       {!query.data.items.length && <Typography color="text.secondary" py={2}>Không có cơ hội trong nhóm này.</Typography>}
-      {query.data.items.map(row => <Stack gap={.5} key={row.id} sx={{ py: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
+      {query.data.items.map(row => <Stack gap={.5} key={row.id} onClick={openRecordDetails} sx={{ ...recordDetailsStyle, p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
         <DetailLink to={'/sales/alerts/' + row.id + (scope ? '?' + scope : '')}>{row.name}</DetailLink>
         <Stack direction="row" alignItems="center" gap={.75} flexWrap="wrap"><Stage value={row.stage}/><Typography variant="caption" color="text.secondary">{names.person(row.ownerId)}</Typography></Stack>
         {!!row.nextAction && <Typography variant="body2">{row.nextAction}{row.nextDate && ` · ${businessDate(row.nextDate)}`}</Typography>}

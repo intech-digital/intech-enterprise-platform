@@ -8,6 +8,9 @@ using Amazon.S3.Model;
 using DotNet.Testcontainers.Builders;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
+using Intech.Sales.Application;
+using Intech.Sales.Domain;
+using Intech.Sales.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -49,6 +52,33 @@ public sealed class QualityStorageTests
             var other=await f.User("admin",CoreBootstrap.CompanyId("INSTI"));using var denied=host.CreateClient();await CoreFixture.Csrf(denied);Assert.Equal(HttpStatusCode.OK,(await denied.PostAsJsonAsync("/api/auth/login",new{username=other.Username,password=f.Initial})).StatusCode);Assert.Equal(HttpStatusCode.Forbidden,(await denied.GetAsync("/api/core/files/"+id+"/content")).StatusCode);
             var delete=new HttpRequestMessage(HttpMethod.Delete,"/api/core/files/"+id);delete.Headers.TryAddWithoutValidation("If-Match",meta.GetProperty("version").ToString());Assert.Equal(HttpStatusCode.NoContent,(await c.SendAsync(delete)).StatusCode);Assert.Equal(HttpStatusCode.Conflict,(await c.GetAsync("/api/core/files/"+id+"/content")).StatusCode);
             await using var db=f.Db();Assert.Equal("Archived",(await db.Files.SingleAsync(x=>x.Id==id)).State);
+
+            await using var sales = new SalesDbContext(new DbContextOptionsBuilder<SalesDbContext>()
+                .UseNpgsql(f.Pg.GetConnectionString(), n => n.MigrationsHistoryTable("__SalesMigrationsHistory", "sales")).Options);
+            await sales.Database.MigrateAsync();
+            var customerReply = await c.PostAsJsonAsync("/api/sales/customers", SalesPlatformTests.CustomerInput(f.Director));
+            Assert.Equal(HttpStatusCode.OK, customerReply.StatusCode);
+            var customer = (await customerReply.Content.ReadFromJsonAsync<Customer>())!;
+            var draftReply = await c.PostAsJsonAsync("/api/sales/drafts", SalesDraftTests.Full(SalesPlatformTests.OpportunityInput(customer, f.Director)));
+            Assert.Equal(HttpStatusCode.OK, draftReply.StatusCode);
+            var draft = (await draftReply.Content.ReadFromJsonAsync<DraftView>())!;
+            var draftPath = "/api/sales/drafts/" + draft.Id;
+            using var attachment = new HttpRequestMessage(HttpMethod.Post, draftPath + "/attachments?stage=moi") { Content = new ByteArrayContent(bytes) };
+            attachment.Content.Headers.ContentType = new("application/pdf");
+            attachment.Headers.Add("X-File-Name", "synthetic-draft.pdf");
+            attachment.Headers.Add("If-Match", $"\"{draft.Version}\"");
+            var attachmentReply = await c.SendAsync(attachment);
+            Assert.Equal(HttpStatusCode.OK, attachmentReply.StatusCode);
+            var saved = await attachmentReply.Content.ReadFromJsonAsync<JsonElement>();
+            var attachmentId = saved.GetProperty("id").GetGuid();
+            var promoted = await SalesPlatformTests.Command(c, HttpMethod.Post, draftPath + "/promote", new { }, draft.Version);
+            Assert.Equal(HttpStatusCode.OK, promoted.StatusCode);
+            var opportunity = (await promoted.Content.ReadFromJsonAsync<Opportunity>())!;
+            var targetPath = $"/api/sales/opportunities/{opportunity.Id}/attachments/{attachmentId}";
+            Assert.Equal(bytes, await c.GetByteArrayAsync(targetPath + "/content"));
+            var removed = await SalesPlatformTests.Command(c, HttpMethod.Delete, targetPath, null, saved.GetProperty("version").GetInt64());
+            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await c.GetAsync(targetPath + "/content")).StatusCode);
             await File.WriteAllTextAsync(QualityPerformanceTests.Artifact("phase09-storage-runtime.json"),JsonSerializer.Serialize(new{image,syntheticOnly=true,privateBucketAnonymousDenied=true,exactBytes=true,apiScopeDenied=true,archive=true,restartMs,consoleExposed=false,tls="HTTP loopback only; no certificate bypass; Production TLS NOT VERIFIED",actualMigrationAttachments="NOT IMPORTED",operatorDemoStorage="DISABLED"}));
         }finally{await f.DisposeAsync();}
     }

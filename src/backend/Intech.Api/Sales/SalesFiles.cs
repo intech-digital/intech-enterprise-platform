@@ -42,19 +42,15 @@ public static class SalesFiles
         if (!await db.Quotes.AnyAsync(q => q.Id == quote && q.OpportunityId == id && (deleted || !q.Deleted))) throw new SalesFault(404, "quote_not_found", "Không tìm thấy báo giá"); return d;
     }
     private static async Task<StoredFile> File(SalesDbContext db, Guid id, Guid quote, Guid file) => await (from r in db.QuoteFiles join f in db.Set<StoredFile>() on r.FileId equals f.Id where r.OpportunityId == id && r.QuoteId == quote && r.FileId == file && f.ResourceType == "sales-quote" select f).SingleOrDefaultAsync() ?? throw new SalesFault(404, "file_not_found", "Không tìm thấy file");
-    private static IObjectStorage Storage(HttpContext c) { try { return c.RequestServices.GetRequiredService<IObjectStorage>(); } catch { throw new SalesFault(503, "storage_unavailable", "Kho file chưa được cấu hình hoặc xác minh"); } }
-    private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    internal static IObjectStorage Storage(HttpContext c) { try { return c.RequestServices.GetRequiredService<IObjectStorage>(); } catch { throw new SalesFault(503, "storage_unavailable", "Kho tệp chưa sẵn sàng"); } }
+    internal static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
     private static void Audit(SalesDbContext db, HttpContext c, Opportunity d, StoredFile f, string action) => db.Set<AuditEvent>().Add(new AuditEvent { ActorId = d.UpdatedBy, Action = action, ResourceType = "sales_file", ResourceId = f.Id, CompanyId = d.CompanyId, CorrelationId = c.TraceIdentifier });
     private static async Task<IResult> Upload(Guid id, Guid quoteId, SalesService s, SalesDbContext db, FoundationDbContext core, HttpContext c)
     {
         var d = await Parent(id, quoteId, s, db, c, true); SalesService.Match(SalesEndpoints.Version(c), d.Version);
-        var policies = await core.FilePolicies.Where(p => p.CompanyId == null || p.CompanyId == d.CompanyId).ToArrayAsync(); var max = policies.Select(p => p.MaxUploadBytes).Append(3 * 1024 * 1024).Min();
-        var type = c.Request.ContentType?.Split(';')[0] ?? "";
-        if (!CoreStorageEndpoints.Types.Contains(type) || policies.Any(p => !p.AllowedTypes.Contains(type)) || c.Request.ContentLength > max) throw new SalesFault(413, "file_policy", "File vượt chính sách dung lượng hoặc loại");
-        var name = Path.GetFileName(Uri.UnescapeDataString(c.Request.Headers["X-File-Name"].ToString()).Replace('\\', '/'));
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 128 || name.Any(char.IsControl)) throw new SalesFault(400, "invalid_file_name", "Tên file không hợp lệ");
-        using var memory = new BoundedMemoryStream(max); try { await c.Request.Body.CopyToAsync(memory, c.RequestAborted); } catch (IOException) { throw new SalesFault(413, "file_too_large", "File quá lớn"); }
-        var bytes = memory.ToArray(); if (!CoreStorageEndpoints.ValidMagic(bytes, type)) throw new SalesFault(400, "file_magic", "Nội dung không khớp loại file"); var storage = Storage(c);
+        var (name, type, bytes) = await ReadUpload(core, d.CompanyId, c);
+        using var memory = new MemoryStream(bytes, writable: false);
+        var storage = Storage(c);
         var a = await SalesEndpoints.Actor(c); var f = new StoredFile { ResourceType = "sales-quote", OwnerId = a.User.Id, CompanyId = d.CompanyId, BusinessUnitId = d.BusinessUnitId, ObjectKey = "sales-quote/" + Guid.NewGuid().ToString("N"), Name = name, ContentType = type, Bytes = bytes.Length, Sha256 = Hash(bytes) };
         db.Set<StoredFile>().Add(f); db.QuoteFiles.Add(new QuoteFile { FileId = f.Id, OpportunityId = id, QuoteId = quoteId }); await s.Save(d, a, "quote_file_upload_started", f.Id.ToString());
         try
@@ -69,5 +65,29 @@ public static class SalesFiles
             db.ChangeTracker.Clear(); try { var pending = await db.Set<StoredFile>().FindAsync(f.Id); if (pending != null) { pending.State = cleaned ? "Failed" : "Orphaned"; Audit(db, c, d, pending, "quote_file_upload_failed"); await db.SaveChangesAsync(); } } catch { }
             throw new SalesFault(503, "storage_unavailable", "Không lưu được file; đã ghi nhận để đối soát");
         }
+    }
+
+    internal static async Task<(int MaxBytes, string[] Types)> Policy(FoundationDbContext core, Guid company, CancellationToken ct)
+    {
+        var policies = await core.FilePolicies.AsNoTracking().Where(p => p.CompanyId == null || p.CompanyId == company).ToArrayAsync(ct);
+        return (policies.Select(p => p.MaxUploadBytes).Append(3 * 1024 * 1024).Min(),
+            CoreStorageEndpoints.Types.Where(type => policies.All(policy => policy.AllowedTypes.Contains(type))).ToArray());
+    }
+
+    internal static async Task<(string Name, string Type, byte[] Bytes)> ReadUpload(FoundationDbContext core, Guid company, HttpContext c)
+    {
+        var policy = await Policy(core, company, c.RequestAborted);
+        var type = c.Request.ContentType?.Split(';')[0] ?? "";
+        if (!policy.Types.Contains(type) || c.Request.ContentLength > policy.MaxBytes)
+            throw new SalesFault(413, "file_policy", "Loại tệp hoặc dung lượng vượt giới hạn được phép.");
+        var name = Path.GetFileName(Uri.UnescapeDataString(c.Request.Headers["X-File-Name"].ToString()).Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 128 || name.Any(char.IsControl))
+            throw new SalesFault(400, "invalid_file_name", "Tên tệp không hợp lệ.");
+        using var memory = new BoundedMemoryStream(policy.MaxBytes);
+        try { await c.Request.Body.CopyToAsync(memory, c.RequestAborted); }
+        catch (IOException) { throw new SalesFault(413, "file_too_large", "Tệp vượt dung lượng được phép."); }
+        var bytes = memory.ToArray();
+        if (!CoreStorageEndpoints.ValidMagic(bytes, type)) throw new SalesFault(400, "file_magic", "Nội dung không khớp định dạng tệp.");
+        return (name, type, bytes);
     }
 }

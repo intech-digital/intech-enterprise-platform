@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { coreApi, csrfToken, CoreError } from '../core-api';
+import { clearCsrf, coreApi, csrfToken, CoreError } from '../core-api';
 import { useSession } from '../session';
 import { decodeSalesJson } from './money';
 import type { Capabilities, Catalogs, Lookups } from './contracts';
@@ -7,9 +7,18 @@ export const salesApi = <T,>(path: string, method = 'GET', body?: unknown, versi
 export function queryString(values: Record<string, string | number | boolean | null | undefined>): string {
   const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value != null && value !== '') params.set(key, String(value)); }); return '?' + params.toString();
 }
-export function useSalesQuery<T>(key: readonly unknown[], path: string, enabled = true, pollMs:number|false=false) {
+export function useSalesQuery<T>(key: readonly unknown[], path: string, enabled = true, pollMs:number|false=false,
+  keepPrevious?: (previousKey: readonly unknown[]) => boolean) {
   const session = useSession();
-  return useQuery({ queryKey: ['sales', session.data?.user.id, ...key], queryFn: () => salesApi<T>(path), enabled: !!session.data && !session.data.user.mustChangePassword && enabled, retry: false, refetchInterval:pollMs });
+  const userId = session.data?.user.id;
+  return useQuery({
+    queryKey: ['sales', userId, ...key],
+    queryFn: ({ signal }) => salesApi<T>(path, 'GET', undefined, undefined, signal),
+    enabled: !!session.data && !session.data.user.mustChangePassword && enabled,
+    retry: false, refetchInterval: pollMs,
+    placeholderData: keepPrevious ? (previous, query) =>
+      query && query.queryKey[1] === userId && keepPrevious(query.queryKey) ? previous : undefined : undefined,
+  });
 }
 export const useLookups = () => useSalesQuery<Lookups>(['lookups'], '/lookups');
 export const useCatalogs = () => useSalesQuery<Catalogs>(['catalogs'], '/catalogs');
@@ -24,7 +33,17 @@ export function salesError(error: Error | null): string {
   }
   return error?.message || 'Không thể kết nối. Kiểm tra dịch vụ và thử lại.';
 }
-export async function uploadQuoteFile(path: string, file: File, version: number): Promise<void> {
-  const token = await csrfToken(); const response = await fetch('/api/sales' + path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'X-CSRF-TOKEN': token, 'If-Match': `"${version}"`, 'X-File-Name': encodeURIComponent(file.name), 'Content-Type': file.type || 'application/octet-stream' }, body: file });
-  if (!response.ok) throw new CoreError(response.status);
+export async function uploadSalesFile(path: string, file: File, version?: number): Promise<void> {
+  const signal = AbortSignal.timeout(45000);
+  const token = await csrfToken(signal);
+  const headers: Record<string, string> = {
+    'X-CSRF-TOKEN': token, 'X-File-Name': encodeURIComponent(file.name), 'Content-Type': file.type || 'application/octet-stream',
+  };
+  if (version !== undefined) headers['If-Match'] = `"${version}"`;
+  const response = await fetch('/api/sales' + path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, signal, body: file });
+  if (!response.ok) {
+    if (response.status === 400 || response.status === 401) clearCsrf();
+    const problem = await response.json().catch(() => ({})) as { code?: string; title?: string };
+    throw new CoreError(response.status, problem.code, problem.title);
+  }
 }

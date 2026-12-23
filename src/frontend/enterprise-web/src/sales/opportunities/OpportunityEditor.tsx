@@ -3,21 +3,27 @@ import { useFormContinuation } from './formContinuation';
 import { classificationOptions } from '../classification';
 import { useRef, useState } from 'react';
 import { Alert, Box, Button, Stack, TextField } from '@mui/material';
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { salesApi, useCatalogs, useLookups, useSalesQuery, queryString } from '../api';
 import type { Customer, Opportunity, OpportunityInput, Page } from '../contracts';
 import { scopeFields } from '../customers/Customers';
 import { Fields, Panel, QueryState, sourceLabels, toValues, type FieldSpec } from '../shared';
 import { vietnamToday } from '../money';
+import { useDebouncedValue } from '../liveFilters';
+import AttachmentPanel from './AttachmentPanel';
 
 export function opportunityPayload(v: Record<string, string>): OpportunityInput { return { classification:v.classification||null, customerId: v.customerId || null, companyId: v.companyId, businessUnitId: v.businessUnitId || null, ownerId: v.ownerId || null, name: v.name, value: v.value, closeDate: v.closeDate, service: v.service, team: v.team, source: v.source, sourceDetail: v.sourceDetail, contactName: v.contactName, contactPosition: v.contactPosition, contactPhone: v.contactPhone, contactEmail: v.contactEmail, request: v.request, note: v.note, nextAction: v.nextAction, nextDate: v.nextDate || null }; }
 export default function OpportunityEditor({ opportunity, onSaved }: { opportunity?: Opportunity; onSaved: () => void }) {
-  const lookup = useLookups(); const catalog = useCatalogs(); const cache = useQueryClient(); const [search, setSearch] = useState(''); const [customerSearch, setCustomerSearch] = useState('');
+  const lookup = useLookups(); const catalog = useCatalogs(); const cache = useQueryClient(); const [search, setSearch] = useState('');
+  const customerSearch = useDebouncedValue(search.trim());
   const customers = useSalesQuery<Page<Customer>>(['customer-selector', customerSearch], '/customers' + queryString({ search: customerSearch, page: 1, size: 25 }), !opportunity);
   const initial = opportunity ? toValues(opportunityPayload(toValues(opportunity))) : { classification:'', customerId: '', companyId: '', businessUnitId: '', ownerId: '', name: '', value: '', closeDate: vietnamToday(), service: '', team: '', source: '', sourceDetail: '', contactName: '', contactPosition: '', contactPhone: '', contactEmail: '', request: '', note: '', nextAction: '', nextDate: '' };
   const form = useFormContinuation(initial, opportunity?.version, opportunity && `PUT:/opportunities/${opportunity.id}`);
   const { values, setValues } = form;
   const [pending, setPending] = useState(false); const [error, setError] = useState<Error | null>(null);
+  const [params] = useSearchParams();
+  const uploading = useIsMutating({ mutationKey: ['upload-attachment', 'drafts'] }) > 0;
   const draft=useDraftSession(values,setValues,!opportunity);
   const customerRequest = useRef(0);
   const [loadingCustomer, setLoadingCustomer] = useState(false);
@@ -69,7 +75,7 @@ export default function OpportunityEditor({ opportunity, onSaved }: { opportunit
     {form.changedOnServer && <Alert severity="warning" action={<Button onClick={form.reset}>Nạp dữ liệu mới</Button>}>Cơ hội đã thay đổi trên máy chủ. Đối chiếu phần đang nhập trước khi nạp lại.</Alert>}
     {(opportunity || draft.ready) && <Stack component="form" gap={2} sx={{ mt: opportunity ? 0 : 2 }} onSubmit={async event => {
       event.preventDefault();
-      if (pending || loadingCustomer || form.changedOnServer) return;
+      if (pending || uploading || loadingCustomer || form.changedOnServer) return;
       setPending(true);
       setError(null);
       try {
@@ -82,20 +88,25 @@ export default function OpportunityEditor({ opportunity, onSaved }: { opportunit
       } catch (reason) { setError(reason instanceof Error ? reason : new Error()); }
       finally { setPending(false); }
     }}>
-      {!opportunity && <Stack direction="row" gap={1}>
-        <TextField fullWidth label="Tìm khách hàng để chọn" value={search} onChange={event => setSearch(event.target.value)}/>
-        <Button type="button" onClick={() => setCustomerSearch(search)}>Tìm khách</Button>
-      </Stack>}
+      {!opportunity && <>
+        <TextField fullWidth type="search" label="Tìm khách hàng để chọn" placeholder="Tên, mã số thuế hoặc điện thoại"
+          value={search} onChange={event => setSearch(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }}
+          helperText={customers.isFetching ? 'Đang tìm khách hàng…' : customers.data?.total === 0 ? 'Không tìm thấy khách hàng phù hợp.' : undefined}/>
+        <QueryState error={customers.error} retry={customers.refetch}/>
+      </>}
       <Box component="fieldset" disabled={pending} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
         <Fields specs={specs} values={values} onChange={(key, value) => {
           if (key === 'customerId') void selectCustomer(value);
           else setValues(current => ({ ...current, [key]: value, ...(key === 'companyId' ? { businessUnitId: '' } : {}) }));
         }}/>
       </Box>
+      {!opportunity && <AttachmentPanel id={params.get('draft') ?? undefined} saveDraft={draft.save}
+        stage="moi" uploadStage="moi" scopeReady={!!values.companyId && !loadingCustomer} canEdit={!pending}/>}
       <QueryState error={error}/>
       {error && <Alert severity="info">Nội dung vẫn được giữ để bạn đối chiếu và sửa.</Alert>}
       <Stack direction="row" justifyContent="flex-end" sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', py: 1, zIndex: 1 }}>
-        <Button variant="contained" color="success" type="submit" disabled={pending || loadingCustomer || form.changedOnServer}>
+        <Button variant="contained" color="success" type="submit" disabled={pending || uploading || loadingCustomer || form.changedOnServer}>
           {pending ? 'Đang lưu…' : opportunity ? 'Lưu cơ hội' : 'Tạo cơ hội'}
         </Button>
       </Stack>

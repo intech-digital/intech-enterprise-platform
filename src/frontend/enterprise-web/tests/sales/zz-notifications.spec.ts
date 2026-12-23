@@ -7,11 +7,11 @@ import type {Page as SalesPage,Opportunity,OpportunityDetail} from '../../src/sa
 
 async function shot(page:Page,name:string){await page.locator('.MuiPopover-root').waitFor({state:'detached'});await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:path.resolve('../../../artifacts/phase06-screenshots',name+'.png'),fullPage:true});}
 async function get<T>(page:Page,path:string){const r=await api<T>(page,'/api/notifications'+path);expect(r.status).toBe(200);return r.data;}
-async function policy(page:Page){await page.goto('/notifications/settings');await page.getByRole('button',{name:'Tạo chính sách thông báo',exact:true}).click();await select(page,'Công ty thông báo','ISV');await page.getByLabel('Chu kỳ quét (giây)').fill('30');await page.getByLabel('Bật theo dõi tự động').check();await page.getByLabel('Cho phép tạo lượt push khi người nhận và thiết bị đã bật').check();await page.getByRole('button',{name:'Lưu chính sách thông báo',exact:true}).click();await expect(page.getByRole('button',{name:'Sửa chính sách thông báo',exact:true})).toBeVisible();await page.getByRole('button',{name:'Khởi tạo baseline synthetic',exact:true}).click();await page.getByRole('button',{name:'Xác nhận khởi tạo baseline',exact:true}).click();await expect(page.getByText(/Đã khởi tạo baseline/)).toBeVisible();return(await get<Policy[]>(page,'/policies'))[0];}
+async function policy(page:Page){await page.goto('/notifications/settings');await page.getByRole('button',{name:'Tạo chính sách thông báo',exact:true}).click();await select(page,'Công ty thông báo','ISV');await page.getByLabel('Kiểm tra mỗi (giây)').fill('30');await page.getByLabel('Bật theo dõi tự động').check();await page.getByLabel('Cho phép gửi thông báo tới thiết bị đã đăng ký').check();await page.getByRole('button',{name:'Lưu chính sách thông báo',exact:true}).click();await expect(page.getByRole('button',{name:'Sửa chính sách thông báo',exact:true})).toBeVisible();await page.getByRole('button',{name:'Ghi nhận cảnh báo hiện có',exact:true}).click();await page.getByRole('button',{name:'Xác nhận ghi nhận',exact:true}).click();await expect(page.getByText(/Sẵn sàng gửi cảnh báo/)).toBeVisible();return(await get<Policy[]>(page,'/policies'))[0];}
 
 test('P06-01 automatic Worker creates deduplicated authorized inbox, read state, recurrence and safe simulated SW push',async({page,browser})=>{
   test.setTimeout(180000);await login(page,'manager-isv-demo');const p=await policy(page);await shot(page,'desktop-notification-policy');
-  const saleContext=await browser.newContext({baseURL:'http://127.0.0.1:5185',permissions:['notifications']});const sale=await saleContext.newPage();await login(sale,'sale-isv-01');await sale.goto('/notifications/settings');await sale.getByRole('button',{name:'Đăng ký thiết bị kiểm thử',exact:true}).click();await expect(sale.getByRole('status')).toContainText('Đã lưu thiết bị kiểm thử');await sale.getByRole('button',{name:'Sửa lựa chọn nhận',exact:true}).click();await sale.getByLabel('Cho phép push tới thiết bị đã đăng ký').check();await sale.getByRole('button',{name:'Lưu lựa chọn nhận',exact:true}).click();await expect(sale.getByText(/Inbox: Bật · Push: Bật/)).toBeVisible();await shot(sale,'desktop-notification-settings');
+  const saleContext=await browser.newContext({baseURL:'http://127.0.0.1:5185',permissions:['notifications']});const sale=await saleContext.newPage();await login(sale,'sale-isv-01');await sale.goto('/notifications/settings');await sale.getByRole('button',{name:'Đăng ký thiết bị kiểm thử',exact:true}).click();await expect(sale.getByRole('status')).toContainText('Đã lưu thiết bị kiểm thử');await sale.getByRole('button',{name:'Sửa lựa chọn nhận',exact:true}).click();await sale.getByLabel('Nhận thông báo trên thiết bị đã đăng ký').check();await sale.getByRole('button',{name:'Lưu lựa chọn nhận',exact:true}).click();await expect(sale.getByText(/Trên thiết bị · Bật/)).toBeVisible();await shot(sale,'desktop-notification-settings');
   const who=(await api<{currentUser:{id:string}}>(sale,'/api/sales/lookups')).data.currentUser.id;const rows=(await api<SalesPage<Opportunity>>(sale,'/api/sales/opportunities?stage=moi&size=100')).data;const detail=(await api<OpportunityDetail>(sale,'/api/sales/opportunities/'+rows.items.find(o=>o.ownerId===who)!.id)).data.opportunity;
   const keys=['classification','customerId','companyId','businessUnitId','ownerId','name','value','closeDate','service','team','source','sourceDetail','contactName','contactPosition','contactPhone','contactEmail','request','note','nextAction','nextDate'];const input=Object.fromEntries(keys.map(k=>[k,(detail as unknown as Record<string,unknown>)[k]]));const today=new Date();const before=new Date(today.getTime()-86400000).toISOString().slice(0,10);const future=new Date(today.getTime()+86400000*10).toISOString().slice(0,10);
   // First resolve the selected persisted condition through the same Sales update API.
@@ -46,6 +46,36 @@ test('P06-01 automatic Worker creates deduplicated authorized inbox, read state,
   await sale.getByRole('button',{name:'Đăng xuất',exact:true}).click();await login(sale,'sale-isv-02');await sale.goto('/notifications/'+recurrent.id);await expect(sale.getByRole('alert')).toContainText('Không tìm thấy');await shot(sale,'desktop-notification-denied');expect((await get<Device[]>(sale,'/devices')).length).toBe(0);await saleContext.close();
 });
 
-test('P06-02 manifest service worker and offline surface work without caching business responses',async({page})=>{
-  await login(page,'manager-isv-demo');await page.goto('/notifications/settings');await expect(page.getByText('Đã đăng ký cho vùng thông báo',{exact:false})).toBeVisible();const manifest=await(await page.request.get('/notifications/manifest.webmanifest')).json();expect(manifest.start_url).toBe('/notifications/');expect(manifest.icons).toHaveLength(2);await page.reload();await page.context().setOffline(true);await page.goto('/notifications/');await expect(page.getByRole('heading',{name:'Chưa có kết nối',exact:true})).toBeVisible();await shot(page,'desktop-notification-offline');await page.context().setOffline(false);await page.addInitScript(()=>{Reflect.deleteProperty(window,'PushManager');});await page.goto('/notifications/settings');await expect(page.getByText(/Trình duyệt chưa hỗ trợ đầy đủ/)).toBeVisible();await shot(page,'desktop-notification-unsupported');
+test('P06-02 manifest service worker and offline surface work without caching business responses',async({browser})=>{
+  const context=await browser.newContext({baseURL:'http://127.0.0.1:5185'});
+  const page=await context.newPage();
+  try {
+    await login(page,'manager-isv-demo');
+    await page.goto('/notifications/settings');
+    await expect(page.getByRole('heading',{name:'Cài đặt thông báo',exact:true})).toBeVisible();
+    await page.waitForFunction(async () =>
+      !!navigator.serviceWorker.controller && !!(await caches.match('/notifications/offline.html')));
+    const manifest=await(await page.request.get('/notifications/manifest.webmanifest')).json();
+    expect(manifest.start_url).toBe('/notifications/');
+    expect(manifest.icons).toHaveLength(2);
+    const cached=await page.evaluate(async () => {
+      const body=await (await caches.match('/notifications/offline.html'))?.text();
+      const paths=(await Promise.all((await caches.keys()).map(async name=>(await caches.open(name)).keys())))
+        .flat().map(entry=>new URL(entry.url).pathname).sort();
+      return {body,paths};
+    });
+    expect(cached.body).toContain('Chưa có kết nối');
+    expect(cached.paths).toEqual([
+      '/notifications/icon-192.png','/notifications/icon-512.png','/notifications/manifest.webmanifest','/notifications/offline.html',
+    ]);
+    await context.setOffline(true);
+    await page.goto('/notifications/offline.html');
+    await expect(page.getByRole('heading',{name:'Chưa có kết nối',exact:true})).toBeVisible();
+    await shot(page,'desktop-notification-offline');
+    await context.setOffline(false);
+    await page.addInitScript(()=>{Reflect.deleteProperty(window,'PushManager');});
+    await page.goto('/notifications/settings');
+    await expect(page.getByText('Trình duyệt này không hỗ trợ thông báo trên thiết bị.',{exact:true})).toBeVisible();
+    await shot(page,'desktop-notification-unsupported');
+  } finally {await context.close();}
 });

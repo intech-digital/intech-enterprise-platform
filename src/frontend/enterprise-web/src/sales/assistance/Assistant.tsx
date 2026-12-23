@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogContent, DialogTitle, FormControlLabel,
-  MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Checkbox, Chip, FormControlLabel, IconButton,
+  MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { useSession } from '../../session';
+import { WorkspaceIcon } from '../../WorkspaceIcon';
 import { queryString, salesApi, useLookups, useSalesQuery } from '../api';
 import type { Page } from '../contracts';
 import { businessDate } from '../money';
@@ -37,14 +38,14 @@ function AssistantConversation({ onNavigate }: { onNavigate?: () => void }) {
     '/opportunities' + queryString({ ownerId: owner, activeOnly: true, size: 5 }), topic === 'projects' && !!owner);
   const alerts = useSalesQuery<Page<{ id: string; name: string; nextAction: string }>>(['assistant-alerts', owner],
     '/actions' + queryString({ ownerId: owner, kind: 'all', size: 5 }), topic === 'alerts' && !!owner);
-  return <Stack gap={1.5}>
-    <Stack direction="row" gap={1} justifyContent="flex-end" flexWrap="wrap">
+  return <Stack gap={2}>
+    <Stack direction="row" gap={1} justifyContent="space-between" flexWrap="wrap">
       <Button size="small" variant="outlined" onClick={() => setReviewing(!reviewing)}>Soạn bản gửi BGĐ</Button>
       <Button size="small" onClick={() => { setTopic(null); setMessage(''); setLastQuestion(''); setReviewing(false); }}>Trao đổi mới</Button>
     </Stack>
     {reviewing ? <SummaryForm onClose={() => setReviewing(false)}/> : <>
-      <Box sx={{ bgcolor: 'background.default', border: '1px solid', borderColor: 'divider', p: 1.5, borderRadius: 1, minHeight: 135 }} aria-live="polite">
-        {lastQuestion && <Typography variant="body2" mb={1} sx={{ overflowWrap: 'anywhere' }}><strong>Bạn:</strong> {lastQuestion}</Typography>}
+      <Box sx={{ bgcolor: '#f3f8f6', border: '1px solid', borderColor: '#dcebe5', p: { xs: 1.5, sm: 2 }, borderRadius: 2, minHeight: 155, overflowWrap: 'anywhere' }} aria-live="polite">
+        {lastQuestion && <Typography variant="body2" mb={1.5} sx={{ bgcolor: '#dcefe8', color: 'primary.dark', ml: 'auto', width: 'fit-content', p: 1, borderRadius: 1.5 }}><strong>Bạn</strong> · {lastQuestion}</Typography>}
         {!topic && <Typography variant="body2">{lastQuestion ? 'Tôi có thể giúp bạn tra cứu dự án, việc cần xử lý và hướng dẫn sử dụng. Hãy chọn một chủ đề bên dưới.' : `Xin chào ${session.data?.user.displayName ?? 'bạn'}. Bạn muốn xem dự án, việc cần xử lý hay hướng dẫn sử dụng?`}</Typography>}
         {topic === 'projects' && <>
           <QueryState pending={projects.isPending} error={projects.error} retry={projects.refetch}/>
@@ -66,8 +67,8 @@ function AssistantConversation({ onNavigate }: { onNavigate?: () => void }) {
         </>}
         {topic === 'feedback' && <Typography variant="body2">Dùng nút Soạn bản gửi BGĐ để trình bày khó khăn, xem lại nội dung và xác nhận chia sẻ với cấp quản trị trong phạm vi.</Typography>}
       </Box>
-      <Stack direction="row" flexWrap="wrap" gap={.5}>
-        {(Object.keys(topics) as Topic[]).map(value => <Chip key={value} label={topics[value]} variant={topic === value ? 'filled' : 'outlined'} color={topic === value ? 'primary' : 'default'} onClick={() => { setTopic(value); setLastQuestion(''); }}/>) }
+      <Stack direction="row" flexWrap="wrap" gap={.75} aria-label="Chủ đề tra cứu">
+        {(Object.keys(topics) as Topic[]).map(value => <Chip key={value} label={topics[value]} aria-pressed={topic === value} variant={topic === value ? 'filled' : 'outlined'} color={topic === value ? 'primary' : 'default'} onClick={() => { setTopic(value); setLastQuestion(''); }}/>) }
       </Stack>
       <Stack component="form" direction="row" gap={1} onSubmit={event => {
         event.preventDefault();
@@ -77,7 +78,7 @@ function AssistantConversation({ onNavigate }: { onNavigate?: () => void }) {
         setLastQuestion(text);
         setMessage('');
       }}>
-        <TextField label="Hỏi trợ lý" fullWidth value={message} onChange={event => setMessage(event.target.value)} slotProps={{ htmlInput: { maxLength: 300 } }}/>
+        <TextField label="Hỏi trợ lý" fullWidth value={message} onChange={event => setMessage(event.target.value)} slotProps={{ htmlInput: { maxLength: 300 } }} sx={{ '& .MuiInputBase-root': { borderRadius: 2 } }}/>
         <Button variant="contained" color="success" type="submit" disabled={!message.trim()} sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>Tra cứu</Button>
       </Stack>
       <Typography variant="caption" color="text.secondary">Tra cứu nội bộ. Câu hỏi chỉ hiện trong cửa sổ này.</Typography>
@@ -142,17 +143,107 @@ export function PersonnelCare() {
   return <Stack gap={2}><Heading title="Chăm sóc nhân sự" description="Xem các bản tóm tắt nhân viên đã duyệt chia sẻ."/><SummaryList/></Stack>;
 }
 
-export function AssistantWidget({ onClose }: { onClose: () => void }) {
-  return <Dialog open onClose={onClose} aria-labelledby="assistant-dialog-title" slotProps={{ paper: { sx: {
-    position: 'absolute', bottom: { xs: 8, sm: 20 }, right: { xs: 8, sm: 20 }, m: 0,
-    maxWidth: 470, width: 'calc(100% - 16px)', maxHeight: 'calc(100% - 24px)',
-  } } }}>
-    <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ bgcolor: '#111d25', color: 'white', px: 2, py: 1 }}>
-      <DialogTitle id="assistant-dialog-title" sx={{ p: 0 }}>Trợ lý INTECH</DialogTitle>
-      <Button onClick={onClose} color="inherit" variant="outlined">Đóng</Button>
+type PanelPosition = { left: number; top: number };
+const panelMargin = 8;
+const clampPosition = ({ left, top }: PanelPosition, panel: HTMLElement): PanelPosition => ({
+  left: Math.max(panelMargin, Math.min(left, document.documentElement.clientWidth - panel.offsetWidth - panelMargin)),
+  top: Math.max(panelMargin, Math.min(top, document.documentElement.clientHeight - panel.offsetHeight - panelMargin)),
+});
+const moveKeys: Record<string, [number, number]> = {
+  ArrowUp: [0, -1], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowLeft: [-1, 0],
+};
+
+export function AssistantWidget({ anchor, onClose }: { anchor: RefObject<HTMLElement | null>; onClose: (restoreFocus?: boolean) => void }) {
+  const panel = useRef<HTMLElement>(null);
+  const drag = useRef<{ pointer: number; offsetX: number; offsetY: number } | null>(null);
+  const [position, setPosition] = useState<PanelPosition | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [anchorBottom, setAnchorBottom] = useState(0);
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    const fit = () => {
+      setAnchorBottom(anchor.current?.getBoundingClientRect().bottom ?? 0);
+      setPosition(current => {
+        if (!current) return null;
+        const next = clampPosition(current, element);
+        return next.left === current.left && next.top === current.top ? current : next;
+      });
+    };
+    window.addEventListener('resize', fit);
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    if (anchor.current) observer.observe(anchor.current);
+    return () => {
+      window.removeEventListener('resize', fit);
+      observer.disconnect();
+    };
+  }, [anchor]);
+  return <Paper component="section" ref={panel} id="intech-assistant" tabIndex={-1}
+    aria-labelledby="assistant-title" elevation={10} onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.stopPropagation();
+      onClose(true);
+    }} style={position ? { top: position.top, left: position.left, right: 'auto' }
+      : anchorBottom ? { top: anchorBottom + 8, maxHeight: `min(calc(100dvh - ${anchorBottom + 16}px), 690px)` } : undefined} sx={{
+      position: 'fixed', top: { xs: 94, md: 74 }, right: { xs: 10, md: 20 }, zIndex: 12,
+      width: { xs: 'min(calc(100% - 20px), 520px)', md: 'clamp(430px, 37vw, 620px)' },
+      maxHeight: 'min(calc(100dvh - 104px), 690px)',
+      display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 2.5,
+      border: '1px solid', borderColor: 'divider', outline: 0,
+      '@keyframes revealAssistant': { from: { opacity: 0 }, to: { opacity: 1 } },
+      animation: 'revealAssistant 140ms ease-out',
+      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+    }}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}
+      onPointerDown={event => {
+        if (event.button !== 0 || !event.isPrimary || !panel.current ||
+          (event.target instanceof Element && event.target.closest('button:not([data-assistant-move])'))) return;
+        const bounds = panel.current.getBoundingClientRect();
+        drag.current = { pointer: event.pointerId, offsetX: event.clientX - bounds.left, offsetY: event.clientY - bounds.top };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDragging(true);
+      }}
+      onPointerMove={event => {
+        const current = drag.current;
+        if (!current || current.pointer !== event.pointerId || !panel.current) return;
+        setPosition(clampPosition({ left: event.clientX - current.offsetX, top: event.clientY - current.offsetY }, panel.current));
+      }}
+      onLostPointerCapture={event => {
+        if (drag.current?.pointer === event.pointerId) {
+          drag.current = null;
+          setDragging(false);
+        }
+      }}
+      sx={{ background: 'linear-gradient(110deg, #112b34, #145045)', color: 'white', px: { xs: 1.25, sm: 1.5 }, py: .75,
+        flexShrink: 0, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', userSelect: 'none' }}>
+      <Stack direction="row" gap={.75} alignItems="center">
+        <Box sx={{ display: 'flex', p: .75, borderRadius: 1, bgcolor: '#ffffff24' }}><WorkspaceIcon name="chat"/></Box>
+        <Typography id="assistant-title" component="h2" variant="h6">Trợ lý INTECH</Typography>
+      </Stack>
+      <Stack direction="row" spacing={.5}>
+        <IconButton data-assistant-move color="inherit" aria-label="Di chuyển Trợ lý"
+          title="Kéo tiêu đề để di chuyển. Dùng phím mũi tên hoặc Home để về vị trí ban đầu."
+          sx={{ cursor: 'inherit' }} onDoubleClick={() => setPosition(null)} onKeyDown={event => {
+            if (event.key === 'Home') {
+              event.preventDefault();
+              setPosition(null);
+              return;
+            }
+            const move = moveKeys[event.key];
+            if (!move || !panel.current) return;
+            event.preventDefault();
+            const bounds = panel.current.getBoundingClientRect();
+            setPosition(clampPosition({ left: bounds.left + move[0] * 24, top: bounds.top + move[1] * 24 }, panel.current));
+          }}><WorkspaceIcon name="move"/></IconButton>
+        <IconButton onClick={() => onClose(true)} color="inherit" aria-label="Đóng"><WorkspaceIcon name="close"/></IconButton>
+      </Stack>
     </Stack>
-    <DialogContent sx={{ '&.MuiDialogContent-root': { p: 1.5 } }}><AssistantConversation onNavigate={onClose}/></DialogContent>
-  </Dialog>;
+    <Box sx={{ overflowY: 'auto', overscrollBehavior: 'contain', p: { xs: 1.5, sm: 2 } }}>
+      <AssistantConversation onNavigate={() => onClose()}/>
+    </Box>
+  </Paper>;
 }
 
 export default function Assistant() {
