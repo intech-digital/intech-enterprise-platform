@@ -75,9 +75,14 @@ public sealed class SalesImportTests(CoreFixture f) : IClassFixture<CoreFixture>
     {
         var connection = await EmptyDatabase(); await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
         await core.GetService<IMigrator>().MigrateAsync("20261216034142_AuditRelationships"); var before = (await core.Database.GetAppliedMigrationsAsync()).ToArray(); Assert.Equal(5, before.Length);
-        await core.Database.MigrateAsync(); await using var db = Db(connection); await db.Database.MigrateAsync(); await core.Database.MigrateAsync(); await db.Database.MigrateAsync();
+        await core.Database.MigrateAsync(); await using var db = Db(connection);
+        await db.GetService<IMigrator>().MigrateAsync("20261216065900_SalesReportingAutomation");
+        var priorSales = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+        Assert.Equal(6, priorSales.Length);
+        await db.Database.MigrateAsync(); await core.Database.MigrateAsync(); await db.Database.MigrateAsync();
         Assert.Equal(6, (await core.Database.GetAppliedMigrationsAsync()).Count()); Assert.True(before.SequenceEqual((await core.Database.GetAppliedMigrationsAsync()).Take(5)));
-        Assert.Equal(6, (await db.Database.GetAppliedMigrationsAsync()).Count()); Assert.False(db.Database.HasPendingModelChanges()); Assert.False(core.Database.HasPendingModelChanges());
+        Assert.Equal(priorSales.Append("20261223012945_LegacyOptionalRelations"), await db.Database.GetAppliedMigrationsAsync());
+        Assert.False(db.Database.HasPendingModelChanges()); Assert.False(core.Database.HasPendingModelChanges());
         var script = core.GetService<IMigrator>().GenerateScript(before.Last()); Assert.Contains("core-admin", script, StringComparison.Ordinal);
     }
     [Fact]
