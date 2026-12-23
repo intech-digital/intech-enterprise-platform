@@ -19,7 +19,7 @@ public sealed class SalesDraftTests(CoreFixture f) : IClassFixture<CoreFixture>,
     public async Task InitializeAsync(){await using var db=Db();await db.Database.MigrateAsync();}
     public Task DisposeAsync()=>Task.CompletedTask;
     private static DraftInput Partial(string name="Synthetic partial") => new(null,null,new(){{"name",name}});
-    private static DraftInput Full(OpportunityInput input) => new(input.CompanyId,input.BusinessUnitId,JsonSerializer.SerializeToElement(input,new JsonSerializerOptions(JsonSerializerDefaults.Web)).EnumerateObject().Where(p=>p.Name!="draftId").ToDictionary(p=>p.Name,p=>p.Value.ValueKind==JsonValueKind.Null?"":p.Value.ToString()));
+    internal static DraftInput Full(OpportunityInput input) => new(input.CompanyId,input.BusinessUnitId,JsonSerializer.SerializeToElement(input,new JsonSerializerOptions(JsonSerializerDefaults.Web)).EnumerateObject().Where(p=>p.Name!="draftId").ToDictionary(p=>p.Name,p=>p.Value.ValueKind==JsonValueKind.Null?"":p.Value.ToString()));
     [Fact]
     public async Task Partial_drafts_persist_stale_autosave_conflicts_and_owner_only_visibility()
     {

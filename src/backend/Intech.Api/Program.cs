@@ -130,6 +130,7 @@ app.MapCoreAdmin();
 app.MapCoreStorage();
 app.MapSales();
 app.MapSalesFiles();
+app.MapOpportunityAttachments();
 app.MapSalesWorkspace();
 app.MapSalesTransfer();
 app.MapSalesActions();

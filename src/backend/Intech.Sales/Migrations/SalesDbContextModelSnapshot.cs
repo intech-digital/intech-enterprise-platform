@@ -1186,6 +1186,36 @@ namespace Intech.Sales.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Intech.Sales.Domain.OpportunityAttachment", b =>
+                {
+                    b.Property<Guid>("FileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DraftId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("OpportunityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("FileId");
+
+                    b.HasIndex("DraftId");
+
+                    b.HasIndex("OpportunityId", "Stage");
+
+                    b.ToTable("opportunity_attachments", "sales", t =>
+                        {
+                            t.HasCheckConstraint("CK_attachment_parent", "(\"DraftId\" IS NULL) <> (\"OpportunityId\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_attachment_stage", "\"Stage\" IN ('moi','khao_sat','bao_gia','cham_soc','thuong_thao','ket_thuc') AND (\"DraftId\" IS NULL OR \"Stage\" = 'moi')");
+                        });
+                });
+
             modelBuilder.Entity("Intech.Sales.Domain.OpportunityDraft", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1637,6 +1667,25 @@ namespace Intech.Sales.Migrations
                         .WithMany()
                         .HasForeignKey("CustomerId", "CompanyId", "ScopeKey")
                         .HasPrincipalKey("Id", "CompanyId", "ScopeKey")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Intech.Sales.Domain.OpportunityAttachment", b =>
+                {
+                    b.HasOne("Intech.Sales.Domain.OpportunityDraft", null)
+                        .WithMany()
+                        .HasForeignKey("DraftId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.BuildingBlocks.Core.StoredFile", null)
+                        .WithOne()
+                        .HasForeignKey("Intech.Sales.Domain.OpportunityAttachment", "FileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.Sales.Domain.Opportunity", null)
+                        .WithMany()
+                        .HasForeignKey("OpportunityId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

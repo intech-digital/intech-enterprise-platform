@@ -14,6 +14,7 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
     public DbSet<SalesHistory> History => Set<SalesHistory>();
     public DbSet<SalesTarget> Targets => Set<SalesTarget>();
     public DbSet<QuoteFile> QuoteFiles => Set<QuoteFile>();
+    public DbSet<OpportunityAttachment> Attachments => Set<OpportunityAttachment>();
     public DbSet<ImportRun> Imports => Set<ImportRun>();
     public DbSet<CareSummary> CareSummaries => Set<CareSummary>();
     public DbSet<AssistantUsage> AssistantUsage => Set<AssistantUsage>();
@@ -87,6 +88,20 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
         b.Entity<QuoteFile>(e => {
             e.ToTable("quote_files", "sales"); e.HasKey(x => x.FileId); e.HasOne<StoredFile>().WithOne().HasForeignKey<QuoteFile>(x => x.FileId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<QuoteRound>().WithMany().HasForeignKey(x => new { x.QuoteId, x.OpportunityId }).HasPrincipalKey(x => new { x.Id, x.OpportunityId }).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<OpportunityAttachment>(e =>
+        {
+            e.ToTable("opportunity_attachments", "sales", t =>
+            {
+                t.HasCheckConstraint("CK_attachment_parent", "(\"DraftId\" IS NULL) <> (\"OpportunityId\" IS NULL)");
+                t.HasCheckConstraint("CK_attachment_stage", "\"Stage\" IN ('moi','khao_sat','bao_gia','cham_soc','thuong_thao','ket_thuc') AND (\"DraftId\" IS NULL OR \"Stage\" = 'moi')");
+            });
+            e.HasKey(x => x.FileId);
+            e.Property(x => x.Stage).HasMaxLength(20);
+            e.HasOne<StoredFile>().WithOne().HasForeignKey<OpportunityAttachment>(x => x.FileId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<OpportunityDraft>().WithMany().HasForeignKey(x => x.DraftId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Opportunity>().WithMany().HasForeignKey(x => x.OpportunityId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.OpportunityId, x.Stage });
         });
         b.Entity<ImportRun>(e => { e.ToTable("import_runs", "sales"); e.HasKey(x => x.Source); });
         b.Entity<CareSummary>(e => {

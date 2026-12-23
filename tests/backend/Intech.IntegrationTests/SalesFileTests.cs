@@ -65,6 +65,80 @@ public sealed class SalesFileTests(CoreFixture f) : IClassFixture<CoreFixture>, 
         fake.Fail = false; var current = await verify.Opportunities.SingleAsync(x => x.Id == d.Id);
         Assert.Equal(HttpStatusCode.OK, (await SalesPlatformTests.Command(c, HttpMethod.Post, path + "/" + row.Id + "/reconcile", null, current.Version)).StatusCode); Assert.Empty(fake.Data);
     }
+
+    [Fact]
+    public async Task Draft_attachments_move_once_to_intake_and_stage_downloads_are_scoped()
+    {
+        var storage = new Fake();
+        await using var host = f.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => {
+            s.RemoveAll<IObjectStorage>();
+            s.AddSingleton<IObjectStorage>(storage);
+        }));
+        var owner = await f.User();
+        using var client = await Client(host, owner);
+        var customerInput = SalesPlatformTests.CustomerInput(owner.Id) with { TaxCode = "0000084999" };
+        var createdCustomer = await client.PostAsJsonAsync("/api/sales/customers", customerInput);
+        Assert.Equal(HttpStatusCode.OK, createdCustomer.StatusCode);
+        var customer = (await createdCustomer.Content.ReadFromJsonAsync<Customer>())!;
+        var input = SalesDraftTests.Full(SalesPlatformTests.OpportunityInput(customer, owner.Id));
+        var createdDraft = await client.PostAsJsonAsync("/api/sales/drafts", input);
+        Assert.Equal(HttpStatusCode.OK, createdDraft.StatusCode);
+        var draft = (await createdDraft.Content.ReadFromJsonAsync<DraftView>())!;
+        var draftPath = $"/api/sales/drafts/{draft.Id}";
+        var draftFiles = draftPath + "/attachments";
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(Upload(draftFiles + "?stage=khao_sat", draft.Version))).StatusCode);
+        var other = await f.User("admin");
+        using var otherClient = await Client(host, other);
+        Assert.Equal(HttpStatusCode.NotFound, (await otherClient.GetAsync(draftFiles)).StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await client.SendAsync(Upload(draftFiles, draft.Version + 1))).StatusCode);
+        storage.Fail = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(Upload(draftFiles, draft.Version))).StatusCode);
+        var failed = Assert.Single((await client.GetFromJsonAsync<JsonElement>(draftFiles)).GetProperty("items").EnumerateArray());
+        Assert.Equal("Orphaned", failed.GetProperty("state").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await SalesPlatformTests.Command(client, HttpMethod.Post, draftPath + "/promote", new { }, draft.Version)).StatusCode);
+        storage.Fail = false;
+        var failedPath = draftFiles + "/" + failed.GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.NoContent, (await SalesPlatformTests.Command(client, HttpMethod.Delete, failedPath, null, failed.GetProperty("version").GetInt64())).StatusCode);
+        var uploaded = await client.SendAsync(Upload(draftFiles, draft.Version));
+        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        var upload = await uploaded.Content.ReadFromJsonAsync<JsonElement>();
+        var fileId = upload.GetProperty("id").GetGuid();
+        var filePath = draftFiles + "/" + fileId;
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(filePath + "/content")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await SalesPlatformTests.Command(client, HttpMethod.Delete, draftPath, null, draft.Version)).StatusCode);
+
+        var first = await SalesPlatformTests.Command(client, HttpMethod.Post, draftPath + "/promote", new { }, draft.Version);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var published = (await first.Content.ReadFromJsonAsync<Opportunity>())!;
+        var second = await SalesPlatformTests.Command(client, HttpMethod.Post, draftPath + "/promote", new { }, draft.Version);
+        Assert.Equal(published.Id, (await second.Content.ReadFromJsonAsync<Opportunity>())!.Id);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(filePath + "/content")).StatusCode);
+
+        var files = $"/api/sales/opportunities/{published.Id}/attachments";
+        var intake = (await client.GetFromJsonAsync<JsonElement>(files + "?stage=moi")).GetProperty("items");
+        Assert.Equal(fileId, Assert.Single(intake.EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(files + "/" + fileId + "/content")).StatusCode);
+        using var png = new HttpRequestMessage(HttpMethod.Post, files + "?stage=khao_sat")
+        {
+            Content = new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLlcAAAAASUVORK5CYII="))
+        };
+        png.Content.Headers.ContentType = new("image/png");
+        png.Headers.Add("X-File-Name", "synthetic.png");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(png)).StatusCode);
+        var survey = (await client.GetFromJsonAsync<JsonElement>(files + "?stage=khao_sat")).GetProperty("items");
+        Assert.Equal("synthetic.png", Assert.Single(survey.EnumerateArray()).GetProperty("name").GetString());
+        var outsider = await f.User(company: CoreBootstrap.CompanyId("INSTI"));
+        using var crossCompany = await Client(host, outsider);
+        Assert.Equal(HttpStatusCode.NotFound, (await crossCompany.GetAsync(files + "/" + fileId + "/content")).StatusCode);
+        var viewer = await f.User("viewer");
+        using var readOnly = await Client(host, viewer);
+        Assert.Equal(HttpStatusCode.OK, (await readOnly.GetAsync(files + "/" + fileId + "/content")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await readOnly.SendAsync(Upload(files, published.Version))).StatusCode);
+        var version = intake[0].GetProperty("version").GetInt64();
+        Assert.Equal(HttpStatusCode.NoContent, (await SalesPlatformTests.Command(client, HttpMethod.Delete, files + "/" + fileId, null, version)).StatusCode);
+        Assert.Equal(0, (await client.GetFromJsonAsync<JsonElement>(files + "?stage=moi")).GetProperty("items").GetArrayLength());
+        Assert.Single(storage.Data);
+    }
     private sealed class Fake : IObjectStorage
     {
         public Dictionary<string, byte[]> Data { get; } = []; public bool Fail { get; set; } public bool Corrupt { get; set; }
