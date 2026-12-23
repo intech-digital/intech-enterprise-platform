@@ -7,7 +7,7 @@ public abstract class SalesRecord : Versioned
     public Guid CompanyId { get; set; }
     public Guid? BusinessUnitId { get; set; }
     public Guid ScopeKey { get; set; }
-    public Guid OwnerId { get; set; }
+    public Guid? OwnerId { get; set; }
     public bool Archived { get; set; }
     public string? LegacyId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -36,7 +36,7 @@ public sealed class Opportunity : SalesRecord
 {
     public string? Classification { get; set; }
     public DateTimeOffset? LastActivityAt { get; set; }
-    public Guid CustomerId { get; set; }
+    public Guid? CustomerId { get; set; }
     public string Name { get; set; } = "";
     public string Stage { get; set; } = "moi";
     public DateOnly? StageDate { get; set; }

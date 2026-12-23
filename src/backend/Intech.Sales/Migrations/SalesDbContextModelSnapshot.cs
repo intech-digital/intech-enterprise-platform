@@ -807,7 +807,7 @@ namespace Intech.Sales.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<Guid>("OwnerId")
+                    b.Property<Guid?>("OwnerId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Phone")
@@ -870,6 +870,8 @@ namespace Intech.Sales.Migrations
 
                     b.ToTable("customers", "sales", t =>
                         {
+                            t.HasCheckConstraint("CK_customer_legacy_owner", "\"LegacyId\" IS NOT NULL OR \"OwnerId\" IS NOT NULL");
+
                             t.HasCheckConstraint("CK_customer_scope", "\"ScopeKey\" = COALESCE(\"BusinessUnitId\", '00000000-0000-0000-0000-000000000000'::uuid)");
                         });
                 });
@@ -997,7 +999,7 @@ namespace Intech.Sales.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<Guid>("CustomerId")
+                    b.Property<Guid?>("CustomerId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("DecisionMaker")
@@ -1051,7 +1053,7 @@ namespace Intech.Sales.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<Guid>("OwnerId")
+                    b.Property<Guid?>("OwnerId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("PaymentAsked")
@@ -1173,6 +1175,8 @@ namespace Intech.Sales.Migrations
                     b.ToTable("opportunities", "sales", t =>
                         {
                             t.HasCheckConstraint("CK_opportunity_classification", "\"Classification\" IS NULL OR \"Classification\" IN ('urgent','potential','not_urgent')");
+
+                            t.HasCheckConstraint("CK_opportunity_legacy_relations", "\"LegacyId\" IS NOT NULL OR (\"CustomerId\" IS NOT NULL AND \"OwnerId\" IS NOT NULL)");
 
                             t.HasCheckConstraint("CK_opportunity_money", "\"Value\" >= 0 AND \"ContractValue\" >= 0 AND \"QuoteValue\" >= 0 AND \"PriceAsked\" >= 0 AND \"PriceOffered\" >= 0");
 
@@ -1592,8 +1596,7 @@ namespace Intech.Sales.Migrations
                     b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
                         .WithMany()
                         .HasForeignKey("OwnerId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Intech.BuildingBlocks.Core.BusinessUnit", null)
                         .WithMany()
@@ -1622,8 +1625,7 @@ namespace Intech.Sales.Migrations
                     b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
                         .WithMany()
                         .HasForeignKey("OwnerId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Intech.BuildingBlocks.Core.BusinessUnit", null)
                         .WithMany()
@@ -1635,8 +1637,7 @@ namespace Intech.Sales.Migrations
                         .WithMany()
                         .HasForeignKey("CustomerId", "CompanyId", "ScopeKey")
                         .HasPrincipalKey("Id", "CompanyId", "ScopeKey")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Intech.Sales.Domain.OpportunityDraft", b =>

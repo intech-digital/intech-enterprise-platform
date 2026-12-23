@@ -33,7 +33,7 @@ export function CareSection({ detail, capabilities }: { detail: OpportunityDetai
         path={`/opportunities/${d.id}/cares` + (editing.care ? '/' + editing.care.id : '')}
         initial={{
           date: editing.care?.date || vietnamToday(), type: editing.care?.type || catalog.data?.activities[0] || '',
-          responsibleId: editing.care?.responsibleId || d.ownerId, content: editing.care?.content || '',
+          responsibleId: editing.care?.responsibleId || d.ownerId || '', content: editing.care?.content || '',
           nextAction: editing.care?.nextAction || '', nextDate: editing.care?.nextDate || '', completed: String(editing.care?.completed || false),
         }}
         specs={specs} transform={values => ({ ...values, completed: values.completed === 'true', nextDate: values.nextDate || null })}

@@ -40,7 +40,7 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
         var grants = await core.Memberships.Where(m => m.UserId == owner).ToArrayAsync();
         if (!CorePolicy.InScope(u, grants, company, bu)) throw new SalesFault(400, "invalid_owner_scope", "Người phụ trách không thuộc phạm vi");
     }
-    private static void SameScope(SalesRecord d, Guid company, Guid? bu, Guid owner)
+    private static void SameScope(SalesRecord d, Guid company, Guid? bu, Guid? owner)
     { if (d.CompanyId != company || d.BusinessUnitId != bu || d.OwnerId != owner) throw new SalesFault(400, "immutable_scope_owner", "Dùng thao tác phân công; không đổi công ty hoặc đơn vị qua cập nhật"); }
     private static string Catalog(string value, string[] allowed)
     { if (!allowed.Contains(value)) throw new SalesFault(400, "invalid_catalog", "Giá trị danh mục không hợp lệ"); return value; }
@@ -65,7 +65,7 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     public async Task<Customer> ValidateCustomer(CustomerInput i, SalesActor a)
     {
         var d = new Customer { CompanyId = i.CompanyId, BusinessUnitId = i.BusinessUnitId, ScopeKey = i.BusinessUnitId ?? Guid.Empty, OwnerId = i.OwnerId, CreatedBy = a.User.Id, CreatedAt = clock.GetUtcNow() };
-        Write(a, d); await Owner(d.OwnerId, d.CompanyId, d.BusinessUnitId); CustomerFields(d, i); return d;
+        Write(a, d); await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); CustomerFields(d, i); return d;
     }
     public async Task<Customer> CreateCustomer(CustomerInput i, SalesActor a)
     {
@@ -78,9 +78,10 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     }
     public async Task<Opportunity> CreateOpportunity(OpportunityInput i, SalesActor a)
     {
-        var c = await Customer(i.CustomerId, a); if (c.Archived || c.CompanyId != i.CompanyId || c.BusinessUnitId != i.BusinessUnitId) throw new SalesFault(400, "customer_scope_mismatch", "Khách hàng không cùng phạm vi hoặc đã lưu trữ");
+        if (i.CustomerId is not Guid customerId) throw new SalesFault(400, "customer_required", "Cần chọn khách hàng");
+        var c = await Customer(customerId, a); if (c.Archived || c.CompanyId != i.CompanyId || c.BusinessUnitId != i.BusinessUnitId) throw new SalesFault(400, "customer_scope_mismatch", "Khách hàng không cùng phạm vi hoặc đã lưu trữ");
         var now = clock.GetUtcNow(); var d = new Opportunity { CustomerId = c.Id, CompanyId = i.CompanyId, BusinessUnitId = i.BusinessUnitId, ScopeKey = i.BusinessUnitId ?? Guid.Empty, OwnerId = i.OwnerId, ReceivedBy = a.User.Id, ReceivedDate = SalesRules.VietnamDate(now), StageDate = SalesRules.VietnamDate(now), CreatedAt = now, CreatedBy = a.User.Id };
-        Write(a, d); await Owner(d.OwnerId, d.CompanyId, d.BusinessUnitId); OpportunityFields(d, i); db.Opportunities.Add(d);
+        Write(a, d); await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); OpportunityFields(d, i); db.Opportunities.Add(d);
         db.Intakes.Add(new Intake { OpportunityId = d.Id, CustomerName = c.Name, ContactName = d.ContactName, ContactPosition = d.ContactPosition, ContactPhone = d.ContactPhone, ContactEmail = d.ContactEmail, Source = d.Source, Service = d.Service, Value = d.Value, Request = d.Request, Note = d.Note });
         await Save(d, a, "opportunity_created", next: "moi"); return d;
     }

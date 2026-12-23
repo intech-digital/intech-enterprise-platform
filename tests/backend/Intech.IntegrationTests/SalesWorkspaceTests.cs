@@ -51,10 +51,48 @@ public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixtu
         var entry = Assert.Single(page.GetProperty("items").EnumerateArray());
         Assert.Equal("9007199254740993.01", entry.GetProperty("amount").GetString());
         Assert.Equal("Synthetic detail", entry.GetProperty("details").GetProperty("Note").GetString());
+        Assert.False(entry.GetProperty("imported").GetBoolean());
+        db.Opportunities.Add(new Opportunity
+        {
+            Id = entry.GetProperty("id").GetGuid(), CompanyId = Co,
+            LegacyId = "deals/synthetic-reconciled", Name = "Synthetic reconciliation"
+        });
+        await db.SaveChangesAsync();
+        var moved = await director.GetFromJsonAsync<JsonElement>(path);
+        Assert.True(Assert.Single(moved.GetProperty("items").EnumerateArray()).GetProperty("imported").GetBoolean());
         var beyond = await director.GetFromJsonAsync<JsonElement>(path + "?page=2");
         Assert.Equal(1, beyond.GetProperty("total").GetInt32());
         Assert.Empty(beyond.GetProperty("items").EnumerateArray());
         Assert.Equal(HttpStatusCode.BadRequest, (await director.GetAsync(path + "?size=101")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reviewed_opportunity_with_missing_relations_appears_in_reports_with_company_scope()
+    {
+        await using var db = Db();
+        var opportunity = new Opportunity
+        {
+            LegacyId = "deals/synthetic-reviewed", Name = "Synthetic reviewed opportunity",
+            CompanyId = Co, Value = 125_000_001.23m, CreatedAt = new DateTimeOffset(2026, 11, 10, 1, 0, 0, TimeSpan.Zero)
+        };
+        db.Opportunities.Add(opportunity);
+        await db.SaveChangesAsync();
+
+        using var director = await f.Client("fixture-director", f.Changed);
+        var listed = await director.GetFromJsonAsync<JsonElement>("/api/sales/opportunities?ownerId=" + Guid.Empty);
+        var row = Assert.Single(listed.GetProperty("items").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("ownerId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("customerId").ValueKind);
+        var dashboard = await director.GetAsync("/api/sales/dashboard?year=2026&month=12");
+        dashboard.EnsureSuccessStatusCode();
+        Assert.Equal(125_000_001.23m, (await dashboard.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("activePipeline").GetDecimal());
+        var activity = await director.GetFromJsonAsync<JsonElement>("/api/sales/sales-activity");
+        Assert.Contains(activity.EnumerateArray(), item => item.GetProperty("ownerId").GetGuid() == Guid.Empty && item.GetProperty("open").GetInt32() == 1);
+
+        var otherSale = await f.User(company: CoreBootstrap.CompanyId("INSTI"));
+        using var denied = await f.Client(otherSale.Username, f.Initial);
+        Assert.Equal(HttpStatusCode.NotFound, (await denied.GetAsync("/api/sales/opportunities/" + opportunity.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await director.PostAsJsonAsync("/api/sales/customers", Input(otherSale.Id) with { OwnerId = null })).StatusCode);
     }
 
     [Theory][InlineData("director")][InlineData("admin")][InlineData("manager")][InlineData("sale")][InlineData("viewer")]

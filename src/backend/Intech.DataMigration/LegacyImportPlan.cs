@@ -42,11 +42,14 @@ public static class LegacyPlanBuilder
         if(!e.TryGetProperty(key,out var v)||v.ValueKind is JsonValueKind.Null||v.ValueKind==JsonValueKind.String&&v.GetString()=="")return 0;
         return LegacyProfile.Money(v,out var amount)?amount:throw new MigrationFault("legacy_money_precision_invalid");
     }
-    public static LegacyImportPlan Build(ProtectedWorkspace vault,SourceSnapshot snapshot)
+    public static LegacyImportPlan Build(ProtectedWorkspace vault,SourceSnapshot snapshot,bool preserveUnresolvedRelations=false)
     {
         SourceDiscovery.Verify(vault,snapshot);var evidence=new LegacyMappingEvidence(vault.ReadJson<SortedDictionary<string,string>>(snapshot.Id,"docs.protected"),snapshot.SourceIdentity+":"+snapshot.Namespace);
         var plan=new LegacyImportPlan{Snapshot=snapshot,SnapshotChecksum=SnapshotHash.Bytes(JsonSerializer.SerializeToUtf8Bytes(snapshot)),Evidence=evidence};var b=plan.Batch;
         Guid? Actor(string label)=>evidence.Identity(label) is { } m?evidence.Id("users/"+S(m,"key")):null;
+        Guid? Owner(JsonElement record)=>evidence.OwnerMatches(record)?Actor(S(record,"sale")):null;
+        bool Promote(List<string> reasons)=>reasons.Count==0||preserveUnresolvedRelations&&reasons.All(reason=>reason is
+            "owner_unassigned_or_ambiguous" or "owner_scope_unapproved" or "customer_missing_or_quarantined" or "customer_scope_unapproved");
         foreach(var group in evidence.Units.GroupBy(u=>u.Code))
         {
             var names=group.Select(u=>u.Name).Where(n=>n.Length>0).Distinct().ToArray();var name=names.Length==1?names[0]:group.Key;
@@ -64,7 +67,7 @@ public static class LegacyPlanBuilder
         void Origin(string path,JsonElement e,string category,List<string> reasons)
         {
             var creation=LegacyMappingEvidence.Creation(e);var rule=S(e,"createdAt").Length>0?"source-createdAt":creation!=null?"unique-explicit-creation-event-ts-vn-date":"unknown-preserved";
-            plan.Origins.Add(new(evidence.Id(path),path,category,reasons.Count==0?"Eligible":"Quarantined",reasons.Distinct().ToArray(),creation,rule,SnapshotHash.Text(evidence.Records.TryGetValue(path,out var raw)?raw:e.GetRawText())));
+            plan.Origins.Add(new(evidence.Id(path),path,category,Promote(reasons)?"Eligible":"Quarantined",reasons.Distinct().ToArray(),creation,rule,SnapshotHash.Text(evidence.Records.TryGetValue(path,out var raw)?raw:e.GetRawText())));
         }
         List<string> Validate(JsonElement e,string path,string fields)
         {
@@ -90,8 +93,8 @@ public static class LegacyPlanBuilder
             var reasons=Validate(e,path,LegacyProfile.CustomerFields);var tax=new string(S(e,"taxCode").Where(char.IsAsciiDigit).ToArray());if(tax.Length is not(0 or 10 or 13))reasons.Add("tax_bounds");
             var org=evidence.Organization(S(e,"unit"),S(e,"bu"));
             if(org!=null&&b.Customers.Any(c=>c.CompanyId==org.CompanyId&&(c.NormalizedName==S(e,"name").Trim().ToLowerInvariant()||tax.Length>0&&c.TaxCode==tax)))reasons.Add("duplicate_customer_constraint");
-            Origin(path,e,"customer",reasons);if(reasons.Count>0)continue;
-            var c=new Customer{Id=evidence.Id(path),LegacyId=path,CompanyId=org!.CompanyId,BusinessUnitId=org.BusinessUnitId,ScopeKey=org.BusinessUnitId??Guid.Empty,OwnerId=Actor(S(e,"sale"))!.Value,Name=S(e,"name"),NormalizedName=S(e,"name").Trim().ToLowerInvariant(),TaxCode=tax,Phone=S(e,"phone"),Address=S(e,"address"),Industry=S(e,"industry"),Region=S(e,"region"),ContactName=S(e,"contact"),ContactPosition=S(e,"position"),ContactPhone=S(e,"contactPhone"),Email=S(e,"email"),Source=S(e,"src"),SourceDetail=S(e,"srcDetail"),Website=S(e,"website"),Note=S(e,"note"),CreatedAt=LegacyMappingEvidence.Creation(e)!.Value,CreatedBy=Actor(S(e,"createdBy")),UpdatedAt=T(e,"updatedAt")!.Value,UpdatedBy=Actor(S(e,"updatedBy")),Archived=B(e,"archived")};
+            Origin(path,e,"customer",reasons);if(!Promote(reasons))continue;
+            var c=new Customer{Id=evidence.Id(path),LegacyId=path,CompanyId=org!.CompanyId,BusinessUnitId=org.BusinessUnitId,ScopeKey=org.BusinessUnitId??Guid.Empty,OwnerId=Owner(e),Name=S(e,"name"),NormalizedName=S(e,"name").Trim().ToLowerInvariant(),TaxCode=tax,Phone=S(e,"phone"),Address=S(e,"address"),Industry=S(e,"industry"),Region=S(e,"region"),ContactName=S(e,"contact"),ContactPosition=S(e,"position"),ContactPhone=S(e,"contactPhone"),Email=S(e,"email"),Source=S(e,"src"),SourceDetail=S(e,"srcDetail"),Website=S(e,"website"),Note=S(e,"note"),CreatedAt=LegacyMappingEvidence.Creation(e)!.Value,CreatedBy=Actor(S(e,"createdBy")),UpdatedAt=T(e,"updatedAt")!.Value,UpdatedBy=Actor(S(e,"updatedBy")),Archived=B(e,"archived")};
             b.Customers.Add(c);History(e,path,c.Id,true);
         }
         foreach(var (path,e)in evidence.Docs.Where(p=>p.Key.StartsWith("deals/",StringComparison.Ordinal)))
@@ -101,8 +104,9 @@ public static class LegacyPlanBuilder
             if(!LegacyProfile.Stages.Contains(S(e,"stage")))reasons.Add("unknown_stage");
             if(LegacyProfile.A(e,"quotes").Any(q=>{try{Intech.Sales.Application.SalesService.Link(S(q,"link"));return false;}catch(SalesFault){return true;}}))reasons.Add("quote_external_link_unsafe");
             if(LegacyProfile.A(e,"cares").Any(c=>Actor(S(c,"by"))==null))reasons.Add("care_responsible_unresolved");
-            Origin(path,e,"opportunity",reasons);if(reasons.Count>0)continue;
-            var d=new Opportunity{Id=evidence.Id(path),LegacyId=path,CustomerId=customer!.Id,CompanyId=org!.CompanyId,BusinessUnitId=org.BusinessUnitId,ScopeKey=org.BusinessUnitId??Guid.Empty,OwnerId=Actor(S(e,"sale"))!.Value,Name=S(e,"name"),Stage=S(e,"stage"),StageDate=D(e,"stageAt"),Value=M(e,"value"),CloseDate=D(e,"close"),Team=S(e,"team"),Service=S(e,"svc"),ContactName=S(e,"contactName"),ContactPosition=S(e,"contactPos"),ContactPhone=S(e,"contactPhone"),ContactEmail=S(e,"contactEmail"),Source=S(e,"src"),SourceDetail=S(e,"srcDetail"),Request=S(e,"request"),Note=S(e,"note"),ReceivedDate=D(e,"receivedAt"),ReceivedBy=Actor(S(e,"receivedBy")),CreatedAt=LegacyMappingEvidence.Creation(e)!.Value,CreatedBy=Actor(S(e,"createdBy")),UpdatedAt=T(e,"updatedAt")!.Value,UpdatedBy=Actor(S(e,"updatedBy")),NextAction=S(e,"next"),NextDate=D(e,"nextDate"),Evaluation=S(e,"eval"),EvaluatedDate=D(e,"evalAt"),EvaluatedBy=Actor(S(e,"evalBy")),EvaluationReason=S(e,"evalReason"),SurveyDate=D(e,"surveyDate"),DecisionMaker=S(e,"decider"),QuoteNo=S(e,"quoteNo"),QuoteDate=D(e,"quoteDate"),QuoteValue=M(e,"quoteValue"),ContractNo=S(e,"contractNo"),ContractValue=M(e,"contractValue"),WonDate=D(e,"wonDate"),LostReason=S(e,"lostReason"),LostTo=S(e,"lostTo"),CrmId=S(e,"crmId"),Classification=S(e,"classification").Length==0?null:S(e,"classification"),Archived=B(e,"archived")};
+            Origin(path,e,"opportunity",reasons);if(!Promote(reasons))continue;
+            var sameScopeCustomer=customer!=null&&org!=null&&customer.CompanyId==org.CompanyId&&customer.BusinessUnitId==org.BusinessUnitId?customer:null;
+            var d=new Opportunity{Id=evidence.Id(path),LegacyId=path,CustomerId=sameScopeCustomer?.Id,CompanyId=org!.CompanyId,BusinessUnitId=org.BusinessUnitId,ScopeKey=org.BusinessUnitId??Guid.Empty,OwnerId=Owner(e),Name=S(e,"name"),Stage=S(e,"stage"),StageDate=D(e,"stageAt"),Value=M(e,"value"),CloseDate=D(e,"close"),Team=S(e,"team"),Service=S(e,"svc"),ContactName=S(e,"contactName"),ContactPosition=S(e,"contactPos"),ContactPhone=S(e,"contactPhone"),ContactEmail=S(e,"contactEmail"),Source=S(e,"src"),SourceDetail=S(e,"srcDetail"),Request=S(e,"request"),Note=S(e,"note"),ReceivedDate=D(e,"receivedAt"),ReceivedBy=Actor(S(e,"receivedBy")),CreatedAt=LegacyMappingEvidence.Creation(e)!.Value,CreatedBy=Actor(S(e,"createdBy")),UpdatedAt=T(e,"updatedAt")!.Value,UpdatedBy=Actor(S(e,"updatedBy")),NextAction=S(e,"next"),NextDate=D(e,"nextDate"),Evaluation=S(e,"eval"),EvaluatedDate=D(e,"evalAt"),EvaluatedBy=Actor(S(e,"evalBy")),EvaluationReason=S(e,"evalReason"),SurveyDate=D(e,"surveyDate"),DecisionMaker=S(e,"decider"),QuoteNo=S(e,"quoteNo"),QuoteDate=D(e,"quoteDate"),QuoteValue=M(e,"quoteValue"),ContractNo=S(e,"contractNo"),ContractValue=M(e,"contractValue"),WonDate=D(e,"wonDate"),LostReason=S(e,"lostReason"),LostTo=S(e,"lostTo"),CrmId=S(e,"crmId"),Classification=S(e,"classification").Length==0?null:S(e,"classification"),Archived=B(e,"archived")};
             if(e.TryGetProperty("nego",out var n)){d.PriceAsked=M(n,"priceAsk");d.PriceOffered=M(n,"priceOffer");d.PriceNote=S(n,"priceNote");d.PaymentAsked=S(n,"payAsk");d.PaymentOffered=S(n,"payOffer");d.WarrantyAsked=S(n,"warAsk");d.WarrantyOffered=S(n,"warOffer");d.NegotiationOther=S(n,"other");}
             b.Opportunities.Add(d);if(e.TryGetProperty("intake",out var i))b.Intakes.Add(new(){OpportunityId=d.Id,CustomerName=S(i,"customer"),ContactName=S(i,"contactName"),ContactPosition=S(i,"contactPos"),ContactPhone=S(i,"contactPhone"),ContactEmail=S(i,"contactEmail"),Source=S(i,"source"),Service=S(i,"svc"),Value=M(i,"value"),Request=S(i,"request"),Note=S(i,"note")});
             var ordinal=0;foreach(var q in LegacyProfile.A(e,"quotes")){var index=ordinal++;b.Quotes.Add(new(){Id=evidence.Id(path+"/quotes/"+index),OpportunityId=d.Id,Ordinal=ordinal,Number=S(q,"no"),Date=D(q,"date"),Amount=M(q,"value"),ExternalLink=S(q,"link"),Notes=S(q,"notes")});}
