@@ -11,15 +11,28 @@ import {syntheticSubscription,registerBrowserPush,usePwa} from './pwa';
 export default function Settings(){
   const status=useNotificationQuery<Status>(['status'],'/status');const preferences=useNotificationQuery<Preferences>(['preferences'],'/preferences');const devices=useNotificationQuery<Device[]>(['devices'],'/devices');const publicKey=useNotificationQuery<{publicKey:string|null;externalPushAuthorized:boolean}>(['public-key'],'/public-key');const cache=useQueryClient();const pwa=usePwa();const [name,setName]=useState('Trình duyệt này');const [editing,setEditing]=useState(false);const [revoke,setRevoke]=useState<Device|null>(null);
   const registered=useMutation({mutationFn:async()=>{await notificationApi('/devices/browser','POST');return notificationApi('/devices','POST',await syntheticSubscription(name));},onSuccess:()=>cache.invalidateQueries({queryKey:['notifications']})});
-  const browser=useMutation({mutationFn:()=>registerBrowserPush(pwa.registration!,publicKey.data!.publicKey!,!!publicKey.data?.externalPushAuthorized,name),onSuccess:()=>cache.invalidateQueries({queryKey:['notifications']})});
-  const deviceAction=useMutation({mutationFn:({row,remove}:{row:Device;remove:boolean})=>notificationApi('/devices/'+row.id,remove?'DELETE':'PUT',remove?undefined:{pushEnabled:!row.pushEnabled},row.version),onSuccess:()=>{setRevoke(null);void cache.invalidateQueries({queryKey:['notifications']});}});
+  const currentDevice=devices.data?.find(row=>row.currentBrowser&&!row.revokedAt);
+  const readyDevice=currentDevice?.currentSession&&currentDevice.pushEnabled?currentDevice:null;
+  const pilot=!!publicKey.data?.externalPushAuthorized && !!publicKey.data.publicKey;
+  const canRegister=pilot && pwa.appleMobile && pwa.standalone && pwa.supported;
+  const browser=useMutation({mutationFn:(registration:Promise<unknown>)=>registration,onSuccess:()=>cache.invalidateQueries({queryKey:['notifications']})});
+  const test=useMutation({mutationFn:(deviceId:string)=>notificationApi('/devices/'+deviceId+'/test','POST')});
+  const deviceAction=useMutation({
+    mutationFn:async({row,remove}:{row:Device;remove:boolean})=>{
+      await notificationApi('/devices/'+row.id,remove?'DELETE':'PUT',remove?undefined:{pushEnabled:!row.pushEnabled},row.version);
+      if(remove&&row.currentBrowser&&pilot){
+        const subscription=await pwa.registration?.pushManager.getSubscription();
+        await subscription?.unsubscribe();
+      }
+    },
+    onSettled:()=>{setRevoke(null);void cache.invalidateQueries({queryKey:['notifications']});}
+  });
   const fake=status.data?.status.synthetic&&status.data.status.transport==='SyntheticFake';
-  const canRegister = !!publicKey.data?.externalPushAuthorized && !!publicKey.data.publicKey;
   return <Stack gap={2.5}>
     <Heading title="Cài đặt thông báo" description="Chọn những việc cần được nhắc và nơi bạn muốn nhận thông báo."
       actions={<Button component={RouterLink} to="/sales/settings">Về Cài đặt</Button>}/>
     {!pwa.online && <Alert severity="warning">Hãy kết nối Internet để lưu lựa chọn hoặc quản lý thiết bị.</Alert>}
-    <QueryState pending={status.isPending || preferences.isPending} error={status.error || preferences.error || devices.error || registered.error || browser.error || deviceAction.error}/>
+    <QueryState pending={status.isPending || preferences.isPending || publicKey.isPending} error={status.error || preferences.error || publicKey.error || devices.error || registered.error || deviceAction.error}/>
     <Box sx={{display:'grid',gridTemplateColumns:{xs:'minmax(0,1fr)',lg:'minmax(0,1.3fr) minmax(0,1fr)'},gap:2,alignItems:'start'}}>
       <Panel title="Lựa chọn nhận của tôi" action={preferences.data && !editing && <Button variant="outlined" onClick={()=>setEditing(true)}>Sửa lựa chọn nhận</Button>}>
         {preferences.data && (editing ? <PreferenceEditor value={preferences.data} onSaved={()=>setEditing(false)}/> : <Stack gap={1.5}>
@@ -32,14 +45,25 @@ export default function Settings(){
       </Panel>
       <Panel title="Nhận thông báo trên thiết bị">
         <Stack gap={1.25} alignItems="flex-start">
-          {!pwa.supported ? <Typography color="text.secondary">Trình duyệt này không hỗ trợ thông báo trên thiết bị.</Typography>
-            : pwa.permission==='denied' ? <Alert severity="warning">Quyền thông báo đang bị từ chối. Bạn có thể bật quyền trong cài đặt của trình duyệt.</Alert>
-            : canRegister && pwa.permission==='default' ? <Button variant="contained" onClick={()=>{void pwa.requestPermission();}}>Cho phép thông báo</Button>
-            : canRegister && <Chip size="small" color="success" label="Trình duyệt đã cho phép thông báo"/>}
-          {canRegister || fake ? <TextField fullWidth label="Tên thiết bị" value={name} onChange={e=>setName(e.target.value)} slotProps={{htmlInput:{maxLength:100}}}/> :
-            <Typography variant="body2" color="text.secondary">Bạn có thể đọc thông báo trong ERP. Tính năng gửi tới thiết bị hiện chưa bật.</Typography>}
-          {canRegister && <Button variant="contained" disabled={!name.trim()||!pwa.online||!pwa.registration||pwa.permission!=='granted'||browser.isPending}
-            onClick={()=>browser.mutate()}>Bật nhận trên thiết bị này</Button>}
+          {pilot&&<Typography variant="body2" color="text.secondary">Gửi một thông báo thử tới iPhone hoặc iPad bạn đã đăng ký.</Typography>}
+          {pilot&&!canRegister&&<Alert severity="info">Trên iOS hoặc iPadOS 16.4 trở lên, hãy thêm ERP vào màn hình chính từ Safari rồi mở bằng biểu tượng vừa thêm.</Alert>}
+          {canRegister&&pwa.permission==='denied'&&<Alert severity="warning">Mở Cài đặt trên iPhone, chọn Thông báo, tìm ERP rồi bật Cho phép thông báo.</Alert>}
+          {fake&&pwa.permission==='denied'&&<Alert severity="warning">Quyền thông báo đang bị từ chối trong trình duyệt.</Alert>}
+          {canRegister&&pwa.permission==='default'&&<Button variant="contained" onClick={()=>{void pwa.requestPermission();}}>Cho phép thông báo</Button>}
+          {(fake||(canRegister&&pwa.permission==='granted'&&!readyDevice))&&
+            <TextField fullWidth label="Tên thiết bị" value={name} onChange={e=>setName(e.target.value)} slotProps={{htmlInput:{maxLength:100}}}/>}
+          {!pilot&&!fake&&!publicKey.isPending&&<Typography variant="body2" color="text.secondary">Bạn có thể đọc thông báo trong ERP. Tính năng gửi tới thiết bị hiện chưa bật.</Typography>}
+          {canRegister&&pwa.permission==='granted'&&!readyDevice&&
+            <Button variant="contained" loading={browser.isPending} disabled={!name.trim()||!pwa.online||!pwa.registration||devices.isPending}
+              onClick={()=>browser.mutate(registerBrowserPush(pwa.registration!,publicKey.data!.publicKey!,pilot,name,currentDevice?.version))}>
+              Bật nhận trên thiết bị này
+            </Button>}
+          {canRegister&&pwa.permission==='granted'&&readyDevice&&
+            <Button variant="contained" loading={test.isPending} disabled={!pwa.online} onClick={()=>test.mutate(readyDevice.id)}>
+              Gửi thông báo thử
+            </Button>}
+          {test.isSuccess&&<Alert severity="success" role="status">Apple đã nhận tin gửi thử. Hãy xem Trung tâm thông báo trên iPhone hoặc iPad.</Alert>}
+          <QueryState error={browser.error || test.error}/>
           {fake && <Stack gap={.75} alignItems="flex-start">
             <Typography variant="caption" color="text.secondary">Môi trường thử nghiệm chỉ mô phỏng việc gửi thông báo.</Typography>
             <Button variant="outlined" disabled={!name.trim()||registered.isPending||!pwa.online} onClick={()=>registered.mutate()}>Đăng ký thiết bị kiểm thử</Button>
