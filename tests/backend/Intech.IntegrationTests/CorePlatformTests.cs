@@ -162,6 +162,77 @@ public sealed class CorePlatformTests(CoreFixture f) : IClassFixture<CoreFixture
         Assert.Equal(HttpStatusCode.MethodNotAllowed, (await director.PutAsJsonAsync("/api/core/audit", new { })).StatusCode);
     }
     [Fact]
+    public async Task Imported_user_can_receive_first_password_before_activation()
+    {
+        var company = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        var target = await f.User(role: "viewer", company: company, active: false);
+        long version;
+        await using (var db = f.Db())
+        {
+            var imported = await db.Users.SingleAsync(u => u.Id == target.Id);
+            imported.LegacyKey = "synthetic/" + target.Id.ToString("N");
+            imported.FailedAttempts = 5;
+            imported.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(5);
+            db.Credentials.Remove(await db.Credentials.SingleAsync(c => c.UserId == target.Id));
+            await db.SaveChangesAsync();
+            version = imported.Version;
+        }
+
+        var path = "/api/core/users/" + target.Id;
+        var otherAdmin = await f.User("admin", Guid.Parse("10000000-0000-0000-0000-000000000002"));
+        using var scoped = await f.Client(otherAdmin.Username, f.Initial);
+        using var outsideScope = new HttpRequestMessage(HttpMethod.Post, path + "/reset-password")
+        {
+            Content = JsonContent.Create(new { password = f.Initial })
+        };
+        outsideScope.Headers.TryAddWithoutValidation("If-Match", version.ToString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.SendAsync(outsideScope)).StatusCode);
+
+        using var director = await f.Client("fixture-director", f.Changed);
+        using var provision = new HttpRequestMessage(HttpMethod.Post, path + "/reset-password")
+        {
+            Content = JsonContent.Create(new { password = f.Initial })
+        };
+        provision.Headers.TryAddWithoutValidation("If-Match", version.ToString());
+        Assert.Equal(HttpStatusCode.NoContent, (await director.SendAsync(provision)).StatusCode);
+
+        using var anonymous = await f.Client();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync("/api/auth/login",
+            new { username = target.Username, password = f.Initial })).StatusCode);
+
+        await using (var db = f.Db())
+        {
+            var imported = await db.Users.SingleAsync(u => u.Id == target.Id);
+            Assert.False(imported.Active);
+            Assert.True(imported.MustChangePassword);
+            Assert.Null(imported.LockedUntil);
+            Assert.Single(await db.Credentials.Where(c => c.UserId == target.Id).ToArrayAsync());
+            version = imported.Version;
+        }
+
+        using var activate = new HttpRequestMessage(HttpMethod.Put, path)
+        {
+            Content = JsonContent.Create(new { username = target.Username, displayName = target.DisplayName,
+                role = "viewer", active = true, memberships = new[] { new { companyId = company, businessUnitId = (Guid?)null } } })
+        };
+        activate.Headers.TryAddWithoutValidation("If-Match", version.ToString());
+        Assert.Equal(HttpStatusCode.OK, (await director.SendAsync(activate)).StatusCode);
+
+        using var initialSession = await f.Client(target.Username, f.Initial);
+        Assert.Equal(HttpStatusCode.Forbidden, (await initialSession.GetAsync("/api/core/companies")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await initialSession.PostAsJsonAsync("/api/auth/password",
+            new { oldPassword = f.Initial, password = f.Initial })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await initialSession.PostAsJsonAsync("/api/auth/password",
+            new { oldPassword = f.Initial, password = f.Changed })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await initialSession.GetAsync("/api/auth/me")).StatusCode);
+
+        using var userSession = await f.Client(target.Username, f.Changed);
+        var companies = await userSession.GetFromJsonAsync<JsonElement>("/api/core/companies");
+        Assert.Equal(company, companies.EnumerateArray().Single().GetProperty("id").GetGuid());
+        Assert.Equal(HttpStatusCode.Forbidden, (await userSession.GetAsync("/api/core/users")).StatusCode);
+    }
+
+    [Fact]
     public async Task Company_unit_user_create_update_and_invalid_membership()
     {
         using var client = await f.Client("fixture-director", f.Changed);

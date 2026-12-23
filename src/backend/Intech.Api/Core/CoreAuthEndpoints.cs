@@ -54,6 +54,8 @@ public static class CoreAuthEndpoints
         auth.MapPost("/password", async (PasswordRequest request, FoundationDbContext db, HttpContext ctx) => {
             var user = await Current(db, ctx); var credential = await db.Credentials.SingleAsync(c => c.UserId == user.Id);
             if (!Passwords.ValidNew(request.Password) || !Passwords.Verify(user, request.OldPassword, credential.Hash, out _)) return Results.Problem(statusCode: 400, title: "Mật khẩu hiện tại sai hoặc mật khẩu mới chưa đủ 12–128 ký tự");
+            if (user.MustChangePassword && string.Equals(request.Password, request.OldPassword, StringComparison.Ordinal))
+                return Results.Problem(statusCode: 400, title: "Mật khẩu mới phải khác mật khẩu tạm");
             credential.Hash = Passwords.Hash(user, request.Password); user.MustChangePassword = false; user.SessionVersion++;
             Audit(db, ctx, "password_changed", "user", user.Id); await db.SaveChangesAsync(); await ctx.SignOutAsync(); return Results.NoContent();
         }).RequireAuthorization().RequireRateLimiting("login");
@@ -62,7 +64,7 @@ public static class CoreAuthEndpoints
     public static Task<CoreUser> Current(FoundationDbContext db, HttpContext ctx) => db.Users.SingleAsync(u => u.Id == Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!));
     public static void Audit(FoundationDbContext db, HttpContext ctx, string action, string resource, Guid? id, string outcome = "success", Guid? company = null, Guid? actor = null) =>
         db.AuditEvents.Add(new AuditEvent { ActorId = actor ?? (Guid.TryParse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null), Action = action, ResourceType = resource, ResourceId = id, CompanyId = company, Outcome = outcome, CorrelationId = ctx.TraceIdentifier,
-            Details = System.Text.Json.JsonSerializer.Serialize(new { changedFields = action switch { "user_updated" => new[] { "profile", "role", "active", "memberships", "sessionVersion" }, "password_reset" or "password_changed" => new[] { "credential", "mustChangePassword", "sessionVersion" }, "company_updated" => new[] { "code", "name", "active" }, "unit_updated" => new[] { "code", "name", "line", "location", "active" }, _ => Array.Empty<string>() } }) });
+            Details = System.Text.Json.JsonSerializer.Serialize(new { changedFields = action switch { "user_updated" => new[] { "profile", "role", "active", "memberships", "sessionVersion" }, "password_reset" => new[] { "credential", "mustChangePassword", "sessionVersion", "failedAttempts", "lockedUntil" }, "password_changed" => new[] { "credential", "mustChangePassword", "sessionVersion" }, "company_updated" => new[] { "code", "name", "active" }, "unit_updated" => new[] { "code", "name", "line", "location", "active" }, _ => Array.Empty<string>() } }) });
     public static async Task RecordDenial(HttpContext ctx)
     {
         if (ctx.User.Identity?.IsAuthenticated != true) return;
