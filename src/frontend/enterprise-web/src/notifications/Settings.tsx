@@ -47,6 +47,7 @@ export default function Settings(){
         <Stack gap={1.25} alignItems="flex-start">
           {pilot&&<Typography variant="body2" color="text.secondary">Gửi một thông báo thử tới iPhone hoặc iPad bạn đã đăng ký.</Typography>}
           {pilot&&!canRegister&&<Alert severity="info">Trên iOS hoặc iPadOS 16.4 trở lên, hãy thêm ERP vào màn hình chính từ Safari rồi mở bằng biểu tượng vừa thêm.</Alert>}
+          {!pilot&&!pwa.supported&&<Typography color="text.secondary">Trình duyệt này không hỗ trợ thông báo trên thiết bị.</Typography>}
           {canRegister&&pwa.permission==='denied'&&<Alert severity="warning">Mở Cài đặt trên iPhone, chọn Thông báo, tìm ERP rồi bật Cho phép thông báo.</Alert>}
           {fake&&pwa.permission==='denied'&&<Alert severity="warning">Quyền thông báo đang bị từ chối trong trình duyệt.</Alert>}
           {canRegister&&pwa.permission==='default'&&<Button variant="contained" onClick={()=>{void pwa.requestPermission();}}>Cho phép thông báo</Button>}
