@@ -39,12 +39,12 @@ public sealed class MigrationPipelineTests(MigrationFixture f):IClassFixture<Mig
         return(vault,ProviderSnapshot.Ingest(vault,envelope));
     }
     [Fact]
-    public async Task Fresh_and_repeated_migrations_preserve_all_thirteen_prior_histories_and_restrict_staging()
+    public async Task Fresh_and_repeated_migrations_preserve_module_histories_and_restrict_staging()
     {
         await MigrationPipeline.Migrate(f.Target);await using var db=MigrationPipeline.Context(f.Target.ConnectionString);Assert.False(db.Database.HasPendingModelChanges());Assert.Single(await db.Database.GetAppliedMigrationsAsync());
         await using var c=new NpgsqlConnection(f.Target.ConnectionString);await c.OpenAsync();
         await using var command=new NpgsqlCommand("SELECT (SELECT count(*) FROM public.\"__EFMigrationsHistory\"),(SELECT count(*) FROM sales.\"__SalesMigrationsHistory\"),(SELECT count(*) FROM notifications.\"__NotificationMigrationsHistory\"),(SELECT count(*) FROM identity.users),(SELECT count(*) FROM reporting.configurations),(SELECT count(*) FROM notifications.policies)",c);
-        await using var reader=await command.ExecuteReaderAsync();Assert.True(await reader.ReadAsync());Assert.Equal(6,reader.GetInt64(0));Assert.Equal(6,reader.GetInt64(1));Assert.Equal(1,reader.GetInt64(2));Assert.Equal(0,reader.GetInt64(3));Assert.Equal(0,reader.GetInt64(4));Assert.Equal(0,reader.GetInt64(5));
+        await using var reader=await command.ExecuteReaderAsync();Assert.True(await reader.ReadAsync());Assert.Equal(6,reader.GetInt64(0));Assert.Equal(7,reader.GetInt64(1));Assert.Equal(1,reader.GetInt64(2));Assert.Equal(0,reader.GetInt64(3));Assert.Equal(0,reader.GetInt64(4));Assert.Equal(0,reader.GetInt64(5));
     }
     [Fact]
     public async Task Interrupted_batch_rolls_back_and_resume_rerun_preserve_exact_records_without_duplicates()
