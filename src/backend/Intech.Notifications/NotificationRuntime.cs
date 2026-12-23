@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Intech.BuildingBlocks;
 using Microsoft.AspNetCore.DataProtection;
@@ -30,6 +31,12 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
         _=ReadVapidKeys();
     }
     public object PublicStatus(bool pilot=false)=>new{transport=Mode,workerEnabled=WorkerEnabled,synthetic=Synthetic,externalPushAuthorized=pilot,physicalDeviceVerified=false};
+    public void ConfigureAppleCertificateProxy()
+    {
+        if(!ApplePilotUserId.HasValue)return;
+        var gateway=IPAddress.Parse(config["Deployment:TrustedProxy"]!);
+        HttpClient.DefaultProxy=new AppleCertificateProxy(new UriBuilder("http",gateway.ToString(),8445).Uri,HttpClient.DefaultProxy);
+    }
     public string? PublicKey()
     {
         var file=config["Notifications:VapidKeyFile"];if(string.IsNullOrEmpty(file))return null;
@@ -56,6 +63,15 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
         var directory=config["Notifications:KeyRingPath"]??Path.Combine(Path.GetTempPath(),"intech-notification-keys-"+c.Database);
         Directory.CreateDirectory(directory);if(!OperatingSystem.IsWindows())File.SetUnixFileMode(directory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
         return DataProtectionProvider.Create(new DirectoryInfo(directory),b=>{b.SetApplicationName("Intech.Notifications.v1");if(environment is "Staging" or "Production")DeploymentSafety.Protect(b,config);else if(OperatingSystem.IsWindows())b.ProtectKeysWithDpapi();});
+    }
+
+    private sealed class AppleCertificateProxy(Uri gateway,IWebProxy fallback):IWebProxy
+    {
+        public ICredentials? Credentials { get=>fallback.Credentials; set=>fallback.Credentials=value; }
+        public bool IsBypassed(Uri host)=>!Allowed(host)&&fallback.IsBypassed(host);
+        public Uri? GetProxy(Uri destination)=>Allowed(destination)?gateway:fallback.GetProxy(destination);
+        private static bool Allowed(Uri uri)=>uri.AbsoluteUri is
+            "http://crl.apple.com/apsecca11g1.crl" or "http://crl.comodoca.com/COMODOECCCertificationAuthority.crl";
     }
 }
 public static class NotificationRegistration

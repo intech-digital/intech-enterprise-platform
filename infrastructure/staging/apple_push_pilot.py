@@ -18,6 +18,8 @@ from manage import ROOT, Project, exclusive, execute
 APPLE = 'web.push.apple.com'
 MARKER = '# BEGIN INTECH APPLE PUSH PILOT'
 END = '# END INTECH APPLE PUSH PILOT\n'
+CRL_MARKER = '  # BEGIN INTECH APPLE CERTIFICATE STATUS'
+CRL_END = '  # END INTECH APPLE CERTIFICATE STATUS\n'
 PILOT_SETTING = 'ApplePilotUserId'
 
 
@@ -35,14 +37,39 @@ def replace(path, content):
 
 
 def configured_gateway(config, gateway, sources, enabled):
-    if MARKER in config:
-        require(config.count(MARKER) == config.count(END) == 1)
-        before, tail = config.split(MARKER)
-        _, after = tail.split(END)
-        config = before + after
+    for marker, end in ((MARKER, END), (CRL_MARKER, CRL_END)):
+        if marker in config:
+            require(config.count(marker) == config.count(end) == 1)
+            before, tail = config.split(marker)
+            _, after = tail.split(end)
+            config = before + after
     if not enabled:
         return config
-    require(config.endswith('\n'))
+    require(config.endswith('\n') and config.count('http {\n') == 1)
+    crl = f"""{CRL_MARKER}
+  server {{
+    listen {gateway}:8445;
+    allow {sources};
+    deny all;
+    access_log off;
+    proxy_connect_timeout 4s;
+    proxy_read_timeout 6s;
+    proxy_pass_request_headers off;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length '';
+    if ($request_method != GET) {{ return 405; }}
+    location = /apsecca11g1.crl {{
+      if ($host != crl.apple.com) {{ return 421; }}
+      proxy_pass http://crl.apple.com/apsecca11g1.crl;
+    }}
+    location = /COMODOECCCertificationAuthority.crl {{
+      if ($host != crl.comodoca.com) {{ return 421; }}
+      proxy_pass http://crl.comodoca.com/COMODOECCCertificationAuthority.crl;
+    }}
+    location / {{ return 404; }}
+  }}
+{CRL_END}"""
+    config = config.replace('http {\n', 'http {\n' + crl, 1)
     return config + f"""{MARKER}
 stream {{
     access_log off;
@@ -70,6 +97,17 @@ def test_relay(api, proxy):
         'ssl.create_default_context().wrap_socket(s,server_hostname=sys.argv[2]).close()'
     )
     execute(['nsenter', '-t', pid, '-n', sys.executable, '-c', check, str(proxy), APPLE], timeout=12)
+    check_crls = """
+import sys, urllib.request
+urls = ('http://crl.apple.com/apsecca11g1.crl', 'http://crl.comodoca.com/COMODOECCCertificationAuthority.crl')
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({'http': f'http://{sys.argv[1]}:8445'}))
+for url in urls:
+    with opener.open(url, timeout=7) as response:
+        data = response.read(524289)
+        if response.status != 200 or response.geturl() != url or not (0 < len(data) <= 524288):
+            raise RuntimeError('Certificate status relay unavailable')
+"""
+    execute(['nsenter', '-t', pid, '-n', sys.executable, '-c', check_crls, str(proxy)], timeout=17)
 
 
 def pilot_account(project):
