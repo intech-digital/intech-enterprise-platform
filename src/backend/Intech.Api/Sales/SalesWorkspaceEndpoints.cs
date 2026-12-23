@@ -2,6 +2,7 @@ using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
 using Intech.Sales.Application;
 using Intech.Sales.Domain;
+using Intech.Sales.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Intech.Api.Sales;
@@ -13,7 +14,7 @@ public static class SalesWorkspaceEndpoints
     public static void MapSalesWorkspace(this WebApplication app)
     {
         var group = app.MapGroup("/api/sales").RequireAuthorization().WithTags("Sales workspace");
-        group.MapGet("/lookups", async (FoundationDbContext db, HttpContext ctx) => {
+        group.MapGet("/lookups", async (FoundationDbContext db, SalesDbContext salesDb, SalesService sales, SalesReports reports, HttpContext ctx) => {
             var a = await SalesEndpoints.Actor(ctx); var wide = a.Grants.Where(g => g.BusinessUnitId == null).Select(g => g.CompanyId).ToArray(); var ids = a.Grants.Select(g => g.CompanyId).ToArray(); var units = a.Grants.Where(g => g.BusinessUnitId != null).Select(g => g.BusinessUnitId!.Value).ToArray(); var director = a.User.Role == "director";
             var companies = await db.Companies.AsNoTracking().Where(c => c.Active && (director || ids.Contains(c.Id))).OrderBy(c => c.Code).Select(c => new { c.Id, c.Code, c.Name }).Take(501).ToArrayAsync();
             var visibleUnits = await db.BusinessUnits.AsNoTracking().Where(b => b.Active && db.Companies.Any(c => c.Id == b.CompanyId && c.Active) && (director || wide.Contains(b.CompanyId) || units.Contains(b.Id))).OrderBy(b => b.Code).Select(b => new { b.Id, b.CompanyId, b.Code, b.Name, b.Line, b.Location }).Take(1001).ToArrayAsync();
@@ -21,8 +22,19 @@ public static class SalesWorkspaceEndpoints
                 where u.Active && db.Companies.Any(c => c.Id == m.CompanyId && c.Active) && (m.BusinessUnitId == null || db.BusinessUnits.Any(b => b.Id == m.BusinessUnitId && b.Active))
                     && (director || wide.Contains(m.CompanyId) || m.BusinessUnitId != null && units.Contains(m.BusinessUnitId.Value))
                 orderby u.DisplayName, u.Id select new { u.Id, u.DisplayName, u.Role, m.CompanyId, m.BusinessUnitId }).Take(1001).ToArrayAsync();
-            if (companies.Length > 500 || visibleUnits.Length > 1000 || people.Length > 1000) throw new SalesFault(409, "lookup_limit", "Danh mục vượt giới hạn; cần bộ chọn phân trang trước khi tiếp tục");
-            return Results.Ok(new { companies, units = visibleUnits, people, currentUser = new { a.User.Id, a.User.DisplayName, a.User.Role } });
+            var owners = sales.Customers(a).Where(row => row.OwnerId.HasValue)
+                .Select(row => new { Id = row.OwnerId!.Value, row.CompanyId })
+                .Union(sales.Opportunities(a).Where(row => row.OwnerId.HasValue)
+                    .Select(row => new { Id = row.OwnerId!.Value, row.CompanyId }))
+                .Union(reports.Targets(a).Select(row => new { Id = row.OwnerId, row.CompanyId }));
+            var historicalPeople = await (from owner in owners
+                join user in salesDb.Set<CoreUser>().AsNoTracking() on owner.Id equals user.Id
+                where !user.Active
+                orderby user.DisplayName, user.Id, owner.CompanyId
+                select new { user.Id, user.DisplayName, owner.CompanyId }).Take(1001).ToArrayAsync(ctx.RequestAborted);
+            if (companies.Length > 500 || visibleUnits.Length > 1000 || people.Length > 1000 || historicalPeople.Length > 1000)
+                throw new SalesFault(409, "lookup_limit", "Danh mục vượt giới hạn; cần bộ chọn phân trang trước khi tiếp tục");
+            return Results.Ok(new { companies, units = visibleUnits, people, historicalPeople, currentUser = new { a.User.Id, a.User.DisplayName, a.User.Role } });
         });
         group.MapGet("/capabilities", async (SalesService service, HttpContext ctx, Guid? customerId = null, Guid? opportunityId = null) => {
             var a = await SalesEndpoints.Actor(ctx); if (customerId != null && opportunityId != null) throw new SalesFault(400, "invalid_resource", "Chỉ chọn một loại hồ sơ");

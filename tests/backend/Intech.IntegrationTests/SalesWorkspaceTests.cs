@@ -23,6 +23,36 @@ public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixtu
     public Task DisposeAsync() => Task.CompletedTask;
     private static CustomerInput Input(Guid owner) => SalesPlatformTests.CustomerInput(owner) with { TaxCode = Interlocked.Increment(ref sequence).ToString("D10", System.Globalization.CultureInfo.InvariantCulture) };
     [Fact]
+    public async Task Historical_owner_names_are_visible_in_scope_without_becoming_assignable()
+    {
+        var owner = await f.User(active: false);
+        var outsider = await f.User(company: CoreBootstrap.CompanyId("INSTI"), active: false);
+        var unused = await f.User(active: false);
+        var manager = await f.User("manager");
+        await using var db = Db();
+        db.Opportunities.AddRange(
+            new Opportunity { LegacyId = "deals/synthetic-owned", Name = "Synthetic owned", CompanyId = Co, OwnerId = owner.Id },
+            new Opportunity { LegacyId = "deals/synthetic-outside", Name = "Synthetic outside", CompanyId = CoreBootstrap.CompanyId("INSTI"), OwnerId = outsider.Id });
+        await db.SaveChangesAsync();
+
+        using var director = await f.Client("fixture-director", f.Changed);
+        using var scoped = await f.Client(manager.Username, f.Initial);
+        const string path = "/api/sales/lookups";
+        var all = await director.GetFromJsonAsync<JsonElement>(path);
+        var allowed = await scoped.GetFromJsonAsync<JsonElement>(path);
+        var people = allowed.GetProperty("people").EnumerateArray();
+        Assert.DoesNotContain(people, row => row.GetProperty("id").GetGuid() == owner.Id);
+        var historical = Assert.Single(allowed.GetProperty("historicalPeople").EnumerateArray());
+        Assert.Equal(owner.Id, historical.GetProperty("id").GetGuid());
+        Assert.Equal(owner.DisplayName, historical.GetProperty("displayName").GetString());
+        Assert.False(historical.TryGetProperty("username", out _));
+        var allHistory = all.GetProperty("historicalPeople").EnumerateArray();
+        Assert.Contains(allHistory, row => row.GetProperty("id").GetGuid() == outsider.Id);
+        Assert.DoesNotContain(allHistory, row => row.GetProperty("id").GetGuid() == unused.Id);
+        Assert.Equal(HttpStatusCode.BadRequest, (await scoped.PostAsJsonAsync("/api/sales/customers", Input(owner.Id))).StatusCode);
+    }
+
+    [Fact]
     public async Task Legacy_reconciliation_is_director_only_and_keeps_exact_values()
     {
         const string path = "/api/sales/legacy-reconciliation";

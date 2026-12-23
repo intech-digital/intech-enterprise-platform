@@ -56,7 +56,22 @@ export function CommandForm({ initial, specs, path, method = 'PUT', version, sub
     </Stack>
   </Stack>;
 }
-export function useNames() { const lookup = useLookups(); return { lookup, person: (id?: string | null) => lookup.data?.people.find(p => p.id === id)?.displayName || (lookup.data && lookup.data.currentUser.id === id ? lookup.data.currentUser.displayName : 'Nhân sự / chưa phân công'), company: (id: string) => lookup.data?.companies.find(c => c.id === id)?.code || 'Công ty', unit: (id?: string | null) => lookup.data?.units.find(u => u.id === id)?.name || 'Toàn công ty' }; }
+export function useNames() {
+  const lookup = useLookups();
+  return {
+    lookup,
+    person: (id?: string | null) => {
+      if (!id || id === '00000000-0000-0000-0000-000000000000') return 'Chưa phân công';
+      const data = lookup.data;
+      if (data?.currentUser.id === id) return data.currentUser.displayName;
+      return data?.people.find(p => p.id === id)?.displayName
+        || data?.historicalPeople?.find(p => p.id === id)?.displayName
+        || 'Nhân sự chưa xác định';
+    },
+    company: (id: string) => lookup.data?.companies.find(c => c.id === id)?.code || 'Công ty',
+    unit: (id?: string | null) => lookup.data?.units.find(u => u.id === id)?.name || 'Toàn công ty',
+  };
+}
 export function HistoryPanel({ kind, id }: { kind: 'customers' | 'opportunities'; id: string }) { const [page, setPage] = useState(1); const { person } = useNames(); const query = useSalesQuery<Page<History>>(['history', kind, id, page], `/${kind}/${id}/history?page=${page}&size=20`); return <Panel title="Lịch sử từ máy chủ"><QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>{query.data && <><DataTable rows={query.data.items} label="Lịch sử hồ sơ" columns={[{ label: 'Ngày', render: h => <Box component="span" sx={{whiteSpace:'nowrap'}}>{businessDate(h.businessDate)}</Box> }, { label: 'Người thực hiện', render: h => h.actorLabel || person(h.actorId) }, { label: 'Hành động', render: h => h.newStage ? `${stageLabels[h.previousStage] || 'Tạo mới'} → ${stageLabels[h.newStage]}` : historyActions[h.action] || h.action }, { label: 'Nội dung', render: h => historyText(h.text) || 'Ghi nhận cập nhật hồ sơ' }]}/><Pager page={page} size={20} total={query.data.total} onPage={setPage}/></>}</Panel>; }
 export function RecordActions({ kind, id, version, caps, ownerId }: { kind: 'customers' | 'opportunities'; id: string; version: number; caps: Capabilities; ownerId: string | null }) {
   const [action, setAction] = useState<'reassign' | 'archive' | null>(null); const [baseVersion,setBaseVersion]=useState(version); const [reason, setReason] = useState(''); const [owner, setOwner] = useState(ownerId ?? ''); const lookup = useLookups(); const command = useCommand(() => { setAction(null); setReason(''); });
