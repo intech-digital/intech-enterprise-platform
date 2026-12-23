@@ -28,6 +28,23 @@ public sealed class NotificationRulesTests
     [Theory][InlineData("Production","SyntheticFake",true)][InlineData("Development","SyntheticFake",false)][InlineData("Test","External",true)]
     public void Runtime_requires_synthetic_profiles_and_never_enables_external_push(string environment,string mode,bool worker)
     {var c=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"ConnectionStrings:Postgres","Host=127.0.0.1;Database=intech_test_0123456789abcdef0123456789abcdef"},{"Notifications:Transport",mode},{"Notifications:WorkerEnabled",worker.ToString()}}).Build();Assert.Throws<InvalidOperationException>(()=>new NotificationRuntime(c,environment).Validate());}
+    [Theory]
+    [InlineData("Production", "invalid-account", "Disabled", false)]
+    [InlineData("Staging", "01234567-89ab-cdef-0123-456789abcdef", "Disabled", false)]
+    [InlineData("Production", "01234567-89ab-cdef-0123-456789abcdef", "SyntheticFake", true)]
+    [InlineData("Production", "01234567-89ab-cdef-0123-456789abcdef", "Disabled", false)]
+    public void Apple_pilot_rejects_unapproved_deployment_configuration(string environment, string account, string transport, bool worker)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Deployment:AccessMode"] = "ProductionLoopback",
+            ["Notifications:ApplePilotUserId"] = account,
+            ["Notifications:Transport"] = transport,
+            ["Notifications:WorkerEnabled"] = worker.ToString(),
+            ["Notifications:VapidKeyFile"] = "/run/secrets/push-keys.json"
+        }).Build();
+        Assert.Throws<InvalidOperationException>(() => new NotificationRuntime(config, environment).Validate());
+    }
     [Fact]
     public void Policy_does_not_allow_implicit_admin_viewer_broadcast_or_reminders()
     {var p=new PolicyInput(Guid.NewGuid(),null,true,30,["over"],["sale","manager","director"],false);NotificationRules.Validate(p);Assert.Throws<NotificationFault>(()=>NotificationRules.Validate(p with{Roles=["admin"]}));Assert.Throws<NotificationFault>(()=>NotificationRules.Validate(p with{Roles=["viewer"]}));Assert.Throws<NotificationFault>(()=>NotificationRules.Validate(p with{Categories=["none"]}));Assert.Throws<NotificationFault>(()=>NotificationRules.Validate(p with{ScanSeconds=1}));}
