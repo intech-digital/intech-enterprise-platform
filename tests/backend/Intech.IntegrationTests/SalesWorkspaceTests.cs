@@ -22,6 +22,41 @@ public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixtu
     public async Task InitializeAsync() { await using var db = Db(); await db.Database.MigrateAsync(); }
     public Task DisposeAsync() => Task.CompletedTask;
     private static CustomerInput Input(Guid owner) => SalesPlatformTests.CustomerInput(owner) with { TaxCode = Interlocked.Increment(ref sequence).ToString("D10", System.Globalization.CultureInfo.InvariantCulture) };
+    [Fact]
+    public async Task Legacy_reconciliation_is_director_only_and_keeps_exact_values()
+    {
+        const string path = "/api/sales/legacy-reconciliation";
+        using var anonymous = await f.Client();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+        using var director = await f.Client("fixture-director", f.Changed);
+        var empty = await director.GetFromJsonAsync<JsonElement>(path);
+        Assert.Equal(0, empty.GetProperty("total").GetInt32());
+
+        await using var db = Db();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE VIEW sales.legacy_reconciliation AS
+            SELECT '00000000-0000-0000-0000-000000000001'::uuid AS id, 'opportunity'::text AS category,
+                   'Synthetic reconciliation'::text AS name, 'ISV'::text AS company, ''::text AS owner_label,
+                   ''::text AS customer_label, 'moi'::text AS stage, '9007199254740993.01'::text AS amount,
+                   ARRAY['owner_unassigned_or_ambiguous']::text[] AS reasons,
+                   jsonb_build_object('Note', 'Synthetic detail') AS details
+            """);
+        foreach (var role in new[] { "admin", "manager", "sale", "viewer" })
+        {
+            var user = await f.User(role);
+            using var denied = await f.Client(user.Username, f.Initial);
+            Assert.Equal(HttpStatusCode.Forbidden, (await denied.GetAsync(path)).StatusCode);
+        }
+        var page = await director.GetFromJsonAsync<JsonElement>(path);
+        var entry = Assert.Single(page.GetProperty("items").EnumerateArray());
+        Assert.Equal("9007199254740993.01", entry.GetProperty("amount").GetString());
+        Assert.Equal("Synthetic detail", entry.GetProperty("details").GetProperty("Note").GetString());
+        var beyond = await director.GetFromJsonAsync<JsonElement>(path + "?page=2");
+        Assert.Equal(1, beyond.GetProperty("total").GetInt32());
+        Assert.Empty(beyond.GetProperty("items").EnumerateArray());
+        Assert.Equal(HttpStatusCode.BadRequest, (await director.GetAsync(path + "?size=101")).StatusCode);
+    }
+
     [Theory][InlineData("director")][InlineData("admin")][InlineData("manager")][InlineData("sale")][InlineData("viewer")]
     public async Task Lookups_and_capabilities_use_server_scope_and_stable_owner_ID(string role)
     {

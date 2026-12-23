@@ -29,6 +29,7 @@ public static class SalesEndpoints
             return Results.Ok(new { stages = SalesRules.Stages, transitions = SalesRules.Transitions, services = SalesRules.Services, teams = SalesRules.Teams, industries = SalesRules.Industries, regions = SalesRules.Regions.Concat(custom).Distinct().ToArray(), sources = SalesRules.Sources, activities = SalesRules.Activities, lossReasons = SalesRules.LossReasons, evaluation = new[] { "theo", "bo" }, reporting = new ReportingSettings() });
         });
         g.MapGet("/customers", Customers);
+        g.MapGet("/legacy-reconciliation", LegacyReconciliation.List);
         g.MapGet("/customers/{id:guid}", async (Guid id, SalesService s, HttpContext c) => View(c, await s.Customer(id, await Actor(c))));
         g.MapPost("/customers", async (CustomerInput i, SalesService s, HttpContext c) => View(c, await s.CreateCustomer(i, await Actor(c))));
         g.MapPut("/customers/{id:guid}", async (Guid id, CustomerInput i, SalesService s, HttpContext c) => View(c, await s.UpdateCustomer(id, i, Version(c), await Actor(c))));
