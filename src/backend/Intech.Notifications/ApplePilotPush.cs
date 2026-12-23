@@ -34,7 +34,9 @@ public sealed class ApplePilotPush(
         };
         audit.CorrelationId = audit.Id.ToString("N");
         await Reserve(audit, ct);
-        var result = await transport.Send(subscription, audit.Id, ct);
+        // Safari can suspend the requesting page while the user opens Notification Center.
+        using var sendTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(22));
+        var result = await transport.Send(subscription, audit.Id, sendTimeout.Token);
         db.Add(new AuditEvent
         {
             ActorId = user, Action = "apple_pilot_test_outcome", ResourceType = Resource,

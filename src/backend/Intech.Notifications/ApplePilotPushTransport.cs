@@ -66,11 +66,16 @@ public sealed class ApplePilotPushTransport(NotificationRuntime runtime, IConfig
             {
                 AllowAutoRedirect = false,
                 UseProxy = false,
-                ConnectTimeout = TimeSpan.FromSeconds(5),
+                ConnectTimeout = TimeSpan.FromSeconds(12),
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                 SslOptions = new()
                 {
-                    CertificateChainPolicy = new() { TrustMode = X509ChainTrustMode.CustomRootTrust }
+                    CertificateChainPolicy = new()
+                    {
+                        TrustMode = X509ChainTrustMode.CustomRootTrust,
+                        RevocationMode = X509RevocationMode.Online,
+                        UrlRetrievalTimeout = TimeSpan.FromSeconds(5)
+                    }
                 },
                 ConnectCallback = async (context, ct) =>
                 {
@@ -93,7 +98,7 @@ public sealed class ApplePilotPushTransport(NotificationRuntime runtime, IConfig
             handler.SslOptions.CertificateChainPolicy.CustomTrustStore.AddRange(roots);
             var keys = runtime.ReadVapidKeys();
             vapid = new(keys.PublicKey, keys.PrivateKey) { Subject = config["Deployment:PublicOrigin"]! };
-            client = new(handler) { Timeout = TimeSpan.FromSeconds(12) };
+            client = new(handler) { Timeout = TimeSpan.FromSeconds(20) };
             Push = new(client) { AutoRetryAfter = false, MaxRetriesAfter = 0, DefaultAuthentication = vapid };
         }
 

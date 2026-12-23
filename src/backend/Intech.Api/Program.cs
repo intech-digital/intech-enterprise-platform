@@ -85,7 +85,9 @@ builder.Services.AddSingleton<IObjectStorage>(sp => new S3ObjectStorage(sp.GetRe
 builder.Services.AddHealthChecks().AddCheck("self", () => HealthCheckResult.Healthy());
 var app = builder.Build();
 ReportingRuntime.Validate(app.Configuration,app.Environment.EnvironmentName);
-app.Services.GetRequiredService<NotificationRuntime>().Validate();
+var notificationRuntime = app.Services.GetRequiredService<NotificationRuntime>();
+notificationRuntime.Validate();
+notificationRuntime.ConfigureAppleCertificateProxy();
 LocalSafety.Validate(app.Configuration, app.Environment.EnvironmentName);
 if (app.Environment.EnvironmentName is "Staging" or "Production")
 {
