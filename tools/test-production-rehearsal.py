@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import re
 import secrets
 import sys
 
@@ -11,6 +12,20 @@ from configure import configure, require
 from manage import Project, execute
 from networking import choose, occupied
 from production import DEPENDENCIES, RELEASE_IMAGES, SERVICES, HISTORY
+
+
+MIGRATION_PROJECTS = {'core': 'Intech.BuildingBlocks', 'sales': 'Intech.Sales', 'notifications': 'Intech.Notifications'}
+
+
+def migration_inventory(project):
+    applied = {}
+    for module, table in HISTORY.items():
+        directory = ROOT / 'src' / 'backend' / MIGRATION_PROJECTS[module] / 'Migrations'
+        expected = sorted(identifier for source in directory.glob('*.cs')
+                          for identifier in re.findall(r'\[Migration\("([^"]+)"\)\]', source.read_text(encoding='utf-8-sig')))
+        applied[module] = project.pg_owner(f'SELECT "MigrationId" FROM {table} ORDER BY "MigrationId";').decode().splitlines()
+        require(bool(expected) and applied[module] == expected)
+    return applied
 
 
 def main():
@@ -36,7 +51,9 @@ def main():
         project.compose('up','-d','--pull','never','--wait','--wait-timeout','150',*SERVICES)
         status=project.maintenance('migrate')
         project.revoke_history_writes()
-        require([status[key] for key in ('coreMigrations','salesMigrations','notificationMigrations')]==[6,6,1])
+        applied = migration_inventory(project)
+        require([status[key] for key in ('coreMigrations','salesMigrations','notificationMigrations')]
+                == [len(applied[module]) for module in ('core', 'sales', 'notifications')])
         require(all(status[key]==0 for key in ('users','customers','opportunities')))
         for table in HISTORY.values():
             grant=project.pg_owner("SELECT has_table_privilege('intech_app', '"+table+"', 'INSERT');").decode().strip()
@@ -51,7 +68,7 @@ def main():
         require(len(running)==7)
         evidence={'status':'PASS','environment':'Production','disposable':True,'services':len(running),
                   'coreMigrations':status['coreMigrations'],'salesMigrations':status['salesMigrations'],
-                  'notificationMigrations':status['notificationMigrations'],'businessRows':0,
+                  'notificationMigrations':status['notificationMigrations'],'migrations':applied,'businessRows':0,
                   'anonymousStorageDenied':True,'temporaryObjectRemoved':True,'loopbackPort':18080}
         (ROOT/'artifacts').mkdir(exist_ok=True)
         (ROOT/'artifacts'/'production-rehearsal.json').write_text(json.dumps(evidence),encoding='utf-8')
