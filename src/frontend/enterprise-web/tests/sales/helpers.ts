@@ -26,7 +26,7 @@ export async function login(page: Page, username: string) {
     changed.push(username); fs.writeFileSync(state,JSON.stringify(changed),{mode:0o600});
     await submit('/api/auth/login','Đăng nhập',()=>fillLogin(account.changedPassword),200);
   }
-  await expect(page.getByRole('heading', { name: 'Hồ sơ của tôi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH', exact: true })).toBeVisible();
 }
 export async function select(page: Page, label: string, option: string) { await page.getByRole('combobox', { name: new RegExp('^' + label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '(?:\\s|$)') }).click(); await page.getByRole('option', { name: option, exact: true }).click(); }
 export function field(page: Page, label: string) { return page.getByLabel(new RegExp('^' + label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '(?:\\s*\\*)?$')); }
