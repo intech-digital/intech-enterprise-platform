@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Intech.Api.Sales;
 
-public sealed record OutstandingRow(Guid Id,string Name,string Stage,Guid OwnerId,string NextAction,DateOnly? NextDate,DateOnly? CloseDate,bool OverdueFollowup,bool OverdueClose,bool Inactive,bool Stale,bool DueSoon,bool MissingPlan,bool NotEvaluated);
+public sealed record OutstandingRow(Guid Id,string Name,string Stage,Guid? OwnerId,string NextAction,DateOnly? NextDate,DateOnly? CloseDate,bool OverdueFollowup,bool OverdueClose,bool Inactive,bool Stale,bool DueSoon,bool MissingPlan,bool NotEvaluated);
 public static class SalesActionEndpoints
 {
     public static void MapSalesActions(this WebApplication app)

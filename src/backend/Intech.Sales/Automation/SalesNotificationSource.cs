@@ -33,7 +33,7 @@ public sealed class SalesNotificationSource(SalesDbContext db,SalesService sales
     {
         await DemandManagement(policy.CreatorId,policy.CompanyId,policy.BusinessUnitId,ct);var actor=await access.Actor(policy.CreatorId,"notification-scan");await alerts.Reconcile(actor,policy.CompanyId,policy.BusinessUnitId);
         var q=sales.Opportunities(actor).Where(o=>o.CompanyId==policy.CompanyId);if(policy.BusinessUnitId!=null)q=q.Where(o=>o.BusinessUnitId==policy.BusinessUnitId);
-        var rows=await(from issue in db.Set<AlertIssue>().AsNoTracking() join o in q on issue.OpportunityId equals o.Id orderby issue.Id select new{Issue=issue,Resource=new BusinessResource("sales","opportunity",o.Id,o.CompanyId,o.BusinessUnitId,o.OwnerId)}).Take(5001).ToArrayAsync(ct);
+        var rows=await(from issue in db.Set<AlertIssue>().AsNoTracking() join o in q on issue.OpportunityId equals o.Id orderby issue.Id select new{Issue=issue,Resource=new BusinessResource("sales","opportunity",o.Id,o.CompanyId,o.BusinessUnitId,o.OwnerId ?? Guid.Empty)}).Take(5001).ToArrayAsync(ct);
         NotificationRules.Demand(rows.Length<=5000,409,"notification_issue_limit","Phạm vi trên5000issue; thu hẹp công ty/BU");return rows.Select(r=>new IssueOccurrence(r.Issue.Id,r.Issue.Episode,r.Resource,AlertRules.Codes[r.Issue.Code].Category,r.Issue.Code,r.Issue.Active)).ToArray();
     }
     public async Task<bool> IsActive(NotificationEvent item,Guid user,CancellationToken ct=default)

@@ -57,7 +57,7 @@ public sealed class AlertEngine(SalesDbContext db,SalesService sales,TimeProvide
         if(resources!=null)query=query.Where(d=>resources.Contains(d.Id));
         var rows=await query.Where(d=>!d.Archived&&SalesRules.Open.Contains(d.Stage)).OrderBy(d=>d.Id).Take(5001).ToArrayAsync();if(rows.Length>5000)throw new SalesFault(409,"alert_batch_limit","Phạm vi vượt5000cơ hội; thu hẹp công ty/đơn vị trước khi báo cáo");
         var ids=rows.Select(d=>d.OwnerId).Distinct().ToArray();var active=await db.Set<CoreUser>().Where(u=>ids.Contains(u.Id)&&u.Active).Select(u=>u.Id).ToArrayAsync();var result=new List<AlertFinding>();
-        foreach(var group in rows.GroupBy(d=>(d.CompanyId,d.BusinessUnitId))){var settings=await Settings(group.Key.CompanyId,group.Key.BusinessUnitId);foreach(var d in group)foreach(var code in AlertRules.Detect(d,clock.GetUtcNow(),asOf??SalesRules.VietnamDate(clock.GetUtcNow()),settings,active.Contains(d.OwnerId))){var rule=AlertRules.Codes[code];result.Add(new(AlertRules.Identity(d.Id,code),d.Id,d.Name,d.OwnerId,d.Stage,code,rule.Category,rule.Action,d.NextDate));}}
+        foreach(var group in rows.GroupBy(d=>(d.CompanyId,d.BusinessUnitId))){var settings=await Settings(group.Key.CompanyId,group.Key.BusinessUnitId);foreach(var d in group)foreach(var code in AlertRules.Detect(d,clock.GetUtcNow(),asOf??SalesRules.VietnamDate(clock.GetUtcNow()),settings,d.OwnerId is Guid ownerId && active.Contains(ownerId))){var rule=AlertRules.Codes[code];result.Add(new(AlertRules.Identity(d.Id,code),d.Id,d.Name,d.OwnerId ?? Guid.Empty,d.Stage,code,rule.Category,rule.Action,d.NextDate));}}
         return result.ToArray();
     }
     public async Task<int> Reconcile(SalesActor actor,Guid? company=null,Guid? unit=null)

@@ -19,7 +19,7 @@ export function scopeFields(lookups: Lookups, values: Record<string, string>, lo
   return [{ name: 'companyId', label: 'Công ty', required: true, disabled: locked, type: 'select', options: lookups.companies.map(c => ({ value: c.id, label: c.code })) }, { name: 'businessUnitId', label: 'Đơn vị kinh doanh', disabled: locked, type: 'select', options: [{ value: '', label: 'Toàn công ty' }, ...lookups.units.filter(b => b.companyId === values.companyId).map(b => ({ value: b.id, label: b.name }))] }, { name: 'ownerId', label: 'Người phụ trách', required: true, disabled: locked, type: 'select', options: unique }];
 }
 export function customerPayload(v: Record<string, string>): CustomerInput {
-  return { companyId: v.companyId, businessUnitId: v.businessUnitId || null, ownerId: v.ownerId, name: v.name, taxCode: v.taxCode, phone: v.phone, address: v.address, industry: v.industry, region: v.region, source: v.source, sourceDetail: v.sourceDetail, contactName: v.contactName, contactPosition: v.contactPosition, contactPhone: v.contactPhone, email: v.email, note: v.note };
+  return { companyId: v.companyId, businessUnitId: v.businessUnitId || null, ownerId: v.ownerId || null, name: v.name, taxCode: v.taxCode, phone: v.phone, address: v.address, industry: v.industry, region: v.region, source: v.source, sourceDetail: v.sourceDetail, contactName: v.contactName, contactPosition: v.contactPosition, contactPhone: v.contactPhone, email: v.email, note: v.note };
 }
 export default function Customers() {
   const [params, setParams] = useSearchParams();

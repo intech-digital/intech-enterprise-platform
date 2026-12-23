@@ -46,7 +46,10 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
             b.Entity(type).HasIndex(nameof(SalesRecord.CompanyId), nameof(SalesRecord.BusinessUnitId), nameof(SalesRecord.OwnerId));
         }
         b.Entity<Customer>(e => {
-            e.ToTable("customers", "sales", t => t.HasCheckConstraint("CK_customer_scope", "\"ScopeKey\" = COALESCE(\"BusinessUnitId\", '00000000-0000-0000-0000-000000000000'::uuid)"));
+            e.ToTable("customers", "sales", t => {
+                t.HasCheckConstraint("CK_customer_scope", "\"ScopeKey\" = COALESCE(\"BusinessUnitId\", '00000000-0000-0000-0000-000000000000'::uuid)");
+                t.HasCheckConstraint("CK_customer_legacy_owner", "\"LegacyId\" IS NOT NULL OR \"OwnerId\" IS NOT NULL");
+            });
             e.HasAlternateKey(x => new { x.Id, x.CompanyId, x.ScopeKey });
             e.Property(x => x.Name).HasMaxLength(200); e.Property(x => x.NormalizedName).HasMaxLength(200); e.Property(x => x.TaxCode).HasMaxLength(13);
             e.HasIndex(x => new { x.CompanyId, x.NormalizedName }).IsUnique(); e.HasIndex(x => new { x.CompanyId, x.TaxCode }).IsUnique().HasFilter("\"TaxCode\" <> ''");
@@ -58,6 +61,7 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
                 t.HasCheckConstraint("CK_opportunity_stage", "\"Stage\" IN ('moi','khao_sat','bao_gia','cham_soc','thuong_thao','ket_thuc','trung','mat','khong_cs')");
                 t.HasCheckConstraint("CK_opportunity_scope", "\"ScopeKey\" = COALESCE(\"BusinessUnitId\", '00000000-0000-0000-0000-000000000000'::uuid)");
                 t.HasCheckConstraint("CK_opportunity_money", "\"Value\" >= 0 AND \"ContractValue\" >= 0 AND \"QuoteValue\" >= 0 AND \"PriceAsked\" >= 0 AND \"PriceOffered\" >= 0");
+                t.HasCheckConstraint("CK_opportunity_legacy_relations", "\"LegacyId\" IS NOT NULL OR (\"CustomerId\" IS NOT NULL AND \"OwnerId\" IS NOT NULL)");
             });
             e.HasOne<Customer>().WithMany().HasForeignKey(x => new { x.CustomerId, x.CompanyId, x.ScopeKey }).HasPrincipalKey(x => new { x.Id, x.CompanyId, x.ScopeKey }).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Classification).HasMaxLength(16); e.HasIndex(x => new { x.CompanyId, x.Classification });
