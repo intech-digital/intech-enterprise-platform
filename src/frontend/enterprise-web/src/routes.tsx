@@ -6,8 +6,10 @@ import { CssBaseline, ThemeProvider, Alert } from '@mui/material';
 import { Layout, Home } from './App';
 import { theme } from './theme';
 import { CoreGuard } from './session';
+import LoadingState from './LoadingState';
 import './fonts.css';
-const router = createBrowserRouter([{ element: <Layout/>, errorElement: <Alert severity="error">Không tìm thấy trang hoặc không thể tải ứng dụng. Tải lại trang để thử lại.</Alert>, children: [
+import '@fontsource-variable/inter/wght.css';
+const router = createBrowserRouter([{ element: <Layout/>, hydrateFallbackElement: <LoadingState label="Đang mở ERP"/>, errorElement: <Alert severity="error">Không tìm thấy trang hoặc không thể tải ứng dụng. Tải lại trang để thử lại.</Alert>, children: [
   { path: '/', element: <Home/> },
   { path: '/login', lazy: async () => ({ Component: (await import('./CorePages')).LoginPage }) },
   { path: '/password', lazy: async () => ({ Component: (await import('./CorePages')).PasswordPage }) },
@@ -33,7 +35,7 @@ const router = createBrowserRouter([{ element: <Layout/>, errorElement: <Alert s
     { path: '/sales/targets', lazy: async () => ({ Component: (await import('./sales/reporting/Targets')).default }) },
     { path: '/sales/catalogs', lazy: async () => ({ Component: (await import('./sales/configuration/Configuration')).CatalogPage }) },
     { path: '/sales/history', lazy: async () => ({ Component: (await import('./sales/customers/CustomerHistoryPage')).default }) },
-    { path: '/sales/legacy-reconciliation', lazy: async () => ({ Component: (await import('./sales/LegacyReconciliation')).default }) },
+    { path: '/sales/legacy-reconciliation', element: <Navigate to="/sales" replace/> },
     { path: '/sales/alerts', lazy: async () => ({ Component: (await import('./sales/automation/Alerts')).default }), children: [
       { path: ':id', lazy: async () => { const { OpportunityDrawer } = await import('./sales/opportunities/Opportunities'); return { Component: () => <OpportunityDrawer returnTo="/sales/alerts"/> }; } },
     ] },

@@ -1,8 +1,9 @@
 import {clearNotificationClient} from './notifications/pwa';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
-import { Alert, Button, LinearProgress } from '@mui/material';
+import { Alert, Button } from '@mui/material';
 import { coreApi, clearCsrf, CoreError, type Session } from './core-api';
+import LoadingState from './LoadingState';
 export const useSession = () => useQuery({ queryKey: ['session'], queryFn: () => coreApi<Session>('/api/auth/me'), retry: false, staleTime: 0 });
 export function SessionLinks() {
   const session = useSession(); const cache = useQueryClient(); const navigate = useNavigate();
@@ -12,7 +13,7 @@ export function SessionLinks() {
 }
 export function CoreGuard({ admin = false }: { admin?: boolean }) {
   const s = useSession();
-  if (s.isPending) return <LinearProgress aria-label="Đang tải phiên"/>;
+  if (s.isPending) return <LoadingState label="Đang tải phiên"/>;
   if (!s.data && s.error && !(s.error instanceof CoreError && s.error.status === 401))
     return <Alert severity="error" action={<Button color="inherit" onClick={() => { void s.refetch(); }}>Thử lại phiên</Button>}>Chưa xác minh được phiên đăng nhập. Kiểm tra kết nối và thử lại.</Alert>;
   if (!s.data) return <Navigate to="/login" replace/>;

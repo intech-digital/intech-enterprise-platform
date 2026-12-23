@@ -1,7 +1,8 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link as RouterLink, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link as RouterLink, NavLink, Outlet, useLocation, useNavigation } from 'react-router-dom';
 import { Box, Button, Chip, Drawer, Link, List, ListItemButton, ListItemText, Stack, SvgIcon, Typography } from '@mui/material';
+import LoadingState from './LoadingState';
 import NotificationEntry from './notifications/NotificationEntry';
 import { queryString, useSalesQuery } from './sales/api';
 import SalesScope, { salesScopeSearch, supportsSalesScope } from './sales/SalesScope';
@@ -9,11 +10,13 @@ import { SessionLinks, useSession } from './session';
 
 const AssistantWidget = lazy(async () => ({ default: (await import('./sales/assistance/Assistant')).AssistantWidget }));
 const sections = [
-  ['Tổng quan', [['/sales', 'Tổng quan', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z']]],
+  ['Tổng quan', [
+    ['/', 'Trang chủ ERP', 'M3 10l9-7 9 7v10H3zM9 20v-6h6v6'],
+    ['/sales', 'Tổng quan', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
+  ]],
   ['Kinh doanh', [
     ['/sales/opportunities', 'Cơ hội & chăm sóc', 'M4 4h16v4H4zM6 8v12h12V8M10 12h4'],
     ['/sales/history', 'Lịch sử khách hàng', 'M12 7v5l3 2M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0'],
-    ['/sales/legacy-reconciliation', 'Đối soát dữ liệu cũ', 'M5 3h14v18H5zM8 8h8M8 12h8M8 16h5'],
   ]],
   ['Phân tích', [
     ['/sales/salespeople', 'Tình trạng sale', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6M3 20c0-7 12-7 12 0M16 11l2 2 4-4'],
@@ -31,11 +34,10 @@ const sections = [
   ]],
   ['Hệ thống', [
     ['/sales/settings', 'Cài đặt', 'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8'],
-    ['/', 'Nền tảng & kết nối', 'M3 12h4l3-7 4 14 3-7h4'],
   ]],
 ] as const;
 
-const settingsTitles = [['/profile', 'Hồ sơ của tôi'], ['/password', 'Đổi mật khẩu'], ['/users', 'Quản lý tài khoản'], ['/organization', 'Công ty & đơn vị'], ['/files', 'Tệp quản trị'], ['/settings', 'Chính sách tệp'], ['/audit', 'Nhật ký kiểm toán'], ['/sales/transfer', 'Sao lưu & nhập dữ liệu'], ['/sales/catalogs', 'Danh mục kinh doanh'], ['/sales/settings/alerts', 'Ngưỡng cảnh báo'], ['/notifications/settings', 'Cài đặt thông báo']];
+const settingsTitles = [['/profile', 'Hồ sơ của tôi'], ['/password', 'Đổi mật khẩu'], ['/users', 'Quản lý tài khoản'], ['/organization', 'Công ty & đơn vị'], ['/files', 'Tệp quản trị'], ['/settings', 'Chính sách tệp'], ['/audit', 'Nhật ký kiểm toán'], ['/sales/transfer', 'Xuất & nhập dữ liệu'], ['/sales/catalogs', 'Danh mục kinh doanh'], ['/sales/settings/alerts', 'Ngưỡng cảnh báo'], ['/notifications/settings', 'Cài đặt thông báo']];
 const routeTitles = [...sections.flatMap(([, links]) => links.map(([to, label]) => [to, label])), ...settingsTitles].sort((a, b) => b[0].length - a[0].length);
 const demoProfiles = ['Demo', 'Test', 'Staging', 'Packaging'];
 
@@ -46,13 +48,29 @@ function OutlineIcon({ path }: { path: string }) {
 export function Layout() {
   const session = useSession();
   const location = useLocation();
+  const navigation = useNavigation();
+  const changingPage = navigation.state !== 'idle' && navigation.location?.pathname !== location.pathname;
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [assistantAt, setAssistantAt] = useState<string | null>(null);
+  const [assistantOwner, setAssistantOwner] = useState<string | null>(null);
+  const assistantTrigger = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
   const gate = location.pathname === '/login';
   const user = session.data?.user;
+  const publicHome = location.pathname === '/' && !user;
+  const showNavigation = !gate && !publicHome;
   const admin = user?.role === 'admin' || user?.role === 'director';
   const salesPage = location.pathname === '/sales' || location.pathname.startsWith('/sales/');
   const canUseSales = !!user && !user.mustChangePassword && salesPage;
+  const hasAssistant = canUseSales && location.pathname !== '/sales/assistant';
+  const assistantOpen = hasAssistant && assistantOwner === user?.id;
+  const closeAssistant = (restoreFocus = false) => {
+    setAssistantOwner(null);
+    if (restoreFocus) assistantTrigger.current?.focus();
+  };
+  const toggleAssistant = (trigger: HTMLButtonElement) => {
+    assistantTrigger.current = trigger;
+    setAssistantOwner(assistantOpen ? null : user?.id ?? null);
+  };
   const scopeSearch = salesScopeSearch(location.search);
   const active = routeTitles.find(([to]) => location.pathname === to || to !== '/' && location.pathname.startsWith(to + '/'));
   const roleName = user && ({ director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Sale', viewer: 'Chỉ xem' }[user.role] || user.role);
@@ -74,42 +92,57 @@ export function Layout() {
     <List component="div" sx={{ flex: 1 }}>
       {user ? sections.map(([group, links]) => <Box key={group}>
         <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: '#9baeb7', px: 1.5, pt: 1.5, pb: .5 }}>{group.toUpperCase()}</Typography>
-        {links.filter(([to]) => (to !== '/sales/personnel-care' || admin) && (to !== '/sales/legacy-reconciliation' || user.role === 'director')).map(([to, label, path]) => <ListItemButton key={to}
+        {links.filter(([to]) => to !== '/sales/personnel-care' || admin).map(([to, label, path]) => <ListItemButton key={to}
           component={NavLink} to={supportsSalesScope(to) ? { pathname: to, search: scopeSearch } : to} end={to === '/sales' || to === '/'} onClick={() => setMobileOpen(false)}
           sx={{ borderRadius: 1, px: 1.5, py: .55, gap: 1, color: '#d0dade', '&:hover': { bgcolor: '#192a32', color: 'white' }, '&.active': { bgcolor: '#14312e', color: 'white', boxShadow: 'inset 3px 0 #2dd4bf', '& svg': { color: '#2dd4bf' } } }}>
           <OutlineIcon path={path}/><ListItemText primary={label} slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
           {(to === '/sales/alerts' || to === '/sales/opportunities') && !!overdue.data?.total && <Chip size="small" label={overdue.data.total} title={`${overdue.data.total} cơ hội quá hạn hoặc chậm`} aria-hidden="true" sx={{ bgcolor: '#b42318', color: 'white', height: 20 }}/>}
         </ListItemButton>)}
-      </Box>) : <ListItemButton component={RouterLink} to="/" sx={{ color: '#d0dade' }}><ListItemText primary="Tổng quan nền tảng"/></ListItemButton>}
+      </Box>) : <ListItemButton component={RouterLink} to="/" sx={{ color: '#d0dade' }}><ListItemText primary="Trang chủ ERP"/></ListItemButton>}
     </List>
     <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
     <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Kinh doanh</Typography>
   </Stack>;
 
-  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: gate ? 'minmax(0,1fr)' : '238px minmax(0,1fr)' } }}>
+  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: showNavigation ? '238px minmax(0,1fr)' : 'minmax(0,1fr)' } }}>
     <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
-    {!gate && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{nav}</Box>}
-    <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{nav}</Drawer>
+    {showNavigation && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{nav}</Box>}
+    {showNavigation && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{nav}</Drawer>}
     <Box sx={{ minWidth: 0 }}>
-      <Box component="header" sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
+      <Box component="header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-          <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>
-          <Box><Typography fontSize={14} color="text.secondary">Trang chủ / <Box component="strong" color="text.primary">{active?.[1] || (gate ? 'Đăng nhập' : 'Quản lý kinh doanh')}</Box></Typography></Box>
+          {showNavigation && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
+          {!showNavigation ? <Link component={RouterLink} to="/" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, textDecoration: 'none', color: 'text.primary' }}>
+            <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: { xs: 105, sm: 136 }, height: 'auto' }}/>
+            <Typography component="span" variant="body2" fontWeight={700}>ERP</Typography>
+          </Link> : <Typography fontSize={14} color="text.secondary">
+            {location.pathname !== '/' && <><Link component={RouterLink} to="/" underline="hover" color="inherit">Trang chủ</Link> / </>}
+            <Box component="strong" color="text.primary">{active?.[1] || 'Quản lý kinh doanh'}</Box>
+          </Typography>}
           {canUseSales && supportsSalesScope(location.pathname) && <SalesScope onlySales={location.pathname === '/sales/targets'}/>}
-          <Box sx={{ flex: 1 }}/>
-          {user && !user.mustChangePassword && <NotificationEntry/>}
-          {profile && <Chip label={demoProfiles.includes(profile) ? profile.toUpperCase() + ' · Dữ liệu giả lập' : profile.toUpperCase()} size="small" variant="outlined"/>}
-          {roleName && <Chip label={roleName} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.main', fontWeight: 600 }}/>}
-          {canUseSales && location.pathname !== '/sales/assistant' && <Button variant="outlined" onClick={() => setAssistantAt(location.key)} sx={{ display: { xs: 'inline-flex', md: 'none' } }}>Trợ lý</Button>}
-          <Box sx={{ display: { xs: 'none', md: 'flex' } }}><SessionLinks/></Box>
+          <Stack direction="row" alignItems="center" justifyContent="flex-end" flexWrap="wrap" gap={.75} sx={{ ml: 'auto', minWidth: 0 }}>
+            {user && !user.mustChangePassword && <NotificationEntry/>}
+            {profile && (!publicHome || demoProfiles.includes(profile)) && <Chip label={demoProfiles.includes(profile) ? profile.toUpperCase() + ' · Dữ liệu giả lập' : profile.toUpperCase()} size="small" variant="outlined"/>}
+            {roleName && <Chip label={roleName} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.main', fontWeight: 600 }}/>}
+            {hasAssistant && <Button variant="outlined" aria-expanded={assistantOpen} aria-controls={assistantOpen ? 'intech-assistant' : undefined}
+              onClick={event => toggleAssistant(event.currentTarget)} sx={{ gap: .75 }}>
+              <OutlineIcon path="M4 5h16v11H9l-5 4zM9 10h6"/>Trợ lý
+            </Button>}
+            {!gate && <Box sx={{ display: { xs: publicHome ? 'flex' : 'none', md: 'flex' } }}><SessionLinks/></Box>}
+          </Stack>
         </Stack>
+        {changingPage && <Box role="progressbar" aria-label="Đang mở trang" sx={{
+          position: 'absolute', inset: 'auto 0 -2px', height: 2, bgcolor: 'primary.light', overflow: 'hidden',
+          '@keyframes navigationProgress': { from: { transform: 'translateX(-100%)' }, to: { transform: 'translateX(340%)' } },
+          '&::after': { content: '""', display: 'block', width: '30%', height: '100%', bgcolor: 'primary.main', animation: 'navigationProgress 900ms ease-in-out infinite' },
+          '@media (prefers-reduced-motion: reduce)': { '&::after': { width: '100%', animation: 'none' } },
+        }}/>}
       </Box>
-      <Box component="main" id="main-content" sx={{ p: { xs: 1.25, md: 2 }, pb: canUseSales ? 8 : undefined, maxWidth: 1500, width: '100%', mx: 'auto', minWidth: 0 }}><Outlet/></Box>
+      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 }, pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: 1500, width: '100%', mx: 'auto', minWidth: 0 }}><Outlet/></Box>
     </Box>
-    {canUseSales && location.pathname !== '/sales/assistant' && <Button variant="contained" onClick={() => setAssistantAt(location.key)}
-      sx={{ display: { xs: 'none', md: 'inline-flex' }, position: 'fixed', right: 20, bottom: 20, zIndex: 11, borderRadius: 6, px: 2, gap: .75, bgcolor: '#111d25', '&:hover': { bgcolor: '#27414c' } }}>
-      <OutlineIcon path="M4 5h16v11H9l-5 4zM9 10h6"/>Trợ lý
-    </Button>}
-    {canUseSales && assistantAt === location.key && <Suspense fallback={null}><AssistantWidget onClose={() => setAssistantAt(null)}/></Suspense>}
+    {assistantOpen && <Suspense fallback={<Box sx={{ position: 'fixed', top: 76, right: 16, zIndex: 12, px: 2, bgcolor: 'background.paper',
+      border: '1px solid', borderColor: 'divider', borderRadius: 2, boxShadow: 3 }}><LoadingState compact label="Đang mở Trợ lý"/></Box>}>
+      <AssistantWidget onClose={closeAssistant} anchor={header}/>
+    </Suspense>}
   </Box>;
 }
