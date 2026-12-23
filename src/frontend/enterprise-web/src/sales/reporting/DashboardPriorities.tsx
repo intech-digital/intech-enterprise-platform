@@ -4,6 +4,7 @@ import { queryString, useSalesQuery } from '../api';
 import type { Dashboard, Opportunity, Page } from '../contracts';
 import { businessDate, compactMoney, money } from '../money';
 import { DataTable, DetailLink, Panel, QueryState, Stage, useNames } from '../shared';
+import { openRecordDetails, recordDetailsStyle } from '../../recordDetails';
 import ContactChart from './ContactChart';
 
 type Action = { id: string; name: string; stage: string; ownerId: string; nextAction: string; nextDate: string | null; closeDate: string | null; overdueFollowup: boolean; overdueClose: boolean; inactive: boolean; dueSoon: boolean };
@@ -42,7 +43,7 @@ export default function DashboardPriorities({ dashboard }: { dashboard: Dashboar
         {!over.data.total && !due.data.total && <Typography color="text.secondary">Không có cơ hội quá hạn hoặc sắp đến hạn.</Typography>}
         {[...over.data.items, ...due.data.items.filter(row => !over.data.items.some(item => item.id === row.id))].slice(0, 6).map(row => {
           const late = row.overdueClose || row.overdueFollowup || row.inactive;
-          return <Stack key={row.id} sx={{ py: .5, borderTop: '1px solid', borderColor: 'divider' }}>
+          return <Stack key={row.id} onClick={openRecordDetails} sx={{ ...recordDetailsStyle, py: .5, px: .75, borderTop: '1px solid', borderColor: 'divider' }}>
             <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between">
               <DetailLink to={'/sales/opportunities/' + row.id}>{row.name}</DetailLink>
               <Chip size="small" label={late ? 'Quá hạn / chậm' : 'Sắp đến hạn'} sx={{ bgcolor: late ? 'error.light' : 'warning.light', color: late ? 'error.main' : 'text.primary' }}/>
