@@ -46,6 +46,12 @@ function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');pas
   const uploaded=await api(fileBase,'POST',pdf,qdetail.opportunity.version,{'Content-Type':'application/pdf','X-File-Name':'synthetic-packaged.pdf'});check('S3 authorized upload',uploaded.status()===200);const file=await uploaded.json();
   const download=await api(fileBase+'/'+file.id+'/content');check('S3 exact application checksum',crypto.createHash('sha256').update(await download.body()).digest('hex')===crypto.createHash('sha256').update(pdf).digest('hex'));
   const headers=download.headers();check('business no shared cache',headers['cache-control'].includes('no-store'));
+  const attachmentBase='/api/sales/opportunities/'+quoteOpp.id+'/attachments';
+  const attachmentUpload=await api(attachmentBase+'?stage=bao_gia','POST',pdf,undefined,{'Content-Type':'application/pdf','X-File-Name':'synthetic-stage.pdf'});
+  check('S3 opportunity stage attachment upload',attachmentUpload.status()===200);
+  const stageAttachment=await attachmentUpload.json();
+  const stageDownload=await api(attachmentBase+'/'+stageAttachment.id+'/content');
+  check('S3 opportunity stage attachment exact content',stageAttachment.stage==='bao_gia'&&stageDownload.status()===200&&pdf.equals(await stageDownload.body()));
   const current=await json('/api/sales/opportunities/'+quoteOpp.id);check('file archive',(await api(fileBase+'/'+file.id,'DELETE',undefined,current.opportunity.version)).status()===200);check('archived content denied',(await api(fileBase+'/'+file.id+'/content')).status()===409);
   await json('/api/notifications');await json('/api/notifications/status');
   for(const route of ['/sales','/sales/customers','/sales/opportunities','/sales/drafts','/sales/reports','/notifications','/notifications/settings']){
@@ -60,6 +66,7 @@ function check(label,ok){checkpoint=label;if(!ok)throw Error('Check failed');pas
   await json('/api/auth/me');check('cookie data protection survives restart',true);
   await json('/api/sales/customers/'+customer.id);check('postgres data survives restart',true);
   const before=await json('/api/sales/opportunities/'+quoteOpp.id);check('file archive state survives restart',(await json(fileBase)).some(f=>f.id===file.id&&f.state==='Archived'));
+  check('opportunity stage attachment survives restart',(await json(attachmentBase+'?stage=bao_gia')).items.some(f=>f.id===stageAttachment.id&&f.state==='Ready'));
   await json('/api/sales/customers/'+customer.id,'PUT',customerInput,customer.version);
   check('optimistic concurrency preserved',(await api('/api/sales/customers/'+customer.id,'PUT',customerInput,customer.version)).status()===412);
   await api('/api/auth/logout','POST');await login('sale-isv-01');const foreign=opps.items.find(o=>o.companyId!==company);check('cross company authorization',[403,404].includes((await api('/api/sales/opportunities/'+foreign.id)).status()));

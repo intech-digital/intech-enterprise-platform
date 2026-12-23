@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { queryString, useSalesQuery } from '../api';
@@ -67,7 +68,9 @@ export function RevenuePage() {
     </TextField>}>
       <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
       {query.data && <DataTable label="Doanh số từng sale" rows={[...query.data.rows, query.data.totals].map((row, index) => ({ ...row, id: row.ownerId, total: index === query.data!.rows.length }))} columns={[
-        { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <Button size="small" onClick={() => openDetails(row.ownerId)} aria-expanded={selected?.ownerId === row.ownerId} aria-controls="revenue-details">{names.person(row.ownerId)}</Button> },
+        { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <Button data-record-detail size="small"
+          onClick={() => openDetails(row.ownerId)} aria-expanded={selected?.ownerId === row.ownerId}
+          aria-controls={selected?.ownerId === row.ownerId ? 'revenue-details' : undefined}>{names.person(row.ownerId)}</Button> },
         { label: 'Doanh số', right: true, render: row => <strong>{money(row.wonValue)}</strong> },
         { label: 'So sánh', render: row => row.total ? null : <Box title={money(row.wonValue)} sx={{ minWidth: 60, width: '100%', bgcolor: 'action.hover', height: 8, mt: 1, borderRadius: 1 }}>
           <Box sx={{ width: `${Number(moneyCents(row.wonValue) * 10_000n / max) / 100}%`, bgcolor: 'success.main', height: '100%', borderRadius: 1 }}/>
@@ -87,6 +90,13 @@ export function RevenuePage() {
 function RevenueDetails({ params, setParams, ownerId, name, period }: {
   params: URLSearchParams; setParams: (next: URLSearchParams) => void; ownerId: string; name: string; period: string;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    panel.current?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView({
+      block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  }, [ownerId]);
   const rawResult = params.get('detailResult') || 'won';
   const result = Object.hasOwn(resultLabels, rawResult) ? rawResult : 'won';
   const rawPage = Number(params.get('detailPage') || '1');
@@ -99,7 +109,7 @@ function RevenueDetails({ params, setParams, ownerId, name, period }: {
     if (key === 'detailResult') next.delete('detailPage');
     setParams(next);
   };
-  return <Box id="revenue-details"><Panel title={`Cơ hội của ${name}`} action={
+  return <Box id="revenue-details" ref={panel} tabIndex={-1} sx={{ scrollMarginTop: { xs: 112, md: 76 } }}><Panel title={`Cơ hội của ${name}`} action={
     <TextField select size="small" label="Nhóm cơ hội" value={result} onChange={event => update('detailResult', event.target.value)}>
       {Object.entries(resultLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
     </TextField>

@@ -7,6 +7,7 @@ import { salesApi, useCapabilities, useCatalogs, useLookups, useSalesQuery, quer
 import type { Customer, CustomerInput, Lookups, Page, Opportunity } from '../contracts';
 import { DataTable, DetailLink, Fields, Heading, HistoryPanel, Pager, Panel, QueryState, RecordActions, sourceLabels, Stage, toValues, useNames, type FieldSpec } from '../shared';
 import { businessDate, compactMoney, money } from '../money';
+import { useUrlFilter } from '../liveFilters';
 
 interface CustomerRow extends Pick<Customer, 'id' | 'name' | 'taxCode' | 'companyId' | 'ownerId' | 'industry' | 'region' | 'source'> {
   summary?: { phone: string; contactName: string; contactPhone: string; sourceDetail: string; open: number; openValue: string; won: number; overdue: boolean | null } | null;
@@ -24,7 +25,7 @@ export function customerPayload(v: Record<string, string>): CustomerInput {
 export default function Customers() {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get('page')) || 1);
-  const [search, setSearch] = useState<string | null>(null);
+  const search = useUrlFilter('search');
   const sort = params.get('sort') || 'value';
   const [expanded, setExpanded] = useState(() => params.has('businessUnitId') || params.get('archived') === 'true' || sort !== 'value');
   const catalog = useCatalogs();
@@ -43,12 +44,8 @@ export default function Customers() {
     <Panel>
       <Stack gap={1.25}>
         <Heading title="Khách hàng" actions={<Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
-          <Stack component="form" direction="row" gap={.5} onSubmit={event => {
-            event.preventDefault(); filter('search', (search ?? params.get('search') ?? '').trim()); setSearch(null);
-          }}>
-            <TextField label="Tìm khách hàng" placeholder="Tên, MST, điện thoại, liên hệ" value={search ?? params.get('search') ?? ''} onChange={event => setSearch(event.target.value)} sx={{ width: { xs: 185, sm: 235 } }}/>
-            <Button type="submit" variant="outlined" sx={{ minWidth: 46 }}>Tìm</Button>
-          </Stack>
+          <TextField type="search" label="Tìm khách hàng" placeholder="Tên, MST, điện thoại, liên hệ" value={search.value}
+            onChange={event => search.setValue(event.target.value)} sx={{ width: { xs: '100%', sm: 255 } }}/>
           {([
             ['industry', 'Ngành nghề', catalog.data?.industries], ['region', 'Khu vực', catalog.data?.regions], ['source', 'Nguồn khách hàng', catalog.data?.sources],
           ] as const).map(([key, label, values]) => <TextField key={key} select label={label} value={params.get(key) || ''} onChange={event => filter(key, event.target.value)} sx={{ minWidth: 145, maxWidth: '100%' }}>

@@ -5,7 +5,7 @@ import {login} from './helpers';
 
 test('P09 fresh profile checks native Notification APIs without remote push or display stubs',async({browser})=>{
   const context=await browser.newContext();try{
-    const page=await context.newPage();await login(page,'manager-isv-demo');await page.goto('/notifications/settings');await expect(page.getByText('Đã đăng ký cho vùng thông báo',{exact:false})).toBeVisible();
+    const page=await context.newPage();await login(page,'manager-isv-demo');await page.goto('/notifications/settings');await page.waitForFunction(async () => !!(await navigator.serviceWorker.getRegistration('/notifications/'))?.active);
     const initial=await page.evaluate(()=>({permission:Notification.permission,secure:window.isSecureContext,userAgent:navigator.userAgent}));
     await context.grantPermissions(['notifications'],{origin:'http://127.0.0.1:5185'});
     const native=await page.evaluate(async()=>{const registration=await navigator.serviceWorker.ready;const permission=Notification.permission;let outcome='BLOCKED permission denied',listed=0;if(permission==='granted'){try{await registration.showNotification('INTECH · Kiểm tra Local synthetic',{body:'Kiểm tra API trình duyệt, không gửi push.',tag:'intech-qa-native'});const shown=await registration.getNotifications({tag:'intech-qa-native'});listed=shown.length;for(const item of shown)item.close();outcome='Native showNotification/getNotifications executed';}catch{outcome='BLOCKED native display API rejected';}}return{permission,outcome,listed};});

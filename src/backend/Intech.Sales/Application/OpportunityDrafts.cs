@@ -27,6 +27,14 @@ public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext cor
         if (!await core.Companies.AnyAsync(c => c.Id == company && c.Active) || unit != null && !await core.BusinessUnits.AnyAsync(u => u.Id == unit && u.CompanyId == company && u.Active)) throw new SalesFault(400, "draft_scope", "Đơn vị không hợp lệ");
     }
     public static void DemandEditor(SalesActor a) => SalesService.Demand(a.User.Active && a.User.Role != "viewer");
+    public static Task Lock(SalesDbContext db, Guid id, CancellationToken ct = default) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({id.ToString()}, 905001))", ct);
+
+    private IQueryable<StoredFile> Files(Guid id) =>
+        from attachment in db.Attachments
+        join file in db.Set<StoredFile>() on attachment.FileId equals file.Id
+        where attachment.DraftId == id && file.State != "Archived" && file.State != "Failed"
+        select file;
 
     public async Task<DraftView?> Latest(SalesActor actor, Guid? companyId, Guid? businessUnitId)
     {
@@ -53,7 +61,8 @@ public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext cor
         if (i.Fields.GetValueOrDefault("companyId", "") != (i.CompanyId?.ToString() ?? "") || i.Fields.GetValueOrDefault("businessUnitId", "") != (i.BusinessUnitId?.ToString() ?? "")) throw new SalesFault(400, "draft_scope", "Phạm vi bản nháp không khớp nội dung");
         var payload = JsonSerializer.Serialize(i.Fields); if (payload.Length > 32000) throw new SalesFault(400, "draft_size", "Bản nháp vượt giới hạn32k ký tự");
         // Retry the same creation after a lost response without writing over a newer revision.
-        await using var creation = i.CreationId == null ? null : await db.Database.BeginTransactionAsync();
+        await using var transaction = i.CreationId == null && id == null ? null : await db.Database.BeginTransactionAsync();
+        if (id != null) await Lock(db, id.Value);
         if (i.CreationId is Guid key)
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key.ToString()}, 905002))");
@@ -71,24 +80,32 @@ public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext cor
         var d = id == null ? new OpportunityDraft { Id = i.CreationId ?? Guid.NewGuid(), UserId = a.User.Id, CreatedAt = clock.GetUtcNow(), UpdatedAt = clock.GetUtcNow() } : await Get(id.Value, a);
         if (id != null) SalesService.Match(version, d.Version);
         if (d.Discarded || d.PromotedOpportunityId != null) throw new SalesFault(409, "draft_closed", "Bản nháp đã được tiếp nhận hoặc bỏ");
+        if (id != null && (d.CompanyId != i.CompanyId || d.BusinessUnitId != i.BusinessUnitId) && await Files(d.Id).AnyAsync())
+            throw new SalesFault(409, "draft_attachment_scope", "Gỡ tệp đính kèm trước khi đổi công ty hoặc đơn vị.");
         d.CompanyId = i.CompanyId; d.BusinessUnitId = i.BusinessUnitId; d.Payload = payload; if (id == null) db.Add(d);
         await db.SaveChangesAsync();
-        if (creation != null) await creation.CommitAsync();
+        if (transaction != null) await transaction.CommitAsync();
         return View(d);
     }
     public async Task Discard(Guid id, long version, SalesActor a)
     {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await Lock(db, id);
         var d = await Get(id, a); SalesService.Match(version, d.Version);
         if (d.PromotedOpportunityId != null) throw new SalesFault(409, "draft_promoted", "Bản nháp đã thành cơ hội");
+        if (await Files(id).AnyAsync()) throw new SalesFault(409, "draft_attachments", "Gỡ tệp đính kèm trước khi bỏ bản nháp.");
         d.Discarded = true; db.Set<AuditEvent>().Add(new AuditEvent { ActorId = a.User.Id, Action = "draft_discarded", ResourceType = "opportunity_draft", ResourceId = d.Id, CompanyId = d.CompanyId, CorrelationId = a.CorrelationId }); await db.SaveChangesAsync();
+        await tx.CommitAsync();
     }
     public async Task<Opportunity> Promote(Guid id, long version, SalesActor a)
     {
         await using var tx = await db.Database.BeginTransactionAsync();
-        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({id.ToString()}, 905001))");
+        await Lock(db, id);
         var d = await Get(id, a);
         if (d.PromotedOpportunityId != null) return await sales.Opportunity(d.PromotedOpportunityId.Value, a);
         SalesService.Match(version, d.Version); if (d.Discarded) throw new SalesFault(409, "draft_closed", "Bản nháp đã bỏ");
+        if (await Files(id).AnyAsync(f => f.State != "Ready"))
+            throw new SalesFault(409, "draft_attachment_pending", "Chờ tệp tải xong hoặc gỡ tệp tải lỗi rồi tạo cơ hội.");
         OpportunityInput input;
         try
         {
@@ -100,6 +117,8 @@ public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext cor
         }
         catch (JsonException) { throw new SalesFault(400, "draft_incomplete", "Bản nháp chưa đủ dữ liệu hợp lệ để tiếp nhận"); }
         var opportunity = await sales.CreateOpportunity(input, a);
+        await db.Attachments.Where(row => row.DraftId == id && Files(id).Any(file => file.Id == row.FileId && file.State == "Ready"))
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.DraftId, (Guid?)null).SetProperty(row => row.OpportunityId, (Guid?)opportunity.Id));
         d.PromotedOpportunityId = opportunity.Id; await db.SaveChangesAsync(); await tx.CommitAsync(); return opportunity;
     }
 }

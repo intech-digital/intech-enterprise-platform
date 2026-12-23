@@ -24,7 +24,7 @@ function mocks(){return vi.fn(async(url:string,init?:RequestInit)=>{
 test('denied permission is explained without prompting and real push stays disabled',async()=>{
   const permission=vi.fn();vi.stubGlobal('Notification',{permission:'denied',requestPermission:permission});vi.stubGlobal('PushManager',class{});vi.stubGlobal('isSecureContext',true);
   Object.defineProperty(navigator,'serviceWorker',{value:{register:vi.fn(async()=>({}))},configurable:true});vi.stubGlobal('fetch',mocks());context(<Settings/>);
-  await screen.findByText(/Quyền thông báo đang bị từ chối/);expect(permission).not.toHaveBeenCalled();expect(screen.getByRole('button',{name:'Đăng ký push trình duyệt'})).toBeDisabled();expect(await screen.findByRole('button',{name:'Đăng ký thiết bị kiểm thử'})).toBeEnabled();
+  await screen.findByText(/Quyền thông báo đang bị từ chối/);expect(permission).not.toHaveBeenCalled();expect(screen.queryByRole('button',{name:'Bật nhận trên thiết bị này'})).not.toBeInTheDocument();expect(await screen.findByRole('button',{name:'Đăng ký thiết bị kiểm thử'})).toBeEnabled();
 });
 test('inbox marks only the selected item via CSRF and leaves business resolution to the Sales workflow',async()=>{
   const fetch=mocks();vi.stubGlobal('fetch',fetch);context(<Inbox/>);await screen.findByText('Quá ngày chốt dự kiến');fireEvent.click(screen.getByRole('button',{name:'Đánh dấu đã đọc'}));await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url==='/api/notifications/notification/read')).toBe(true));const call=fetch.mock.calls.find(([url])=>url==='/api/notifications/notification/read')!;expect(call[1]?.headers).toMatchObject({'X-CSRF-TOKEN':'synthetic-csrf'});expect(fetch.mock.calls.some(([url,init])=>url.includes('/sales/')&&init?.method==='POST')).toBe(false);

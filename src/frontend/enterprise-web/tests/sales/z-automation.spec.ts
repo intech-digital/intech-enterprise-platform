@@ -55,6 +55,119 @@ test('Phase 10.3 retries the same creation when PostgreSQL commits but the respo
   await discardFixtureDraft(page, new URL(page.url()).searchParams.get('draft'));
 });
 
+test('opportunity attachment picker sends a draft version and the selected stage', async ({ page }) => {
+  await login(page, 'sale-isv-01');
+  const me = (await api<{ user: { id: string } }>(page, '/api/auth/me')).data;
+  const first = (await api<SalesPage<Opportunity>>(page,
+    '/api/sales/opportunities?size=1&activeOnly=true&ownerId=' + me.user.id)).data.items[0];
+  const files = new Map<string, { id: string; stage: string; name: string; contentType: string; bytes: number; state: string; version: number }>();
+  const pdf = Buffer.from('%PDF-1.4\nSynthetic attachment\n%%EOF');
+  await page.route('**/api/sales/storage-status', route =>
+    route.fulfill({ json: { configured: true, available: true } }));
+  await page.route(/\/api\/sales\/(drafts|opportunities)\/[^/]+\/attachments(?:\?.*)?$/, async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const previous = files.get(url.pathname);
+    if (request.method() === 'GET') {
+      return route.fulfill({ json: { items: previous ? [previous] : [], maxBytes: 3145728, allowedTypes: ['application/pdf'] } });
+    }
+    expect(request.method()).toBe('POST');
+    expect(request.postDataBuffer()).toEqual(pdf);
+    const stage = url.searchParams.get('stage') ?? '';
+    if (url.pathname.includes('/drafts/')) {
+      expect(stage).toBe('moi');
+      expect(request.headers()['if-match']).toMatch(/^"\d+"$/);
+    } else expect(stage).toBe('khao_sat');
+    const file = { id: 'test-attachment', stage, name: request.headers()['x-file-name'], contentType: 'application/pdf', bytes: pdf.length, state: 'Ready', version: 1 };
+    files.set(url.pathname, file);
+    await route.fulfill({ json: file });
+  });
+  const picker = page.getByLabel('Chọn tệp đính kèm');
+  const attach = page.getByRole('button', { name: 'Đính kèm tệp', exact: true });
+  await page.goto('/sales/opportunities/new?fresh=1');
+  await select(page, 'Công ty', 'ISV');
+  await expect(attach).toBeEnabled();
+  await picker.setInputFiles({ name: 'draft.pdf', mimeType: 'application/pdf', buffer: pdf });
+  await expect(page.getByText('draft.pdf', { exact: true })).toBeVisible();
+  const draftId = new URL(page.url()).searchParams.get('draft');
+  await discardFixtureDraft(page, draftId);
+
+  await page.goto('/sales/opportunities/' + first.id + '?tab=survey');
+  await expect(attach).toBeEnabled();
+  await picker.setInputFiles({ name: 'survey.pdf', mimeType: 'application/pdf', buffer: pdf });
+  await expect(page.getByText('survey.pdf', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Tải xuống' }))
+    .toHaveAttribute('href', '/api/sales/opportunities/' + first.id + '/attachments/test-attachment/content');
+});
+
+test('compact opportunity register keeps paging visible and assistant movement works with mouse and keyboard', async ({ page }) => {
+  await login(page, 'director-demo');
+  await page.goto('/sales/opportunities');
+  const register = page.getByRole('table', { name: 'Danh sách cơ hội' });
+  const firstRow = register.getByRole('row').nth(1);
+  await expect(firstRow).toBeVisible();
+  await expect(firstRow).not.toContainText(/@example\.invalid|Chưa phân loại/);
+  expect(await page.evaluate(async () => {
+    await document.fonts.ready;
+    return getComputedStyle(document.body).fontFamily.includes('Inter Variable') &&
+      [...document.fonts].some(font => font.family.replace(/["']/g, '') === 'Inter Variable' && font.status === 'loaded');
+  })).toBe(true);
+
+  const assistantButton = page.getByRole('button', { name: 'Trợ lý', exact: true });
+  await assistantButton.click();
+  const assistant = page.getByRole('region', { name: 'Trợ lý INTECH' });
+  const grip = assistant.getByRole('button', { name: 'Di chuyển Trợ lý' });
+  const header = (await page.getByRole('banner').boundingBox())!;
+  await expect.poll(async () => (await assistant.boundingBox())?.y ?? 0).toBeGreaterThan(header.y + header.height);
+  const start = (await assistant.boundingBox())!;
+  const handle = (await grip.boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + handle.width / 2 - 220, handle.y + handle.height / 2 + 45, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await assistant.boundingBox())!.x).toBeLessThan(start.x - 180);
+  const dragged = (await assistant.boundingBox())!;
+  await grip.focus();
+  await grip.press('ArrowLeft');
+  await expect.poll(async () => (await assistant.boundingBox())!.x).toBeLessThan(dragged.x - 20);
+  await grip.press('Home');
+  await expect.poll(async () => Math.abs((await assistant.boundingBox())!.x - start.x)).toBeLessThan(2);
+  await grip.press('Escape');
+  await expect(assistant).toHaveCount(0);
+  await expect(assistantButton).toBeFocused();
+  await assistantButton.click();
+
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/sales\/opportunities\?/, async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('page') === '2' && params.get('includeSummary') === 'true') await gate;
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: 'Sau', exact: true }).click();
+    await expect(page.getByRole('progressbar', { name: 'Đang tải trang' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sau', exact: true })).toBeDisabled();
+  } finally { release(); }
+  await expect(page.getByText(/Trang 2\/3/)).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: 'Đang tải trang' })).toHaveCount(0);
+  await expect(assistant).toBeVisible();
+});
+
+test('clicking a sales revenue value opens that salesperson and leaves totals passive', async ({ page }) => {
+  await login(page, 'director-demo');
+  await page.goto('/sales/results');
+  const table = page.getByRole('table', { name: 'Doanh số từng sale' });
+  const first = table.getByRole('row').nth(1);
+  const seller = await first.getByRole('button').innerText();
+  await first.getByRole('cell').nth(1).click();
+  await expect(page).toHaveURL(/detailSale=/);
+  await expect(page.getByRole('heading', { name: 'Cơ hội của ' + seller })).toBeVisible();
+  const selected = page.url();
+  await table.getByRole('row').filter({ hasText: 'Tổng cộng' }).getByRole('cell').nth(1).click();
+  await expect(page).toHaveURL(selected);
+});
+
 test('Sales workspace keeps care input while navigating and shows scoped trends and settings', async ({ page }) => {
   await login(page, 'sale-isv-01');
   await page.goto('/sales/opportunities');
@@ -100,11 +213,28 @@ test('Sales workspace keeps care input while navigating and shows scoped trends 
   await expect(page.getByRole('table', { name: 'Khách hàng có nhiều cơ hội nhất' })).toBeVisible();
   await shot(page, 'desktop-workspace-trends');
   await page.getByRole('button', { name: 'Trợ lý', exact: true }).click();
-  const assistant = page.getByRole('dialog', { name: 'Trợ lý INTECH', exact: true });
+  const assistant = page.getByRole('region', { name: 'Trợ lý INTECH', exact: true });
   await assistant.getByRole('button', { name: 'Dự án của tôi', exact: true }).click();
   await expect(assistant.getByText(/cơ hội đang theo dõi do bạn phụ trách/)).toBeVisible();
+  await page.getByRole('link', { name: 'Cơ hội & chăm sóc', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Cơ hội & chăm sóc', exact: true })).toBeVisible();
+  await expect(assistant).toBeVisible();
+  const intakeStage = page.getByRole('button', { name: /^Tiếp nhận \(/ });
+  await intakeStage.click();
+  await expect(intakeStage).toHaveAttribute('aria-pressed', 'true');
+  await expect(assistant).toBeVisible();
   await shot(page, 'desktop-workspace-assistant');
   await assistant.getByRole('button', { name: 'Đóng', exact: true }).click();
+  const register = page.getByRole('table', { name: 'Danh sách cơ hội' });
+  const activity = page.waitForResponse(response => /\/api\/sales\/opportunities\/[^/]+\/history\?page=1&size=4$/.test(response.url()));
+  await register.getByRole('row').nth(1).getByRole('cell').nth(1).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByRole('heading', { name: 'Lịch sử hoạt động' })).toBeVisible();
+  expect((await activity).ok()).toBe(true);
+  await expect(drawer.getByRole('list', { name: 'Các hoạt động' })).toBeVisible();
+  await drawer.getByRole('button', { name: /Xem toàn bộ/ }).click();
+  await expect(drawer.getByRole('tab', { name: 'Lịch sử', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(drawer.getByRole('list', { name: 'Các hoạt động' })).toBeVisible();
   await page.goto(`/sales/alerts?companyId=${company}`);
   await page.locator('main a[href^="/sales/alerts/"]').first().click();
   await expect(page.getByRole('dialog').getByRole('heading', { name: 'Thông tin cơ hội' })).toBeVisible();
@@ -114,6 +244,9 @@ test('Sales workspace keeps care input while navigating and shows scoped trends 
   await expect(page.getByRole('heading', { name: 'Cài đặt', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Mở Đổi mật khẩu', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Tài khoản & tổ chức', exact: true })).toHaveCount(0);
+  await page.getByRole('searchbox', { name: 'Tìm cài đặt' }).fill('doi mat khau');
+  await expect(page.getByRole('link', { name: 'Mở Đổi mật khẩu', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Mở Thông báo cá nhân', exact: true })).toHaveCount(0);
   await shot(page, 'desktop-workspace-settings');
 });
 async function outcome(value:'Accepted'|'Rejected'|'Retryable'|'Ambiguous'){
@@ -125,10 +258,10 @@ test('P05-01 autosave recovers after refresh and API restart, then promotes once
   await expect(page.getByRole('status')).toContainText('Đã tự lưu');const id=new URL(page.url()).searchParams.get('draft');expect(id).toBeTruthy();
   const before=(await api<SalesPage<Opportunity>>(page,'/api/sales/opportunities?size=100')).data.total;await page.reload();await expect(field(page,'Tên cơ hội / dự án')).toHaveValue('P05 Synthetic recovered opportunity');await restartApi(page);await page.reload();await expect(field(page,'Tên cơ hội / dự án')).toHaveValue('P05 Synthetic recovered opportunity');
   const draft=(await api<{fields:Record<string,string>;version:number}>(page,'/api/sales/drafts/'+id)).data;const bad=await api(page,'/api/sales/drafts/'+id+'/promote','POST',{},draft.version);expect(bad.status).toBe(400);expect((await api<SalesPage<Opportunity>>(page,'/api/sales/opportunities?size=100')).data.total).toBe(before);
-  const customers=(await api<SalesPage<Customer>>(page,'/api/sales/customers?size=1')).data;expect(customers.items).toHaveLength(1);const customer=customers.items[0];await page.getByLabel('Tìm khách hàng để chọn').fill(customer.name);await page.getByRole('button',{name:'Tìm khách',exact:true}).click();await select(page,'Khách hàng',customer.name);await field(page,'Giá trị dự kiến').fill('123456789.12');await field(page,'Ngày chốt dự kiến').fill('2026-12-31');await select(page,'Dịch vụ','Phòng sạch');await select(page,'Đội kinh doanh','IFS');await expect(page.getByRole('status')).toContainText('Đã tự lưu');
+  const customers=(await api<SalesPage<Customer>>(page,'/api/sales/customers?size=1')).data;expect(customers.items).toHaveLength(1);const customer=customers.items[0];await page.getByLabel('Tìm khách hàng để chọn').fill(customer.name);await select(page,'Khách hàng',customer.name);await field(page,'Giá trị dự kiến').fill('123456789.12');await field(page,'Ngày chốt dự kiến').fill('2026-12-31');await select(page,'Dịch vụ','Phòng sạch');await select(page,'Đội kinh doanh','IFS');await expect(page.getByRole('status')).toContainText('Đã tự lưu');
   await shot(page,'desktop-draft-autosave');await page.getByRole('button',{name:'Đóng',exact:true}).click();await page.getByRole('link',{name:'Thêm cơ hội',exact:true}).click();await expect(field(page,'Giá trị dự kiến')).toHaveValue('123456789.12');
   const response=page.waitForResponse(r=>r.url().endsWith('/api/sales/drafts/'+id+'/promote')&&r.request().method()==='POST');await page.getByRole('button',{name:'Tạo cơ hội',exact:true}).click();const r=await response;expect(r.status()).toBe(200);const opportunity=await r.json() as Opportunity;expect(opportunity.classification).toBe('urgent');const promoted=await api<Opportunity>(page,'/api/sales/drafts/'+id+'/promote','POST',{},1);expect(promoted.status).toBe(200);expect(promoted.data.id).toBe(opportunity.id);
-  await page.goto('/sales/opportunities?classification=urgent');await expect(page.getByRole('row').filter({hasText:'P05 Synthetic recovered opportunity'})).toContainText('Gấp');await page.goto('/sales/opportunities/'+opportunity.id);await page.getByRole('button',{name:'Sửa cơ hội',exact:true}).click();await select(page,'Phân loại dự án','Tiềm năng');await page.getByRole('button',{name:'Lưu cơ hội',exact:true}).click();await expect(page.getByText('Tiềm năng',{exact:true}).last()).toBeVisible();await page.getByRole('tab',{name:'Lịch sử',exact:true}).click();await expect(page.getByRole('table',{name:'Lịch sử hồ sơ'})).toContainText(/Classification|Phân loại/);await shot(page,'desktop-classification-history');
+  await page.goto('/sales/opportunities?classification=urgent');await expect(page.getByRole('row').filter({hasText:'P05 Synthetic recovered opportunity'})).toContainText('Gấp');await page.goto('/sales/opportunities/'+opportunity.id);await page.getByRole('button',{name:'Sửa cơ hội',exact:true}).click();await select(page,'Phân loại dự án','Tiềm năng');await page.getByRole('button',{name:'Lưu cơ hội',exact:true}).click();await expect(page.getByText('Tiềm năng',{exact:true}).last()).toBeVisible();await page.getByRole('tab',{name:'Lịch sử',exact:true}).click();await expect(page.getByRole('list',{name:'Các hoạt động'})).toContainText(/Classification|Phân loại/);await shot(page,'desktop-classification-history');
   const another=await browser.newContext();const other=await another.newPage();await login(other,'sale-isv-02');expect((await api(other,'/api/sales/drafts/'+id)).status).toBe(404);await another.close();
 });
 
@@ -142,7 +275,13 @@ test('P05-02 concurrent autosave preserves local text and interrupted save can b
 test('P05-03 report editor preview manual delivery failed transport retry and alert configuration use persisted APIs',async({page})=>{
   test.setTimeout(180000);await login(page,'manager-isv-demo');const lookups=(await api<Lookups>(page,'/api/sales/lookups')).data;const sale=lookups.people.find(p=>p.role==='sale')!;await page.goto('/sales/reports');await page.getByRole('button',{name:'Tạo cấu hình báo cáo',exact:true}).click();await field(page,'Tên cấu hình').fill('P05 synthetic automation report');await select(page,'Công ty báo cáo','ISV');
   await page.getByRole('combobox',{name:/^Người nhận chọn thêm/}).click();await page.getByRole('option',{name:sale.displayName,exact:true}).click();await page.keyboard.press('Escape');await page.getByRole('button',{name:'Thêm khối báo cáo',exact:true}).click();await field(page,'Tên khối 1').fill('Khối tổng hợp giả lập');await page.getByRole('combobox',{name:/^Thành viên khối 1/}).click();await page.getByRole('option',{name:sale.displayName,exact:true}).click();await page.keyboard.press('Escape');await shot(page,'desktop-report-editor');
-  const saved=page.waitForResponse(r=>r.url().endsWith('/api/sales/reporting/configurations')&&r.request().method()==='POST');await page.getByRole('button',{name:'Lưu cấu hình báo cáo',exact:true}).click();expect((await saved).status()).toBe(200);await expect(page.getByRole('button',{name:'Sửa cấu hình báo cáo',exact:true})).toBeVisible();await select(page,'Người nhận xem trước',sale.displayName);await page.getByRole('button',{name:'Xem trước báo cáo',exact:true}).click();await expect(page.getByTitle('Nội dung xem trước báo cáo')).toBeVisible();await expect(page.frameLocator('iframe[title="Nội dung xem trước báo cáo"]').getByRole('heading',{name:'INTECH · Báo cáo kinh doanh',exact:true})).toBeVisible();await shot(page,'desktop-report-preview');
+  const saved=page.waitForResponse(r=>r.url().endsWith('/api/sales/reporting/configurations')&&r.request().method()==='POST');await page.getByRole('button',{name:'Lưu cấu hình báo cáo',exact:true}).click();expect((await saved).status()).toBe(200);await expect(page.getByRole('button',{name:'Sửa cấu hình báo cáo',exact:true})).toBeVisible();await select(page,'Người nhận xem trước',sale.displayName);await expect(page.getByTitle('Nội dung xem trước báo cáo')).toBeVisible();await expect(page.frameLocator('iframe[title="Nội dung xem trước báo cáo"]').getByRole('heading',{name:'INTECH · Báo cáo kinh doanh',exact:true})).toBeVisible();const selectedMonth=await page.getByRole('combobox',{name:/^Tháng báo cáo/}).innerText();
+  const nextMonth=selectedMonth.trim()==='Tháng 1'?2:1;
+  const updatedPreview=page.waitForResponse(r=>r.url().endsWith('/preview')&&r.request().method()==='POST'&&r.request().postDataJSON().month===nextMonth);
+  await select(page,'Tháng báo cáo','Tháng '+nextMonth);
+  expect((await updatedPreview).ok()).toBe(true);
+  await expect(page.getByTitle('Nội dung xem trước báo cáo')).toBeVisible();
+  await shot(page,'desktop-report-preview');
   const configuration=(await api<ReportConfig[]>(page,'/api/sales/reporting/configurations')).data.find(c=>c.definition.name==='P05 synthetic automation report')!;expect((await api<SalesPage<ReportRun>>(page,'/api/sales/reporting/runs?configurationId='+configuration.id)).data.total).toBe(0);
   await outcome('Rejected');await page.getByRole('button',{name:'Tạo lượt gửi báo cáo kiểm thử',exact:true}).click();await page.getByRole('button',{name:'Xác nhận tạo lượt gửi',exact:true}).click();await expect.poll(async()=>{const r=await api<SalesPage<ReportRun>>(page,'/api/sales/reporting/runs?configurationId='+configuration.id);return r.data.items[0]?.state;},{timeout:45000}).toBe('CompletedWithFailures');
   const run=(await api<SalesPage<ReportRun>>(page,'/api/sales/reporting/runs?configurationId='+configuration.id)).data.items[0];await page.getByRole('row').filter({hasText:'Hoàn tất, có lượt lỗi'}).getByRole('button',{name:'Xem người nhận',exact:true}).click();await expect(page.getByRole('table',{name:'Trạng thái gửi báo cáo'})).toContainText('Lỗi cuối');await shot(page,'desktop-report-failed');

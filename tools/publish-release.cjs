@@ -35,8 +35,10 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
   const evidence=path.join('artifacts','verified-ci');
   const evidenceFile=name=>{const files=fs.readdirSync(evidence,{recursive:true}).filter(f=>path.basename(f)===name);if(files.length!==1)throw Error('CI evidence missing or ambiguous');return path.join(evidence,files[0]);};
   const find=name=>JSON.parse(fs.readFileSync(evidenceFile(name)));
+  const hasOpportunityAttachments=fs.readdirSync(path.join(sourceRoot,'src/backend/Intech.Sales/Migrations')).some(name=>name.endsWith('_OpportunityAttachments.Designer.cs'));
+  const expectedTables=hasOpportunityAttachments ? 41 : 40;
   const rehearsal=find('phase101-packaged-smoke.json'),backup=find('phase101-packaged-backup-restore.json'),layers=find('phase101-layer-review.json'),rollback=find('phase101-rollback.json');
-  if(rehearsal.status!=='PASS'||rehearsal.passed<55||rehearsal.failed!==0||backup.status!=='PASS'||backup.postgresTablesMatched!==40||!backup.archiveContentsMatched||backup.restoredS3ObjectsMatched<1||layers.status!=='PASS'||rollback.status!=='PASS')throw Error('Trusted CI evidence did not satisfy the release gate');
+  if(rehearsal.status!=='PASS'||rehearsal.passed<55||rehearsal.failed!==0||backup.status!=='PASS'||backup.postgresTablesMatched!==expectedTables||!backup.archiveContentsMatched||backup.restoredS3ObjectsMatched<1||layers.status!=='PASS'||rollback.status!=='PASS')throw Error('Trusted CI evidence did not satisfy the release gate');
   let actualTests={backendUnit:165,postgresIntegration:114,frontendUnit:30,browser:26,totalRegression:335,failed:0,skipped:0,packagedChecks:rehearsal.passed};let stagingEvidence=null;
   if(version!=='v0.1.0-rc.1'){
     const backend=find('backend-evidence.json'),frontend=find('frontend-evidence.json');
@@ -46,7 +48,7 @@ function run(args){const r=cp.spawnSync('docker',args,{encoding:'utf8',windowsHi
     if(actualTests.totalRegression<337||actualTests.backendUnit<165||actualTests.postgresIntegration<114||actualTests.frontendUnit<32||actualTests.browser<26)throw Error('Regression inventory below preserved baseline');
     stagingEvidence=find('phase10-staging-smoke.json');const session=find('phase10-staging-session.json'),recovery=find('phase10-staging-recovery.json'),acceptance=find('phase10-staging-acceptance.json');
     if(stagingEvidence.status!=='PASS'||stagingEvidence.secureStaging!==true||session.status!=='PASS'||!session.routePreserved||!session.authoritativeRecovery||!session.unauthorizedRejected)throw Error('Secure Staging/session evidence missing');
-    if(recovery.status!=='PASS'||recovery.restore.tablesMatched!==40||recovery.restore.restoredKeyDecryptsOriginalProof!==true)throw Error('Certificate-protected restore key recovery evidence missing');
+    if(recovery.status!=='PASS'||recovery.restore.tablesMatched!==expectedTables||recovery.restore.restoredKeyDecryptsOriginalProof!==true)throw Error('Certificate-protected restore key recovery evidence missing');
     if(acceptance.status!=='PASS'||acceptance.rolesVerified!==5)throw Error('Staging role/Worker evidence missing');
     actualTests.stagingTlsChecks=stagingEvidence.passed;
   }

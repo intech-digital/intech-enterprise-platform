@@ -6,7 +6,7 @@ if(!fs.existsSync(binary))throw Error('Pinned Local Gitleaks binary missing; see
 const files=cp.execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean);
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'intech-secret-scan-'));
 try {
-  for(const file of files){const src=path.join(root,file);if(!fs.statSync(src).isFile())continue;const dest=path.join(temp,file);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(src,dest);}
+  for(const file of files){const src=path.join(root,file);if(!fs.statSync(src,{throwIfNoEntry:false})?.isFile())continue;const dest=path.join(temp,file);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(src,dest);}
   const result=cp.spawnSync(binary,['dir',temp,'--redact=100','--no-banner','--report-format','json','--report-path',path.join(root,'artifacts/gitleaks-source.json')],{encoding:'utf8',windowsHide:true});
   console.log(result.status===0?'PASS: Gitleaks 8.30.1 scanned publishable source, including untracked files.':'FAIL: Gitleaks scan; inspect redacted artifact privately.');
   process.exitCode=result.status===0?0:1;

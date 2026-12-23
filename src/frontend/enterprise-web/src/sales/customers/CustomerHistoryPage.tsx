@@ -6,6 +6,8 @@ import { queryString, useSalesQuery } from '../api';
 import { historyActions, historyText } from '../historyLabels';
 import { businessDate, compactMoney, money } from '../money';
 import { DataTable, DetailLink, Heading, Pager, Panel, QueryState, Stage, stageLabels, useNames } from '../shared';
+import { openRecordDetails, recordDetailsStyle } from '../../recordDetails';
+import { useDebouncedValue } from '../liveFilters';
 
 type Scope = { companyId: string | null; businessUnitId: string | null; ownerId: string | null };
 type TimelineRow = { category: string; history: History & { opportunityId: string | null }; opportunityName: string | null };
@@ -21,7 +23,7 @@ export default function CustomerHistoryPage() {
 
 function HistoryWorkspace({ scope }: { scope: Scope }) {
   const [search, setSearch] = useState('');
-  const [applied, setApplied] = useState('');
+  const applied = useDebouncedValue(search.trim());
   const [selection, setSelection] = useState('');
   const [page, setPage] = useState(1);
   const list = useRef<HTMLUListElement>(null);
@@ -32,13 +34,11 @@ function HistoryWorkspace({ scope }: { scope: Scope }) {
     <Heading title="Lịch sử khách hàng"/>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(235px, 320px) minmax(0,1fr)' }, gap: 2, alignItems: 'start' }}>
       <Panel title="Khách hàng">
-        <Stack component="form" direction="row" gap={.75} mb={1} onSubmit={event => {
-          event.preventDefault(); setPage(1); setSelection(''); setApplied(search.trim());
-          if (list.current) list.current.scrollTop = 0;
-        }}>
-          <TextField fullWidth label="Tìm khách hàng" placeholder="Tên, dự án, mã số thuế" value={search} onChange={event => setSearch(event.target.value)} sx={{ minWidth: 0 }}/>
-          <Button type="submit" variant="outlined" sx={{ flexShrink: 0, minWidth: 46 }}>Tìm</Button>
-        </Stack>
+        <TextField fullWidth type="search" label="Tìm khách hàng" placeholder="Tên, dự án, mã số thuế" value={search}
+          onChange={event => {
+            setSearch(event.target.value); setPage(1); setSelection('');
+            if (list.current) list.current.scrollTop = 0;
+          }} sx={{ minWidth: 0, mb: 1 }}/>
         <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
         {query.data && <>
           <Typography variant="caption" color="text.secondary">{query.data.total} khách hàng</Typography>
@@ -122,7 +122,7 @@ function CustomerTimeline({ id, scope }: { id: string; scope: Scope }) {
       {[...days].map(([day, rows]) => <Box component="section" key={day} my={1}>
         <Typography component="h3" variant="subtitle2" fontWeight={700}>{businessDate(day)}</Typography>
         <Stack component="ul" gap={1} sx={{ m: 0, my: .75, pl: 1.5, borderLeft: '2px solid', borderColor: 'divider', listStyle: 'none' }}>
-          {rows.map(({ category, history, opportunityName }) => <Box component="li" key={history.id}>
+          {rows.map(({ category, history, opportunityName }) => <Box component="li" key={history.id} onClick={openRecordDetails} sx={{ ...recordDetailsStyle, borderRadius: 1 }}>
             <Stack direction="row" gap={.75} alignItems="center" flexWrap="wrap">
               <Chip size="small" label={categories.find(([key]) => key === category)?.[1]} color={category === 'care' ? 'success' : 'default'}/>
               <Typography variant="body2" fontWeight={700}>{historyActions[history.action] || history.action}</Typography>

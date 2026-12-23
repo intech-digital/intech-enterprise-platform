@@ -13,7 +13,8 @@ test('Core login, forced password, user/org administration, denied route and log
     await page.getByLabel('Mật khẩu hiện tại').fill(fixture.password); await page.getByLabel('Mật khẩu mới').fill(fixture.changedPassword); await page.getByRole('button', { name: 'Lưu mật khẩu mới' }).click();
     await page.getByLabel('Tên đăng nhập').fill(fixture.username); await page.getByLabel('Mật khẩu').fill(fixture.changedPassword); await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   }
-  await expect(page.getByRole('heading', { name: 'Hồ sơ của tôi' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH' })).toBeVisible();
+  await page.goto('/profile'); await expect(page.getByRole('heading', { name: 'Hồ sơ của tôi' })).toBeVisible();
   await page.screenshot({ path: '../../../artifacts/core-profile-' + testInfo.project.name + '.png', fullPage: true });
   await page.goto('/organization'); await expect(page.getByRole('heading', { name: 'Công ty & đơn vị' })).toBeVisible();
   await page.getByRole('button', { name: 'Thêm công ty', exact: true }).click(); await page.getByLabel('Mã').fill(testInfo.project.name === 'desktop' ? 'FXDESK' : 'FXMOB'); await page.getByLabel('Tên').fill('Synthetic E2E Company'); await page.getByRole('button', { name: 'Lưu thay đổi' }).click(); await expect(page.getByRole('dialog')).not.toBeVisible();
@@ -21,6 +22,10 @@ test('Core login, forced password, user/org administration, denied route and log
   await page.screenshot({ path: '../../../artifacts/core-organization-' + testInfo.project.name + '.png', fullPage: true });
   await page.goto('/users'); await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
   await page.getByLabel('Tên đăng nhập').fill('fixture-created-' + testInfo.project.name); await page.getByLabel('Họ tên hiển thị').fill('Synthetic Created User'); await page.getByLabel('Công ty cấp quyền').click(); await page.getByRole('option', { name: 'ISV', exact: true }).click(); await page.getByRole('button', { name: 'Thêm phạm vi' }).click(); await page.getByLabel('Mật khẩu ban đầu').fill(fixture.changedPassword); await page.getByRole('button', { name: 'Lưu tài khoản' }).click(); await expect(page.getByRole('dialog')).not.toBeVisible(); await expect(page.getByText('fixture-created-' + testInfo.project.name, { exact: true })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Tìm tài khoản' });
+  await search.fill('fixture-created-' + testInfo.project.name);
+  await expect(page.getByRole('table', { name: 'Danh sách tài khoản' }).getByRole('row')).toHaveCount(2);
+  await search.clear();
   await page.screenshot({ path: '../../../artifacts/core-users-' + testInfo.project.name + '.png', fullPage: true });
   await page.getByRole('button', { name: 'Sửa fixture-created-' + testInfo.project.name, exact: true }).click();
   await page.getByLabel('Họ tên hiển thị').fill('Edited Synthetic User');
@@ -29,16 +34,16 @@ test('Core login, forced password, user/org administration, denied route and log
   await page.getByRole('button', { name: 'Sửa fixture-created-' + testInfo.project.name, exact: true }).click();
   await page.getByLabel('Mật khẩu đặt lại').fill(fixture.changedPassword);
   await page.getByRole('button', { name: 'Đặt lại mật khẩu', exact: true }).click(); await expect(page.getByRole('dialog')).not.toBeVisible();
-  await page.goto('/settings'); await page.getByLabel('Dung lượng tối đa (byte)').fill('2000000');
+  await page.goto('/settings'); await page.getByLabel('Dung lượng tối đa (MB)').fill('2');
   const saved = page.waitForResponse(r => r.url().includes('/api/core/settings/file-policy') && r.request().method() === 'PUT');
   await page.getByRole('button', { name: 'Lưu chính sách' }).click(); expect((await saved).status()).toBe(200);
   await page.screenshot({ path: '../../../artifacts/core-settings-' + testInfo.project.name + '.png', fullPage: true });
-  await page.goto('/files'); await expect(page.getByRole('heading', { name: 'Tệp quản trị Local' })).toBeVisible();
+  await page.goto('/files'); await expect(page.getByRole('heading', { name: 'Tệp quản trị' })).toBeVisible();
   await page.screenshot({ path: '../../../artifacts/core-files-' + testInfo.project.name + '.png', fullPage: true });
   await page.goto('/audit'); await expect(page.getByRole('heading', { name: 'Nhật ký kiểm toán' })).toBeVisible();
   await page.screenshot({ path: '../../../artifacts/core-audit-' + testInfo.project.name + '.png', fullPage: true });
   if (testInfo.project.name === 'mobile') await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
-  await page.goto('/login'); await page.getByLabel('Tên đăng nhập').fill('fixture-viewer'); await page.getByLabel('Mật khẩu').fill(fixture.password); await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Hồ sơ của tôi' })).toBeVisible();
+  await page.goto('/login'); await page.getByLabel('Tên đăng nhập').fill('fixture-viewer'); await page.getByLabel('Mật khẩu').fill(fixture.password); await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH' })).toBeVisible();
   await page.goto('/users'); await expect(page.getByRole('alert')).toHaveText('Bạn không có quyền truy cập trang này.');
 });
