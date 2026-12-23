@@ -11,8 +11,18 @@ public static class Phase081Cli
         {
             if(args.Length<4||args[0]!="--phase081")throw new MigrationFault("mapping_arguments_invalid");
             var options=new Dictionary<string,string>();for(var i=2;i<args.Length;i+=2)if(i+1>=args.Length||!options.TryAdd(args[i],args[i+1]))throw new MigrationFault("mapping_arguments_invalid");
-            if(options.Keys.Any(k=>!new[]{"--root","--snapshot","--packet","--policy","--reference","--approval","--repository","--backup","--output"}.Contains(k)))throw new MigrationFault("mapping_arguments_invalid");
-            var vault=new ProtectedWorkspace(options["--root"]);var snapshot=vault.ReadJson<SourceSnapshot>(options["--snapshot"],"manifest.protected");SourceDiscovery.Verify(vault,snapshot);
+            if(options.Keys.Any(k=>!new[]{"--root","--snapshot","--previous","--packet","--policy","--reference","--approval","--repository","--backup","--output"}.Contains(k)))throw new MigrationFault("mapping_arguments_invalid");
+            var vault=new ProtectedWorkspace(options["--root"]);var snapshot=vault.ReadJson<SourceSnapshot>(options["--snapshot"],"manifest.protected");
+            if (args[1] == "compare-snapshots")
+            {
+                var previous = vault.ReadJson<SourceSnapshot>(options["--previous"], "manifest.protected");
+                var comparison = SnapshotComparison.Compare(vault, previous, snapshot);
+                Phase08Cli.SafeReport(options, comparison);
+                Console.WriteLine(JsonSerializer.Serialize(comparison));
+                return 0;
+            }
+            if (options.ContainsKey("--previous")) throw new MigrationFault("mapping_arguments_invalid");
+            SourceDiscovery.Verify(vault,snapshot);
             if(args[1]=="review"){PrivateMappingReview.Open(vault,options["--packet"]);return 0;}
             if(args[1] is "migrate-application" or "record-user-approval" or "import" or "backup-application" or "configure" or "reconcile" or "reconcile-restore" or "validate")
             {

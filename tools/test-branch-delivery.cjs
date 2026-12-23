@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { checkManifest, mergeFor } = require('./branch-delivery.cjs');
-const { verifyBranchRun } = require('./branch-ci-proof.cjs');
+const { verifyBranchRun, verifyCompletedStagingRun } = require('./branch-ci-proof.cjs');
 const repository = 'intech-digital/intech-enterprise-platform';
 const sha = 'a'.repeat(40);
 const repo = { full_name: repository };
@@ -47,4 +47,25 @@ test('Serial runner delivery waits for every reusable CI job before publication'
   assert.deepEqual(await verifyBranchRun(api, repository, 'develop', sha, '123'), { foundation: 123, packaging: 123 });
   jobs[6].conclusion = 'failure';
   await assert.rejects(verifyBranchRun(api, repository, 'develop', sha, '123'));
+});
+
+test('Production reuses only a completed Staging run for the exact source commit', async () => {
+  const run = { name: 'Branch Delivery', path: '.github/workflows/branch-delivery.yml', event: 'push',
+    head_branch: 'develop', head_sha: sha, head_repository: repo, status: 'completed', conclusion: 'success' };
+  const jobs = ['foundation / backend', 'foundation / frontend', 'foundation / secrets', 'packaging / containers',
+    'packaging / rehearsal (packaging)', 'packaging / rehearsal (staging)', 'packaging / rehearsal (production)', 'queue']
+    .map(name => ({ name, status: 'completed', conclusion: 'success' }));
+  const api = async route => route.includes('/jobs?') ? { jobs } : run;
+  const ci = { foundation: 456, packaging: 456 };
+  assert.deepEqual(await verifyCompletedStagingRun(api, repository, sha, ci), ci);
+  await assert.rejects(verifyCompletedStagingRun(api, repository, 'b'.repeat(40), ci));
+  await assert.rejects(verifyCompletedStagingRun(api, repository, sha, { ...ci, packaging: 789 }));
+  run.status = 'in_progress';
+  await assert.rejects(verifyCompletedStagingRun(api, repository, sha, ci));
+  run.status = 'completed';
+  jobs.at(-1).conclusion = 'skipped';
+  await assert.rejects(verifyCompletedStagingRun(api, repository, sha, ci));
+  jobs.at(-1).conclusion = 'success';
+  jobs[0].conclusion = 'failure';
+  await assert.rejects(verifyCompletedStagingRun(api, repository, sha, ci));
 });
