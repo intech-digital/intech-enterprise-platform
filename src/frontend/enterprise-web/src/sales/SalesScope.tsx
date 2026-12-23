@@ -21,14 +21,15 @@ export default function SalesScope({ onlySales = false }: { onlySales?: boolean 
   if (!lookups.data) return null;
   const company = params.get('companyId') ?? '';
   const owner = params.get('ownerId') ?? '';
-  const people = [...new Map(lookups.data.people.filter(person => (!company || person.companyId === company) && (!onlySales || person.role === 'sale'))
+  const filterPeople = [...lookups.data.people.filter(person => !onlySales || person.role === 'sale'), ...lookups.data.historicalPeople ?? []];
+  const people = [...new Map(filterPeople.filter(person => !company || person.companyId === company)
     .map(person => [person.id, person])).values()].sort((a, b) => a.displayName.localeCompare(b.displayName, 'vi'));
   const apply = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
     if (key === 'companyId') {
       next.delete('businessUnitId');
-      if (value && !lookups.data?.people.some(person => person.companyId === value && person.id === owner)) next.delete('ownerId');
+      if (value && !filterPeople.some(person => person.companyId === value && person.id === owner)) next.delete('ownerId');
     }
     next.delete('page');
     setParams(next, { flushSync: true });
