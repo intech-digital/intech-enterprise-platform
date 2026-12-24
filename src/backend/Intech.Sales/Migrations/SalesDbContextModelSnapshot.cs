@@ -1331,6 +1331,65 @@ namespace Intech.Sales.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Intech.Sales.Domain.SalesFormDraft", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BusinessUnitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid?>("OpportunityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid?>("PromotedId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId");
+
+                    b.HasIndex("OpportunityId");
+
+                    b.HasIndex("BusinessUnitId", "CompanyId");
+
+                    b.HasIndex("UserId", "Kind", "OpportunityId", "UpdatedAt")
+                        .HasFilter("\"PromotedId\" IS NULL");
+
+                    b.ToTable("form_drafts", "sales", t =>
+                        {
+                            t.HasCheckConstraint("CK_form_draft_kind", "(\"Kind\" = 'Customer' AND \"OpportunityId\" IS NULL) OR (\"Kind\" IN ('Quote','Care') AND \"OpportunityId\" IS NOT NULL AND \"CompanyId\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_form_draft_scope", "\"BusinessUnitId\" IS NULL OR \"CompanyId\" IS NOT NULL");
+                        });
+                });
+
             modelBuilder.Entity("Intech.Sales.Domain.SalesHistory", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1737,6 +1796,31 @@ namespace Intech.Sales.Migrations
                         .HasForeignKey("OpportunityId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Sales.Domain.SalesFormDraft", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.Sales.Domain.Opportunity", null)
+                        .WithMany()
+                        .HasForeignKey("OpportunityId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.BuildingBlocks.Core.BusinessUnit", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessUnitId", "CompanyId")
+                        .HasPrincipalKey("Id", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Intech.Sales.Domain.SalesHistory", b =>

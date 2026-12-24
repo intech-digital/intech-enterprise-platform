@@ -21,6 +21,46 @@ public sealed class SalesDraftTests(CoreFixture f) : IClassFixture<CoreFixture>,
     private static DraftInput Partial(string name="Synthetic partial") => new(null,null,new(){{"name",name}});
     internal static DraftInput Full(OpportunityInput input) => new(input.CompanyId,input.BusinessUnitId,JsonSerializer.SerializeToElement(input,new JsonSerializerOptions(JsonSerializerDefaults.Web)).EnumerateObject().Where(p=>p.Name!="draftId").ToDictionary(p=>p.Name,p=>p.Value.ValueKind==JsonValueKind.Null?"":p.Value.ToString()));
     [Fact]
+    public async Task Customer_form_drafts_resume_privately_and_create_one_customer_on_concurrent_promotion()
+    {
+        const string path = "/api/sales/customer-drafts";
+        var owner = await f.User();
+        var other = await f.User("admin");
+        using var client = await f.Client(owner.Username, f.Initial);
+        using var otherClient = await f.Client(other.Username, f.Initial);
+        var customer = Customer(owner.Id);
+        var partial = new DraftInput(customer.CompanyId, null,
+            new() { ["companyId"] = customer.CompanyId.ToString(), ["name"] = customer.Name }, Guid.NewGuid());
+        var response = await client.PostAsJsonAsync(path, partial);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var draft = (await response.Content.ReadFromJsonAsync<SalesFormDraftView>())!;
+        Assert.Equal(draft.Id, (await client.GetFromJsonAsync<SalesFormDraftView>(path + "/latest"))!.Id);
+        Assert.Equal(draft.Id, (await (await client.PostAsJsonAsync(path, partial)).Content.ReadFromJsonAsync<SalesFormDraftView>())!.Id);
+        Assert.Equal(HttpStatusCode.NotFound, (await otherClient.GetAsync(path + "/" + draft.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await otherClient.GetAsync(path + "/latest")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SalesPlatformTests.Command(client, HttpMethod.Post,
+            path + "/" + draft.Id + "/promote", new { }, draft.Version)).StatusCode);
+        await using var db = Db();
+        Assert.False(await db.Customers.AnyAsync(row => row.TaxCode == customer.TaxCode));
+
+        var fields = JsonSerializer.SerializeToElement(customer, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            .EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ValueKind == JsonValueKind.Null ? "" : p.Value.ToString());
+        var full = new DraftInput(customer.CompanyId, customer.BusinessUnitId, fields);
+        var update = await SalesPlatformTests.Command(client, HttpMethod.Put, path + "/" + draft.Id, full, draft.Version);
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        var saved = (await update.Content.ReadFromJsonAsync<SalesFormDraftView>())!;
+        Assert.Equal(HttpStatusCode.PreconditionFailed,
+            (await SalesPlatformTests.Command(client, HttpMethod.Put, path + "/" + draft.Id, full, draft.Version)).StatusCode);
+        var promoted = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => SalesPlatformTests.Command(
+            client, HttpMethod.Post, path + "/" + draft.Id + "/promote", new { }, saved.Version)));
+        Assert.All(promoted, item => Assert.Equal(HttpStatusCode.OK, item.StatusCode));
+        var ids = await Task.WhenAll(promoted.Select(async item => (await item.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid()));
+        Assert.Single(ids.Distinct());
+        Assert.Equal(1, await db.Customers.CountAsync(row => row.TaxCode == customer.TaxCode));
+        Assert.Equal(HttpStatusCode.NoContent, (await client.GetAsync(path + "/latest")).StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<SalesFormDraftView>(path + "/" + draft.Id))!.Fields);
+    }
+    [Fact]
     public async Task Partial_drafts_persist_stale_autosave_conflicts_and_owner_only_visibility()
     {
         var u=await f.User();var admin=await f.User("admin");using var c=await f.Client(u.Username,f.Initial);using var other=await f.Client(admin.Username,f.Initial);

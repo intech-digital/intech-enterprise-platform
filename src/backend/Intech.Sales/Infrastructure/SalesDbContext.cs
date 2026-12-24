@@ -18,6 +18,7 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
     public DbSet<ImportRun> Imports => Set<ImportRun>();
     public DbSet<CareSummary> CareSummaries => Set<CareSummary>();
     public DbSet<AssistantUsage> AssistantUsage => Set<AssistantUsage>();
+    public DbSet<SalesFormDraft> FormDrafts => Set<SalesFormDraft>();
     protected override void OnModelCreating(ModelBuilder b)
     {
         Intech.Sales.Automation.AutomationModel.Configure(b);
@@ -27,6 +28,22 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
             e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<BusinessUnit>().WithMany().HasForeignKey(x => new { x.BusinessUnitId, x.CompanyId }).HasPrincipalKey(x => new { x.Id, x.CompanyId }).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Opportunity>().WithMany().HasForeignKey(x => x.PromotedOpportunityId).OnDelete(DeleteBehavior.Restrict); e.HasIndex(x => x.PromotedOpportunityId).IsUnique(); e.HasIndex(x => new { x.UserId, x.Discarded, x.UpdatedAt });
+        });
+        b.Entity<SalesFormDraft>(e =>
+        {
+            e.ToTable("form_drafts", "sales", t =>
+            {
+                t.HasCheckConstraint("CK_form_draft_scope", "\"BusinessUnitId\" IS NULL OR \"CompanyId\" IS NOT NULL");
+                t.HasCheckConstraint("CK_form_draft_kind", "(\"Kind\" = 'Customer' AND \"OpportunityId\" IS NULL) OR (\"Kind\" IN ('Quote','Care') AND \"OpportunityId\" IS NOT NULL AND \"CompanyId\" IS NOT NULL)");
+            });
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.Property(x => x.Payload).HasColumnType("jsonb");
+            e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<BusinessUnit>().WithMany().HasForeignKey(x => new { x.BusinessUnitId, x.CompanyId }).HasPrincipalKey(x => new { x.Id, x.CompanyId }).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Opportunity>().WithMany().HasForeignKey(x => x.OpportunityId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.UserId, x.Kind, x.OpportunityId, x.UpdatedAt }).HasFilter("\"PromotedId\" IS NULL");
         });
         // Existing Core tables are references, never recreated/owned by Sales migrations.
         b.Entity<CoreUser>().ToTable("users", "identity", t => t.ExcludeFromMigrations()).HasKey(x => x.Id);

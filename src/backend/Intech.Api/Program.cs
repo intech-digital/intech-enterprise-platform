@@ -66,6 +66,7 @@ builder.Services.AddScoped<SalesService>();
 builder.Services.AddScoped<ISalesService>(sp => sp.GetRequiredService<SalesService>());
 builder.Services.AddScoped<SalesReports>();
 builder.Services.AddScoped<OpportunityDrafts>();
+builder.Services.AddScoped<SalesFormDrafts>();
 builder.Services.AddSalesAutomation(builder.Environment.EnvironmentName);
 builder.Services.AddSingleton<ISalesAssistantProvider, DisabledSalesAssistant>();
 builder.Services.AddScoped<SalesAssistant>();
