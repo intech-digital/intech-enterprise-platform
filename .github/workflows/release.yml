@@ -1,106 +1,50 @@
-name: Private Release Candidate
+name: Private Sales Drafts Publication
 on:
   workflow_dispatch:
-    inputs:
-      version: {description: Approved release candidate, required: true, default: v0.1.0-rc.6, type: string}
-      source_sha: {description: Optional verified main ancestor for immutable partial-release resumption, required: false, default: '', type: string}
 permissions: {}
-concurrency: {group: private-release-publication, cancel-in-progress: false}
+concurrency:
+  group: manual-sales-form-drafts-publication
+  cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ${{ vars.INTECH_CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 30
-    permissions: {contents: write, packages: write, actions: read}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_VERSION: ${{ inputs.version }}
-      RELEASE_SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-      RELEASE_SOURCE_ROOT: release-source
+    if: github.repository == 'intech-digital/intech-enterprise-platform' && github.ref == 'refs/heads/ops/manual-sales-form-drafts-506a3cc'
+    runs-on: ${{ vars.INTECH_CI_RUNNER }}
+    timeout-minutes: 18
+    permissions: {contents: read, packages: write}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {persist-credentials: false}
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with: {node-version-file: .nvmrc}
-      - run: node tools/publish-release.cjs verify
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: 506a3cc45ad3df441d1d579bd6d34e3cb9c282c9
           persist-credentials: false
-          ref: ${{ env.RELEASE_SOURCE_SHA }}
-          path: release-source
-      - name: Collect sanitized evidence from exact-source trusted Packaging CI
+      - name: Build and publish images from the merged source
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: 506a3cc45ad3df441d1d579bd6d34e3cb9c282c9
         run: |
           set -euo pipefail
-          run_id=$(node -p "require('./artifacts/verified-ci-run.json').packagingRunId")
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --pattern 'packaging-evidence*' --dir artifacts/verified-ci
-          if [ "$RELEASE_VERSION" != v0.1.0-rc.1 ]; then
-            foundation_id=$(node -p "require('./artifacts/verified-ci-run.json').foundationRunId")
-            gh run download "$foundation_id" --repo "$GITHUB_REPOSITORY" --name backend-tests-evidence --name frontend-tests-evidence --dir artifacts/verified-ci
-          fi
-      - name: Load and tag the exact tested candidate
-        if: inputs.version == 'v0.1.0-rc.6'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(cat release-source/infrastructure/release/candidate-version)" = "$RELEASE_VERSION"
-          run_id=$(node -p "require('./artifacts/verified-ci-run.json').packagingRunId")
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name packaging-images --dir artifacts/image-bundle
-          (cd artifacts/image-bundle; sha256sum --check SHA256SUMS; docker image load --input images.tar.gz)
-          for target in api web worker maintenance; do
-            docker tag "intech-local/intech-$target:v0.1.0-rc.1" "ghcr.io/intech-digital/intech-$target:$RELEASE_SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          version="manual-$SOURCE"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/intech-registry.XXXXXX")
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rmdir "$DOCKER_CONFIG" 2>/dev/null || true' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for component in api worker maintenance web; do
+            visibility=$(gh api "orgs/intech-digital/packages/container/intech-$component" --jq .visibility)
+            test "$visibility" = private
+            existing=$(gh api --paginate "orgs/intech-digital/packages/container/intech-$component/versions?per_page=100" --jq '.[].metadata.container.tags[]?')
+            if printf '%s\n' "$existing" | grep -Fxq "$version"; then
+              printf '%s\n' "Refusing existing immutable release tag for $component" >&2
+              exit 1
+            fi
+            image="ghcr.io/intech-digital/intech-$component:$version"
+            if [ "$component" = web ]; then
+              docker build --platform linux/amd64 -f infrastructure/release/web.Dockerfile --build-arg "REVISION=$SOURCE" --build-arg "VERSION=$version" -t "$image" .
+            else
+              docker build --platform linux/amd64 --target "$component" -f infrastructure/release/backend.Dockerfile --build-arg "REVISION=$SOURCE" --build-arg "VERSION=$version" -t "$image" .
+            fi
+            docker push "$image"
+            immutable=$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -v prefix="ghcr.io/intech-digital/intech-$component@sha256:" 'index($0,prefix)==1{print;exit}')
+            test -n "$immutable"
+            printf 'MANUAL_RELEASE_IMAGE %s\n' "$immutable"
           done
-      - name: Build pinned release images with source revision
-        if: inputs.version != 'v0.1.0-rc.6'
-        shell: bash
-        run: |
-          set -euo pipefail
-          for target in api worker maintenance; do
-            docker build --target "$target" -f release-source/infrastructure/release/backend.Dockerfile --build-arg "REVISION=$RELEASE_SOURCE_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-$target:$RELEASE_SOURCE_SHA" release-source
-          done
-          docker build -f release-source/infrastructure/release/web.Dockerfile --build-arg "REVISION=$RELEASE_SOURCE_SHA" --build-arg "VERSION=$RELEASE_VERSION" -t "ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA" release-source
-      - name: Vulnerability gate and SBOM for exact release images
-        if: inputs.version != 'v0.1.0-rc.6'
-        run: node tools/scan-images.cjs ghcr.io/intech-digital/intech-api:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-web:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-worker:$RELEASE_SOURCE_SHA ghcr.io/intech-digital/intech-maintenance:$RELEASE_SOURCE_SHA
-      - name: Build, scan and archive Production dependency images
-        if: inputs.version == 'v0.1.0-rc.5'
-        shell: bash
-        run: |
-          set -euo pipefail
-          refs=()
-          for dependency in postgres redis storage; do
-            ref="intech-local/intech-$dependency:production-rc5-dependency"
-            docker build --platform linux/amd64 -f "release-source/infrastructure/release/$dependency.Dockerfile" -t "$ref" release-source
-            refs+=("$ref")
-          done
-          node tools/scan-images.cjs "${refs[@]}"
-          docker image save "${refs[@]}" | gzip -n > artifacts/production-dependencies.tar.gz
-      - name: Ephemeral registry login
-        shell: bash
-        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - run: node tools/publish-release.cjs publish
-      - name: Private prerelease and sanitized attachments
-        shell: bash
-        run: |
-          set -euo pipefail
-          attachments=(artifacts/release-manifest.json artifacts/intech-*-sbom.cdx.json artifacts/intech-*-vulnerabilities.json)
-          if [ "$RELEASE_VERSION" = v0.1.0-rc.5 ]; then attachments+=(artifacts/production-dependencies.tar.gz); fi
-          title="$RELEASE_VERSION — controlled deployment candidate"
-          notes=docs/operations/RELEASE-NOTES.md
-          if [ "$RELEASE_VERSION" = v0.1.0-rc.6 ]; then
-            title="$RELEASE_VERSION — controlled Staging candidate"
-            notes=release-source/docs/operations/RELEASE-NOTES.md
-          fi
-          gh release create "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SOURCE_SHA" --prerelease --title "$title" --notes-file "$notes" "${attachments[@]}"
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: release-evidence
-          retention-days: 14
-          path: |
-            artifacts/release-progress.json
-            artifacts/release-manifest.json
-            artifacts/intech-*-sbom.cdx.json
-            artifacts/intech-*-vulnerabilities.json
-      - if: always()
-        run: docker logout ghcr.io
