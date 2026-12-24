@@ -181,7 +181,7 @@ export function OpportunityDrawer({ create = false, returnTo = '/sales/opportuni
         </Box>
         {d.customerId && <Button component={RouterLink} to={'/sales/customers/' + d.customerId}>Mở khách hàng liên quan</Button>}
         <Divider sx={{ my: 1 }}/>
-        <RecordActions kind="opportunities" id={d.id} ownerId={d.ownerId} version={d.version} caps={caps.data}/>
+        <RecordActions kind="opportunities" id={d.id} companyId={d.companyId} businessUnitId={d.businessUnitId} ownerId={d.ownerId} version={d.version} caps={caps.data}/>
       </Panel>)}
       {selected === 'overview' && !editing && !!alerts?.length && <Panel title="Cảnh báo cần xử lý">
         <Stack component="ul" gap={.5} sx={{ m: 0, pl: 2.5 }}>

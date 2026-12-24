@@ -23,6 +23,49 @@ public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixtu
     public Task DisposeAsync() => Task.CompletedTask;
     private static CustomerInput Input(Guid owner) => SalesPlatformTests.CustomerInput(owner) with { TaxCode = Interlocked.Increment(ref sequence).ToString("D10", System.Globalization.CultureInfo.InvariantCulture) };
     [Fact]
+    public async Task Lookup_uses_business_unit_scope_and_includes_eligible_company_wide_owners_and_directors()
+    {
+        var manager = await f.User("manager", Co);
+        var eligible = await f.User(company: Co);
+        var sibling = await f.User(company: Co);
+        var wideOwner = await f.User(company: Co);
+        var otherCompany = await f.User(company: CoreBootstrap.CompanyId("INSTI"));
+        var unit = new BusinessUnit { CompanyId = Co, Code = "TEAM-A", Name = "Synthetic Unit A" };
+        var siblingUnit = new BusinessUnit { CompanyId = Co, Code = "TEAM-B", Name = "Synthetic Unit B" };
+        await using (var db = f.Db())
+        {
+            db.BusinessUnits.AddRange(unit, siblingUnit);
+            var ids = new[] { manager.Id, eligible.Id, sibling.Id };
+            foreach (var grant in await db.Memberships.Where(row => ids.Contains(row.UserId)).ToArrayAsync())
+                grant.BusinessUnitId = grant.UserId == sibling.Id ? siblingUnit.Id : unit.Id;
+            Assert.False(await db.Memberships.AnyAsync(row => row.UserId == f.Director));
+            await db.SaveChangesAsync();
+        }
+
+        using var client = await f.Client(manager.Username, f.Initial);
+        var lookup = await client.GetFromJsonAsync<JsonElement>("/api/sales/lookups");
+        Assert.Equal(unit.Id, Assert.Single(lookup.GetProperty("units").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal(0, lookup.GetProperty("currentUser").GetProperty("companyWideIds").GetArrayLength());
+        var people = lookup.GetProperty("people").EnumerateArray().ToDictionary(row => row.GetProperty("id").GetGuid());
+        Assert.Contains(manager.Id, people.Keys);
+        Assert.Contains(eligible.Id, people.Keys);
+        Assert.Contains(wideOwner.Id, people.Keys);
+        Assert.Equal(JsonValueKind.Null, people[f.Director].GetProperty("businessUnitId").ValueKind);
+        Assert.DoesNotContain(sibling.Id, people.Keys);
+        Assert.DoesNotContain(otherCompany.Id, people.Keys);
+
+        var input = Input(eligible.Id) with { BusinessUnitId = unit.Id };
+        var response = await client.PostAsJsonAsync("/api/sales/customers", input);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var customer = (await response.Content.ReadFromJsonAsync<Customer>())!;
+        var opportunity = SalesPlatformTests.OpportunityInput(customer, f.Director) with { BusinessUnitId = unit.Id };
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/sales/opportunities", opportunity)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/sales/customers", Input(sibling.Id) with { BusinessUnitId = unit.Id })).StatusCode);
+        using var sale = await f.Client(eligible.Username, f.Initial);
+        Assert.Equal(HttpStatusCode.Forbidden, (await sale.PostAsJsonAsync("/api/sales/customers", Input(wideOwner.Id) with { BusinessUnitId = unit.Id })).StatusCode);
+    }
+
+    [Fact]
     public async Task Historical_owner_names_are_visible_in_scope_without_becoming_assignable()
     {
         var owner = await f.User(active: false);

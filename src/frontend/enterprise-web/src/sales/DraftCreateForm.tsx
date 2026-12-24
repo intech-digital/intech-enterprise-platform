@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Box, Button, Stack } from '@mui/material';
 import { useQueryClient } from '@tanstack/react-query';
 import { Fields, QueryState, type FieldSpec } from './shared';
-import { useDraftSession } from './opportunities/DraftSession';
+import { useDraftSession, type DraftScopeFilter } from './opportunities/DraftSession';
 
 type Values = Record<string, string>;
 
-export default function DraftCreateForm({ initial, fields, base, label, submit, parentVersion, onSaved, onClose }: {
+export default function DraftCreateForm({ initial, fields, base, label, submit, parentVersion, onSaved, onClose, normalizeRestored, changeValues, scopeFilter }: {
   initial: Values;
   fields: FieldSpec[] | ((values: Values) => FieldSpec[]);
   base: string;
@@ -15,12 +15,17 @@ export default function DraftCreateForm({ initial, fields, base, label, submit, 
   parentVersion?: number;
   onSaved: () => void;
   onClose?: () => void;
+  normalizeRestored?: (values: Values) => Values;
+  changeValues?: (values: Values, key: string, value: string) => Values;
+  scopeFilter?: DraftScopeFilter;
 }) {
   const [values, setValues] = useState(initial);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const cache = useQueryClient();
-  const draft = useDraftSession(values, setValues, true, { base, label, linkDraft: parentVersion == null });
+  const draft = useDraftSession(values, setValues, true, { base, label, linkDraft: parentVersion == null, normalizeRestored, scopeFilter });
+  const specs = typeof fields === 'function' ? fields(values) : fields;
+  const unavailable = specs.some(field => field.required && field.disabled && !values[field.name]);
 
   const run = async (action: () => Promise<void>) => {
     setPending(true);
@@ -32,7 +37,7 @@ export default function DraftCreateForm({ initial, fields, base, label, submit, 
 
   return <Stack component="form" gap={2} onSubmit={event => {
     event.preventDefault();
-    if (!draft.ready || pending) return;
+    if (!draft.ready || pending || unavailable) return;
     void run(async () => {
       await draft.promote({ parentVersion }, parentVersion != null);
       await cache.invalidateQueries({ queryKey: ['sales'] });
@@ -41,12 +46,12 @@ export default function DraftCreateForm({ initial, fields, base, label, submit, 
   }}>
     {draft.ui}
     {draft.ready && <Box component="fieldset" disabled={pending} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
-      <Fields specs={typeof fields === 'function' ? fields(values) : fields} values={values} onChange={(key, value) =>
-        setValues(old => ({ ...old, [key]: value, ...(key === 'companyId' ? { businessUnitId: '' } : {}) }))}/>
+      <Fields specs={specs} values={values} onChange={(key, value) =>
+        setValues(old => changeValues?.(old, key, value) ?? { ...old, [key]: value })}/>
     </Box>}
     <QueryState error={error}/>
     <Stack direction="row" gap={1} flexWrap="wrap">
-      {draft.ready && <Button type="submit" variant="contained" color="success" disabled={pending}>{pending ? 'Đang lưu…' : submit}</Button>}
+      {draft.ready && <Button type="submit" variant="contained" color="success" disabled={pending || unavailable}>{pending ? 'Đang lưu…' : submit}</Button>}
       {onClose && <Button type="button" disabled={pending} onClick={() => {
         if (!draft.dirty) { onClose(); return; }
         void run(async () => { await draft.save(); onClose(); });

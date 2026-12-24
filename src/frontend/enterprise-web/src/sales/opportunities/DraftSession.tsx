@@ -15,6 +15,7 @@ export interface DraftView {
 }
 
 type Fields = Record<string, string>;
+export type DraftScopeFilter = { companyId: string | null; businessUnitId: string | null };
 const signature = (fields: Fields) => JSON.stringify(Object.keys(fields).sort().map(key => [key, fields[key]]));
 const payload = (fields: Fields) => ({ companyId: fields.companyId || null, businessUnitId: fields.businessUnitId || null, fields });
 const transient = (error: Error) => error instanceof TypeError || error.name === 'TimeoutError' || error instanceof CoreError && (error.status === 429 || error.status >= 500);
@@ -28,18 +29,20 @@ function creationId() {
 }
 
 export function useDraftSession(values: Fields, restore: (fields: Fields) => void, enabled: boolean, {
-  base = '/drafts', linkDraft = true, label = 'cơ hội',
-}: { base?: string; linkDraft?: boolean; label?: string } = {}) {
+  base = '/drafts', linkDraft = true, label = 'cơ hội', normalizeRestored, scopeFilter,
+}: { base?: string; linkDraft?: boolean; label?: string; normalizeRestored?: (fields: Fields) => Fields; scopeFilter?: DraftScopeFilter } = {}) {
   const [params, setParams] = useSearchParams();
   const requested = linkDraft ? params.get('draft') : null;
   const fresh = linkDraft && params.has('fresh');
-  const company = linkDraft ? params.get('companyId') : null;
-  const unit = linkDraft ? params.get('businessUnitId') : null;
+  const company = linkDraft ? scopeFilter ? scopeFilter.companyId : params.get('companyId') : null;
+  const unit = linkDraft ? scopeFilter ? scopeFilter.businessUnitId : params.get('businessUnitId') : null;
   const initial = useRef(values);
   const latest = useRef(values);
   latest.current = values;
   const restoreRef = useRef(restore);
   restoreRef.current = restore;
+  const normalizeRef = useRef(normalizeRestored);
+  normalizeRef.current = normalizeRestored;
   const identity = useRef<DraftView | null>(null);
   const firstWrite = useRef<{ key: string; fields: Fields } | null>(null);
   const confirmed = useRef(signature(values));
@@ -73,8 +76,8 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
         const fields = { ...initial.current, ...draft.fields };
         identity.current = draft;
         confirmed.current = signature(fields);
-        latest.current = fields;
-        restoreRef.current(fields);
+        latest.current = normalizeRef.current?.(fields) ?? fields;
+        restoreRef.current(latest.current);
         setSavedAt(draft.updatedAt);
         setRestored(true);
         if (linkDraft && !requested) setParams(old => {
@@ -209,10 +212,10 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
     const fields = { ...initial.current, ...draft.fields };
     identity.current = draft;
     firstWrite.current = null;
-    latest.current = fields;
+    latest.current = normalizeRef.current?.(fields) ?? fields;
     confirmed.current = signature(fields);
     conflict.current = false;
-    restoreRef.current(fields);
+    restoreRef.current(latest.current);
     setSavedAt(draft.updatedAt);
     setError(null);
   };
