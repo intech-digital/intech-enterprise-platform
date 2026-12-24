@@ -6,6 +6,7 @@ import { useCatalogs, useSalesQuery, uploadSalesFile } from '../api';
 import { CommandForm, DataTable, Panel, QueryState, useCommand, useNames, type FieldSpec } from '../shared';
 import { businessDate, money, vietnamToday } from '../money';
 import DraftCreateForm from '../DraftCreateForm';
+import { ownersForScope } from '../formScope';
 
 export function QuoteSection({ detail, capabilities }: { detail: OpportunityDetail; capabilities: Capabilities }) {
   const d = detail.opportunity; const [editing, setEditing] = useState<{ quote: Quote | null; version: number } | null>(null); const [deleting, setDeleting] = useState<{ id: string; version: number } | null>(null); const command = useCommand(() => setDeleting(null));
@@ -40,13 +41,17 @@ function QuoteFiles({ opportunity: d, quote: q, writable }: { opportunity: Oppor
 }
 export function CareSection({ detail, capabilities }: { detail: OpportunityDetail; capabilities: Capabilities }) {
   const d = detail.opportunity; const catalog = useCatalogs(); const names = useNames(); const [editing, setEditing] = useState<{ care: Care | null; version: number } | null>(null);
-  const people = [...new Map((names.lookup.data?.people || []).filter(p => p.role !== 'viewer' && p.companyId === d.companyId && (!p.businessUnitId || p.businessUnitId === d.businessUnitId)).map(p => [p.id, { value: p.id, label: p.displayName }])).values()];
+  const lookup = names.lookup.data;
+  const people = lookup ? ownersForScope(lookup, d.companyId, d.businessUnitId) : [];
+  const creator = lookup?.currentUser.id;
+  const defaultResponsible = people.some(person => person.value === creator) ? creator :
+    people.find(person => person.value === d.ownerId)?.value;
   const specs: FieldSpec[] = [{ name: 'date', label: 'Ngày chăm sóc', type: 'date', required: true }, { name: 'type', label: 'Hình thức chăm sóc', type: 'select', required: true, options: catalog.data?.activities.map(s => ({ value: s, label: s })) }, { name: 'responsibleId', label: 'Người thực hiện', type: 'select', required: true, options: people }, { name: 'completed', label: 'Trạng thái hoạt động', type: 'select', required: true, options: [{ value: 'false', label: 'Đang chờ thực hiện' }, { value: 'true', label: 'Đã hoàn thành' }] }, { name: 'content', label: 'Nội dung / kết quả chăm sóc', type: 'textarea', required: true, wide: true }, { name: 'nextAction', label: 'Việc tiếp theo', wide: true }, { name: 'nextDate', label: 'Hạn việc tiếp theo', type: 'date' }];
   const close = () => setEditing(null);
   const care = editing?.care;
   const initial = {
     date: care?.date || vietnamToday(), type: care?.type || catalog.data?.activities[0] || '',
-    responsibleId: care?.responsibleId || d.ownerId || '', content: care?.content || '',
+    responsibleId: care?.responsibleId || defaultResponsible || '', content: care?.content || '',
     nextAction: care?.nextAction || '', nextDate: care?.nextDate || '', completed: String(care?.completed || false),
   };
   const creating = editing != null && !care;
@@ -60,7 +65,9 @@ export function CareSection({ detail, capabilities }: { detail: OpportunityDetai
         initial={initial} specs={specs} transform={values => ({ ...values, completed: values.completed === 'true', nextDate: values.nextDate || null })}
         submit="Lưu chăm sóc" continueInSession onSaved={close} onClose={close}/> :
         <DraftCreateForm initial={initial} fields={specs} base={'/opportunities/' + d.id + '/care-drafts'}
-          parentVersion={editing.version} label="chăm sóc" submit="Lưu chăm sóc" onSaved={close} onClose={close}/>}
+          parentVersion={editing.version} label="chăm sóc" submit="Lưu chăm sóc" onSaved={close} onClose={close}
+          normalizeRestored={values => people.some(person => person.value === values.responsibleId)
+            ? values : { ...values, responsibleId: defaultResponsible || '' }}/>}
     </Panel>}
     <Panel title="Lịch sử chăm sóc">
       <DataTable rows={detail.cares} label="Các lần chăm sóc" columns={[
