@@ -1,13 +1,20 @@
 import ListFilters from '../ListFilters';
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink, Outlet, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Chip, Collapse, Divider, Drawer, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { salesApi, useCapabilities, useCatalogs, useLookups, useSalesQuery, queryString } from '../api';
+import { useCapabilities, useCatalogs, useLookups, useSalesQuery, queryString } from '../api';
 import type { Customer, CustomerInput, Lookups, Page, Opportunity } from '../contracts';
-import { DataTable, DetailLink, Fields, Heading, HistoryPanel, Pager, Panel, QueryState, RecordActions, sourceLabels, Stage, toValues, useNames, type FieldSpec } from '../shared';
+import { CommandForm, DataTable, DetailLink, Heading, HistoryPanel, Pager, Panel, QueryState, RecordActions, sourceLabels, Stage, toValues, useNames, type FieldSpec } from '../shared';
 import { businessDate, compactMoney, money } from '../money';
 import { useUrlFilter } from '../liveFilters';
+import DraftCreateForm from '../DraftCreateForm';
+
+function customerListParams(params: URLSearchParams) {
+  const filters = new URLSearchParams(params);
+  filters.delete('draft');
+  filters.delete('fresh');
+  return filters;
+}
 
 interface CustomerRow extends Pick<Customer, 'id' | 'name' | 'taxCode' | 'companyId' | 'ownerId' | 'industry' | 'region' | 'source'> {
   summary?: { phone: string; contactName: string; contactPhone: string; sourceDetail: string; open: number; openValue: string; won: number; overdue: boolean | null } | null;
@@ -31,7 +38,8 @@ export default function Customers() {
   const catalog = useCatalogs();
   const caps = useCapabilities();
   const names = useNames();
-  const filters = { ...Object.fromEntries(params), page, size: 15, sort, includeSummary: true };
+  const listParams = customerListParams(params);
+  const filters = { ...Object.fromEntries(listParams), page, size: 15, sort, includeSummary: true };
   const query = useSalesQuery<Page<CustomerRow>>(['customers', filters], '/customers' + queryString(filters));
   const filter = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -51,7 +59,7 @@ export default function Customers() {
           ] as const).map(([key, label, values]) => <TextField key={key} select label={label} value={params.get(key) || ''} onChange={event => filter(key, event.target.value)} sx={{ minWidth: 145, maxWidth: '100%' }}>
             <MenuItem value="">Tất cả</MenuItem>{values?.map(value => <MenuItem key={value} value={value}>{key === 'source' ? sourceLabels[value] || value : value}</MenuItem>)}
           </TextField>)}
-          {caps.data?.canCreate && <Button variant="contained" color="success" component={RouterLink} to={{ pathname: 'new', search: params.toString() }}>Thêm khách hàng</Button>}
+          {caps.data?.canCreate && <Button variant="contained" color="success" component={RouterLink} to={{ pathname: 'new', search: listParams.toString() }}>Thêm khách hàng</Button>}
         </Stack>}/>
         <Stack direction="row" gap={1.5} alignItems="center" justifyContent="space-between" flexWrap="wrap">
           <Typography variant="body2" color="text.secondary">{query.data ? `${query.data.total} khách hàng` : ''}</Typography>
@@ -71,7 +79,7 @@ export default function Customers() {
         <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
         {query.data && <>
           <DataTable rows={query.data.items} label="Danh sách khách hàng" highlight={row => row.summary?.overdue === true} columns={[
-            { label: 'Tên công ty', render: row => <><DetailLink to={row.id + queryString(Object.fromEntries(params))}>{row.name}</DetailLink>
+            { label: 'Tên công ty', render: row => <><DetailLink to={row.id + queryString(Object.fromEntries(listParams))}>{row.name}</DetailLink>
               <Typography variant="caption" display="block" color="text.secondary">{[row.summary?.contactName, row.summary?.contactPhone].filter(Boolean).join(' · ')}</Typography>
               {row.summary?.overdue && <Typography variant="caption" color="error.dark">Có cơ hội quá hạn hoặc chậm</Typography>}</> },
             { label: 'Đơn vị', render: row => <Chip label={names.company(row.companyId)} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.dark', fontWeight: 600 }}/> },
@@ -95,19 +103,26 @@ export default function Customers() {
 export function CustomerDrawer({ create = false }: { create?: boolean }) {
   const { id = '' } = useParams(); const navigate = useNavigate(); const [params] = useSearchParams(); const [editing, setEditing] = useState(create); const lookup = useLookups(); const catalogs = useCatalogs(); const caps = useCapabilities(create ? undefined : 'customers', create ? undefined : id);
   const customer = useSalesQuery<Customer>(['customer', id], '/customers/' + id, !create); const related = useSalesQuery<Page<Opportunity>>(['customer-opportunities', id], '/opportunities' + queryString({ customerId: id, page: 1, size: 10 }), !create);
-  const close = () => navigate({ pathname: '/sales/customers', search: params.toString() }); const d = customer.data;
+  const close = () => navigate({ pathname: '/sales/customers', search: customerListParams(params).toString() }); const d = customer.data;
   if (create && !caps.data) return <QueryState pending error={caps.error}/>;
   if (create && !caps.data?.canCreate) return <Alert severity="error">Bạn chỉ có quyền xem; không thể tạo khách hàng.</Alert>;
   return <Drawer anchor="right" open onClose={close} slotProps={{ paper: { sx: { width: { xs: '100%', md: 760 }, bgcolor: 'background.default' } } }}><Stack sx={{ minHeight: '100%' }}><Box sx={{ p: 2, bgcolor: 'white', borderBottom: '1px solid', borderColor: 'divider', position: 'sticky', top: 0, zIndex: 2 }}><Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}><Typography variant="h6" component="h2">{create ? 'Thêm khách hàng' : d?.name || 'Chi tiết khách hàng'}</Typography><Button onClick={close}>Đóng</Button></Stack>{d && <Typography variant="caption" color="text.secondary">{d.taxCode} · {businessDate(d.updatedAt)}</Typography>}</Box><Stack gap={2} p={2}><QueryState pending={lookup.isPending || catalogs.isPending || (!create && customer.isPending)} error={customer.error || lookup.error || catalogs.error}/>{lookup.data && catalogs.data && (create || d) && (editing ? <CustomerEditor customer={d} lookups={lookup.data} catalogs={catalogs.data} onSaved={() => { if (create) close(); else setEditing(false); }}/>: d && <><Panel title="Thông tin khách hàng" action={caps.data?.canEdit && <Button onClick={() => setEditing(true)}>Sửa khách hàng</Button>}><Box component="dl" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, m: 0 }}>{[['Mã số thuế', d.taxCode], ['Điện thoại', d.phone], ['Địa chỉ', d.address], ['Lĩnh vực', d.industry], ['Khu vực', d.region], ['Nguồn', sourceLabels[d.source]], ['Chi tiết nguồn', d.sourceDetail], ['Đầu mối liên hệ', d.contactName], ['Chức vụ', d.contactPosition], ['Điện thoại liên hệ', d.contactPhone], ['Email', d.email], ['Ghi chú', d.note]].map(([label, value]) => <Box key={label} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}><Typography component="dt" variant="caption" color="text.secondary">{label}</Typography><Typography component="dd" sx={{ m: 0, fontSize: 14 }}>{value || '—'}</Typography></Box>)}</Box><Divider sx={{ my: 2 }}/>{caps.data && <RecordActions kind="customers" id={d.id} ownerId={d.ownerId} version={d.version} caps={caps.data}/>}</Panel><Panel title="Cơ hội liên quan" action={<Button component={RouterLink} to={'/sales/opportunities?customerId=' + d.id}>Xem tất cả</Button>}><QueryState pending={related.isPending} error={related.error}/>{related.data && <DataTable rows={related.data.items} columns={[{ label: 'Cơ hội', render: o => <DetailLink to={'/sales/opportunities/' + o.id}>{o.name}</DetailLink> }, { label: 'Giai đoạn', render: o => <Stage value={o.stage}/> }, { label: 'Giá trị', render: o => money(o.value), right: true }]}/>}</Panel><HistoryPanel kind="customers" id={d.id}/></>)}{editing && !create && <Button onClick={() => { setEditing(false); void customer.refetch(); }}>Đóng biểu mẫu, tải bản mới để đối chiếu</Button>}</Stack></Stack></Drawer>;
 }
 function CustomerEditor({ customer, lookups, catalogs, onSaved }: { customer?: Customer; lookups: Lookups; catalogs: { sources: string[]; industries: string[]; regions: string[] }; onSaved: () => void }) {
-  const [version] = useState(customer?.version); const [values, setValues] = useState<Record<string, string>>(() => customer ? toValues(customerPayload(toValues(customer))) : { companyId: lookups.companies[0]?.id || '', businessUnitId: lookups.units.some(b => b.id === lookups.people.find(p => p.id === lookups.currentUser.id)?.businessUnitId) ? lookups.people.find(p => p.id === lookups.currentUser.id)?.businessUnitId || '' : '', ownerId: lookups.currentUser.id, name: '', taxCode: '', phone: '', address: '', industry: '', region: '', source: '', sourceDetail: '', contactName: '', contactPosition: '', contactPhone: '', email: '', note: '' });
-  const specs: FieldSpec[] = [{ name: 'name', label: 'Tên khách hàng', required: true, wide: true }, { name: 'taxCode', label: 'Mã số thuế', required: true }, { name: 'phone', label: 'Điện thoại', required: true }, ...scopeFields(lookups, values, !!customer), { name: 'industry', label: 'Lĩnh vực', required: true, type: 'select', options: [...new Set([...catalogs.industries, values.industry].filter(Boolean))].map(s => ({ value: s, label: s })) }, { name: 'region', label: 'Khu vực', required: true, type: 'select', options: [...new Set([...catalogs.regions, values.region].filter(Boolean))].map(s => ({ value: s, label: s })) }, { name: 'source', label: 'Nguồn khách hàng', required: true, type: 'select', options: catalogs.sources.map(s => ({ value: s, label: sourceLabels[s] || s })) }, { name: 'sourceDetail', label: 'Chi tiết nguồn / website' }, { name: 'address', label: 'Địa chỉ', required: true, wide: true }, { name: 'contactName', label: 'Đầu mối liên hệ', required: true }, { name: 'contactPosition', label: 'Chức vụ', required: true }, { name: 'contactPhone', label: 'Điện thoại liên hệ', required: true }, { name: 'email', label: 'Email', required: true, type: 'email' }, { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true }];
-  // Scope controls affect option lists before submission; payload remains the explicit CustomerInput contract.
-  return <Panel title={customer ? 'Sửa thông tin khách hàng' : 'Thông tin khách hàng mới'}><CustomerEditForm initial={values} specs={specs} version={version} path={'/customers' + (customer ? '/' + customer.id : '')} create={!customer} onSaved={onSaved} scopeChange={(k, v) => setValues(old => ({ ...old, [k]: v }))}/></Panel>;
-}
-function CustomerEditForm({ initial, specs, version, path, create, onSaved, scopeChange }: { initial: Record<string, string>; specs: FieldSpec[]; version?: number; path: string; create: boolean; onSaved: () => void; scopeChange: (k: string, v: string) => void }) {
-  // Keep the submitted version fixed for the life of this editor, including background refetches.
-  const [values, setValues] = useState(initial); const [error, setError] = useState<Error | null>(null); const [pending, setPending] = useState(false); const cache = useQueryClient();
-  return <Stack component="form" gap={2} onSubmit={async e => { e.preventDefault(); setPending(true); setError(null); try { await salesApi(path, create ? 'POST' : 'PUT', customerPayload(values), version); await cache.invalidateQueries({ queryKey: ['sales'] }); onSaved(); } catch (err) { setError(err instanceof Error ? err : new Error('Không lưu được dữ liệu')); } finally { setPending(false); } }}><Fields specs={specs} values={values} onChange={(k, v) => { setValues(old => ({ ...old, [k]: v, ...(k === 'companyId' ? { businessUnitId: '' } : {}) })); scopeChange(k, v); }}/><QueryState error={error}/><Button type="submit" variant="contained" disabled={pending}>{pending ? 'Đang lưu…' : create ? 'Tạo khách hàng' : 'Lưu khách hàng'}</Button>{error && <Alert severity="info">Nội dung nhập vẫn được giữ. Không có thay đổi nào được ghi đè khi yêu cầu thất bại.</Alert>}</Stack>;
+  const [params] = useSearchParams();
+  const preferredCompany = lookups.companies.find(company => company.id === params.get('companyId')) ?? lookups.companies[0];
+  const companyId = preferredCompany?.id || '';
+  const ownScope = lookups.people.find(person => person.id === lookups.currentUser.id && person.companyId === companyId);
+  const preferredUnit = params.get('businessUnitId') || ownScope?.businessUnitId;
+  const businessUnitId = lookups.units.find(unit => unit.companyId === companyId && unit.id === preferredUnit)?.id || '';
+  const initial = customer ? toValues(customerPayload(toValues(customer))) : {
+    companyId, businessUnitId, ownerId: lookups.currentUser.id, name: '', taxCode: '', phone: '', address: '',
+    industry: '', region: '', source: '', sourceDetail: '', contactName: '', contactPosition: '', contactPhone: '', email: '', note: '',
+  };
+  const specs = (values: Record<string, string>): FieldSpec[] => [{ name: 'name', label: 'Tên khách hàng', required: true, wide: true }, { name: 'taxCode', label: 'Mã số thuế', required: true }, { name: 'phone', label: 'Điện thoại', required: true }, ...scopeFields(lookups, values, !!customer), { name: 'industry', label: 'Lĩnh vực', required: true, type: 'select', options: [...new Set([...catalogs.industries, values.industry].filter(Boolean))].map(s => ({ value: s, label: s })) }, { name: 'region', label: 'Khu vực', required: true, type: 'select', options: [...new Set([...catalogs.regions, values.region].filter(Boolean))].map(s => ({ value: s, label: s })) }, { name: 'source', label: 'Nguồn khách hàng', required: true, type: 'select', options: catalogs.sources.map(s => ({ value: s, label: sourceLabels[s] || s })) }, { name: 'sourceDetail', label: 'Chi tiết nguồn / website' }, { name: 'address', label: 'Địa chỉ', required: true, wide: true }, { name: 'contactName', label: 'Đầu mối liên hệ', required: true }, { name: 'contactPosition', label: 'Chức vụ', required: true }, { name: 'contactPhone', label: 'Điện thoại liên hệ', required: true }, { name: 'email', label: 'Email', required: true, type: 'email' }, { name: 'note', label: 'Ghi chú', type: 'textarea', wide: true }];
+  return <Panel title={customer ? 'Sửa thông tin khách hàng' : 'Thông tin khách hàng mới'}>
+    {customer ? <CommandForm initial={initial} specs={specs(initial)} version={customer.version} path={'/customers/' + customer.id}
+      submit="Lưu khách hàng" transform={customerPayload} onSaved={onSaved}/> :
+      <DraftCreateForm initial={initial} fields={specs} base="/customer-drafts" label="khách hàng" submit="Tạo khách hàng" onSaved={onSaved}/>}
+  </Panel>;
 }

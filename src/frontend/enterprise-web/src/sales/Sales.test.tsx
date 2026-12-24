@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { clearCsrf, CoreError } from '../core-api';
 import { CommandForm, Fields } from './shared';
@@ -13,6 +13,9 @@ import type { Capabilities, Opportunity, OpportunityDetail } from './contracts';
 afterEach(() => { vi.unstubAllGlobals(); clearCsrf(); });
 const caps: Capabilities = { canCreate: true, canEdit: true, canArchive: true, canRestore: false, canReassign: false, canCorrectResult: true, canManageTargets: false, canTransfer: false, canEvaluate: true, canSurvey: false, transitions: [] };
 function harness(ui: React.ReactNode, cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })) { return <QueryClientProvider client={cache}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>; }
+function draftHarness(ui: React.ReactNode, cache = new QueryClient()) {
+  return <QueryClientProvider client={cache}><RouterProvider router={createMemoryRouter([{ path: '/', element: ui }])}/></QueryClientProvider>;
+}
 test('money preserves the JSON source before Number rounds it and formats exact VND', () => {
   const result = decodeSalesJson('{"value":9007199254740993.01,"version":3,"months":[9007199254740993.01,0.1],"count":2}') as { value: string; version: number; months: string[] };
   expect(result.value).toBe('9007199254740993.01'); expect(result.months).toEqual(['9007199254740993.01','0.1']); expect(result.version).toBe(3); expect(money(result.value)).toBe('9.007.199.254.740.993,01 ₫'); expect(money('0')).toBe('0 ₫');
@@ -37,10 +40,28 @@ test('pipeline renders only server actions and cannot enable a failed prerequisi
   expect(screen.getByRole('button', { name: 'Chuyển sang: Khảo sát' })).toBeDisabled(); expect(screen.getByText('Cần đánh giá theo dự án')).toBeVisible(); expect(screen.queryByRole('button', { name: /Trúng/ })).not.toBeInTheDocument();
 });
 test('quotation submission sends the exact decimal string and parent version with CSRF', async () => {
-  let received: Record<string,unknown> | null = null; let version = ''; vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (url.endsWith('/csrf')) return new Response('{"token":"synthetic-csrf"}'); received = JSON.parse(String(init?.body)) as Record<string,unknown>; version = (init?.headers as Record<string,string>)['If-Match']; expect((init?.headers as Record<string,string>)['X-CSRF-TOKEN']).toBe('synthetic-csrf'); return new Response('{"version":4}'); }));
+  let received: Record<string, unknown> | undefined;
+  let promotion: Record<string, unknown> | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/csrf')) return new Response('{"token":"synthetic-csrf"}');
+    if (url.includes('/quote-drafts/latest')) return new Response(null, { status: 204 });
+    expect((init?.headers as Record<string,string>)['X-CSRF-TOKEN']).toBe('synthetic-csrf');
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    if (url.endsWith('/promote')) {
+      expect((init?.headers as Record<string,string>)['If-Match']).toBe('"4"');
+      promotion = body;
+      return new Response('{"id":"synthetic"}');
+    }
+    received = body.fields as Record<string, unknown>;
+    return new Response('{"id":"quote","version":4,"updatedAt":"2026-12-20T00:00:00Z"}');
+  }));
   const detail = { opportunity: { id: 'synthetic', version: 3, quoteNo: '', quoteValue: '0', quoteDate: null }, quotes: [], cares: [], intake: {} } as unknown as OpportunityDetail;
-  render(harness(<QuoteSection detail={detail} capabilities={caps}/>)); fireEvent.click(screen.getByRole('button', { name: 'Thêm lần báo giá' })); fireEvent.change(screen.getByLabelText(/Giá trị báo giá/), { target: { value: '9007199254740993.01' } }); fireEvent.click(screen.getByRole('button', { name: 'Lưu báo giá' }));
-  await waitFor(() => expect(received).not.toBeNull()); expect(received).toMatchObject({ amount: '9007199254740993.01' }); expect(version).toBe('"3"');
+  render(draftHarness(<QuoteSection detail={detail} capabilities={caps}/>));
+  fireEvent.click(screen.getByRole('button', { name: 'Thêm lần báo giá' }));
+  fireEvent.change(await screen.findByLabelText(/Giá trị báo giá/), { target: { value: '9007199254740993.01' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu báo giá' }));
+  await waitFor(() => expect(promotion).toEqual({ parentVersion: 3 }));
+  expect(received).toMatchObject({ amount: '9007199254740993.01' });
 });
 test('Sales query cache keys isolate accounts after a session changes', async () => {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cache.setQueryData(['session'], { user: { id: 'user-b', mustChangePassword: false }, memberships: [] }); cache.setQueryData(['sales','user-a','customers'], { name: 'Private A' });
@@ -50,24 +71,31 @@ test('Sales query cache keys isolate accounts after a session changes', async ()
 });
 
 test('care submission preserves responsible ID, pending state, next date and parent version', async () => {
-  let body: Record<string,unknown> | undefined; let version='';
+  let body: Record<string,unknown> | undefined; let promotion: Record<string,unknown> | undefined;
   vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
     if(url.endsWith('/csrf'))return new Response('{"token":"synthetic-csrf"}');
-    if(init?.method==='POST'){body=JSON.parse(String(init.body)) as Record<string,unknown>;version=(init.headers as Record<string,string>)['If-Match'];return new Response('{}');}
+    if(url.includes('/care-drafts/latest')) return new Response(null, {status:204});
+    if(init?.method==='POST'){
+      const input=JSON.parse(String(init.body)) as Record<string,unknown>;
+      if(url.endsWith('/promote')){promotion=input;return new Response('{"id":"synthetic"}');}
+      body=input.fields as Record<string,unknown>;
+      return new Response('{"id":"care","version":2,"updatedAt":"2026-12-20T00:00:00Z"}');
+    }
     if(url.endsWith('/catalogs'))return new Response('{"activities":["Gọi điện"]}');
     if(url.endsWith('/lookups'))return new Response('{"companies":[],"units":[],"currentUser":{"id":"owner"},"people":[{"id":"owner","displayName":"Synthetic Sale","role":"sale","companyId":"co","businessUnitId":null}]}');
     return new Response('{"user":{"id":"owner","mustChangePassword":false},"memberships":[]}');
   }));
   const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  render(harness(<CareSection detail={{opportunity:{id:'synthetic',version:7,ownerId:'owner',companyId:'co',businessUnitId:null,nextAction:'',nextDate:null},cares:[]} as unknown as OpportunityDetail} capabilities={caps}/>,cache));
+  render(draftHarness(<CareSection detail={{opportunity:{id:'synthetic',version:7,ownerId:'owner',companyId:'co',businessUnitId:null,nextAction:'',nextDate:null},cares:[]} as unknown as OpportunityDetail} capabilities={caps}/>,cache));
   await waitFor(()=>expect(cache.getQueryData(['sales','owner','catalogs'])).toBeDefined());
   await waitFor(()=>expect(cache.getQueryData(['sales','owner','lookups'])).toBeDefined());
   fireEvent.click(screen.getByRole('button',{name:'Thêm chăm sóc'}));
-  fireEvent.change(screen.getByLabelText(/Nội dung \/ kết quả chăm sóc/),{target:{value:'Synthetic pending action'}});
+  fireEvent.change(await screen.findByLabelText(/Nội dung \/ kết quả chăm sóc/),{target:{value:'Synthetic pending action'}});
   fireEvent.change(screen.getByLabelText(/^Việc tiếp theo/),{target:{value:'Synthetic follow-up'}});
   fireEvent.change(screen.getByLabelText(/^Hạn việc tiếp theo/),{target:{value:'2026-12-20'}});
   fireEvent.click(screen.getByRole('button',{name:'Lưu chăm sóc'}));
-  await waitFor(()=>expect(body).toBeDefined());expect(body).toMatchObject({responsibleId:'owner',completed:false,nextAction:'Synthetic follow-up',nextDate:'2026-12-20'});expect(version).toBe('"7"');
+  await waitFor(()=>expect(promotion).toEqual({parentVersion:7}));
+  expect(body).toMatchObject({responsibleId:'owner',completed:'false',nextAction:'Synthetic follow-up',nextDate:'2026-12-20'});
 });
 
 test('dashboard sends URL period, company, BU and owner filters to the authoritative API', async () => {

@@ -1,5 +1,5 @@
 import { editAndArchiveQuote, completePendingCare } from './rounds';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Response } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { money, moneyCents } from '../../src/sales/money';
@@ -68,16 +68,52 @@ test('Phase 10.3 keeps company scope across the register, activity, revenue, tre
 test('02 customer and complete opportunity workflow persists through refresh and API restart', async ({ page }) => {
   test.setTimeout(180000); await login(page,'sale-isv-01'); const name='UI Synthetic Customer 01';
   async function customerForm(){await field(page,'Tên khách hàng').fill(name);await field(page,'Mã số thuế').fill('0000999001');await field(page,'Điện thoại').fill('0000000000');await select(page,'Lĩnh vực','Dược phẩm');await select(page,'Khu vực','Hà Nội');await select(page,'Nguồn khách hàng','Website');await page.getByLabel('Chi tiết nguồn / website').fill('example.invalid');await field(page,'Địa chỉ').fill('Synthetic address');await field(page,'Đầu mối liên hệ').fill('UI Synthetic Contact');await field(page,'Chức vụ').fill('Engineer');await field(page,'Điện thoại liên hệ').fill('0000000000');await field(page,'Email').fill('ui@example.invalid');}
-  await page.goto('/sales/customers/new'); await customerForm(); const created=page.waitForResponse(r=>r.url().endsWith('/api/sales/customers')&&r.request().method()==='POST'); await page.getByRole('button',{name:'Tạo khách hàng',exact:true}).click(); const customerResponse=await created;expect(customerResponse.status()).toBe(200); const c=await customerResponse.json() as Customer; saveRecords({customer:c.id});
+  await page.goto('/sales/customers/new');
+  await field(page,'Tên khách hàng').fill(name);
+  await page.getByRole('dialog').getByRole('button',{name:'Đóng',exact:true}).click();
+  await expect(page).toHaveURL(/\/sales\/customers$/);
+  await expect(page.getByRole('table',{name:'Danh sách khách hàng'})).not.toContainText(name);
+  await page.getByRole('link',{name:'Thêm khách hàng',exact:true}).click();
+  await expect(field(page,'Tên khách hàng')).toHaveValue(name);
+  await expect(page).toHaveURL(/draft=[\da-f-]+/);
+  await page.reload();
+  await expect(field(page,'Tên khách hàng')).toHaveValue(name);
+  await customerForm();
+  const customerPromotion = (r: Response) =>
+    /\/api\/sales\/customer-drafts\/[\da-f-]+\/promote$/.test(r.url()) && r.request().method() === 'POST';
+  const created = page.waitForResponse(customerPromotion);
+  await page.getByRole('button',{name:'Tạo khách hàng',exact:true}).click();
+  const customerResponse = await created;
+  expect(customerResponse.status()).toBe(200);
+  const c = await customerResponse.json() as { id: string };
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  saveRecords({customer:c.id});
   await page.goto('/sales/customers/'+c.id);await page.getByRole('button',{name:'Sửa khách hàng',exact:true}).click();await field(page,'Điện thoại').fill('0000000001');await page.getByRole('button',{name:'Lưu khách hàng',exact:true}).click();await expect(page.getByRole('button',{name:'Sửa khách hàng',exact:true})).toBeVisible();await page.reload();await expect(page.getByRole('dialog').getByText('0000000001',{exact:true})).toBeVisible();await shot(page,'desktop-customer-detail');
-  await page.goto('/sales/customers/new');await customerForm();const duplicate=page.waitForResponse(r=>r.url().endsWith('/api/sales/customers')&&r.request().method()==='POST');await page.getByRole('button',{name:'Tạo khách hàng',exact:true}).click();expect((await duplicate).status()).toBe(409);await expect(page.getByRole('alert').first()).toContainText('trùng');await expect(field(page,'Tên khách hàng')).toHaveValue(name);
+  await page.goto('/sales/customers/new');await customerForm();const duplicate=page.waitForResponse(customerPromotion);await page.getByRole('button',{name:'Tạo khách hàng',exact:true}).click();expect((await duplicate).status()).toBe(409);await expect(page.getByRole('alert').first()).toContainText('trùng');await expect(field(page,'Tên khách hàng')).toHaveValue(name);
   await page.goto('/sales/opportunities/new');await page.getByLabel('Tìm khách hàng để chọn').fill(name);await select(page,'Khách hàng',name);await expect(field(page,'Đầu mối liên hệ')).toHaveValue('UI Synthetic Contact');await page.getByLabel('Tên cơ hội / dự án').fill('UI Synthetic Opportunity 01');await page.getByLabel('Giá trị dự kiến').fill('9007199254740993.01');await page.getByLabel('Ngày chốt dự kiến').fill('2026-12-30');await select(page,'Dịch vụ','Phòng sạch');await select(page,'Đội kinh doanh','IFS');await field(page,'Việc tiếp theo').fill('UI first follow-up');await field(page,'Hạn việc tiếp theo').fill('2026-12-20');const newOpportunity=page.waitForResponse(r=>/\/api\/sales\/drafts\/[\da-f-]+\/promote$/.test(r.url())&&r.request().method()==='POST');await page.getByRole('button',{name:'Tạo cơ hội',exact:true}).click();const createdD=await newOpportunity;expect(createdD.status()).toBe(200);const raw=await createdD.text();expect(raw).toContain('9007199254740993.01');const id=(JSON.parse(raw)as Opportunity).id;saveRecords({opportunity:id});
   await page.goto('/sales/opportunities/'+id);await expect(page.getByRole('button',{name:'Chuyển sang: Khảo sát',exact:true})).toBeDisabled();const illegal=await api(page,'/api/sales/opportunities/'+id+'/transitions','POST',{stage:'trung',reason:''},1);expect(illegal.status).toBe(409);
   await page.getByRole('tab',{name:'Tiếp nhận',exact:true}).click();await expect(page.getByRole('definition').filter({hasText:money('9007199254740993.01')})).toBeVisible();await page.getByRole('button',{name:'Cập nhật đánh giá tiếp nhận',exact:true}).click();await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();await expect(page.getByRole('button',{name:'Cập nhật đánh giá tiếp nhận',exact:true})).toBeVisible();await transition(page,'Chuyển sang: Khảo sát');
   await page.getByRole('tab',{name:'Khảo sát',exact:true}).click();await page.getByRole('button',{name:'Cập nhật khảo sát',exact:true}).click();await page.getByLabel('Ngày khảo sát').fill('2026-12-16');await page.getByLabel('Người quyết định').fill('UI Synthetic Buyer');await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();await expect(page.getByRole('button',{name:'Chuyển sang: Báo giá',exact:true})).toBeEnabled();await transition(page,'Chuyển sang: Báo giá');
-  await page.getByRole('tab',{name:'Báo giá',exact:true}).click();for(const [number,amount,date]of [['UI-Q1','100000000.01','2026-12-16'],['UI-Q2','90000000.02','2026-12-15']]){await page.getByRole('button',{name:'Thêm lần báo giá',exact:true}).click();await field(page,'Số báo giá').fill(number);await field(page,'Giá trị báo giá').fill(amount);await field(page,'Ngày báo giá').fill(date);await page.getByRole('button',{name:'Lưu báo giá',exact:true}).click();await expect(page.getByRole('heading',{name:'Lần báo giá mới',exact:true})).not.toBeVisible();}
+  await page.getByRole('tab',{name:'Báo giá',exact:true}).click();
+  await page.getByRole('button',{name:'Thêm lần báo giá',exact:true}).click();
+  await field(page,'Số báo giá').fill('UI-Q1');
+  await page.getByRole('button',{name:'Đóng biểu mẫu báo giá',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Lần báo giá mới',exact:true})).not.toBeVisible();
+  await page.reload();
+  for(const [number,amount,date]of [['UI-Q1','100000000.01','2026-12-16'],['UI-Q2','90000000.02','2026-12-15']]){
+    await page.getByRole('button',{name:'Thêm lần báo giá',exact:true}).click();
+    await expect(field(page,'Số báo giá')).toHaveValue(number === 'UI-Q1' ? 'UI-Q1' : '');
+    await field(page,'Số báo giá').fill(number);await field(page,'Giá trị báo giá').fill(amount);await field(page,'Ngày báo giá').fill(date);
+    await page.getByRole('button',{name:'Lưu báo giá',exact:true}).click();await expect(page.getByRole('heading',{name:'Lần báo giá mới',exact:true})).not.toBeVisible();
+  }
   await expect(page.getByText(/Kho tệp chưa sẵn sàng/).first()).toBeVisible();await expect(page.getByRole('button',{name:'Tải tệp lên',exact:true})).toHaveCount(0);const quotes=(await api<OpportunityDetail>(page,'/api/sales/opportunities/'+id)).data;expect(quotes.quotes.length).toBe(2);expect(quotes.opportunity.quoteValue).toBe('90000000.02');await shot(page,'desktop-quotes');await editAndArchiveQuote(page,id);
-  await page.getByRole('tab',{name:'Tổng quan',exact:true}).click();await transition(page,'Chuyển sang: Chăm sóc');await page.getByRole('tab',{name:'Chăm sóc',exact:true}).click();await page.getByRole('button',{name:'Thêm chăm sóc',exact:true}).click();await field(page,'Ngày chăm sóc').fill('2026-12-16');await page.getByLabel('Nội dung / kết quả chăm sóc').fill('UI synthetic care result');await field(page,'Việc tiếp theo').fill('UI persisted follow-up');await field(page,'Hạn việc tiếp theo').fill('2026-12-20');await select(page,'Trạng thái hoạt động','Đã hoàn thành');await page.getByRole('button',{name:'Lưu chăm sóc',exact:true}).click();await expect(page.getByRole('heading',{name:'Hoạt động chăm sóc mới',exact:true})).not.toBeVisible();expect((await api<OpportunityDetail>(page,'/api/sales/opportunities/'+id)).data.opportunity.nextAction).toBe('UI persisted follow-up');await shot(page,'desktop-care');await completePendingCare(page,id);
+  await page.getByRole('tab',{name:'Tổng quan',exact:true}).click();await transition(page,'Chuyển sang: Chăm sóc');await page.getByRole('tab',{name:'Chăm sóc',exact:true}).click();await page.getByRole('button',{name:'Thêm chăm sóc',exact:true}).click();await field(page,'Ngày chăm sóc').fill('2026-12-16');await page.getByLabel('Nội dung / kết quả chăm sóc').fill('UI synthetic care result');
+  await page.getByRole('tab',{name:'Tổng quan',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Hoạt động chăm sóc mới',exact:true})).not.toBeVisible();
+  await page.getByRole('tab',{name:'Chăm sóc',exact:true}).click();
+  await page.getByRole('button',{name:'Thêm chăm sóc',exact:true}).click();
+  await expect(page.getByLabel('Nội dung / kết quả chăm sóc')).toHaveValue('UI synthetic care result');
+  await field(page,'Việc tiếp theo').fill('UI persisted follow-up');await field(page,'Hạn việc tiếp theo').fill('2026-12-20');await select(page,'Trạng thái hoạt động','Đã hoàn thành');await page.getByRole('button',{name:'Lưu chăm sóc',exact:true}).click();await expect(page.getByRole('heading',{name:'Hoạt động chăm sóc mới',exact:true})).not.toBeVisible();expect((await api<OpportunityDetail>(page,'/api/sales/opportunities/'+id)).data.opportunity.nextAction).toBe('UI persisted follow-up');await shot(page,'desktop-care');await completePendingCare(page,id);
   await page.getByRole('tab',{name:'Tổng quan',exact:true}).click();await transition(page,'Chuyển sang: Thương thảo');await page.getByRole('tab',{name:'Thương thảo',exact:true}).click();await page.getByRole('button',{name:'Cập nhật thương thảo',exact:true}).click();await field(page,'Giá khách yêu cầu').fill('80000000.03');await field(page,'Giá chào / thỏa thuận').fill('85000000.04');await page.getByLabel('Thanh toán đề xuất').fill('Synthetic terms');await page.getByLabel('Bảo hành đề xuất').fill('Synthetic warranty');await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();await expect(page.getByRole('button',{name:'Cập nhật thương thảo',exact:true})).toBeVisible();
   await page.getByRole('tab',{name:'Kết quả',exact:true}).click();await page.getByRole('button',{name:'Cập nhật kết quả kinh doanh',exact:true}).click();await field(page,'Số hợp đồng').fill('UI-SYN-001');await field(page,'Giá trị hợp đồng').fill('83000000.05');await field(page,'Ngày trúng').fill('2026-12-16');await page.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();await expect(page.getByRole('button',{name:'Chuyển sang: Trúng',exact:true})).toBeEnabled();await transition(page,'Chuyển sang: Trúng');await shot(page,'desktop-results');
   await page.getByRole('tab',{name:'Lịch sử',exact:true}).click();await expect(page.getByRole('list',{name:'Các hoạt động'})).toBeVisible();await shot(page,'desktop-opportunity-history');await page.reload();expect((await api<OpportunityDetail>(page,'/api/sales/opportunities/'+id)).data.opportunity.stage).toBe('trung');await restartApi(page);await page.reload();await expect(page.getByRole('heading',{name:'UI Synthetic Opportunity 01',exact:true})).toBeVisible();expect((await api<OpportunityDetail>(page,'/api/sales/opportunities/'+id)).data.opportunity.stage).toBe('trung');

@@ -9,8 +9,9 @@ export interface DraftView {
   fields: Record<string, string>;
   version: number;
   updatedAt: string;
-  promotedOpportunityId: string | null;
-  discarded: boolean;
+  promotedOpportunityId?: string | null;
+  promotedId?: string | null;
+  discarded?: boolean;
 }
 
 type Fields = Record<string, string>;
@@ -26,12 +27,14 @@ function creationId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function useDraftSession(values: Fields, restore: (fields: Fields) => void, enabled: boolean) {
+export function useDraftSession(values: Fields, restore: (fields: Fields) => void, enabled: boolean, {
+  base = '/drafts', linkDraft = true, label = 'cơ hội',
+}: { base?: string; linkDraft?: boolean; label?: string } = {}) {
   const [params, setParams] = useSearchParams();
-  const requested = params.get('draft');
-  const fresh = params.has('fresh');
-  const company = params.get('companyId');
-  const unit = params.get('businessUnitId');
+  const requested = linkDraft ? params.get('draft') : null;
+  const fresh = linkDraft && params.has('fresh');
+  const company = linkDraft ? params.get('companyId') : null;
+  const unit = linkDraft ? params.get('businessUnitId') : null;
   const initial = useRef(values);
   const latest = useRef(values);
   latest.current = values;
@@ -62,10 +65,10 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
   useEffect(() => {
     if (!enabled || identity.current || (fresh && !requested)) return;
     let active = true;
-    const path = requested ? '/drafts/' + requested : '/drafts/latest' + queryString({ companyId: company, businessUnitId: unit });
+    const path = requested ? base + '/' + requested : base + '/latest' + queryString({ companyId: company, businessUnitId: unit });
     void salesApi<DraftView | undefined>(path, 'GET', undefined, undefined, AbortSignal.timeout(15000)).then(draft => {
       if (!active) return;
-      if (draft?.promotedOpportunityId || draft?.discarded) throw new Error('Bản nháp đã kết thúc.');
+      if (draft?.promotedOpportunityId || draft?.promotedId || draft?.discarded) throw new Error('Bản nháp đã kết thúc.');
       if (draft) {
         const fields = { ...initial.current, ...draft.fields };
         identity.current = draft;
@@ -74,7 +77,7 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
         restoreRef.current(fields);
         setSavedAt(draft.updatedAt);
         setRestored(true);
-        if (!requested) setParams(old => {
+        if (linkDraft && !requested) setParams(old => {
           const next = new URLSearchParams(old);
           next.set('draft', draft.id);
           return next;
@@ -84,15 +87,15 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
       setReady(true);
     }).catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason : new Error('Không mở được bản nháp')); });
     return () => { active = false; };
-  }, [company, enabled, fresh, requested, retryLoad, setParams, unit]);
+  }, [base, company, enabled, fresh, linkDraft, requested, retryLoad, setParams, unit]);
 
-  const save = useCallback(async (): Promise<DraftView | null> => {
+  const save = useCallback(async (createIfPristine = false): Promise<DraftView | null> => {
     if (!enabled || !ready || finished.current) return identity.current;
     if (conflict.current) throw new Error('Hãy đối chiếu bản nháp trên máy chủ trước khi lưu tiếp.');
     if (!navigator.onLine) throw new TypeError('Mất kết nối');
     if (flight.current) return flight.current;
     const operation = async () => {
-      while (signature(latest.current) !== confirmed.current || firstWrite.current) {
+      while (signature(latest.current) !== confirmed.current || firstWrite.current || (createIfPristine && !identity.current)) {
         const current = identity.current;
         const fields = { ...latest.current };
         if (!current && !firstWrite.current) firstWrite.current = { key: creationId(), fields };
@@ -101,8 +104,8 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
         let result: DraftView;
         try {
           result = current
-            ? await salesApi<DraftView>('/drafts/' + current.id, 'PUT', payload(sent), current.version, AbortSignal.timeout(15000))
-            : await salesApi<DraftView>('/drafts', 'POST', { ...payload(sent), creationId: creation!.key }, undefined, AbortSignal.timeout(15000));
+            ? await salesApi<DraftView>(base + '/' + current.id, 'PUT', payload(sent), current.version, AbortSignal.timeout(15000))
+            : await salesApi<DraftView>(base, 'POST', { ...payload(sent), creationId: creation!.key }, undefined, AbortSignal.timeout(15000));
         } catch (reason) {
           // A rejected request never created a draft. An interrupted response may have committed.
           if (creation && reason instanceof CoreError && [400, 401, 403].includes(reason.status)) firstWrite.current = null;
@@ -113,7 +116,7 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
         confirmed.current = signature(sent);
         if (mounted.current) {
           setSavedAt(result.updatedAt);
-          if (!current && !leaving.current) setParams(old => {
+          if (linkDraft && !current && !leaving.current) setParams(old => {
             const next = new URLSearchParams(old);
             next.set('draft', result.id);
             return next;
@@ -135,7 +138,7 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
     });
     flight.current = request;
     return request;
-  }, [enabled, ready, setParams]);
+  }, [base, enabled, linkDraft, ready, setParams]);
 
   useEffect(() => {
     if (!dirty || !online || error || conflict.current || promoting.current) return;
@@ -188,21 +191,21 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
   }, [blocker, save]);
 
   const markClean = () => { finished.current = true; confirmed.current = signature(latest.current); };
-  const promote = async () => {
+  const promote = async (body = {}, createIfPristine = false) => {
     if (promoting.current) return;
     promoting.current = true;
     try {
-      const current = await save();
-      if (!current) throw new Error('Nhập thông tin cơ hội trước khi tiếp nhận.');
-      await salesApi('/drafts/' + current.id + '/promote', 'POST', {}, current.version, AbortSignal.timeout(20000));
+      const current = await save(createIfPristine);
+      if (!current) throw new Error('Nhập thông tin ' + label + ' trước khi lưu.');
+      await salesApi(base + '/' + current.id + '/promote', 'POST', body, current.version, AbortSignal.timeout(20000));
       markClean();
     } finally { promoting.current = false; }
   };
   const reload = async () => {
     const id = identity.current?.id ?? firstWrite.current?.key;
     if (!id || !window.confirm('Nạp bản máy chủ sẽ thay phần đang nhập. Bạn đã sao chép nội dung cần giữ?')) return;
-    const draft = await salesApi<DraftView>('/drafts/' + id);
-    if (draft.discarded || draft.promotedOpportunityId) throw new Error('Bản nháp đã kết thúc.');
+    const draft = await salesApi<DraftView>(base + '/' + id);
+    if (draft.discarded || draft.promotedOpportunityId || draft.promotedId) throw new Error('Bản nháp đã kết thúc.');
     const fields = { ...initial.current, ...draft.fields };
     identity.current = draft;
     firstWrite.current = null;
@@ -243,5 +246,5 @@ export function useDraftSession(values: Fields, restore: (fields: Fields) => voi
       </DialogActions>
     </Dialog>
   </Stack>;
-  return { ready, ui, save, promote, markClean };
+  return { ready, ui, save, promote, markClean, dirty };
 }

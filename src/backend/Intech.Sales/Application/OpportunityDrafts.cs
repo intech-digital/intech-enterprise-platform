@@ -19,7 +19,9 @@ public sealed class OpportunityDrafts(SalesDbContext db, FoundationDbContext cor
         var companies = a.Grants.Where(g => g.BusinessUnitId == null).Select(g => g.CompanyId).ToArray(); var units = a.Grants.Where(g => g.BusinessUnitId != null).Select(g => g.BusinessUnitId!.Value).ToArray();
         return db.Set<OpportunityDraft>().Where(d => d.UserId == a.User.Id && (d.CompanyId == null || db.Set<Company>().Any(c => c.Id == d.CompanyId && c.Active) && (a.User.Role == "director" || companies.Contains(d.CompanyId.Value) || d.BusinessUnitId != null && units.Contains(d.BusinessUnitId.Value))) && (d.BusinessUnitId == null || db.Set<BusinessUnit>().Any(u => u.Id == d.BusinessUnitId && u.Active)));
     }
-    private async Task Scope(Guid? company, Guid? unit, SalesActor a)
+    private Task Scope(Guid? company, Guid? unit, SalesActor a) => CheckScope(core, company, unit, a);
+
+    internal static async Task CheckScope(FoundationDbContext core, Guid? company, Guid? unit, SalesActor a)
     {
         DemandEditor(a);
         if (company == null) { if (unit != null) throw new SalesFault(400, "draft_scope", "Chọn công ty trước đơn vị"); return; }
