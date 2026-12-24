@@ -57,7 +57,6 @@ export function Layout() {
   const gate = location.pathname === '/login';
   const user = session.data?.user;
   const publicHome = location.pathname === '/' && !user;
-  const showNavigation = !gate && !publicHome;
   const admin = user?.role === 'admin' || user?.role === 'director';
   const salesPage = location.pathname === '/sales' || location.pathname.startsWith('/sales/');
   const canUseSales = !!user && !user.mustChangePassword && salesPage;
@@ -90,7 +89,7 @@ export function Layout() {
       <Typography variant="caption" color="#8fa0a7">Khách hàng · Cơ hội · Chăm sóc</Typography>
     </Box>
     <List component="div" sx={{ flex: 1 }}>
-      {user ? sections.map(([group, links]) => <Box key={group}>
+      {sections.map(([group, links]) => <Box key={group}>
         <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: '#9baeb7', px: 1.5, pt: 1.5, pb: .5 }}>{group.toUpperCase()}</Typography>
         {links.filter(([to]) => to !== '/sales/personnel-care' || admin).map(([to, label, path]) => <ListItemButton key={to}
           component={NavLink} to={supportsSalesScope(to) ? { pathname: to, search: scopeSearch } : to} end={to === '/sales' || to === '/'} onClick={() => setMobileOpen(false)}
@@ -98,25 +97,25 @@ export function Layout() {
           <OutlineIcon path={path}/><ListItemText primary={label} slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
           {(to === '/sales/alerts' || to === '/sales/opportunities') && !!overdue.data?.total && <Chip size="small" label={overdue.data.total} title={`${overdue.data.total} cơ hội quá hạn hoặc chậm`} aria-hidden="true" sx={{ bgcolor: '#b42318', color: 'white', height: 20 }}/>}
         </ListItemButton>)}
-      </Box>) : <ListItemButton component={RouterLink} to="/" sx={{ color: '#d0dade' }}><ListItemText primary="Trang chủ ERP"/></ListItemButton>}
+      </Box>)}
     </List>
     <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
     <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Kinh doanh</Typography>
   </Stack>;
 
-  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: showNavigation ? '238px minmax(0,1fr)' : 'minmax(0,1fr)' } }}>
+  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: canUseSales ? '238px minmax(0,1fr)' : 'minmax(0,1fr)' } }}>
     <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
-    {showNavigation && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{nav}</Box>}
-    {showNavigation && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{nav}</Drawer>}
+    {canUseSales && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{nav}</Box>}
+    {canUseSales && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{nav}</Drawer>}
     <Box sx={{ minWidth: 0 }}>
       <Box component="header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-          {showNavigation && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
-          {!showNavigation ? <Link component={RouterLink} to="/" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, textDecoration: 'none', color: 'text.primary' }}>
+          {canUseSales && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
+          {!canUseSales ? <Link component={RouterLink} to="/" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, textDecoration: 'none', color: 'text.primary' }}>
             <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: { xs: 105, sm: 136 }, height: 'auto' }}/>
             <Typography component="span" variant="body2" fontWeight={700}>ERP</Typography>
           </Link> : <Typography fontSize={14} color="text.secondary">
-            {location.pathname !== '/' && <><Link component={RouterLink} to="/" underline="hover" color="inherit">Trang chủ</Link> / </>}
+            <Link component={RouterLink} to="/" underline="hover" color="inherit" onClick={() => setMobileOpen(false)}>Trang chủ</Link> /{' '}
             <Box component="strong" color="text.primary">{active?.[1] || 'Quản lý kinh doanh'}</Box>
           </Typography>}
           {canUseSales && supportsSalesScope(location.pathname) && <SalesScope onlySales={location.pathname === '/sales/targets'}/>}
@@ -128,7 +127,7 @@ export function Layout() {
               onClick={event => toggleAssistant(event.currentTarget)} sx={{ gap: .75 }}>
               <OutlineIcon path="M4 5h16v11H9l-5 4zM9 10h6"/>Trợ lý
             </Button>}
-            {!gate && <Box sx={{ display: { xs: publicHome ? 'flex' : 'none', md: 'flex' } }}><SessionLinks/></Box>}
+            {!gate && <Box sx={{ display: { xs: canUseSales ? 'none' : 'flex', md: 'flex' } }}><SessionLinks/></Box>}
           </Stack>
         </Stack>
         {changingPage && <Box role="progressbar" aria-label="Đang mở trang" sx={{

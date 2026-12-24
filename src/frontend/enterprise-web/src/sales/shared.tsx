@@ -13,9 +13,9 @@ import { useFormContinuation } from './opportunities/formContinuation';
 
 export const stageLabels: Record<string, string> = { moi: 'Tiếp nhận', khao_sat: 'Khảo sát', bao_gia: 'Báo giá', cham_soc: 'Chăm sóc', thuong_thao: 'Thương thảo', ket_thuc: 'Chờ xác nhận', trung: 'Trúng', mat: 'Mất', khong_cs: 'Không chăm sóc' };
 export const sourceLabels: Record<string, string> = { website: 'Website', marketing: 'Marketing', 'gioi-thieu': 'Giới thiệu', 'trien-lam': 'Triển lãm / Hội chợ', 'khach-cu': 'Khách hàng cũ', 'sale-tu-tim': 'Sale tự tìm', 'doi-tac': 'Đối tác', khac: 'Khác' };
-export function Stage({ value, singleLine = false }: { value: string; singleLine?: boolean }) {
+export function Stage({ value }: { value: string }) {
   const tone = value === 'trung' ? 'success' : value === 'mat' ? 'error' : 'primary';
-  return <Chip label={stageLabels[value] || value} size="small" sx={{ bgcolor: value === 'khong_cs' ? 'grey.100' : `${tone}.light`, color: value === 'khong_cs' ? 'text.secondary' : `${tone}.dark`, fontWeight: 600, height: 'auto', minHeight: 22, '& .MuiChip-label': { whiteSpace: singleLine ? 'nowrap' : 'normal', py: .25 } }}/>;
+  return <Chip label={stageLabels[value] || value} size="small" sx={{ bgcolor: value === 'khong_cs' ? 'grey.100' : `${tone}.light`, color: value === 'khong_cs' ? 'text.secondary' : `${tone}.dark`, fontWeight: 600, height: 'auto', minHeight: 22, '& .MuiChip-label': { whiteSpace: 'normal', py: .25 } }}/>;
 }
 export function Heading({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) { return <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={2} alignItems={{ sm: 'center' }}><Box><Typography component="h1" variant="h4">{title}</Typography>{description && <Typography color="text.secondary" variant="body2" mt={.5}>{description}</Typography>}</Box><Stack direction="row" gap={1} flexWrap="wrap">{actions}</Stack></Stack>; }
 export function Panel({ title, children, action }: { title?: string; children: ReactNode; action?: ReactNode }) { return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, minWidth: 0 }}>{(title || action) && <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} mb={1.5}><Typography component="h2" variant="h6">{title}</Typography>{action}</Stack>}{children}</Paper>; }
@@ -25,11 +25,12 @@ export function QueryState({ pending, error, retry }: { pending?: boolean; error
   if (pending) return <LoadingState/>;
   return null;
 }
-export interface Column<T> { label: string; render: (row: T) => ReactNode; right?: boolean }
+export interface Column<T> { label: string; render: (row: T) => ReactNode; right?: boolean; width?: string }
 export function DataTable<T extends { id?: string; key?: string }>({ rows, columns, empty = 'Chưa có dữ liệu phù hợp. Thử đổi bộ lọc hoặc thêm hồ sơ mới.', label = 'Bảng dữ liệu', highlight }: { rows: T[]; columns: Column<T>[]; empty?: string; label?: string; highlight?: (row: T) => boolean }) {
   if (!rows.length) return <Box sx={{ p: 3, border: '1px dashed', borderColor: 'divider', borderRadius: 1, textAlign: 'center', color: 'text.secondary' }}>{empty}</Box>;
   return <Table size="small" aria-label={label} sx={{
-    tableLayout: 'auto', '& th': { whiteSpace: 'normal' }, '& td': { overflowWrap: 'anywhere' },
+    tableLayout: columns.some(column => column.width) ? 'fixed' : 'auto',
+    '& th': { whiteSpace: 'normal' }, '& td': { overflowWrap: 'anywhere' },
     '@media(max-width:700px)': {
       '& thead': { display: 'none' },
       '& tr': { display: 'grid', py: 1, borderBottom: '1px solid', borderColor: 'divider' },
@@ -37,7 +38,7 @@ export function DataTable<T extends { id?: string; key?: string }>({ rows, colum
       '& td::before': { content: 'attr(data-label)', color: 'text.secondary', fontSize: 12 },
     },
   }}>
-    <TableHead><TableRow>{columns.map(c => <TableCell key={c.label} align={c.right ? 'right' : 'left'}>{c.label}</TableCell>)}</TableRow></TableHead>
+    <TableHead><TableRow>{columns.map(c => <TableCell key={c.label} align={c.right ? 'right' : 'left'} sx={{ width: c.width }}>{c.label}</TableCell>)}</TableRow></TableHead>
     <TableBody>{rows.map((row, index) => <TableRow key={row.id || row.key || index} onClick={openRecordDetails}
       sx={[recordDetailsStyle, !!highlight?.(row) && { '& td:first-of-type': { boxShadow: 'inset 3px 0 #b42318' } }]}>
       {columns.map(c => <TableCell key={c.label} data-label={c.label} align={c.right ? 'right' : 'left'}><Box component="div" sx={{ minWidth: 0 }}>{c.render(row)}</Box></TableCell>)}

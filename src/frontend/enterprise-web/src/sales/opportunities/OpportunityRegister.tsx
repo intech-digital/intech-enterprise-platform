@@ -63,31 +63,32 @@ export function OpportunityRegister({ data, search }: { data: RegisterPage; sear
       {data.total} cơ hội · <Box component="span" title={money(data.totalValue)}>{compactMoney(data.totalValue)}</Box>
     </Typography>
     <DataTable rows={data.items} label="Danh sách cơ hội" columns={[
-      { label: 'Dự án / cơ hội', render: row => <DetailLink to={row.id + search}>{row.name}</DetailLink> },
-      { label: 'Khách hàng', render: row => row.customerName || '—' },
-      { label: 'Giai đoạn', render: row => <Stack gap={.3} alignItems="flex-start">
-        <Stage value={row.stage} singleLine/>
+      { label: 'Dự án / cơ hội', width: '26%', render: row => <DetailLink to={row.id + search}>{row.name}</DetailLink> },
+      { label: 'Khách hàng', width: '20%', render: row => row.customerName || '—' },
+      { label: 'Giai đoạn', width: '12%', render: row => <Stack gap={.3} alignItems="flex-start">
+        <Stage value={row.stage}/>
         {row.classification && <Typography variant="caption" color={row.classification === 'urgent' ? 'error.dark' : 'text.secondary'}>{classificationLabel(row.classification)}</Typography>}
       </Stack> },
-      { label: 'Phụ trách', render: row => names.person(row.ownerId) },
-      { label: 'Giá trị', right: true, render: row => {
-        const value = row.stage === 'trung' && row.contractValue && !/^0(?:\.0+)?$/.test(row.contractValue) ? row.contractValue : row.value;
-        return <Box component="span" title={money(value)} sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{compactMoney(value)}</Box>;
-      } },
-      { label: 'Việc tiếp theo', render: row => {
+      { label: 'Phụ trách', width: '13%', render: row => names.person(row.ownerId) },
+      { label: 'Việc tiếp theo', width: '20%', render: row => {
         const alerts = alertsByOpportunity.get(row.id) ?? [];
         const priority = alertPriority.find(category => alerts.some(alert => alert.category === category)) ?? 'none';
         return <Stack gap={.35} alignItems="flex-start">
           {(row.nextDate || row.nextAction) ? <>
             {row.nextDate && <Box component="time" dateTime={row.nextDate} sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{businessDate(row.nextDate)}</Box>}
             {row.nextAction && <Typography variant="caption" color="text.secondary" title={row.nextAction} sx={{
-              maxWidth: '22ch', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 1, WebkitBoxOrient: 'vertical',
+              overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
             }}>{row.nextAction}</Typography>}
           </> : !alerts.length && '—'}
           {!!alerts.length && <Chip size="small" variant="outlined" color={alertColors[priority] ?? 'default'}
+            sx={{ height: 'auto', minHeight: 22, '& .MuiChip-label': { whiteSpace: 'normal', py: .25 } }}
             title={alerts.map(alert => alert.action).join('\n')}
             label={alertLabels[priority] + (alerts.length > 1 ? ` · ${alerts.length}` : '')}/>}
         </Stack>;
+      } },
+      { label: 'Giá trị', width: '9%', right: true, render: row => {
+        const value = row.stage === 'trung' && row.contractValue && !/^0(?:\.0+)?$/.test(row.contractValue) ? row.contractValue : row.value;
+        return <Box component="span" title={money(value)} sx={{ fontVariantNumeric: 'tabular-nums' }}>{compactMoney(value)}</Box>;
       } },
     ]}/>
   </Stack>;
