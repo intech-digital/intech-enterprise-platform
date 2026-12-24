@@ -73,7 +73,14 @@ export default function OpportunityEditor({ opportunity, onSaved }: { opportunit
     {draft.ui}
     {opportunity && <Box sx={{ typography: 'caption', color: 'text.secondary' }}>Nội dung chưa lưu được giữ khi đóng biểu mẫu trong phiên này.</Box>}
     {form.changedOnServer && <Alert severity="warning" action={<Button onClick={form.reset}>Nạp dữ liệu mới</Button>}>Cơ hội đã thay đổi trên máy chủ. Đối chiếu phần đang nhập trước khi nạp lại.</Alert>}
-    {(opportunity || draft.ready) && <Stack component="form" gap={2} sx={{ mt: opportunity ? 0 : 2 }} onSubmit={async event => {
+    {(opportunity || draft.ready) && <Stack component="form" gap={2} sx={opportunity ? undefined : {
+      mt: 2,
+      '& .MuiInputLabel-root': { fontWeight: 600 },
+      '& .MuiInputBase-root': { fontSize: { xs: '1rem', sm: '.9375rem' }, lineHeight: 1.55 },
+      '& .MuiInputBase-input::placeholder': { color: 'text.secondary', opacity: 1 },
+      '& .MuiFormHelperText-root': { fontSize: '.75rem', lineHeight: 1.5 },
+      '& input[type="date"], & input[inputmode="decimal"]': { fontVariantNumeric: 'tabular-nums' },
+    }} onSubmit={async event => {
       event.preventDefault();
       if (pending || uploading || loadingCustomer || form.changedOnServer) return;
       setPending(true);

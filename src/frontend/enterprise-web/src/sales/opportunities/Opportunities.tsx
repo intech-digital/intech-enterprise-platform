@@ -154,7 +154,7 @@ export function OpportunityDrawer({ create = false, returnTo = '/sales/opportuni
   return <Drawer anchor="right" open onClose={close} slotProps={{ paper: { ref: paper, sx: { width: { xs: '100%', md: 760 }, bgcolor: 'background.default' } } }}>
     <Box sx={{ position: 'sticky', top: 0, zIndex: 2, bgcolor: 'white', borderBottom: '1px solid', borderColor: 'divider', p: 2 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
-        <Box><Typography component="h2" variant="h6">{create ? 'Tiếp nhận cơ hội mới' : d?.name || 'Chi tiết cơ hội'}</Typography>
+        <Box><Typography component="h2" variant={create ? 'h5' : 'h6'}>{create ? 'Tiếp nhận cơ hội mới' : d?.name || 'Chi tiết cơ hội'}</Typography>
           {d && <Typography variant="caption" color="text.secondary">{names.person(d.ownerId)} · {names.company(d.companyId)} · {businessDate(d.updatedAt)}</Typography>}
         </Box><Button onClick={close}>Đóng</Button>
       </Stack>
