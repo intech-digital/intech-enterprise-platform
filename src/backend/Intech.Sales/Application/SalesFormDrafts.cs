@@ -19,6 +19,13 @@ public sealed class SalesFormDrafts(SalesDbContext db, FoundationDbContext core,
         [SalesFormKind.Quote] = FieldsOf<QuoteInput>(),
         [SalesFormKind.Care] = FieldsOf<CareInput>()
     };
+    private static readonly Dictionary<SalesFormKind, string[]> Required = new()
+    {
+        [SalesFormKind.Customer] = ["companyId", "ownerId", "name", "taxCode", "phone", "address", "industry", "region", "source",
+            "contactName", "contactPosition", "contactPhone", "email"],
+        [SalesFormKind.Quote] = ["amount"],
+        [SalesFormKind.Care] = ["date", "type", "responsibleId", "content", "completed"]
+    };
 
     private static HashSet<string> FieldsOf<T>() => typeof(T).GetProperties()
         .Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)).ToHashSet(StringComparer.Ordinal);
@@ -138,7 +145,9 @@ public sealed class SalesFormDrafts(SalesDbContext db, FoundationDbContext core,
         SalesService.Match(version, draft.Version);
         if (parent != null && parentVersion == null)
             throw new SalesFault(400, "draft_parent_version", "Thiếu phiên bản của cơ hội");
-        var fields = Read(draft).ToDictionary(p => p.Key, p => (object?)p.Value);
+        var savedFields = Read(draft);
+        if (Required[kind].Any(key => string.IsNullOrWhiteSpace(savedFields.GetValueOrDefault(key)))) throw Incomplete();
+        var fields = savedFields.ToDictionary(p => p.Key, p => (object?)p.Value);
         var result = kind switch
         {
             SalesFormKind.Customer => (await sales.CreateCustomer(Decode<CustomerInput>(fields, "businessUnitId", "ownerId"), actor)).Id,
