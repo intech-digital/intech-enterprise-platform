@@ -11,11 +11,13 @@ export async function login(page: Page, username: string) {
   const manifest = ownedManifest(); const state = path.join(manifest.directory,'changed.json'); const changed = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state,'utf8')) as string[] : [];
   const account = manifest.data.accounts.find(a => a.username === username); if (!account) throw new Error('Synthetic account not found');
   async function submit(pathName:string,button:string,fill:()=>Promise<void>,expected:number) {
-    let status=0;
     await expect.poll(async()=>{
-      try { await fill();const response=page.waitForResponse(r=>r.url().endsWith(pathName)&&r.request().method()==='POST');await page.getByRole('button',{name:button,exact:true}).click();status=(await response).status(); }
-      finally { for(const input of await page.locator('input[type=password]').all())await input.fill(''); }
-      return status===429?0:status;
+      await fill();
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith(pathName) && r.request().method() === 'POST'),
+        page.getByRole('button', { name: button, exact: true }).click(),
+      ]);
+      return response.status() === 429 ? 0 : response.status();
     },{timeout:70000,intervals:[1000,5000,10000],message:'Synthetic authentication must succeed without bypassing the real rate limiter'}).toBe(expected);
   }
   const fillLogin=async(password:string)=>{await page.getByLabel('Tên đăng nhập').fill(username);await page.getByLabel('Mật khẩu').fill(password);};
@@ -24,6 +26,7 @@ export async function login(page: Page, username: string) {
     await expect(page.getByRole('heading', { name: 'Đổi mật khẩu', exact: true })).toBeVisible();
     await submit('/api/auth/password','Lưu mật khẩu mới',async()=>{await page.getByLabel('Mật khẩu hiện tại').fill(account.password);await page.getByLabel('Mật khẩu mới').fill(account.changedPassword);},204);
     changed.push(username); fs.writeFileSync(state,JSON.stringify(changed),{mode:0o600});
+    await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
     await submit('/api/auth/login','Đăng nhập',()=>fillLogin(account.changedPassword),200);
   }
   await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH', exact: true })).toBeVisible();

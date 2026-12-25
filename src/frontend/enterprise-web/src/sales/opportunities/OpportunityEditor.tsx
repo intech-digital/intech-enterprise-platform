@@ -128,7 +128,7 @@ function OpportunityForm({ opportunity, onSaved, lookup, catalog }: { opportunit
       {scopeMismatch && <Alert severity="warning" action={<Button onClick={() => { void selectCustomer(values.customerId); }} disabled={loadingCustomer}>Đồng bộ phạm vi</Button>}>
         Công ty hoặc đơn vị trong bản nháp khác với hồ sơ khách hàng.
       </Alert>}
-      {!opportunity && <AttachmentPanel id={params.get('draft') ?? undefined} saveDraft={draft.save}
+      {!opportunity && <AttachmentPanel id={params.get('draft') ?? undefined} saveDraft={() => draft.save(true)}
         stage="moi" uploadStage="moi" scopeReady={!!values.companyId && !loadingCustomer} canEdit={!pending}/>}
       <QueryState error={error}/>
       {error && <Alert severity="info">Nội dung vẫn được giữ để bạn đối chiếu và sửa.</Alert>}

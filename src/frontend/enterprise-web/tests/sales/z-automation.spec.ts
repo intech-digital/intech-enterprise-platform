@@ -106,6 +106,10 @@ test('compact opportunity register keeps paging visible and assistant movement w
   const register = page.getByRole('table', { name: 'Danh sách cơ hội' });
   const firstRow = register.getByRole('row').nth(1);
   await expect(firstRow).toBeVisible();
+  const expectedPage = await api<SalesPage<Opportunity>>(page, '/api/sales/opportunities?size=15&page=2&includeSummary=true');
+  expect(expectedPage.status).toBe(200);
+  expect(expectedPage.data.pageNumber).toBe(2);
+  expect(expectedPage.data.items.length).toBeGreaterThan(0);
   await expect(firstRow).not.toContainText(/@example\.invalid|Chưa phân loại/);
   expect(await page.evaluate(async () => {
     await document.fonts.ready;
@@ -149,7 +153,9 @@ test('compact opportunity register keeps paging visible and assistant movement w
     await expect(page.getByRole('progressbar', { name: 'Đang tải trang' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sau', exact: true })).toBeDisabled();
   } finally { release(); }
-  await expect(page.getByText(/Trang 2\/3/)).toBeVisible();
+  const { total, pageSize, items } = expectedPage.data;
+  await expect(page.getByText(`${total} hồ sơ · Trang 2/${Math.ceil(total / pageSize)}`, { exact: true })).toBeVisible();
+  await expect(firstRow).toContainText(items[0].name);
   await expect(page.getByRole('progressbar', { name: 'Đang tải trang' })).toHaveCount(0);
   await expect(assistant).toBeVisible();
 });
