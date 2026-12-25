@@ -107,6 +107,13 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
             brands = new[] { "H1" }, origins = new[] { "VN", "JP" } } };
         using var configured = await Command(writer, $"/api/procurement/projects/{project.Id}/configuration/code-conventions", policy);
         Assert.Equal(HttpStatusCode.OK, configured.StatusCode);
+        using var codePreview = await Command(writer, $"/api/procurement/projects/{project.Id}/code-requests/preview",
+            new { policyRevision = 1, lines = new[] { new { category = "DM", type = "T1", specification = "Ø16x0,58", brand = "H1",
+                origin = "VN", unit = "Cái", name = "Vật tư mẫu" } } });
+        codePreview.EnsureSuccessStatusCode();
+        var candidate = (await codePreview.Content.ReadFromJsonAsync<JsonElement>())[0];
+        Assert.Equal("DM_T1_D16x0c58_H1_VN", candidate.GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, candidate.GetProperty("error").ValueKind);
         using var stale = await Command(writer, $"/api/procurement/projects/{project.Id}/configuration/code-conventions", policy);
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
 

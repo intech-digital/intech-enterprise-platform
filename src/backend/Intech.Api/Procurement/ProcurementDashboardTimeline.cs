@@ -103,7 +103,7 @@ internal static partial class ProcurementOperationalReports
     private static DateTimeOffset AtLocalClose(DateOnly day) => new(day.ToDateTime(new TimeOnly(17, 0)), TimeSpan.FromHours(7));
     private static DateTimeOffset? Latest(params DateTimeOffset?[] values) => values.Max();
 
-    private static async Task<Guid[]> EffectiveDashboardNorms(ProcurementDbContext db, Guid[] projects, CancellationToken ct)
+    internal static async Task<Guid[]> EffectiveDashboardNorms(ProcurementDbContext db, Guid[] projects, CancellationToken ct)
     {
         var revisions = await db.Set<NormRevision>().Where(row => projects.Contains(row.ProjectId))
             .OrderByDescending(row => row.Revision).ToArrayAsync(ct);
@@ -137,7 +137,7 @@ internal static partial class ProcurementOperationalReports
         return effective.ToArray();
     }
 
-    private static async Task<Dictionary<Guid, DashboardRound>> DashboardRounds(ProcurementDbContext db, Guid[] revisions, bool norm, CancellationToken ct)
+    internal static async Task<Dictionary<Guid, DashboardRound>> DashboardRounds(ProcurementDbContext db, Guid[] revisions, bool norm, CancellationToken ct)
     {
         var rounds = db.Set<ApprovalRound>();
         var query = norm ? rounds.Where(row => row.NormRevisionId.HasValue && revisions.Contains(row.NormRevisionId.Value)
@@ -163,11 +163,12 @@ internal static partial class ProcurementOperationalReports
             if (candidates.Length != 1) return new DashboardRound("", "unresolved", null);
             var round = candidates[0];
             var outcomes = byRound[round.Id].ToArray();
-            var status = ProcurementRounds.State(round, outcomes.Select(row => row.Step).ToArray(), round.Workflow);
+            var status = round.Workflow == ProcurementRounds.NormPricingFirst && round.SubmittedAt is null
+                ? "pricing" : ProcurementRounds.State(round, outcomes.Select(row => row.Step).ToArray(), round.Workflow);
             return new DashboardRound(round.Workflow, status, outcomes.Select(row => row.At).Append(round.SubmittedAt).Max(),
                 status == "pending" ? outcomes.FirstOrDefault(row => row.Step.Outcome == null)?.Step.AssigneeId : null);
         });
     }
 
-    private sealed record DashboardRound(string Workflow, string Status, DateTimeOffset? LastActivity, Guid? NextAssignee = null);
+    internal sealed record DashboardRound(string Workflow, string Status, DateTimeOffset? LastActivity, Guid? NextAssignee = null);
 }

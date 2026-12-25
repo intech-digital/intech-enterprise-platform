@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Button, Stack, TextField, Typography } from '@mui/material';
 import { useMutation } from '@tanstack/react-query';
 import { previewFile, query, useProcurement, type Choice, type Outcome } from './api';
-import { CommandForm, Pending, Pick, Register, choice, number } from './shared';
+import { DecimalField, CommandForm, Pending, Pick, ProcurementIcon, Register, choice, number } from './shared';
 import { Documents } from './Documents';
 
 export function useParticipants(project: string | undefined, kind: string, proposalId?: string, enabled = true) {
@@ -38,8 +38,8 @@ export const emptyLine = (): EditLine => ({ materialId: '', quantity: '', requir
 export const validLines = (lines: EditLine[], allowRepeatedMaterial = false) => lines.length > 0 && lines.every(row => row.materialId && Number(row.quantity) > 0)
   && (allowRepeatedMaterial || new Set(lines.map(row => row.materialId)).size === lines.length);
 
-export function MaterialLines({ items, lines, change, variant, price }: {
-  items: Choice[]; lines: EditLine[]; change: (items: EditLine[]) => void; variant: 'norm' | 'proposal'; price?: boolean;
+export function MaterialLines({ items, lines, change, variant, price, reasons }: {
+  items: Choice[]; lines: EditLine[]; change: (items: EditLine[]) => void; variant: 'norm' | 'proposal'; price?: boolean; reasons?: string[];
 }) {
   function update(i: number, fields: Partial<EditLine>) {
     change(lines.map((line, index) => index === i ? { ...line, ...fields } : line));
@@ -47,14 +47,17 @@ export function MaterialLines({ items, lines, change, variant, price }: {
   return <Stack gap={1.25}>
     {lines.map((line, i) => <Stack key={i} direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1} alignItems={{ sm: 'center' }}>
       <Pick label={'Vật tư ' + (i + 1)} value={line.materialId} set={materialId => update(i, { materialId })} choices={items} required/>
-      <TextField size="small" label={'Số lượng ' + (i + 1)} type="number" value={line.quantity} onChange={e => update(i, { quantity: e.target.value })}
-        required slotProps={{ htmlInput: { min: '0.00000001', step: 'any' } }} sx={{ maxWidth: { sm: 137 } }}/>
+      <DecimalField size="small" label={'Số lượng ' + (i + 1)} value={line.quantity} change={value => update(i, { quantity: value })}
+        required min={0.00000001} sx={{ maxWidth: { sm: 137 } }}/>
       {variant === 'proposal' && <>
         <TextField size="small" label="Ngày cần giao" type="date" value={line.requiredOn} onChange={e => update(i, { requiredOn: e.target.value })} slotProps={{ inputLabel: { shrink: true } }}/>
-        <TextField size="small" label="Lý do ngoài hoặc vượt định mức" value={line.varianceReason} onChange={e => update(i, { varianceReason: e.target.value })}/>
+        {reasons?.length ? <Pick label={'Lý do ngoài hoặc vượt định mức ' + (i + 1)} value={line.varianceReason}
+          set={varianceReason => update(i, { varianceReason })} all="Chưa chọn lý do"
+          choices={[...new Set([...reasons, line.varianceReason].filter(Boolean))].map(reason => choice(reason, reason))}/> :
+          <TextField size="small" label="Lý do ngoài hoặc vượt định mức" value={line.varianceReason} onChange={e => update(i, { varianceReason: e.target.value })}/>}
       </>}
-      {price && <TextField size="small" label="Đơn giá định mức" type="number" value={line.price} onChange={e => update(i, { price: e.target.value })}
-        slotProps={{ htmlInput: { min: 0, step: 'any' } }}/>}
+      {price && <DecimalField size="small" label="Đơn giá định mức" value={line.price} change={value => update(i, { price: value })}
+        min={0}/>}
       {lines.length > 1 && <Button color="error" size="small" onClick={() => change(lines.filter((_, index) => index !== i))}>Bỏ dòng {i + 1}</Button>}
     </Stack>)}
     <Button onClick={() => change([...lines, emptyLine()])} sx={{ alignSelf: 'flex-start' }}>Thêm dòng vật tư</Button>
@@ -87,19 +90,40 @@ interface QuotePreview {
     items: { row: number; code: string; unit: string; quantity: number | null; prices: (number | null)[];
       description: string; fee: boolean; suggestedCode: string | null }[] }[];
 }
-export function QuotationWorkbook({ path, done }: { path: string; done: (result: Outcome) => void }) {
-  const [file, setFile] = useState<File | null>(null);
+function WorkbookFile({ label, file, select, busy }: { label: string; file: File | null; select: (file: File) => void; busy: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState('');
+  function accept(files: FileList | null) {
+    if (!files?.length || busy) return;
+    if (files.length !== 1 || !/\.xlsx$/i.test(files[0].name)) {
+      setError('Chọn một tệp XLSX cho mỗi lần xem trước.');
+      return;
+    }
+    setError('');
+    select(files[0]);
+  }
+  return <Stack gap={1}>
+    <Button type="button" variant="outlined" disabled={busy} onClick={() => input.current?.click()}
+      startIcon={<ProcurementIcon path="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5"/>}
+      onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = busy ? 'none' : 'copy'; }}
+      onDrop={event => { event.preventDefault(); accept(event.dataTransfer.files); }}
+      sx={{ py: { xs: 2, sm: 3 }, borderStyle: 'dashed', justifyContent: 'flex-start' }}>
+      {file?.name ?? label}
+    </Button>
+    <input hidden ref={input} type="file" accept=".xlsx" aria-label={label} disabled={busy}
+      onChange={event => { accept(event.target.files); event.target.value = ''; }}/>
+    <Typography variant="caption" color="text.secondary">Kéo thả hoặc chọn một tệp. Xem trước để kiểm tra dữ liệu trước khi lưu.</Typography>
+    {error && <Alert severity="warning">{error}</Alert>}
+  </Stack>;
+}
+
+export function QuotationWorkbook({ path, done, source }: { path: string; done: (result: Outcome) => void; source?: File }) {
+  const [file, setFile] = useState<File | null>(source ?? null);
   const preview = useMutation({ mutationFn: (source: File) =>
     previewFile<QuotePreview>(path + '/preview' + query({ fileName: source.name }), source) });
   const sheets = preview.data?.sheets;
   return <Stack gap={1.25}>
-    <Button component="label" variant="outlined" disabled={preview.isPending} sx={{ alignSelf: 'flex-start' }}>Chọn tệp bảng giá XLSX
-      <input hidden type="file" accept=".xlsx" aria-label="Tệp bảng giá XLSX" onChange={event => {
-        preview.reset();
-        setFile(event.target.files?.[0] ?? null);
-      }}/>
-    </Button>
-    {file && <Typography variant="body2">{file.name}</Typography>}
+    {!source && <WorkbookFile label="Tệp bảng giá XLSX" file={file} busy={preview.isPending} select={picked => { preview.reset(); setFile(picked); }}/>}
     <Button disabled={!file || preview.isPending} onClick={() => file && preview.mutate(file)} sx={{ alignSelf: 'flex-start' }}>Xem trước bảng giá</Button>
     <Pending loading={preview.isPending} error={preview.error}/>
     {sheets && <>
@@ -118,8 +142,8 @@ export function QuotationWorkbook({ path, done }: { path: string; done: (result:
     </>}
   </Stack>;
 }
-export function WorkbookForm({ id, kind, done }: { id: string; kind: 'proposal' | 'norm' | 'catalog'; done?: (result: Outcome) => void }) {
-  const [file, setFile] = useState<File | null>(null);
+export function WorkbookForm({ id, kind, done, source }: { id: string; kind: 'proposal' | 'norm' | 'catalog'; done?: (result: Outcome) => void; source?: File }) {
+  const [file, setFile] = useState<File | null>(source ?? null);
   const [signer, setSigner] = useState('');
   const path = '/projects/' + id + '/workbooks/' + kind;
   const preview = useMutation({ mutationFn: (source: File) => previewFile<WorkbookPreview>(path + '/preview' + query({ fileName: source.name }), source) });
@@ -128,14 +152,7 @@ export function WorkbookForm({ id, kind, done }: { id: string; kind: 'proposal' 
   const params = new URLSearchParams(query({ fileName: file?.name, previousRevisionId: data?.previousRevisionId, policyRevision: data?.policyRevision }));
   if (signer) params.append('signer', signer);
   return <Stack gap={1.25}>
-    <Button component="label" variant="outlined" sx={{ alignSelf: 'flex-start' }}>Chọn tệp XLSX
-      <input hidden type="file" accept=".xlsx" aria-label="Tệp XLSX" onChange={event => {
-        const picked = event.target.files?.[0] ?? null;
-        preview.reset();
-        setFile(picked);
-      }}/>
-    </Button>
-    {file && <Typography variant="body2">{file.name}</Typography>}
+    {!source && <WorkbookFile label="Tệp XLSX" file={file} busy={preview.isPending} select={picked => { preview.reset(); setFile(picked); }}/>}
     <Button disabled={!file || preview.isPending} onClick={() => file && preview.mutate(file)} sx={{ alignSelf: 'flex-start' }}>Xem trước</Button>
     <Pending loading={preview.isPending} error={preview.error}/>
     {data && <>

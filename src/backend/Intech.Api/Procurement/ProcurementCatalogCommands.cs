@@ -8,6 +8,7 @@ namespace Intech.Api.Procurement;
 
 internal static class ProcurementCatalogCommands
 {
+    internal const string ReasonClassificationKey = "proposal.reason-classification";
     internal static void MapCatalogCommands(this RouteGroupBuilder group)
     {
         group.MapPut("/projects/{id:guid}/configuration", (Guid id, ProjectConfigurationInput input, HttpContext http, ProcurementCommands commands) =>
@@ -94,7 +95,21 @@ internal static class ProcurementCatalogCommands
             if (!(await access.ProjectIds(http.User, ProcurementAction.BusinessConfigWrite, ct)).Contains(id)) return Results.NotFound();
             var latest = await db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == "proposal.reasons")
                 .OrderByDescending(row => row.Revision).Select(row => new { row.Revision, row.Settings }).FirstOrDefaultAsync(ct);
-            return Results.Ok(new { revision = latest?.Revision ?? 0, reasons = latest is null ? [] : JsonSerializer.Deserialize<string[]>(latest.Settings) });
+            var reasons = latest is null ? [] : JsonSerializer.Deserialize<string[]>(latest.Settings) ?? [];
+            var classification = latest == null ? null : await db.Set<BusinessPolicy>().Where(row => row.ProjectId == id
+                && row.Key == ReasonClassificationKey && row.Revision == latest.Revision).Select(row => row.Settings).SingleOrDefaultAsync(ct);
+            var usage = await ReasonUsage(db, id).Where(row => reasons.Contains(row.VarianceReason))
+                .GroupBy(row => row.VarianceReason).Select(group => new { reason = group.Key, count = group.Count() }).ToArrayAsync(ct);
+            return Results.Ok(new { revision = latest?.Revision ?? 0, reasons, usage,
+                classification = classification is null ? null : JsonSerializer.Deserialize<Dictionary<string, bool>>(classification) });
+        });
+        group.MapGet("/projects/{id:guid}/proposal-reasons", async (Guid id, HttpContext http, ProcurementAccess access,
+            ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.ProposalWrite, ct)).Contains(id)) return Results.NotFound();
+            var settings = await db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == "proposal.reasons")
+                .OrderByDescending(row => row.Revision).Select(row => row.Settings).FirstOrDefaultAsync(ct);
+            return Results.Ok(settings is null ? [] : JsonSerializer.Deserialize<string[]>(settings) ?? []);
         });
         group.MapPost("/projects/{id:guid}/configuration/reasons", (Guid id, ReasonPolicyInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "policy.reasons", id, input, c => c.ProjectPermission(id, ProcurementAction.BusinessConfigWrite), async c =>
@@ -102,26 +117,77 @@ internal static class ProcurementCatalogCommands
                 Require(input.Reasons is { Length: <= 100 }, "invalid_reasons");
                 var reasons = input.Reasons!.Select(reason => Text(reason, 120)).ToArray();
                 Require(reasons.Distinct(StringComparer.OrdinalIgnoreCase).Count() == reasons.Length, "duplicate_reasons");
+                Require(input.Classification == null || input.Classification.Keys.All(key => reasons.Contains(key, StringComparer.Ordinal)), "invalid_reasons");
                 var current = await c.Db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == "proposal.reasons")
                     .MaxAsync(row => (int?)row.Revision, c.Ct) ?? 0;
                 Require(current == input.ExpectedRevision, "stale_version", 412);
+                if (current > 0)
+                {
+                    var previous = await c.Db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == "proposal.reasons" && row.Revision == current)
+                        .Select(row => row.Settings).SingleAsync(c.Ct);
+                    var removed = (JsonSerializer.Deserialize<string[]>(previous) ?? []).Except(reasons, StringComparer.Ordinal).ToArray();
+                    Require(removed.Length == 0 || !await ReasonUsage(c.Db, id).AnyAsync(row => removed.Contains(row.VarianceReason), c.Ct),
+                        "reason_in_use", 409);
+                }
                 var policy = new BusinessPolicy { Id = Guid.NewGuid(), ProjectId = id, Key = "proposal.reasons", Revision = current + 1,
                     Settings = JsonSerializer.Serialize(reasons), RecordedAt = c.Now };
                 c.Db.Add(policy);
+                var classification = input.Classification;
+                if (classification is null && current > 0)
+                {
+                    var prior = await c.Db.Set<BusinessPolicy>().Where(row => row.ProjectId == id
+                        && row.Key == ReasonClassificationKey && row.Revision == current).Select(row => row.Settings).SingleOrDefaultAsync(c.Ct);
+                    if (prior != null) classification = JsonSerializer.Deserialize<Dictionary<string, bool>>(prior)?
+                        .Where(row => reasons.Contains(row.Key, StringComparer.Ordinal)).ToDictionary();
+                }
+                if (classification is not null)
+                    c.Db.Add(new BusinessPolicy { Id = Guid.NewGuid(), ProjectId = id, Key = ReasonClassificationKey, Revision = current + 1,
+                        Settings = JsonSerializer.Serialize(classification), RecordedAt = c.Now });
                 return new(policy.Id, Version: policy.Revision);
             }));
-        group.MapGet("/projects/{id:guid}/materials", async (Guid id, string? search, int? offset, int? limit, HttpContext http,
+        group.MapGet("/projects/{id:guid}/materials/{materialId:guid}", async (Guid id, Guid materialId, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct)).Contains(id)
+                && !(await access.ProjectIds(http.User, ProcurementAction.CatalogMaintain, ct)).Contains(id)) return Results.NotFound();
+            var material = await (from link in db.Set<ProjectMaterial>()
+                                  join item in db.Set<Material>() on link.MaterialId equals item.Id
+                                  where link.ProjectId == id && item.Id == materialId
+                                  select new { item.Id, item.Name, item.Code, item.Version }).SingleOrDefaultAsync(ct);
+            if (material is null) return Results.NotFound();
+            var aliases = await db.Set<MaterialAlias>().Where(row => row.MaterialId == materialId).OrderBy(row => row.Code).Select(row => row.Code).ToArrayAsync(ct);
+            var shared = await db.Set<ProjectMaterial>().AnyAsync(row => row.MaterialId == materialId && row.ProjectId != id, ct);
+            return Results.Ok(new { material, aliases, shared });
+        });
+        group.MapPut("/projects/{id:guid}/materials/{materialId:guid}", (Guid id, Guid materialId, MaterialNameInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "material.rename", materialId, new { id, input }, c => c.ProjectPermission(id, ProcurementAction.CatalogMaintain), async c =>
+            {
+                var links = await c.Db.Set<ProjectMaterial>().Where(row => row.MaterialId == materialId).Select(row => row.ProjectId).ToArrayAsync(c.Ct);
+                Require(links.Length == 1 && links[0] == id, "resource_not_found", 404);
+                var material = await c.Db.Set<Material>().SingleAsync(row => row.Id == materialId, c.Ct);
+                var version = c.Advance(material, input.ExpectedVersion);
+                material.Name = Text(input.Name, 400);
+                return new(materialId, Version: version);
+            }));
+        group.MapGet("/projects/{id:guid}/materials", async (Guid id, string? search, string? category, string? type, Guid? unitId, int? offset, int? limit, HttpContext http,
             ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
         {
             var actor = ProcurementAccess.Subject(http.User)!.Value;
             if (!(await access.WorkspaceActions(actor, ct)).Any(row => row.ProjectId == id && row.Reach == ProcurementReach.Project
                 && row.Action is ProcurementAction.CatalogRead or ProcurementAction.CatalogMaintain or ProcurementAction.NormWrite
                     or ProcurementAction.ProposalWrite or ProcurementAction.InventoryWrite)) return Results.NotFound();
+            if (category?.Length > 32 || type?.Length > 32 || type != null && category == null) return Results.BadRequest();
             var query = from location in db.Set<ProjectMaterial>()
                         join material in db.Set<Material>() on location.MaterialId equals material.Id
                         join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
                         where location.ProjectId == id
                         select new { material.Id, material.Code, material.Name, material.UnitId, Unit = unit.Code };
+            if (unitId.HasValue) query = query.Where(row => row.UnitId == unitId);
+            if (category != null)
+            {
+                var prefix = category.Trim().ToUpperInvariant() + "_" + (type == null ? "" : type.Trim().ToUpperInvariant() + "_");
+                query = query.Where(row => row.Code.ToUpper().StartsWith(prefix));
+            }
             if (!string.IsNullOrWhiteSpace(search))
             {
                 if (search.Length > 120) return Results.BadRequest();
@@ -135,12 +201,20 @@ internal static class ProcurementCatalogCommands
         });
     }
 
+    private static IQueryable<ProposalLine> ReasonUsage(ProcurementDbContext db, Guid projectId) =>
+        from line in db.Set<ProposalLine>()
+        join revision in db.Set<ProposalRevision>() on line.RevisionId equals revision.Id
+        join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
+        where proposal.ProjectId == projectId && line.VarianceReason != null
+        select line;
+
     private sealed record ProjectConfigurationInput(long ExpectedVersion, string Name, bool HasNorm,
         string? ProjectType = null, decimal? ContractAfterVat = null, bool ClearContract = false);
     private sealed record WarehouseInput(string Code, string Name);
     private sealed record UnitInput(string Code, string Name);
     private sealed record MaterialInput(string Code, string Name, Guid UnitId);
+    private sealed record MaterialNameInput(long ExpectedVersion, string Name);
     private sealed record AliasInput(string Value);
     private sealed record InventoryPolicyInput(long ExpectedVersion, bool? Available, decimal? LowThreshold, DateOnly? OrderBy);
-    private sealed record ReasonPolicyInput(int ExpectedRevision, string[] Reasons);
+    private sealed record ReasonPolicyInput(int ExpectedRevision, string[] Reasons, Dictionary<string, bool>? Classification);
 }

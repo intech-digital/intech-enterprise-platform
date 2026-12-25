@@ -1,4 +1,5 @@
 using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static Intech.Api.Procurement.ProcurementCommandContext;
 
@@ -101,26 +102,12 @@ internal static class ProcurementNormAdjustments
                 return new(revision.Id, previous?.Id, revision.Revision, "pricing");
             }));
 
+        group.MapGet("/projects/{id:guid}/norms/pricing-first/lines", ReadPricingDraft);
         group.MapPost("/projects/{id:guid}/norms/pricing-first/submit", (Guid id, PricingInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "norm.price_first_submit", id, input, c => c.ProjectPermission(id, ProcurementAction.NormPrice), async c =>
             {
                 var latest = await ProcurementNormCommands.Latest(c, id, input.PreviousRevisionId);
-                var state = await RevisionStatus(c, latest.Id);
-                Require(state.Round?.Workflow == ProcurementRounds.NormPricingFirst && state.State is "pricing" or "rejected", "price_first_not_editable", 409);
-                var draft = latest;
-                if (state.State == "rejected")
-                {
-                    var priorId = latest.PreviousRevisionId;
-                    while (priorId.HasValue)
-                    {
-                        draft = await c.Db.Set<NormRevision>().SingleAsync(row => row.ProjectId == id && row.Id == priorId, c.Ct);
-                        if ((await RevisionStatus(c, draft.Id)).State == "pricing") break;
-                        priorId = draft.PreviousRevisionId;
-                    }
-                    Require(priorId.HasValue, "price_first_draft_missing", 409);
-                }
-                var originalCount = await c.Db.Set<NormLine>().CountAsync(row => row.RevisionId == draft.PreviousRevisionId, c.Ct);
-                var lines = await c.Db.Set<NormLine>().Where(row => row.RevisionId == draft.Id).OrderBy(row => row.Position).ToArrayAsync(c.Ct);
+                var (lines, originalCount) = await PricingDraft(c.Db, latest, c.Ct);
                 var added = lines.Skip(originalCount).ToArray();
                 Require(added.Length > 0 && added.All(row => row.PricingActorId == c.UserId), "norm_line_price_denied", 403);
                 Require(input.Values is { Length: > 0 and <= 500 } && input.Values.All(row => row is not null)
@@ -142,6 +129,51 @@ internal static class ProcurementNormAdjustments
         MapDecision(group, "pricing-first", ProcurementRounds.NormPricingFirst);
     }
 
+    private static async Task<IResult> ReadPricingDraft(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    {
+        if (!(await access.ProjectIds(http.User, ProcurementAction.NormPrice, ct)).Contains(id)) return Results.NotFound();
+        var actor = ProcurementAccess.Subject(http.User)!.Value;
+        var latest = await db.Set<NormRevision>().Where(row => row.ProjectId == id).OrderByDescending(row => row.Revision).FirstOrDefaultAsync(ct);
+        if (latest is null) return Results.Ok(new { revisionId = (Guid?)null, lines = Array.Empty<object>() });
+        try
+        {
+            var (lines, originalCount) = await PricingDraft(db, latest, ct);
+            var added = lines.Skip(originalCount).ToArray();
+            if (added.Length == 0 || added.Any(row => row.PricingActorId != actor))
+                return Results.Ok(new { revisionId = (Guid?)null, lines = Array.Empty<object>() });
+            return Results.Ok(new { revisionId = latest.Id, lines = added.Select(row => new { row.Id, row.MaterialCode, row.UnitSnapshot, row.Quantity }) });
+        }
+        catch (ProcurementCommandFault fault) when (fault.Code is "price_first_not_editable" or "price_first_draft_missing")
+        {
+            return Results.Ok(new { revisionId = (Guid?)null, lines = Array.Empty<object>() });
+        }
+        catch (ProcurementCommandFault fault)
+        {
+            return Results.Problem(statusCode: fault.Status, extensions: new Dictionary<string, object?> { ["code"] = fault.Code });
+        }
+    }
+
+    private static async Task<(NormLine[] Lines, int OriginalCount)> PricingDraft(ProcurementDbContext db, NormRevision latest, CancellationToken ct)
+    {
+        var state = await RevisionStatus(db, latest.Id, ct);
+        Require(state.Round?.Workflow == ProcurementRounds.NormPricingFirst && state.State is "pricing" or "rejected", "price_first_not_editable", 409);
+        var draft = latest;
+        if (state.State == "rejected")
+        {
+            var priorId = latest.PreviousRevisionId;
+            while (priorId.HasValue)
+            {
+                draft = await db.Set<NormRevision>().SingleAsync(row => row.ProjectId == latest.ProjectId && row.Id == priorId, ct);
+                if ((await RevisionStatus(db, draft.Id, ct)).State == "pricing") break;
+                priorId = draft.PreviousRevisionId;
+            }
+            Require(priorId.HasValue, "price_first_draft_missing", 409);
+        }
+        var originalCount = await db.Set<NormLine>().CountAsync(row => row.RevisionId == draft.PreviousRevisionId, ct);
+        var lines = await db.Set<NormLine>().Where(row => row.RevisionId == draft.Id).OrderBy(row => row.Position).ToArrayAsync(ct);
+        return (lines, originalCount);
+    }
+
     private static void MapDecision(RouteGroupBuilder group, string path, string workflow)
     {
         group.MapPost("/projects/{id:guid}/norms/" + path + "/{revisionId:guid}/rounds/{roundId:guid}/steps/{stepId:guid}/decision",
@@ -155,11 +187,13 @@ internal static class ProcurementNormAdjustments
             }));
     }
 
-    internal static async Task<ApprovalSummary> RevisionStatus(ProcurementCommandContext c, Guid id)
+    internal static Task<ApprovalSummary> RevisionStatus(ProcurementCommandContext c, Guid id) => RevisionStatus(c.Db, id, c.Ct);
+
+    private static async Task<ApprovalSummary> RevisionStatus(ProcurementDbContext db, Guid id, CancellationToken ct)
     {
         foreach (var workflow in new[] { ProcurementRounds.Norm, ProcurementRounds.NormSupplement, ProcurementRounds.NormPricing, ProcurementRounds.NormPricingFirst })
         {
-            var current = await ProcurementRounds.Current(c, id, workflow);
+            var current = await ProcurementRounds.Current(db, id, workflow, ct);
             if (current.Round is not null)
                 return workflow == ProcurementRounds.NormPricingFirst && current.Round.SubmittedAt is null ? current with { State = "pricing" } : current;
         }

@@ -1,4 +1,5 @@
 using Intech.Procurement.Domain;
+using Intech.BuildingBlocks;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static Intech.Api.Procurement.ProcurementCommandContext;
@@ -9,6 +10,7 @@ internal static class ProcurementNormCommands
 {
     internal static void MapNormCommands(this RouteGroupBuilder group)
     {
+        group.MapGet("/norm-register", NormRegister);
         group.MapPost("/projects/{id:guid}/norms", (Guid id, NormInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "norm.revise", id, input, c => c.ProjectPermission(id, ProcurementAction.NormWrite), c => Revise(c, id, input)));
 
@@ -55,6 +57,48 @@ internal static class ProcurementNormCommands
                     ReferencePrice = prices ? row.ReferencePrice : null }).ToArrayAsync(ct);
             return Results.Ok(new { revision, lines });
         });
+    }
+
+    private static async Task<IResult> NormRegister(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string? search,
+        string? state, int? offset, HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, CancellationToken ct)
+    {
+        if (search?.Length > 120 || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")
+            || state is not (null or "pending" or "approved" or "draft" or "pricing" or "rejected" or "unresolved" or "closed")) return Results.BadRequest();
+        var readable = await access.ProjectIds(http.User, ProcurementAction.NormRead, ct);
+        if (projectId.HasValue && !readable.Contains(projectId.Value)) return Results.NotFound();
+        var pricing = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).ToHashSet();
+        var query = from revision in db.Set<NormRevision>()
+                    join project in db.Set<Project>() on revision.ProjectId equals project.Id
+                    where readable.Contains(project.Id) && project.ArchivedAt == null
+                        && (!projectId.HasValue || project.Id == projectId) && (!companyId.HasValue || project.CompanyId == companyId)
+                        && (!unitId.HasValue || project.BusinessUnitId == unitId) && (projectType == null || project.ProjectType == projectType)
+                        && (string.IsNullOrEmpty(search) || project.Name.Contains(search) || project.Code.Contains(search)
+                            || revision.SourceNumber != null && revision.SourceNumber.Contains(search))
+                    orderby revision.RecordedAt descending, revision.Id
+                    select new { revision.Id, revision.ProjectId, revision.Revision, revision.RecordedAt, revision.RecordedBy,
+                        revision.SourceNumber, project.Code, project.Name };
+        var revisions = await query.Take(5001).ToArrayAsync(ct);
+        if (revisions.Length > 5000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
+        var rounds = await ProcurementOperationalReports.DashboardRounds(db, revisions.Select(row => row.Id).ToArray(), true, ct);
+        var effective = (await ProcurementOperationalReports.EffectiveDashboardNorms(db, revisions.Select(row => row.ProjectId).Distinct().ToArray(), ct)).ToHashSet();
+        string Status(Guid id) => rounds.GetValueOrDefault(id)?.Status ?? (effective.Contains(id) ? "approved" : "draft");
+        var filtered = revisions.Where(row => state == null || Status(row.Id) == state).ToArray();
+        var page = filtered.Skip(Math.Max(0, offset ?? 0)).Take(25).ToArray();
+        var ids = page.Select(row => row.Id).ToArray();
+        var lines = await db.Set<NormLine>().Where(row => ids.Contains(row.RevisionId)).GroupBy(row => row.RevisionId)
+            .Select(group => new { Id = group.Key, Count = group.Count(), Priced = group.Count(row => row.ReferencePrice != null && row.Quantity != null),
+                Amount = group.Sum(row => row.Quantity * row.ReferencePrice) }).ToDictionaryAsync(row => row.Id, ct);
+        var people = page.Select(row => row.RecordedBy).OfType<Guid>().Distinct().ToArray();
+        var names = await core.Users.Where(row => people.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
+        return Results.Ok(new { count = filtered.Length, summary = revisions.GroupBy(row => Status(row.Id)).Select(group => new { state = group.Key, count = group.Count() }),
+            items = page.Select(row =>
+            {
+                var detail = lines.GetValueOrDefault(row.Id);
+                return new { row.Id, row.ProjectId, row.Code, row.Name, row.Revision, row.SourceNumber, row.RecordedAt,
+                    author = row.RecordedBy.HasValue ? names.GetValueOrDefault(row.RecordedBy.Value) : null,
+                    state = Status(row.Id), effective = effective.Contains(row.Id), lines = detail?.Count ?? 0,
+                    amount = pricing.Contains(row.ProjectId) && detail?.Count == detail?.Priced ? detail?.Amount : null };
+            }) });
     }
 
     internal static async Task<NormRevision> Latest(ProcurementCommandContext c, Guid project, Guid revisionId)

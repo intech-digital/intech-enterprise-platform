@@ -147,6 +147,22 @@ public sealed class ProcurementSharedServicesTests(ProcurementFixture fixture) :
         using var revoked = await Send(client, HttpMethod.Put, target + $"/access/grants/{grant}/revoke", new { expectedVersion = 0, confirm = true });
         revoked.EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(target)).StatusCode);
+        var batch = target + "/access/grants/batch";
+        using var mixed = await Send(client, HttpMethod.Post, batch, new { action = "project.read", confirm = true,
+            targets = new[] { new { userId = other.Id }, new { userId = Guid.NewGuid() } } });
+        Assert.Equal(HttpStatusCode.NotFound, mixed.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(target)).StatusCode);
+        using var batchGrant = await Send(client, HttpMethod.Post, batch, new { action = "project.read", confirm = true,
+            targets = new[] { new { userId = other.Id } } });
+        batchGrant.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.OK, (await member.GetAsync(target)).StatusCode);
+        var access = await client.GetFromJsonAsync<JsonElement>(target + "/access");
+        var account = access.GetProperty("items").EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == other.Id);
+        var activeGrant = account.GetProperty("grants").EnumerateArray().Single(row => row.GetProperty("action").GetString() == "project.read");
+        using var batchRevoke = await Send(client, HttpMethod.Post, batch, new { action = "project.read", confirm = true, revoke = true,
+            targets = new[] { new { userId = other.Id, grantId = activeGrant.GetProperty("id").GetGuid(), version = 0 } } });
+        batchRevoke.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(target)).StatusCode);
 
         await scenario.Purchase(project, operatorUser.Id);
         using var dependencies = await Send(client, HttpMethod.Put, target + "/archive", new { expectedVersion = 0, confirm = true });

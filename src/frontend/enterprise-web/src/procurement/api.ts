@@ -28,6 +28,8 @@ export class ProcurementError extends Error {
       415: 'Chỉ nhận tệp Excel định dạng XLSX.',
     };
     const reasons: Record<string, string> = {
+      reason_in_use: 'Lý do đã được dùng trong hồ sơ. Hãy giữ lại lý do gốc.',
+      duplicate_supplier: 'Tên giao dịch, tên cũ hoặc mã số thuế đã có trong dự án.',
       workbook_already_imported: 'Tệp này đã được nhập vào công trình.',
       workbook_validation_failed: 'Tệp còn lỗi. Hãy xem trước và sửa từng dòng lỗi.',
       norm_not_approved: 'Công trình chưa có định mức đã duyệt.',
@@ -85,6 +87,10 @@ export async function command(request: Request, key: string): Promise<Outcome> {
 
 export async function previewFile<T>(path: string, file: File): Promise<T> {
   return (await call(path, 'POST', file)).json() as Promise<T>;
+}
+
+export async function previewCode<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+  return (await call(path, 'POST', body, undefined, signal)).json() as Promise<T>;
 }
 
 export async function uploadDocument(path: string, file: File, key: string) {

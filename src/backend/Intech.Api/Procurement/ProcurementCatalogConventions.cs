@@ -36,7 +36,9 @@ internal static partial class ProcurementCatalogConventions
         group.MapGet("/projects/{id:guid}/configuration/code-conventions", async (Guid id, HttpContext http,
             ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
         {
-            if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct)).Contains(id)) return Results.NotFound();
+            if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct)).Contains(id)
+                && !(await access.ProjectIds(http.User, ProcurementAction.CatalogRequest, ct)).Contains(id)
+                && !(await access.ProjectIds(http.User, ProcurementAction.BusinessConfigWrite, ct)).Contains(id)) return Results.NotFound();
             var version = await Current(db, id, ct);
             return version is null ? Results.NotFound() : Results.Ok(new { version.Revision, settings = Deserialize(version) });
         });
@@ -52,6 +54,35 @@ internal static partial class ProcurementCatalogConventions
                 c.Db.Add(record);
                 return new(record.Id, Version: record.Revision);
             }));
+        group.MapGet("/projects/{id:guid}/configuration/code-conventions/history", async (Guid id, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.BusinessConfigWrite, ct)).Contains(id)) return Results.NotFound();
+            return Results.Ok(await db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == PolicyKey)
+                .OrderByDescending(row => row.Revision).Take(100).Select(row => new { row.Revision, row.RecordedAt }).ToArrayAsync(ct));
+        });
+        group.MapPost("/projects/{id:guid}/configuration/code-conventions/restore", (Guid id, RestoreInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "catalog.conventions_restore", id, input, c => c.ProjectPermission(id, ProcurementAction.BusinessConfigWrite), async c =>
+            {
+                var current = await Current(c.Db, id, c.Ct);
+                Require(current is not null && current.Revision == input.ExpectedRevision, "stale_version", 412);
+                Require(input.Confirm && input.Revision > 0 && input.Revision < current!.Revision, "invalid_catalog_restore");
+                var source = await c.Db.Set<BusinessPolicy>().SingleOrDefaultAsync(row => row.ProjectId == id && row.Key == PolicyKey
+                    && row.Revision == input.Revision, c.Ct) ?? throw new ProcurementCommandFault(404, "resource_not_found");
+                var restored = new BusinessPolicy { Id = Guid.NewGuid(), ProjectId = id, Key = PolicyKey, Revision = current!.Revision + 1,
+                    Settings = JsonSerializer.Serialize(ValidatePolicy(Deserialize(source))), RecordedAt = c.Now };
+                c.Db.Add(restored);
+                return new(restored.Id, Version: restored.Revision);
+            }));
+        group.MapPost("/projects/{id:guid}/code-requests/preview", async (Guid id, PreviewInput input, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRequest, ct)).Contains(id)) return Results.NotFound();
+            if (input.Lines is not { Length: > 0 and <= 50 } || input.Lines.Any(row => row is null)) return Results.BadRequest();
+            var version = await Current(db, id, ct);
+            if (version is null || version.Revision != input.PolicyRevision) return Results.StatusCode(412);
+            return Results.Ok(await Resolve(db, id, Deserialize(version), input.Lines, ct));
+        });
         group.MapPost("/projects/{id:guid}/code-requests/batch", (Guid id, BatchInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "catalog.request_batch", id, input, c => c.ProjectPermission(id, ProcurementAction.CatalogRequest), c =>
                 Create(c, id, input.PolicyRevision, input.Lines, input.Signers)));
@@ -186,7 +217,9 @@ internal static partial class ProcurementCatalogConventions
     internal sealed record CodeParts(string? Category, string? Type, string? Specification, string? Brand, string? Origin, string? Unit, string? Name);
     internal sealed record CodeCandidate(string? Code, string? Name, Guid? UnitId, string? Error);
     private sealed record PolicyInput(int ExpectedRevision, PolicyData Settings);
+    private sealed record RestoreInput(int ExpectedRevision, int Revision, bool Confirm);
     private sealed record BatchInput(int PolicyRevision, CodeParts[] Lines, Guid[] Signers);
+    private sealed record PreviewInput(int PolicyRevision, CodeParts[] Lines);
 
     [GeneratedRegex(@"^[A-Z0-9.-]+$", RegexOptions.CultureInvariant)] private static partial Regex AllowedSegment();
     [GeneratedRegex(@"^[A-Za-z0-9\-x()/+#.]+$", RegexOptions.CultureInvariant)] private static partial Regex AllowedSpec();

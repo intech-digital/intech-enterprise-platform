@@ -1,4 +1,5 @@
 using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static Intech.Api.Procurement.ProcurementCommandContext;
 
@@ -17,14 +18,16 @@ internal static class ProcurementRounds
     public const string Payment = "payment";
     public const string Catalog = "catalog";
 
-    public static async Task<ApprovalSummary> Current(ProcurementCommandContext context, Guid revisionId, string workflow)
+    public static Task<ApprovalSummary> Current(ProcurementCommandContext context, Guid revisionId, string workflow) =>
+        Current(context.Db, revisionId, workflow, context.Ct);
+
+    internal static async Task<ApprovalSummary> Current(ProcurementDbContext db, Guid revisionId, string workflow, CancellationToken ct)
     {
-        var db = context.Db;
         var rounds = await db.Set<ApprovalRound>().Where(row => row.Workflow == workflow
                 && (row.NormRevisionId == revisionId || row.ProposalRevisionId == revisionId || row.EvaluationRevisionId == revisionId
                     || row.PaymentRequestRevisionId == revisionId || row.CodeRequestRevisionId == revisionId)
                 && !db.Set<ApprovalRound>().Any(next => next.PreviousRoundId == row.Id && next.Workflow == workflow))
-            .Take(2).ToArrayAsync(context.Ct);
+            .Take(2).ToArrayAsync(ct);
         Require(rounds.Length < 2, "ambiguous_approval_history", 409);
         if (rounds.Length == 0)
             return new(null, "draft");
@@ -36,7 +39,7 @@ internal static class ProcurementRounds
                               where step.RoundId == round.Id
                               orderby step.Position
                               select new ProcurementStepState(step.Position, step.AssigneeId, step.RoleSnapshot,
-                                  decision == null ? null : decision.Outcome, decision == null ? null : decision.ActorId)).ToArrayAsync(context.Ct);
+                                  decision == null ? null : decision.Outcome, decision == null ? null : decision.ActorId)).ToArrayAsync(ct);
         return new(round, State(round, outcomes, workflow));
     }
 
