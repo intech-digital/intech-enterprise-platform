@@ -78,7 +78,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var director = await scenario.AddUser();
         await scenario.Grant(writer, project, ProcurementAction.ProjectConfigure, ProcurementAction.CatalogMaintain,
             ProcurementAction.CatalogRead, ProcurementAction.NormWrite, ProcurementAction.NormRead, ProcurementAction.ProposalWrite,
-            ProcurementAction.ProposalRead, ProcurementAction.ProposalArchive);
+            ProcurementAction.ProposalRead, ProcurementAction.ProposalArchive, ProcurementAction.BusinessConfigWrite);
         await scenario.Grant(controller, project, ProcurementAction.NormApprove, ProcurementAction.ProposalSignController);
         await scenario.Grant(lead, project, ProcurementAction.ProposalSignSiteLead);
         await scenario.Grant(director, project, ProcurementAction.ProposalSignDirector);
@@ -102,8 +102,18 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             new { expectedVersion = 0, approve = true, signatureId = controllerSignature.Id });
 
         var draft = new { lines = new[] { new { materialId = material, quantity = 12m, varianceReason = "Synthetic reason" } } };
+        var reasonsPath = $"/projects/{project.Id}/configuration/reasons";
+        await Execute(browser, HttpMethod.Post, reasonsPath, new { expectedRevision = 0, reasons = new[] { "Synthetic reason" },
+            classification = new Dictionary<string, bool> { ["Synthetic reason"] = true } });
+        var register = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/norm-register?projectId={project.Id}&state=approved");
+        Assert.Equal(norm, Assert.Single(register.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal(HttpStatusCode.NotFound, (await controllerBrowser.GetAsync($"/api/procurement/norm-register?projectId={project.Id}")).StatusCode);
         var createKey = Guid.NewGuid();
         var created = await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals", draft, createKey);
+        var reasons = await browser.GetFromJsonAsync<JsonElement>("/api/procurement" + reasonsPath);
+        Assert.Equal(1, reasons.GetProperty("usage")[0].GetProperty("count").GetInt32());
+        Assert.True(reasons.GetProperty("classification").GetProperty("Synthetic reason").GetBoolean());
+        await Execute(browser, HttpMethod.Post, reasonsPath, new { expectedRevision = 1, reasons = Array.Empty<string>() }, expected: HttpStatusCode.Conflict);
         var id = Id(created);
         Assert.Equal(id, Id(await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals", draft, createKey)));
         await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals", new { lines = draft.lines, note = "Different" }, createKey, HttpStatusCode.Conflict);
@@ -203,6 +213,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             name = "Synthetic supplier", fullName = "Synthetic supplier registered", taxCode = "synthetic-tax",
             bank = "Synthetic bank", bankAccount = "synthetic-account"
         }));
+        await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/suppliers", new { name = "Other", taxCode = "SYNTHETIC-TAX" },
+            expected: HttpStatusCode.Conflict);
         foreach (var outside in new[] { scenario.OtherCompanyProject, scenario.OtherBuProject })
             await Execute(browser, HttpMethod.Post, $"/projects/{outside.Id}/suppliers/{supplier}/link",
                 new { sourceProjectId = project.Id }, expected: HttpStatusCode.NotFound);
@@ -223,6 +235,23 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var history = await browser.GetFromJsonAsync<JsonElement>("/api/procurement/reports/price-history?materialCode=TEST-QUOTE");
         Assert.Equal(2, history.GetProperty("count").GetInt32());
         Assert.Equal(1003m, history.GetProperty("summaries")[0].GetProperty("minimum").GetDecimal());
+        var materials = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/reports/price-history/materials?projectId={project.Id}&search=TEST-QUOTE");
+        var materialSummary = Assert.Single(materials.GetProperty("items").EnumerateArray());
+        Assert.Equal(1, materialSummary.GetProperty("quotes").GetInt32());
+        Assert.Equal(1003m, materialSummary.GetProperty("minimum").GetDecimal());
+        Assert.Equal(1003m, materialSummary.GetProperty("latestSelected").GetDecimal());
+        Assert.Equal(1, materials.GetProperty("summary").GetProperty("selected").GetInt32());
+        var pricePath = $"/api/procurement/reports/price-history/materials?projectId={project.Id}";
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.GetAsync(pricePath + "&from=2026-12-25&through=2026-12-24")).StatusCode);
+        var future = await browser.GetFromJsonAsync<JsonElement>(pricePath + "&from=2099-01-01");
+        Assert.Equal(0, future.GetProperty("count").GetInt32());
+        var priceExport = Assert.Single(ProcurementWorkbook.Read(await browser.GetByteArrayAsync(
+            $"/api/procurement/reports/price-history/materials/export?projectId={project.Id}&search=TEST-QUOTE")));
+        Assert.Equal("Lịch sử giá", priceExport.Name);
+        var aboveMinimum = await browser.GetFromJsonAsync<JsonElement>("/api/procurement/reports/price-history/materials?search=TEST-QUOTE&view=above-minimum");
+        Assert.Equal(0, aboveMinimum.GetProperty("count").GetInt32());
+        var scopedPrices = await limitedBrowser.GetFromJsonAsync<JsonElement>("/api/procurement/reports/price-history/materials?search=TEST-QUOTE&view=selected");
+        Assert.Equal(0, scopedPrices.GetProperty("count").GetInt32());
         var supplierProfile = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/suppliers/{supplier}/profile");
         Assert.Equal(JsonValueKind.Null, supplierProfile.GetProperty("supplier").GetProperty("bank").ValueKind);
         await scenario.Grant(buyer, project, ProcurementAction.SupplierBankingRead);
@@ -635,6 +664,15 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Execute(writer, HttpMethod.Post, $"/projects/{project.Id}/norms",
             new { previousRevisionId = draft, lines = new[] { new { materialId = material.Id, quantity = 4m } } }, expected: HttpStatusCode.Conflict);
         var line = await scenario.Db.Set<NormLine>().Where(row => row.RevisionId == draft).Select(row => row.Id).SingleAsync();
+        var pricingPath = "/api/procurement" + path + "/lines";
+        var assignedDraft = await pricing.GetFromJsonAsync<JsonElement>(pricingPath);
+        Assert.Equal(draft, assignedDraft.GetProperty("revisionId").GetGuid());
+        Assert.Equal(line, Assert.Single(assignedDraft.GetProperty("lines").EnumerateArray()).GetProperty("id").GetGuid());
+        var writerDraft = await writer.GetFromJsonAsync<JsonElement>(pricingPath);
+        Assert.Empty(writerDraft.GetProperty("lines").EnumerateArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await reviewer.GetAsync(pricingPath)).StatusCode);
+        var awaitingPricing = await pricing.GetFromJsonAsync<JsonElement>($"/api/procurement/norm-register?projectId={project.Id}&state=pricing");
+        Assert.Equal(draft, Assert.Single(awaitingPricing.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
         var data = new { previousRevisionId = draft, values = new[] { new { lineId = line, unitPrice = 1000m } }, signers = new[] { approver.Id } };
         await Execute(writer, HttpMethod.Post, path + "/submit", data, expected: HttpStatusCode.Forbidden);
         var pending = await Execute(pricing, HttpMethod.Post, path + "/submit", data);
@@ -645,6 +683,9 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             new { expectedVersion = 0, approve = false, reason = "Review valuation" });
         Assert.Equal("rejected", rejected.GetProperty("state").GetString());
 
+        var rejectedDraft = await pricing.GetFromJsonAsync<JsonElement>(pricingPath);
+        Assert.Equal(revision, rejectedDraft.GetProperty("revisionId").GetGuid());
+        Assert.Equal(line, Assert.Single(rejectedDraft.GetProperty("lines").EnumerateArray()).GetProperty("id").GetGuid());
         var next = await Execute(pricing, HttpMethod.Post, path + "/submit",
             new { previousRevisionId = revision, data.signers, values = new[] { new { lineId = line, unitPrice = 999.5m } } });
         var nextRound = Id(next);

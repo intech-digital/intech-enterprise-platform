@@ -59,14 +59,16 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await expect(page.getByRole('link', { name: /Kiểm soát mua hàng/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Quản lý kinh doanh/ })).toHaveCount(0);
   await page.goto('/procurement/projects' + scope);
-  const config = page.getByRole('checkbox', { name: 'Áp định mức' });
+  await page.getByRole('button', { name: 'Chỉnh sửa thông tin dự án' }).click();
+  const config = page.getByRole('switch', { name: 'Áp định mức' });
   await config.check();
   await clickWrite(page, 'Lưu cấu hình', '/configuration');
   await page.getByLabel('Mã kho').fill('KHO-E2E');
   await page.getByLabel('Tên kho').fill('Kho kiểm thử');
   await clickWrite(page, 'Thêm kho', '/warehouses');
   await page.getByRole('link', { name: 'Lý do phát sinh', exact: true }).click();
-  await page.getByLabel('Mỗi dòng một lý do').fill('Điều chỉnh thiết kế');
+  await page.getByLabel('Thêm lý do mới').fill('Điều chỉnh thiết kế');
+  await page.getByRole('button', { name: 'Thêm lý do', exact: true }).click();
   await page.getByRole('button', { name: 'Lưu danh sách lý do', exact: true }).click();
   await clickWrite(page, 'Xác nhận lưu danh sách lý do', '/configuration/reasons');
   await page.getByRole('link', { name: 'Thư viện mã hạng mục', exact: true }).click();
@@ -77,7 +79,29 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await page.getByLabel('Tên vật tư').fill('Vật tư kiểm thử');
   await pick(page, 'Đơn vị tính', /EA/);
   await clickWrite(page, 'Thêm vật tư', '/materials');
+  await page.getByRole('button', { name: 'E2E-M01', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'E2E-M01' })).toContainText('Mã thay thế');
+  await page.keyboard.press('Escape');
+  await page.goto('/procurement/projects' + scope + '&view=conventions');
+  await page.getByLabel('Mã hạng mục đầu tiên').fill('QA');
+  await page.getByLabel('Mã loại đầu tiên').fill('VT');
+  await page.getByLabel('Mã xuất xứ đầu tiên').fill('VN');
+  await clickWrite(page, 'Tạo phiên bản quy ước đầu tiên', '/configuration/code-conventions');
+  await expect(page.getByRole('tab', { name: 'Hạng mục (1)', exact: true })).toBeVisible();
+  await page.goto('/procurement/projects' + scope + '&view=code-request');
+  await page.getByText('Dán nhiều dòng từ Excel hoặc bảng Word', { exact: true }).click();
+  await page.getByLabel('Dữ liệu vật tư', { exact: true }).fill('QA\tVT\t16x0,58\t\tVN\tEA\tMã kiểm thử thứ nhất\nQA\tVT\t20\t\tVN\tEA\tMã kiểm thử thứ hai');
+  await page.getByRole('button', { name: 'Kiểm tra lô mã' }).click();
+  await expect(page.getByRole('table', { name: 'Mã dự kiến' })).toContainText('QA_VT_16x0c58_VN');
+  await page.goto('/procurement/projects' + scope + '&view=import');
+  await page.getByLabel('Chọn nhiều tệp XLSX').setInputFiles([
+    { name: 'QA_Demo_TH.Dinh muc.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('Preview required') },
+    { name: 'QA_Demo_PDG-DX-1.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('Preview required') },
+  ]);
+  await expect(page.getByRole('table', { name: 'Tệp trong hàng đợi' })).toContainText('So sánh nhà cung cấp');
+  await expect(page.getByRole('button', { name: 'Nhập workbook', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Định mức dự án', exact: true }).click();
+  await page.getByRole('tab', { name: 'Lập và trình duyệt' }).click();
   await pick(page, 'Vật tư 1', /E2E-M01/);
   await page.getByLabel('Số lượng 1').fill('10');
   await clickWrite(page, 'Lưu định mức', '/norms');
@@ -94,9 +118,12 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
 
   await page.goto('/procurement/proposals' + scope);
   await page.getByRole('button', { name: 'Lập đề xuất' }).click();
+  await expect(page.getByRole('heading', { name: 'Lập đề xuất vật tư', exact: true })).toBeVisible();
   await pick(page, 'Vật tư 1', /E2E-M01/);
   await page.getByLabel('Số lượng 1').fill('2');
   await clickWrite(page, 'Lưu đề xuất nháp', '/proposals');
+  await expect(page.getByRole('dialog', { name: 'Đề xuất mới' })).toBeVisible();
+  await page.getByRole('link', { name: 'Mở trang đầy đủ để in hoặc xuất' }).click();
   await expect(page).toHaveURL(/\/procurement\/proposals\/[^?]+/);
   const proposalExport = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Xuất đề xuất' }).click();
@@ -134,7 +161,7 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await page.getByRole('button', { name: 'Thêm nhà cung cấp', exact: true }).click();
   await page.getByLabel('Tên nhà cung cấp').fill('NCC Kiểm thử');
   await page.getByLabel('Tên pháp lý').fill('NCC Kiểm thử pháp lý');
-  await page.getByLabel('Mã số thuế').fill('E2E-TAX');
+  await page.getByRole('dialog', { name: 'Nhà cung cấp mới' }).getByLabel('Mã số thuế', { exact: true }).fill('E2E-TAX');
   await page.getByLabel('Số tài khoản').fill('E2E-SYNTHETIC');
   await page.getByLabel('Ngân hàng', { exact: true }).fill('Ngân hàng mẫu');
   await clickWrite(page, 'Thêm nhà cung cấp', '/suppliers');
@@ -145,7 +172,9 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await page.getByLabel('Điều kiện giao hàng').fill('Năm ngày');
   await page.getByLabel('Điều kiện thanh toán').fill('Sau giao nhận');
   await page.getByLabel('Bảo hành').fill('Mười hai tháng');
-  await page.getByLabel('Đơn giá · Vật tư kiểm thử').fill('1003');
+  const unitPrice = page.getByLabel('Đơn giá · Vật tư kiểm thử');
+  await unitPrice.pressSequentially('1003,25');
+  await expect(unitPrice).toHaveValue('1.003,25');
   await clickWrite(page, 'Lưu bảng so sánh', '/evaluations');
   const quoteExport = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Xuất bảng so sánh' }).click();
@@ -173,16 +202,21 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await pick(page, 'Chất lượng', '5/5');
   await pick(page, 'Tiến độ giao', '4/5');
   await page.getByRole('button', { name: 'Lưu đánh giá nhà cung cấp', exact: true }).click();
+  const refreshedComparison = page.waitForResponse(response => response.request().method() === 'GET'
+    && /\/evaluation-revisions\/[^/]+\/comparison$/.test(new URL(response.url()).pathname));
   await clickWrite(page, 'Xác nhận lưu đánh giá nhà cung cấp', '/rating');
+  expect((await refreshedComparison).status()).toBe(200);
   await expect(page.getByText(/Chất lượng 5\/5/)).toBeVisible();
 
   await page.goto('/procurement/inventory' + scope);
+  await page.getByRole('button', { name: 'Mở sổ vật tư' }).click();
   await pick(page, 'Vật tư trong kho', /E2E-M01/);
   await page.getByLabel('Số lượng ghi kho').fill('8');
   await clickWrite(page, 'Ghi bút toán kho', '/inventory/movements');
   await expect(page.getByRole('alert').filter({ hasText: /Còn tồn 10/ })).toBeVisible();
   await page.getByLabel('Ngưỡng tồn thấp').fill('3');
   await clickWrite(page, 'Lưu ngưỡng và hạn đặt', /\/inventory-policy\//);
+  await page.getByRole('button', { name: 'Đóng chi tiết' }).click();
   await page.getByRole('link', { name: 'Kiểm kê kho', exact: true }).click();
   const materialRow = page.getByRole('table', { name: 'Danh sách kiểm kê' }).getByRole('row').filter({ hasText: 'E2E-M01' });
   await materialRow.getByRole('button', { name: 'Nhập số thực tế' }).click();
@@ -193,11 +227,14 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await expect(materialRow).toContainText('9');
   await expect(page.getByRole('button', { name: 'Gửi duyệt kiểm kê', exact: true })).toBeDisabled();
   await materialRow.getByRole('button', { name: 'Ảnh kiểm kê' }).click();
-  await page.getByLabel('Ảnh kiểm kê', { exact: true }).setInputFiles({
+  const photos = page.getByRole('dialog', { name: 'Ảnh kiểm kê' });
+  await photos.getByLabel('Ảnh kiểm kê', { exact: true }).setInputFiles({
     name: 'anh-kiem-ke.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+bRvoAAAAASUVORK5CYII=', 'base64'),
   });
   await clickWrite(page, 'Tải tệp lên', /\/documents\/stocktake\/.*\/content$/);
+  await expect(photos).toContainText('anh-kiem-ke.png');
+  await page.getByRole('button', { name: 'Đóng chi tiết' }).click();
   await expect(materialRow.getByRole('button', { name: 'Ảnh (1)' })).toBeVisible();
   await page.getByRole('button', { name: 'Gửi duyệt kiểm kê', exact: true }).click();
   await clickWrite(page, 'Xác nhận gửi duyệt kiểm kê', '/stocktake/submit');
@@ -208,8 +245,10 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await clickWrite(lead, 'Xác nhận duyệt và ký', '/stocktake/decision');
   await expect(lead.getByRole('button', { name: 'Xem / in biên bản kiểm kê' })).toBeVisible();
   await page.getByRole('link', { name: 'Vật tư công trình', exact: true }).click();
+  await page.getByRole('button', { name: 'Mở sổ vật tư' }).click();
   await pick(page, 'Vật tư trong kho', /E2E-M01/);
   await expect(page.getByRole('alert').filter({ hasText: /Còn tồn 10/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Đóng chi tiết' }).click();
   await page.getByLabel('Kết quả kiểm tra').fill('Đúng quy cách');
   await clickWrite(page, 'Lưu biên bản kiểm tra', '/inspections');
   await expect(page.getByRole('table', { name: 'Lịch sử kiểm tra' })).toContainText('Đúng quy cách');
@@ -227,7 +266,9 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await expect(page.getByText('Đã ghi chi', { exact: true }).first()).toBeVisible();
   await page.goto('/procurement/suppliers' + scope);
   await page.getByRole('button', { name: 'Xem hồ sơ' }).click();
+  await page.getByRole('tab', { name: 'Đánh giá' }).click();
   await expect(page.getByRole('table', { name: 'Đánh giá nhà cung cấp' })).toContainText('5');
+  await page.getByRole('tab', { name: 'Giao dịch và công nợ' }).click();
   await page.getByRole('button', { name: 'Xem giá mua' }).click();
   await expect(page.getByRole('table', { name: 'Chi tiết giá mua' })).toContainText('Vật tư kiểm thử');
 
@@ -239,6 +280,24 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
   expect((await downloaded).suggestedFilename()).toBe('Danh sach de xuat.xlsx');
+  await page.goto('/procurement/construction-report' + scope);
+  const constructionDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
+  expect((await constructionDownload).suggestedFilename()).toBe('Bao cao thi cong.xlsx');
+  await page.goto('/procurement/reports' + scope + '&view=prices');
+  await expect(page.getByRole('table', { name: 'Giá theo vật tư' })).toContainText('NCC Kiểm thử');
+  await page.getByRole('button', { name: 'E2E-M01' }).click();
+  const priceHistory = page.getByRole('dialog', { name: 'E2E-M01' });
+  await expect(priceHistory.getByRole('table', { name: 'Lịch sử giá' })).toContainText('NCC Kiểm thử');
+  await page.keyboard.press('Escape');
+  await page.goto('/procurement/projects?view=access');
+  await expect(page.getByRole('table', { name: 'Ma trận phân quyền' })).toContainText(fixture.projectCode);
+  await expect(priceHistory).toHaveCount(0);
+  await page.goto('/procurement/projects' + scope + '&view=norm-request');
+  await expect(page.getByRole('table', { name: 'Hồ sơ định mức' })).toContainText('Đang áp dụng');
+  await page.getByRole('button', { name: 'Phiên bản 1', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('table', { name: 'Vật tư' })).toContainText('E2E-M01');
+  await page.keyboard.press('Escape');
   await page.goto('/procurement/timeline' + scope);
   await expect(page.getByRole('tab', { name: 'Đang trình ký' })).toBeVisible();
   await page.getByRole('tab', { name: 'Hoàn thành', exact: true }).click();
@@ -264,6 +323,14 @@ test('mobile opens the scoped Procurement navigation and registers', async ({ pa
   await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('link', { name: 'Dự án triển khai', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Dự án triển khai', exact: true })).toBeVisible();
+  const project = page.getByRole('table', { name: 'Dự án triển khai' }).getByRole('row').filter({ hasText: fixture.projectCode }).getByRole('button');
+  await project.click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer).toBeVisible();
+  await expect.poll(() => drawer.evaluate(dialog => Math.abs(dialog.getBoundingClientRect().width - window.innerWidth))).toBeLessThan(1);
+  await drawer.getByRole('button', { name: 'Đóng chi tiết' }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(project).toBeFocused();
   await pick(page, 'Dự án', new RegExp(fixture.projectCode));
   await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('link', { name: 'Thư viện mã hạng mục', exact: true }).click();
@@ -299,9 +366,22 @@ test('desktop uploads and downloads private document bytes in the ERP and denies
   const register = page.getByRole('table', { name: 'Chứng từ mua hàng' });
   await expect(register.getByRole('link', { name: 'De xuat synthetic.pdf' })).toBeVisible();
   await expect(register.getByText('Chu ky synthetic.png', { exact: true })).toHaveCount(0);
+  await page.goto('/procurement/signatures' + scope);
+  const canvas = page.locator('canvas[aria-label="Vùng vẽ chữ ký"]');
+  await expect(canvas).toBeVisible();
+  const bounds = (await canvas.boundingBox())!;
+  await page.mouse.move(bounds.x + 15, bounds.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 65, bounds.y + 36, { steps: 4 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Xem trước chữ ký' }).click();
+  await clickWrite(page, 'Lưu chữ ký đã vẽ', /\/documents\/signature\/.*\/content$/);
+  await expect(page.getByRole('row').filter({ hasText: 'Chu-ky.png' })).toContainText('Sẵn sàng');
   const outside = await browser.newPage();
   await login(outside, fixture.outside);
+  const workspace = outside.waitForResponse(response => new URL(response.url()).pathname === base + '/workspace');
   await outside.goto(dossier + '?project=' + fixture.outsideProjectId);
+  expect((await workspace).status()).toBe(200);
   await expect(outside.getByRole('alert')).toContainText(/phạm vi|quyền nghiệp vụ/);
   expect((await outside.request.get(content.url())).status()).toBe(404);
   expect((await outside.request.get(base + '/documents/order-register?projectId=' + fixture.projectId)).status()).toBe(403);
