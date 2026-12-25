@@ -20,7 +20,8 @@ public static class Program
         if (args.Length > 0 && args[0] == "--phase081") return Phase081Cli.Run(args).GetAwaiter().GetResult();
         try
         {
-            if (args.Length == 2 && args[0] == "--prepare-demo") { DemoSetup.Prepare(args[1]).GetAwaiter().GetResult(); return 0; }
+            if (args.Length == 2 && args[0] is "--prepare-demo" or "--prepare-procurement-demo")
+            { DemoSetup.Prepare(args[1], includeProcurement: args[0] == "--prepare-procurement-demo").GetAwaiter().GetResult(); return 0; }
             if (args.Length == 5 && args[0] == "--sales-input" && args[2] == "--output" && args[4] == "--dry-run")
             {
                 var batch = SalesImport.Map(File.ReadAllBytes(Path.GetFullPath(args[1])));

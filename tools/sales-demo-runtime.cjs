@@ -1,6 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
 const root=path.resolve(__dirname,'..');
+const procurementStorage = require('./procurement-demo-storage.cjs');
+const procurementAccounts = require('../tests/fixtures/procurement-demo-accounts.json');
 const demoPorts=Object.freeze([5182,5183]);
 const image='postgres:17.9-alpine@sha256:c7526c0f6c3f30260a563d7bcf8ad778effac59a44f8ffa86678c35418338609';
 const docker=args=>cp.execFileSync('docker',args,{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']});
@@ -25,6 +27,12 @@ function requireLinuxDocker() {
   }
 }
 
+function requireLocalDocker() {
+  const endpoint = !process.env.DOCKER_CONTEXT && process.env.DOCKER_HOST ||
+    docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
+  if (!/^(unix:\/\/\/|npipe:\/\/\/\/\.\/pipe\/)/i.test(endpoint)) throw new DemoDockerError('Demo yêu cầu Docker Engine trên máy local.');
+}
+
 function privateDirectory(directory){
   const relative=path.relative(path.join(root,'.local'),directory);
   if(relative!=='demo'&&!/^sales-e2e-[a-f0-9]{32}$/.test(relative))throw Error('Unverified private directory');
@@ -47,7 +55,23 @@ function manifest(file,test,secure=true){
 function verify(m,test){if(!m.synthetic||!new RegExp('^intech_'+(test?'test':'demo')+'_[a-f0-9]{32}$').test(m.database)||m.container!=='intech-sales-'+(test?'e2e':'demo')+'-'+m.database.split('_').pop()||m.apiPort!==(test?5184:demoPorts[0])||m.webPort!==(test?5185:demoPorts[1]))throw Error('Unverified Demo manifest');}
 function inspect(m){try{return JSON.parse(docker(['inspect','--format','{{json .}}',m.container]));}catch{return null;}}
 function ownership(m,i){if(!i||i.Name!=='/'+m.container||i.Config.Labels['com.intech.synthetic.database']!==m.database||i.Config.Labels['com.intech.synthetic.profile']!==(m.volume?'demo':'test'))throw Error('Unverified container ownership');}
+function markProcurementDemo(m, container) {
+  const suffix = m.database.slice('intech_demo_'.length);
+  const expectedVolume = 'intech-sales-demo-pg-' + suffix;
+  const bindings = container.NetworkSettings.Ports['5432/tcp'];
+  if (m.volume !== expectedVolume || !container.Mounts.some(mount => mount.Type === 'volume' &&
+    mount.Name === expectedVolume && mount.Destination === '/var/lib/postgresql/data') ||
+    bindings?.length !== 1 || bindings[0].HostIp !== '127.0.0.1') throw Error('Unverified Demo PostgreSQL binding');
+  const args = ['exec', m.container, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-U', 'intech_demo', '-d', m.database];
+  const receipt = 'intech:procurement:demo:' + m.database;
+  const current = docker([...args, '-c', "SELECT pg_catalog.shobj_description(oid, 'pg_database') FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()"]).trim();
+  if (current === receipt) return;
+  if (current) throw Error('Demo PostgreSQL already has a different ownership receipt');
+  // The database identifier was validated by verify() before reaching the owned container.
+  docker([...args, '-c', `COMMENT ON DATABASE "${m.database}" IS '${receipt}'`]);
+}
 async function prepare(file,test=false){
+  if (!test) requireLocalDocker();
   requireLinuxDocker();
   const m=manifest(file,test);verify(m,test);let existing=inspect(m);
   if(existing){ownership(m,existing);if(!existing.State.Running)docker(['start',m.container]);}
@@ -59,15 +83,25 @@ async function prepare(file,test=false){
   }
   for(let attempt=0;attempt<90;attempt++){const ready=cp.spawnSync('docker',['exec',m.container,'pg_isready','-h','127.0.0.1','-U','intech_demo','-d',m.database],{stdio:'ignore',windowsHide:true});if(ready.status===0)break;if(attempt===89)throw Error('Demo database not ready');await new Promise(r=>setTimeout(r,500));}
   existing=inspect(m);ownership(m,existing);const port=Number(existing.NetworkSettings.Ports['5432/tcp'][0].HostPort);
+  if (!test) markProcurementDemo(m, existing);
   m.dbPort=port;m.connectionString='Host=127.0.0.1;Port='+port+';Database='+m.database+';Username=intech_demo;Password='+m.dbSecret;
+  if (!test && !m.procurementAccounts) {
+    m.procurementAccounts = procurementAccounts.map(username => ({
+      username, password: crypto.randomBytes(24).toString('base64url'),
+    }));
+  }
   fs.writeFileSync(file,JSON.stringify(m,null,2),{mode:0o600});
   const pushKeys=path.join(path.dirname(file),'push-keys.json');if(!fs.existsSync(pushKeys)){const ec=crypto.createECDH('prime256v1');ec.generateKeys();fs.writeFileSync(pushKeys,JSON.stringify({publicKey:ec.getPublicKey().toString('base64url'),privateKey:ec.getPrivateKey().toString('base64url')}),{flag:'wx',mode:0o600});}
-  const command=cp.spawnSync('dotnet',[path.join(root,'src/backend/Intech.DataMigration/bin/Debug/net10.0/Intech.DataMigration.dll'),'--prepare-demo',file],{cwd:root,env:shellEnv(),encoding:'utf8',windowsHide:true});
+  const storage = test ? {} : await procurementStorage.prepare(m.database, path.dirname(file));
+  const command=cp.spawnSync('dotnet',[path.join(root,'src/backend/Intech.DataMigration/bin/Debug/net10.0/Intech.DataMigration.dll'),test?'--prepare-demo':'--prepare-procurement-demo',file],{cwd:root,env:{...shellEnv(), ...storage},encoding:'utf8',windowsHide:true});
   if(command.status!==0)throw Error('Synthetic Demo CLI refused; no credentials displayed.');
-  console.log('PASS: isolated '+(test?'Test':'Demo')+' prepared; source fixture and existing account credentials preserved.');return m;
+  console.log('PASS: isolated '+(test?'Test':'Demo')+' prepared; source fixture and existing account credentials preserved.');
+  if (!test) console.log(command.stdout.trim());
+  return { ...m, storage };
 }
 async function serve(file,test=false){
   const m=await prepare(file,test);const env=shellEnv();Object.assign(env,{DOTNET_ENVIRONMENT:test?'Test':'Demo',ASPNETCORE_ENVIRONMENT:test?'Test':'Demo',ASPNETCORE_URLS:'http://127.0.0.1:'+m.apiPort,ConnectionStrings__Postgres:m.connectionString,Redis__Enabled:'false',Storage__Enabled:'false',Storage__RuntimeVerified:'false',Reporting__Transport:'SyntheticFake',Reporting__WorkerEnabled:'true',Notifications__Transport:'SyntheticFake',Notifications__WorkerEnabled:'true',Notifications__VapidKeyFile:path.join(path.dirname(file),'push-keys.json'),Notifications__KeyRingPath:path.join(path.dirname(file),'notification-keyring')});
+  if (!test) Object.assign(env, m.storage, { Procurement__AccessEnabled: 'true', Procurement__NotificationsEnabled: 'true' });
   const runtimeFile=path.join(path.dirname(file),'runtime.json');const restartFile=path.join(path.dirname(file),'restart-request');let stopping=false,restarting=false,restartCount=0,workerRestartCount=0;
   const spawnApi=()=>cp.spawn('dotnet',[path.join(root,'src/backend/Intech.Api/bin/Debug/net10.0/Intech.Api.dll')],{cwd:root,env,stdio:'inherit',windowsHide:true});let api=spawnApi();
   const spawnWorker=()=>cp.spawn('dotnet',[path.join(root,'src/backend/Intech.Worker/bin/Debug/net10.0/Intech.Worker.dll')],{cwd:root,env,stdio:'inherit',windowsHide:true});let worker=spawnWorker();let changingTransport=false;const outcomeFile=path.join(path.dirname(file),'report-outcome');
@@ -76,15 +110,27 @@ async function serve(file,test=false){
     const temporary=runtimeFile+'.'+crypto.randomBytes(8).toString('hex')+'.tmp';
     fs.writeFileSync(temporary,JSON.stringify({controller:process.pid,api:api.pid,web:web.pid,worker:worker.pid,manifest:file,script:path.resolve(process.argv[1]),restartCount,workerRestartCount}),{flag:'wx',mode:0o600});
     // Polling readers must see either the complete old receipt or the complete new receipt during restart.
-    fs.renameSync(temporary,runtimeFile);
+    const pause = process.platform === 'win32' ? new Int32Array(new SharedArrayBuffer(4)) : null;
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try { fs.renameSync(temporary, runtimeFile); break; }
+        catch (error) {
+          if (!pause || attempt >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+          Atomics.wait(pause, 0, 0, (attempt + 1) * 10);
+        }
+      }
+    } finally {
+      if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
   };record();
-  const stop=()=>{if(stopping)return;stopping=true;fs.unwatchFile(restartFile);fs.unwatchFile(outcomeFile);api.kill();web.kill();worker.kill();try{const i=inspect(m);if(i){ownership(m,i);docker(['stop',m.container]);}}catch{}if(fs.existsSync(runtimeFile)&&JSON.parse(fs.readFileSync(runtimeFile)).controller===process.pid)fs.unlinkSync(runtimeFile);};
+  const stop=()=>{if(stopping)return;stopping=true;fs.unwatchFile(restartFile);fs.unwatchFile(outcomeFile);api.kill();web.kill();worker.kill();try{const i=inspect(m);if(i){ownership(m,i);docker(['stop',m.container]);}if(!test)procurementStorage.stop(m.database);}catch{}if(fs.existsSync(runtimeFile)&&JSON.parse(fs.readFileSync(runtimeFile)).controller===process.pid)fs.unlinkSync(runtimeFile);};
   const apiExit=code=>{if(!stopping&&!restarting){process.exitCode=code||1;stop();}};api.on('exit',apiExit);
   if(test){fs.writeFileSync(outcomeFile,'Accepted',{flag:'wx',mode:0o600});fs.watchFile(outcomeFile,{interval:300},()=>{if(stopping||changingTransport)return;const outcome=fs.readFileSync(outcomeFile,'utf8').trim();if(!['Accepted','Retryable','Rejected','Ambiguous'].includes(outcome))return;changingTransport=true;env.Reporting__FakeOutcome=outcome;worker.once('exit',()=>{if(stopping)return;worker=spawnWorker();worker.on('exit',workerExit);workerRestartCount++;record();changingTransport=false;});worker.kill();});fs.writeFileSync(restartFile,'initial',{flag:'wx',mode:0o600});fs.watchFile(restartFile,{interval:300},(current,previous)=>{if(stopping||restarting||current.mtimeMs===previous.mtimeMs)return;restarting=true;api.once('exit',()=>{if(stopping)return;api=spawnApi();api.on('exit',apiExit);restartCount++;record();restarting=false;});api.kill();});}
   const workerExit=code=>{if(!stopping&&!changingTransport){process.exitCode=code||1;stop();}};worker.on('exit',workerExit);process.on('SIGINT',stop);process.on('SIGTERM',stop);process.on('exit',stop);web.on('exit',code=>{if(!stopping){process.exitCode=code||1;stop();}});
   console.log('Local '+(test?'Test':'Demo')+' Web http://127.0.0.1:'+m.webPort+' · API http://127.0.0.1:'+m.apiPort+'; credentials remain in private manifest.');
 }
 function stop(file,test=false){
+  if (!test) requireLocalDocker();
   const m=manifest(file,test,false);verify(m,test);const runtime=path.join(path.dirname(file),'runtime.json');
   if(fs.existsSync(runtime)){
     const r=JSON.parse(fs.readFileSync(runtime));
@@ -95,6 +141,8 @@ function stop(file,test=false){
       for(const [pid,script]of guards){const literal=script.replace(/'/g,"''");const code="$p=Get-CimInstance Win32_Process -Filter 'ProcessId = "+pid+"'; if ($p -and $p.CommandLine.Contains('"+literal+"')) { Stop-Process -Id "+pid+" }";cp.spawnSync('powershell.exe',['-NoProfile','-Command',code],{stdio:'ignore',windowsHide:true});}
     } else {for(const pid of [r.api,r.web,r.worker])try{process.kill(pid,'SIGTERM');}catch{}}
   }
-  const i=inspect(m);if(i){ownership(m,i);docker(['stop',m.container]);}console.log('Stopped owned '+(test?'Test':'Demo')+' resources; no database or volume reset.');
+  const i=inspect(m);if(i){ownership(m,i);docker(['stop',m.container]);}
+  if(!test)procurementStorage.stop(m.database);
+  console.log('Stopped owned '+(test?'Test':'Demo')+' resources; no database or volume reset.');
 }
 module.exports={root,demoPorts,prepare,serve,stop,DemoDockerError};
