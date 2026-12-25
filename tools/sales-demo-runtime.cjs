@@ -49,19 +49,70 @@ function manifest(file,test,secure=true){
   if(fs.existsSync(file)){const m=JSON.parse(fs.readFileSync(file,'utf8'));verify(m,test);return m;}
   const suffix=crypto.randomBytes(16).toString('hex'),database='intech_'+(test?'test':'demo')+'_'+suffix,name='intech-sales-'+(test?'e2e':'demo')+'-'+suffix;
   const fixturePath=path.join(root,'tests/fixtures/sales.synthetic.json');const fixture=JSON.parse(fs.readFileSync(fixturePath,'utf8'));const accounts=fixture.docs['cfg/staff'].members.map(u=>({username:u.username,password:crypto.randomBytes(24).toString('base64url'),changedPassword:crypto.randomBytes(24).toString('base64url')}));
-  const m={synthetic:true,database,container:name,volume:test?null:'intech-sales-demo-pg-'+suffix,dbPort:test?null:55433,apiPort:test?5184:demoPorts[0],webPort:test?5185:demoPorts[1],fixturePath,accounts,connectionString:'',dbSecret:crypto.randomBytes(24).toString('hex')};
+  const m={synthetic:true,database,container:name,volume:test?null:'intech-sales-demo-pg-'+suffix,dbPort:null,apiPort:test?5184:demoPorts[0],webPort:test?5185:demoPorts[1],fixturePath,accounts,connectionString:'',dbSecret:crypto.randomBytes(24).toString('hex')};
   fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(m,null,2),{flag:'wx',mode:0o600});return m;
 }
-function verify(m,test){if(!m.synthetic||!new RegExp('^intech_'+(test?'test':'demo')+'_[a-f0-9]{32}$').test(m.database)||m.container!=='intech-sales-'+(test?'e2e':'demo')+'-'+m.database.split('_').pop()||m.apiPort!==(test?5184:demoPorts[0])||m.webPort!==(test?5185:demoPorts[1]))throw Error('Unverified Demo manifest');}
+function verify(m,test){if(!m.synthetic||!new RegExp('^intech_'+(test?'test':'demo')+'_[a-f0-9]{32}$').test(m.database)||m.container!=='intech-sales-'+(test?'e2e':'demo')+'-'+m.database.split('_').pop()||m.volume!==(test?null:demoVolume(m))||m.apiPort!==(test?5184:demoPorts[0])||m.webPort!==(test?5185:demoPorts[1]))throw Error('Unverified Demo manifest');}
 function inspect(m){try{return JSON.parse(docker(['inspect','--format','{{json .}}',m.container]));}catch{return null;}}
 function ownership(m,i){if(!i||i.Name!=='/'+m.container||i.Config.Labels['com.intech.synthetic.database']!==m.database||i.Config.Labels['com.intech.synthetic.profile']!==(m.volume?'demo':'test'))throw Error('Unverified container ownership');}
+const demoVolume = m => 'intech-sales-demo-pg-' + m.database.slice('intech_demo_'.length);
+const postgresData = '/var/lib/postgresql/data';
+
+function verifyDemoVolume(m) {
+  const volume = JSON.parse(docker(['volume', 'inspect', '--format', '{{json .}}', m.volume]));
+  if (volume.Name !== demoVolume(m) || volume.Labels?.['com.intech.synthetic.database'] !== m.database)
+    throw new DemoDockerError('Không xác minh được volume PostgreSQL của Demo.');
+}
+
+function postgresOptions(m, envFile, test) {
+  const options = ['--name', m.container, '--label', 'com.intech.synthetic.database=' + m.database,
+    '--label', 'com.intech.synthetic.profile=' + (test ? 'test' : 'demo'), '--env-file', envFile, '-p', '127.0.0.1::5432'];
+  if (test) options.push('--rm');
+  else options.push('--mount', 'type=volume,source=' + m.volume + ',target=' + postgresData);
+  return [...options, image];
+}
+
+function startExistingPostgres(m, container, envFile, test) {
+  try {
+    docker(['start', m.container]);
+    return;
+  } catch (error) {
+    const binding = container.HostConfig.PortBindings?.['5432/tcp'];
+    const bindsFixedPort = binding?.length === 1 && binding[0].HostIp === '127.0.0.1' && /^[1-9][0-9]*$/.test(binding[0].HostPort);
+    const portUnavailable = /ports? (?:are )?not available|port is already allocated|address already in use|forbidden by its access permissions/i.test(error.stderr ?? '');
+    if (test || !bindsFixedPort || !portUnavailable)
+      throw new DemoDockerError('Docker không khởi động được container PostgreSQL hiện có của Demo.');
+  }
+
+  // Keep the previous container stopped and retain the verified database volume and its configuration.
+  if (container.Config.Image !== image || !container.Mounts.some(mount =>
+    mount.Type === 'volume' && mount.Name === m.volume && mount.Destination === postgresData && mount.RW)
+    || !fs.existsSync(envFile)) throw new DemoDockerError('Không xác minh được cấu hình PostgreSQL để đổi cổng Demo.');
+  verifyDemoVolume(m);
+  if (docker(['ps', '--filter', 'volume=' + m.volume, '--format', '{{.ID}}']).trim())
+    throw new DemoDockerError('Volume PostgreSQL của Demo đang được container khác sử dụng.');
+
+  const parked = m.container + '-old-port-' + container.Id.slice(0, 12);
+  let replacement;
+  try {
+    docker(['rename', container.Id, parked]);
+    replacement = docker(['create', ...postgresOptions(m, envFile, false)]).trim();
+    docker(['start', replacement]);
+  } catch {
+    try {
+      if (replacement) docker(['rm', replacement]);
+      if (!inspect(m)) docker(['rename', container.Id, m.container]);
+    } catch {
+      throw new DemoDockerError('Đổi cổng PostgreSQL Demo thất bại. Volume vẫn được giữ lại, nhưng Docker không khôi phục được tên container cũ.');
+    }
+    throw new DemoDockerError('Docker không cấp được cổng loopback mới cho PostgreSQL Demo. Volume hiện có vẫn được giữ lại.');
+  }
+  console.log('Cổng PostgreSQL Demo cũ không khả dụng. Docker đã cấp cổng loopback mới cho volume hiện có.');
+}
+
 function markProcurementDemo(m, container) {
-  const suffix = m.database.slice('intech_demo_'.length);
-  const expectedVolume = 'intech-sales-demo-pg-' + suffix;
-  const bindings = container.NetworkSettings.Ports['5432/tcp'];
-  if (m.volume !== expectedVolume || !container.Mounts.some(mount => mount.Type === 'volume' &&
-    mount.Name === expectedVolume && mount.Destination === '/var/lib/postgresql/data') ||
-    bindings?.length !== 1 || bindings[0].HostIp !== '127.0.0.1') throw Error('Unverified Demo PostgreSQL binding');
+  if (!container.Mounts.some(mount => mount.Type === 'volume' &&
+    mount.Name === m.volume && mount.Destination === postgresData)) throw Error('Unverified Demo PostgreSQL mount');
   const args = ['exec', m.container, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-U', 'intech_demo', '-d', m.database];
   const receipt = 'intech:procurement:demo:' + m.database;
   const current = docker([...args, '-c', "SELECT pg_catalog.shobj_description(oid, 'pg_database') FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()"]).trim();
@@ -74,15 +125,20 @@ async function prepare(file,test=false){
   if (!test) requireLocalDocker();
   requireLinuxDocker();
   const m=manifest(file,test);verify(m,test);let existing=inspect(m);
-  if(existing){ownership(m,existing);if(!existing.State.Running)docker(['start',m.container]);}
+  const envFile=path.join(path.dirname(file),'postgres.env');
+  if(existing){ownership(m,existing);if(!existing.State.Running)startExistingPostgres(m,existing,envFile,test);}
   else{
-    const envFile=path.join(path.dirname(file),'postgres.env');if(!fs.existsSync(envFile))fs.writeFileSync(envFile,'POSTGRES_USER=intech_demo\nPOSTGRES_DB='+m.database+'\nPOSTGRES_PASSWORD='+m.dbSecret+'\n',{flag:'wx',mode:0o600});
-    const args=['run','-d','--name',m.container,'--label','com.intech.synthetic.database='+m.database,'--label','com.intech.synthetic.profile='+(test?'test':'demo'),'--env-file',envFile,'-p','127.0.0.1:'+(test?'':m.dbPort)+':5432'];
-    if(test)args.push('--rm');else{docker(['volume','create','--label','com.intech.synthetic.database='+m.database,m.volume]);args.push('--mount','type=volume,source='+m.volume+',target=/var/lib/postgresql/data');}
-    docker([...args,image]);
+    if(!fs.existsSync(envFile))fs.writeFileSync(envFile,'POSTGRES_USER=intech_demo\nPOSTGRES_DB='+m.database+'\nPOSTGRES_PASSWORD='+m.dbSecret+'\n',{flag:'wx',mode:0o600});
+    if(!test){docker(['volume','create','--label','com.intech.synthetic.database='+m.database,m.volume]);verifyDemoVolume(m);}
+    try { docker(['run', '-d', ...postgresOptions(m, envFile, test)]); }
+    catch { throw new DemoDockerError('Docker không tạo được container PostgreSQL trên cổng loopback tự cấp.'); }
   }
   for(let attempt=0;attempt<90;attempt++){const ready=cp.spawnSync('docker',['exec',m.container,'pg_isready','-h','127.0.0.1','-U','intech_demo','-d',m.database],{stdio:'ignore',windowsHide:true});if(ready.status===0)break;if(attempt===89)throw Error('Demo database not ready');await new Promise(r=>setTimeout(r,500));}
-  existing=inspect(m);ownership(m,existing);const port=Number(existing.NetworkSettings.Ports['5432/tcp'][0].HostPort);
+  existing=inspect(m);ownership(m,existing);
+  const binding = existing.NetworkSettings.Ports?.['5432/tcp'];
+  const port = Number(binding?.[0]?.HostPort);
+  if (binding?.length !== 1 || binding[0].HostIp !== '127.0.0.1' || !Number.isInteger(port) || port < 1024 || port > 65535)
+    throw new DemoDockerError('Không xác minh được cổng loopback của PostgreSQL Demo.');
   if (!test) markProcurementDemo(m, existing);
   m.dbPort=port;m.connectionString='Host=127.0.0.1;Port='+port+';Database='+m.database+';Username=intech_demo;Password='+m.dbSecret;
   if (!test && !m.procurementAccounts) {
