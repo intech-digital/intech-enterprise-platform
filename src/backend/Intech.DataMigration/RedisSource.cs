@@ -24,6 +24,7 @@ public sealed class RedisSource : IReadOnlyRedis, IDisposable
     private readonly HttpClient client;
     private readonly SourceCredentials credentials;
     private readonly string prefix;
+    private readonly Action<string[], string> demandCommand;
     private int used;
     private long received;
     public int Requests => used;
@@ -31,8 +32,13 @@ public sealed class RedisSource : IReadOnlyRedis, IDisposable
     public const int RequestBudget = 2000;
     public static readonly string[] Known = ["docs", "pw", "files", "mailcred", "mailrun", "care", "rev", "epoch", "chg"];
     public RedisSource(SourceCredentials credentials, SourceApproval approval, HttpMessageHandler? testHandler = null)
+        : this(credentials, approval, DemandCommand, testHandler) { }
+
+    internal RedisSource(SourceCredentials credentials, SourceApproval approval, Action<string[], string> demandCommand,
+        HttpMessageHandler? testHandler = null)
     {
         Validate(credentials, approval); this.credentials = credentials; prefix = approval.Namespace;
+        this.demandCommand = demandCommand;
         client = new HttpClient(testHandler ?? new SocketsHttpHandler
         {
             AllowAutoRedirect = false, UseProxy = false, MaxConnectionsPerServer = 1,
@@ -89,12 +95,13 @@ public sealed class RedisSource : IReadOnlyRedis, IDisposable
     public async Task<JsonElement> Read(string[] command, CancellationToken ct = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(15)); ct = timeout.Token;
-        DemandCommand(command, prefix); if (++used > RequestBudget) throw new MigrationFault("source_request_budget");
+        demandCommand(command, prefix); if (++used > RequestBudget) throw new MigrationFault("source_request_budget");
         CommandCounts[command[0]] = CommandCounts.GetValueOrDefault(command[0]) + 1;
         // Serial caller, no retries: aborts are visible and never produce a silent partial success.
         await Task.Delay(100, ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, credentials.KV_REST_API_URL);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.KV_REST_API_READ_ONLY_TOKEN);
+        request.Headers.UserAgent.ParseAdd("Codex-Intech-Migration/1.0");
         request.Content = new StringContent(JsonSerializer.Serialize(command), Encoding.UTF8, "application/json");
         try
         {

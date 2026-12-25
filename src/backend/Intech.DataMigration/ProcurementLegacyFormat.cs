@@ -51,9 +51,10 @@ internal static class ProcurementLegacyFormat
         return new Snapshot(Convert.ToHexStringLower(SHA256.HashData(bytes)), exported, entries.ToArray());
     }
 
-    internal static string? Text(JsonElement row, string name, int limit)
+    internal static string? Text(JsonElement row, string name, int limit) => Text(Field(row, name), limit);
+
+    internal static string? Text(JsonElement value, int limit)
     {
-        var value = Field(row, name);
         if (value.ValueKind != JsonValueKind.String) return null;
         var result = value.GetString()?.Trim();
         return result is { Length: > 0 } && result.Length <= limit && !result.Contains('\0') ? result : null;

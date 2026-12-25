@@ -144,6 +144,7 @@ public static class ProcurementLegacyImport
             var project = new Project { Id = Id(source.Collection, source.Key), CompanyId = companyId, Code = code, Name = name,
                 HasNorm = Boolean(row, "hasDM") ?? company != "INSTI",
                 ProjectType = type is "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh" ? type : null,
+                TaxCode = TaxCode(row, "mst"), Address = Text(row, "address", 400),
                 ContractAfterVat = Number(row, "contractVat") is >= 0m and var amount ? amount : null };
             projects.Add(source.Key, project);
             db.Add(project);
@@ -260,11 +261,22 @@ public static class ProcurementLegacyImport
             var row = source.Body;
             var name = Text(row, "name", 400);
             if (name is null) return Report(source, "invalid_supplier");
-            var supplier = new Supplier { Id = Id(source.Collection, source.Key), Name = name, FullName = Text(row, "fullName", 400) };
+            var supplier = new Supplier { Id = Id(source.Collection, source.Key), Name = name, FullName = Text(row, "fullName", 400),
+                TaxCode = TaxCode(row, "taxCode"), Address = Text(row, "address", 400) };
             db.Add(supplier);
             if (!suppliers.TryGetValue(name, out var matches)) suppliers.Add(name, matches = []);
             matches.Add(supplier);
             return Report(source, "supplier_basic_fields", supplier.Id);
+        }
+
+        private static string? TaxCode(JsonElement row, string property)
+        {
+            var code = Text(row, property, 14);
+            if (code is null) return null;
+            if (code.Length is 10 or 13 && code.All(char.IsAsciiDigit))
+                return code.Length == 13 ? code.Insert(10, "-") : code;
+            return code.Length == 14 && code[10] == '-' && code[..10].All(char.IsAsciiDigit) && code[11..].All(char.IsAsciiDigit)
+                ? code : null;
         }
 
         private Disposition ProposalRecord(Entry source)
@@ -366,6 +378,9 @@ public static class ProcurementLegacyImport
             var parent = Text(row, "proposalKey", 400);
             if (parent is null || !proposals.TryGetValue(parent, out var draft))
                 return Report(source, "unresolved_quotation_proposal");
+            if (Text(row, "projectId", 400) is { } projectKey &&
+                (!projects.TryGetValue(projectKey, out var project) || project.Id != draft.Proposal.ProjectId))
+                return Report(source, "quotation_project_conflict");
             var names = Items(row, "suppliers").Select(item => item.ValueKind == JsonValueKind.String ? item.GetString()?.Trim() : null).ToArray();
             var totals = Items(row, "totals");
             var chosen = Integer(row, "chosen");
@@ -376,17 +391,21 @@ public static class ProcurementLegacyImport
 
             var entries = Items(row, "items");
             var mapped = new List<(LineReference Target, JsonElement Item)>();
+            var fromWeb = Text(row, "source", 16) == "web";
             foreach (var item in entries)
             {
-                var code = Text(item, "code", 160);
-                var tt = Text(item, "tt", 80);
-                var candidates = draft.Lines.Values.Where(line => line.Code == code && (tt == null || line.SourceNumber == tt)).ToArray();
-                if (code is null || candidates.Length != 1 || mapped.Any(pair => pair.Target.Line.Id == candidates[0].Line.Id) ||
+                var target = MatchQuoteLine(draft, item, fromWeb);
+                if (target is null || mapped.Any(pair => pair.Target.Line.Id == target.Line.Id) ||
                     Items(item, "prices").Length != names.Length || Number(item, "qty") is not > 0)
                     return Report(source, "ambiguous_quotation_lines");
-                mapped.Add((candidates[0], item));
+                mapped.Add((target, item));
             }
             if (mapped.Count == 0) return Report(source, "invalid_quotation_lines");
+            var shipping = Items(row, "ship");
+            var terms = Items(row, "terms");
+            if (shipping.Length != 0 && shipping.Length != names.Length || terms.Length != 0 && terms.Length != names.Length ||
+                shipping.Any(value => value.ValueKind != JsonValueKind.Null && Amount(value) is not >= 0))
+                return Report(source, "quotation_financial_fields_require_review");
             var evaluation = new Evaluation { Id = Id(source.Collection, source.Key), ProposalId = draft.Proposal.Id,
                 BusinessNumber = Text(row, "pdgCode", 160) };
             var revision = new EvaluationRevision { Id = Id("quote-revision", source.Key), EvaluationId = evaluation.Id, Revision = 1,
@@ -401,16 +420,41 @@ public static class ProcurementLegacyImport
                 var quote = new SupplierQuote { Id = Id("supplier-quote", source.Key + "/" + i), EvaluationRevisionId = revision.Id,
                     ProposalRevisionId = draft.Revision.Id, SupplierId = possible?.Count == 1 ? possible[0].Id : null,
                     Position = i, Selected = chosen == i, Currency = "VND", SupplierSnapshot = name,
+                    TermsSnapshot = terms.Length == 0 ? null : Text(terms[i], 1200),
+                    Shipping = shipping.Length == 0 ? null : Amount(shipping[i]), ShippingTaxRate = Vat(row, "shipVat"),
                     Subtotal = Number(total, "sub"), Tax = Number(total, "vat"), Total = Number(total, "total") };
                 db.Add(quote);
                 if (quote.SupplierId is Guid supplier && supply.Add((draft.Proposal.ProjectId, supplier)))
                     db.Add(new ProjectSupplier { ProjectId = draft.Proposal.ProjectId, SupplierId = supplier });
                 foreach (var (target, item) in mapped)
                     db.Add(new QuoteLine { QuoteId = quote.Id, ProposalRevisionId = draft.Revision.Id, ProposalLineId = target.Line.Id,
-                        Quantity = Number(item, "qty"), UnitPrice = Amount(Items(item, "prices")[i]) });
+                        Quantity = Number(item, "qty"), UnitPrice = Amount(Items(item, "prices")[i]),
+                        TaxRate = Vat(item, "vat"), QuantityChangeReason = Text(item, "qtyWhy", 1000) });
             }
             return Report(source, "quotation_snapshot_without_approval", evaluation.Id);
         }
+
+        private static LineReference? MatchQuoteLine(Draft draft, JsonElement item, bool fromWeb)
+        {
+            var code = Text(item, "code", 160);
+            var number = Text(item, "tt", 80);
+            var unit = Text(item, "unit", 160);
+            if (fromWeb && Integer(item, "idx") is int index)
+            {
+                if (!draft.Lines.TryGetValue(index, out var target) || target.Code != code ||
+                    unit != target.Line.UnitSnapshot || number != (target.SourceNumber ??
+                        ((long)index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))) return null;
+                if (code is null && Text(item, "desc", 600) != target.Line.Description) return null;
+                return target;
+            }
+            if (code is null) return null;
+            var candidates = draft.Lines.Values.Where(line => line.Code == code && (number is null || line.SourceNumber == number)
+                && (unit is null || unit == line.Line.UnitSnapshot)).Take(2).ToArray();
+            return candidates.Length == 1 ? candidates[0] : null;
+        }
+
+        private static decimal? Vat(JsonElement row, string field) =>
+            Number(row, field) is >= 0 and <= 100 and var value && decimal.Round(value, 6) == value ? value : null;
 
         private static bool? Urgent(string? value) => value is null ? null :
             value.Contains("cao", StringComparison.OrdinalIgnoreCase) || value.Contains("khẩn", StringComparison.OrdinalIgnoreCase) ||

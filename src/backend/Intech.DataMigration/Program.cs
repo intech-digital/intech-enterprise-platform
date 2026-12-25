@@ -10,6 +10,8 @@ public static class Program
     {
         if (args.Length == 1 && args[0] == "--procurement-migrate")
             return ProcurementMigrationCli.Run(Console.In, Console.Out).GetAwaiter().GetResult();
+        if (args.Length == 3 && args[0] is "--procurement-source-capture" or "--procurement-source-reconcile")
+            return ProcurementSourceSnapshot.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
         if (args.Length == 3 && args[0] is "--procurement-legacy-preview" or "--procurement-legacy-apply")
             return ProcurementLegacyCli.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
         if ((args.Length == 3 && args[0] == "--procurement-legacy-backup") || (args.Length == 4 && args[0] == "--procurement-legacy-restore"))

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Globalization;
@@ -18,15 +19,16 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
     private const string Source = """
         {"app":"kiem-soat-mua-hang","version":1,"exportedAt":"2026-12-24T08:00:00Z","docs":{
           "auth/demo":{"hash":"synthetic-marker-not-a-verifier"},
-          "projects/p1":{"code":"ISV.DEMO","name":"Synthetic project","co":"ISV","ptype":"xay-lap","hasDM":true,"contractVat":2500,
+          "projects/p1":{"code":"ISV.DEMO","name":"Synthetic project","co":"ISV","ptype":"xay-lap","hasDM":true,"contractVat":2500,"mst":"1234567890-123","address":"Synthetic project address",
              "items":[{"code":"M1","desc":"Synthetic item","unit":"m","qty":10,"price":60,"amount":600}]},
           "proposals/r1":{"projectId":"p1","number":"DX-DEMO-1","date":"2025-03-01","priority":"Cao","sign":{"status":"approved",
              "submittedAt":"2025-03-01T08:00:00Z","steps":[{"key":"synthetic-actor","status":"approved","at":"2025-03-01T09:00:00Z","label":"Giám sát"}]},
              "items":[{"idx":0,"tt":"1","code":"M1","desc":"Synthetic item","unit":"m","qty":2,"qtyDM":10,"qtyPrior":9,"reqDate":"2025-03-02","reason":"demo-wastage"}]},
           "track/r1~0":{"poDate":"2025-03-01","reqDate":"2025-03-02","quoteStamped":false},
-          "evals/q1":{"proposalKey":"r1","projectId":"p1","pdgCode":"PG-DEMO","suppliers":["Synthetic supplier"],"chosen":0,
-             "items":[{"tt":"1","code":"M1","qty":2,"prices":[75]}],"totals":[{"sub":150,"vat":15,"total":165}]},
-          "suppliers/ncc":{"name":"Synthetic supplier"},
+          "evals/q1":{"proposalKey":"r1","projectId":"p1","pdgCode":"PG-DEMO","source":"web","suppliers":["Synthetic supplier"],"chosen":0,
+             "items":[{"idx":0,"tt":"1","code":"M1","unit":"m","qty":2,"prices":[75],"vat":10}],"totals":[{"sub":150,"vat":15,"total":165}],
+             "ship":[0],"shipVat":10,"terms":["Synthetic terms"]},
+          "suppliers/ncc":{"name":"Synthetic supplier","taxCode":"9876543210123","address":"Synthetic supplier address"},
           "stock/p1":{"pid":"p1","items":{"C:M1":{"avail":true,"orderBy":"2025-03-02"}}},
           "cfg/org":{"reasons":[{"id":"demo-wastage","name":"Synthetic wastage","loss":true}]},
           "files/f1":{"data":"data:application/pdf;base64,JVBERi0xLjQK"},
@@ -43,6 +45,10 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.Contains(preview.Records, row => row.Collection == "files" && row.Bytes == 9 && row.FileSha256?.Length == 64);
         Assert.Contains(preview.Records, row => row.Collection == "payments" && row.Status == "mapping_required");
         Assert.Contains(preview.Records, row => row.Collection == "auth" && row.Status == "excluded_credential");
+        var brokenQuote = Source.Replace("\"idx\":0,\"tt\":\"1\",\"code\":\"M1\",\"unit\":\"m\"",
+            "\"idx\":1,\"tt\":\"1\",\"code\":\"M1\",\"unit\":\"m\"", StringComparison.Ordinal);
+        Assert.Contains(ProcurementLegacyImport.Preview(Encoding.UTF8.GetBytes(brokenQuote)).Records,
+            row => row.Collection == "evals" && row.Status == "ambiguous_quotation_lines");
 
         await using var first = await ProcurementAccessTests.Scenario.Create(fixture, seedProjects: false);
         var company = await AddCompany(first);
@@ -66,6 +72,16 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         first.Core.Memberships.Add(new Membership { UserId = director.Id, CompanyId = company });
         await first.Core.SaveChangesAsync();
         var project = await first.Db.Set<Project>().SingleAsync();
+        Assert.Equal("1234567890-123", project.TaxCode);
+        Assert.Equal("Synthetic project address", project.Address);
+        var supplier = await first.Db.Set<Supplier>().SingleAsync();
+        Assert.Equal("9876543210-123", supplier.TaxCode);
+        Assert.Equal("Synthetic supplier address", supplier.Address);
+        var quote = await first.Db.Set<SupplierQuote>().SingleAsync();
+        Assert.Equal("Synthetic terms", quote.TermsSnapshot);
+        Assert.Equal(0m, quote.Shipping);
+        Assert.Equal(10m, quote.ShippingTaxRate);
+        Assert.Equal(10m, (await first.Db.Set<QuoteLine>().SingleAsync()).TaxRate);
         await first.Grant(director, project, ProcurementAction.ReportRead, ProcurementAction.ProposalRead, ProcurementAction.ProposalWrite,
             ProcurementAction.EvaluationRead, ProcurementAction.PriceRead, ProcurementAction.AttachmentRead);
         using var client = await first.Login(director);
@@ -134,6 +150,33 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.True(string.IsNullOrEmpty(readerWorkbook[0].At(5, "D")?.Value));
         using var denied = await readerClient.GetAsync($"/api/procurement/reports/dashboard?projectId={Guid.NewGuid()}");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task Legacy_password_signs_in_through_core_and_is_upgraded_without_granting_access()
+    {
+        await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
+        var user = await scenario.AddUser();
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var verifier = JsonSerializer.SerializeToElement(new
+        {
+            salt = Convert.ToBase64String(salt),
+            hash = Convert.ToBase64String(Rfc2898DeriveBytes.Pbkdf2(scenario.Password, salt, 150000, HashAlgorithmName.SHA256, 32)),
+            iter = 150000,
+            mustChange = false
+        });
+        var converted = Assert.IsType<ProcurementLegacyCredential.CredentialHash>(ProcurementLegacyCredential.ConvertVerifier(verifier));
+        var credential = await scenario.Core.Credentials.SingleAsync(row => row.UserId == user.Id);
+        credential.Hash = converted.Hash;
+        await scenario.Core.SaveChangesAsync();
+
+        using var login = await scenario.Login(user);
+        Assert.Equal(HttpStatusCode.OK, (await login.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await login.GetAsync($"/api/procurement/projects/{scenario.Project.Id}")).StatusCode);
+        var upgraded = await scenario.Core.Credentials.AsNoTracking().SingleAsync(row => row.UserId == user.Id);
+        Assert.NotEqual(converted.Hash, upgraded.Hash);
+        Assert.True(Passwords.Verify(user, scenario.Password, upgraded.Hash, out var rehash));
+        Assert.False(rehash);
     }
 
     [Fact]
