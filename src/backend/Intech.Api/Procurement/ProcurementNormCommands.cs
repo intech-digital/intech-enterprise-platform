@@ -55,7 +55,13 @@ internal static class ProcurementNormCommands
             var lines = await db.Set<NormLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
                 .Select(row => new { row.Id, row.MaterialId, row.MaterialCode, row.UnitSnapshot, row.Quantity,
                     ReferencePrice = prices ? row.ReferencePrice : null }).ToArrayAsync(ct);
-            return Results.Ok(new { revision, lines });
+            var canReadSignatures = (await access.ProjectIds(http.User, ProcurementAction.SignatureRead, ct)).Contains(id);
+            var signedRounds = canReadSignatures ? await db.Set<ApprovalRound>().Where(round => round.NormRevisionId == revisionId
+                && db.Set<ApprovalStep>().Any(step => step.RoundId == round.Id && db.Set<ApprovalDecision>().Any(decision =>
+                    decision.StepId == step.Id && decision.ActorId == step.AssigneeId && decision.Outcome == "approved"
+                    && decision.SignatureAssetId != null)))
+                .OrderByDescending(round => round.SubmittedAt).ThenBy(round => round.Id).Take(20).Select(round => round.Id).ToArrayAsync(ct) : [];
+            return Results.Ok(new { revision, lines, signedRounds });
         });
     }
 

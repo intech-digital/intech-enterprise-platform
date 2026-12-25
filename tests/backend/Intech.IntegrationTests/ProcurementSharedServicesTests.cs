@@ -115,6 +115,7 @@ public sealed class ProcurementSharedServicesTests(ProcurementFixture fixture) :
         {
             await scenario.Grant(signer, project, ProcurementAction.ProposalSignController,
                 ProcurementAction.ProposalRead, ProcurementAction.SignatureRead);
+            await scenario.Grant(peer, project, ProcurementAction.ProposalSignController);
             var purchase = await scenario.Purchase(project, peer.Id);
             var round = new ApprovalRound { Id = Guid.NewGuid(), ProposalRevisionId = purchase.Revision.Id, Workflow = "proposal",
                 SubmittedAt = DateTimeOffset.UtcNow, SubmittedBy = peer.Id };
@@ -126,6 +127,16 @@ public sealed class ProcurementSharedServicesTests(ProcurementFixture fixture) :
             await scenario.Db.SaveChangesAsync();
             var evidence = await owner.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/my-evidence?kind=signature");
             Assert.Equal(first, Assert.Single(evidence.EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal("image/png", evidence[0].GetProperty("contentType").GetString());
+            var preview = $"/api/procurement/projects/{project.Id}/my-evidence/{first}/image?kind=signature";
+            using var inline = await owner.GetAsync(preview);
+            Assert.Equal(HttpStatusCode.OK, inline.StatusCode);
+            Assert.Equal("image/png", inline.Content.Headers.ContentType?.MediaType);
+            Assert.Null(inline.Content.Headers.ContentDisposition);
+            Assert.True(inline.Headers.CacheControl?.NoStore);
+            Assert.Equal(Png, await inline.Content.ReadAsByteArrayAsync());
+            using var deniedPreview = await other.GetAsync(preview);
+            Assert.Equal(HttpStatusCode.NotFound, deniedPreview.StatusCode);
             var decision = $"/api/procurement/proposals/{purchase.Proposal.Id}/rounds/{round.Id}/steps/{step.Id}/decision";
             using var signed = await Send(owner, HttpMethod.Post, decision,
                 new { revisionId = purchase.Revision.Id, decision = new { expectedVersion = round.Version, approve = true, signatureId = first } });

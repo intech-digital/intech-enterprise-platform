@@ -75,7 +75,7 @@ internal static partial class ProcurementDocuments
                 || row.ProjectName.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
         return Results.Ok(new { count = result.Length, items = result.Skip(Math.Max(offset ?? 0, 0)).Take(25).Select(row =>
             new { row.Id, row.TargetId, row.ProjectId, row.ProposalId, row.ProposalRevision, row.BusinessNumber,
-                row.ProjectName, row.Kind, row.CreatedAt, ready[row.Id].Name, ready[row.Id].Bytes }) });
+                row.ProjectName, row.Kind, row.CreatedAt, ready[row.Id].Name, ready[row.Id].Bytes, ready[row.Id].ContentType }) });
     }
 
     private static async Task<IResult> List(Guid projectId, string kind, Guid targetId, HttpContext http, ProcurementAccess access,
@@ -376,16 +376,14 @@ internal static partial class ProcurementDocuments
         return bytes;
     }
 
-    private static async Task<IResult> Download(HttpContext http, StoredFile? asset, bool inline, CancellationToken ct)
+    internal static async Task<IResult> Download(HttpContext http, StoredFile? asset, bool inline, CancellationToken ct)
     {
         if (asset is not { State: "Ready", Bytes: > 0 and <= MaxBytes } || !CoreStorageEndpoints.Types.Contains(asset.ContentType))
             return Results.NotFound();
         try
         {
             var bytes = await Verified(Storage(http), asset.ObjectKey, asset.Bytes, asset.Sha256, ct);
-            http.Response.Headers.CacheControl = "private, no-store";
-            http.Response.Headers.XContentTypeOptions = "nosniff";
-            return Results.File(bytes, asset.ContentType, inline && ImageTypes.Contains(asset.ContentType) ? null : asset.Name);
+            return CoreStorageEndpoints.AttachmentContent(http, asset, bytes, inline);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

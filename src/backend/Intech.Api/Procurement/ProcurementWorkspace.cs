@@ -1,4 +1,5 @@
 using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Core;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +15,7 @@ internal static class ProcurementWorkspace
         group.MapGet("/workspace", Read);
         group.MapGet("/projects/{id:guid}/participants", Participants);
         group.MapGet("/projects/{id:guid}/my-evidence", MyEvidence);
+        group.MapGet("/projects/{id:guid}/my-evidence/{fileId:guid}/image", ReadMyEvidenceImage);
         group.MapGet("/projects/{id:guid}/material-units", Units);
     }
 
@@ -81,6 +83,22 @@ internal static class ProcurementWorkspace
     private static async Task<IResult> MyEvidence(Guid id, string kind, Guid? targetId, HttpContext http, ProcurementAccess access, ProcurementDbContext db,
         FoundationDbContext core, CancellationToken ct)
     {
+        var files = await OwnEvidence(id, kind, targetId, null, http, access, db, core, ct);
+        return files is null ? Results.NotFound() : Results.Ok(files.Select(row => new { row.Id, row.Name, row.ContentType }));
+    }
+
+    private static async Task<IResult> ReadMyEvidenceImage(Guid id, Guid fileId, string kind, Guid? targetId, HttpContext http,
+        ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, CancellationToken ct)
+    {
+        var files = await OwnEvidence(id, kind, targetId, fileId, http, access, db, core, ct);
+        var asset = files?.SingleOrDefault();
+        return asset?.ContentType is "image/png" or "image/jpeg"
+            ? await ProcurementDocuments.Download(http, asset, true, ct) : Results.NotFound();
+    }
+
+    private static async Task<StoredFile[]?> OwnEvidence(Guid id, string kind, Guid? targetId, Guid? fileId,
+        HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, CancellationToken ct)
+    {
         var actor = ProcurementAccess.Subject(http.User)!.Value;
         var grants = (await access.WorkspaceActions(actor, ct)).Where(row => row.ProjectId == id).Select(row => row.Action).ToHashSet();
         var type = kind switch
@@ -94,24 +112,25 @@ internal static class ProcurementWorkspace
             "inspection" when grants.Contains(ProcurementAction.InspectionWrite) && grants.Contains(ProcurementAction.AttachmentWrite) => "procurement-inspection",
             _ => null
         };
-        if (type is null) return Results.NotFound();
+        if (type is null) return null;
+        var owned = core.Files.AsNoTracking().Where(row => row.OwnerId == actor && row.State == "Ready"
+            && (!fileId.HasValue || row.Id == fileId.Value));
         if (kind == "signature")
         {
-            var personal = await core.Files.Where(row => row.OwnerId == actor && row.State == "Ready"
-                && row.ResourceType == Intech.BuildingBlocks.Core.StoredFile.AccountSignatureResource)
+            var personal = await owned.Where(row => row.ResourceType == StoredFile.AccountSignatureResource)
                 .OrderByDescending(row => row.UpdatedAt).ThenBy(row => row.Id)
-                .Select(row => new { row.Id, row.Name }).FirstOrDefaultAsync(ct);
-            if (personal is not null) return Results.Ok(new[] { personal });
+                .FirstOrDefaultAsync(ct);
+            if (personal is not null) return [personal];
         }
         var project = await db.Set<Project>().SingleAsync(row => row.Id == id, ct);
-        var files = await core.Files.Where(row => row.OwnerId == actor && row.CompanyId == project.CompanyId
-                && row.BusinessUnitId == project.BusinessUnitId && row.ResourceType == type && row.State == "Ready")
-            .OrderByDescending(row => row.UpdatedAt).ThenBy(row => row.Id).Take(150).Select(row => new { row.Id, row.Name }).ToArrayAsync(ct);
+        var files = await owned.Where(row => row.CompanyId == project.CompanyId
+                && row.BusinessUnitId == project.BusinessUnitId && row.ResourceType == type)
+            .OrderByDescending(row => row.UpdatedAt).ThenBy(row => row.Id).Take(150).ToArrayAsync(ct);
         var ids = files.Select(row => row.Id).ToArray();
         var blocked = await db.Set<ProcurementDocument>().Where(row => ids.Contains(row.Id) &&
                 (row.ProjectId != id || row.ArchivedAt != null || targetId.HasValue && row.TargetId != targetId))
             .Select(row => row.Id).ToArrayAsync(ct);
-        return Results.Ok(files.Where(row => !blocked.Contains(row.Id)).Take(100));
+        return files.Where(row => !blocked.Contains(row.Id)).Take(100).ToArray();
     }
 
     private static async Task<IResult> Units(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)

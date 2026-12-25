@@ -39,7 +39,7 @@ public static class OpportunityAttachments
             });
             routes.MapPost("", (Guid id, string? stage, SalesService sales, OpportunityDrafts drafts,
                 SalesDbContext db, FoundationDbContext core, HttpContext c) => Upload(id, draft, stage ?? "moi", sales, drafts, db, core, c));
-            routes.MapGet("/{fileId:guid}/content", async (Guid id, Guid fileId, SalesService sales, OpportunityDrafts drafts,
+            routes.MapGet("/{fileId:guid}/content", async (Guid id, Guid fileId, bool? inline, SalesService sales, OpportunityDrafts drafts,
                 SalesDbContext db, HttpContext c) =>
             {
                 await Authorize(id, draft, sales, drafts, await SalesEndpoints.Actor(c), false);
@@ -53,7 +53,7 @@ public static class OpportunityAttachments
                 var result = bytes.ToArray();
                 if (result.Length != file.Bytes || SalesFiles.Hash(result) != file.Sha256)
                     throw new SalesFault(409, "file_checksum", "Tệp không còn khớp với bản đã tải lên.");
-                return Results.File(result, file.ContentType, file.Name);
+                return CoreStorageEndpoints.AttachmentContent(c, file, result, inline == true);
             });
             routes.MapDelete("/{fileId:guid}", (Guid id, Guid fileId, SalesService sales, OpportunityDrafts drafts,
                 SalesDbContext db, HttpContext c) => Remove(id, draft, fileId, sales, drafts, db, c));

@@ -6,6 +6,7 @@ import { Documents } from './Documents';
 import { EvidenceField } from './forms';
 import { DetailDrawer, DetailButton, DecimalField, CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
+import { ImagePreview, isPreviewImage } from '../ImagePreview';
 
 const conditions = [choice('tot', 'Còn tốt, dùng được'), choice('cu', 'Đã qua sử dụng'), choice('hong', 'Hỏng / không dùng được')];
 const treatments = [choice('thu-hoi', 'Thu hồi về kho'), choice('thanh-ly', 'Thanh lý'),
@@ -14,7 +15,7 @@ const labels = { draft: 'Đang kiểm kê', pending: 'Chờ duyệt', approved: 
 interface Line { materialId: string; code: string; name: string; unit: string; balance: number; physical: number | null;
   condition: string | null; treatment: string | null; note: string | null; photos: number }
 interface Sheet { version: number; state: keyof typeof labels; submittedByMe: boolean; reviewNote: string | null;
-  submittedAt: string | null; decidedAt: string | null; lines: Line[] }
+  submittedAt: string | null; decidedAt: string | null; signatureContentType: string | null; lines: Line[] }
 interface StocktakeProject { id: string; code: string; name: string; state: keyof typeof labels | null;
   counted: number; recovery: number; disposal: number }
 
@@ -76,6 +77,9 @@ export default function Stocktake({ project }: { project: Project }) {
       <Typography>{project.code} · {project.name} · {labels[sheet.state]}</Typography>
       {sheet.submittedAt && <Typography variant="body2">Trình {date(sheet.submittedAt)}</Typography>}
       {sheet.decidedAt && <Typography variant="body2">{labels[sheet.state]} {date(sheet.decidedAt)}</Typography>}
+      {sheet.signatureContentType && (isPreviewImage(sheet.signatureContentType)
+        ? <ImagePreview alt="Chữ ký duyệt kiểm kê" src={'/api/procurement' + root + '/stocktake/signature' + query({ version: sheet.version })}/>
+        : <Button component="a" href={'/api/procurement' + root + '/stocktake/signature'} sx={{ alignSelf: 'flex-start' }}>Tải chứng từ chữ ký</Button>)}
       {sheet.reviewNote && <Alert severity="info">Lý do từ chối: {sheet.reviewNote}</Alert>}
       <Stack direction="row" flexWrap="wrap" gap={2}>
         <Typography>Đã kiểm {complete.length}/{lines.length}</Typography>

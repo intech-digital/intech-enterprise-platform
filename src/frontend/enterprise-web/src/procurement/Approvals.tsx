@@ -5,6 +5,7 @@ import SigningTimeline from './SigningTimeline';
 import { permits } from './api';
 import { query, useProcurement, type Page } from './api';
 import { EvidenceField } from './forms';
+import { SignatureEvidence } from './Documents';
 import { CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 
@@ -34,6 +35,7 @@ function Sign({ task }: { task: Task }) {
     {model === 'payment' && procLink('/procurement/payments' + query({ project: id, request: task.revisionId }), 'Mở đề nghị thanh toán')}
     {model === 'catalog' && procLink('/procurement/projects' + query({ project: id, tab: 'catalog' }), 'Mở danh sách mã')}
     {normPath && procLink('/procurement/projects' + query({ project: id, tab: 'norm' }), 'Mở định mức công trình')}
+    {id && <SignatureEvidence project={id} round={task.roundId}/>}
     <Stack direction="row" gap={1}>
       <Button variant={approve ? 'contained' : 'outlined'} onClick={() => setApprove(true)}>Duyệt</Button>
       <Button variant={!approve ? 'contained' : 'outlined'} color="error" onClick={() => setApprove(false)}>Từ chối</Button>

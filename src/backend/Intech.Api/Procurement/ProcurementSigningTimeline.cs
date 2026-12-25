@@ -61,6 +61,29 @@ internal static class ProcurementSigningTimeline
         var active = await query.OrderBy(row => row.ClosedAt).ThenBy(row => row.SubmittedAt).ThenBy(row => row.Id)
             .Skip(Math.Max(0, offset ?? 0)).Take(25).ToArrayAsync(ct);
         var ids = active.Select(row => row.Id).ToArray();
+        var signatureScope = await access.ProjectIds(http.User, ProcurementAction.SignatureRead, ct);
+        var signatureProjects = shown.Where(id => signatureScope.Contains(id));
+        var signatures = (await rounds.Where(row => ids.Contains(row.Id) && (row.SubmitterSignatureAssetId != null
+            || steps.Any(step => step.RoundId == row.Id && decisions.Any(decision => decision.StepId == step.Id
+                && decision.SignatureAssetId != null && decision.Outcome == "approved" && decision.ActorId == step.AssigneeId)))).Select(row => new
+        {
+            row.Id,
+            ProposalProject = (from revision in db.Set<ProposalRevision>()
+                               join proposal in proposalAccess on revision.ProposalId equals proposal.Id
+                               where row.ProposalRevisionId == revision.Id && signatureProjects.Contains(proposal.ProjectId)
+                               select (Guid?)proposal.ProjectId).FirstOrDefault(),
+            QuoteProject = (from revision in db.Set<EvaluationRevision>()
+                            join proposal in quoteAccess on revision.ProposalId equals proposal.Id
+                            where row.EvaluationRevisionId == revision.Id && signatureProjects.Contains(proposal.ProjectId)
+                            select (Guid?)proposal.ProjectId).FirstOrDefault(),
+            NormProject = db.Set<NormRevision>().Where(revision => row.NormRevisionId == revision.Id && signatureProjects.Contains(revision.ProjectId))
+                .Select(revision => (Guid?)revision.ProjectId).FirstOrDefault(),
+            CatalogProject = db.Set<CodeRequestRevision>().Where(revision => row.CodeRequestRevisionId == revision.Id
+                && revision.ProjectId.HasValue && signatureProjects.Contains(revision.ProjectId.Value)).Select(revision => revision.ProjectId).FirstOrDefault(),
+            PaymentProject = paymentScopes.Where(line => row.PaymentRequestRevisionId == line.RevisionId && signatureProjects.Contains(line.ProjectId))
+                .OrderBy(line => line.ProjectId).Select(line => (Guid?)line.ProjectId).FirstOrDefault(),
+        }).ToArrayAsync(ct)).ToDictionary(row => row.Id, row => row.ProposalProject ?? row.QuoteProject
+            ?? row.NormProject ?? row.CatalogProject ?? row.PaymentProject);
         var signers = (await (from step in steps
                               join decision in decisions on step.Id equals decision.StepId into matches
                               from decision in matches.DefaultIfEmpty()
@@ -83,6 +106,7 @@ internal static class ProcurementSigningTimeline
             var next = row.ClosedAt == null ? history.FirstOrDefault(step => step.Outcome is null) : null;
             var time = history.Select(step => step.At).Append(row.SubmittedAt).Max();
             return new { row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt, author = Name(row.SubmittedBy),
+                signatureProjectId = signatures.GetValueOrDefault(row.Id),
                 status = row.ClosedAt.HasValue ? history.Any(step => step.Outcome == "rejected") ? "rejected" : "closed"
                     : ProcurementOperationalReports.StepAge(now, time, false).ToString(),
                 mine = next?.AssigneeId == actor,

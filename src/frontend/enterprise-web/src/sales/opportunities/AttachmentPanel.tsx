@@ -4,6 +4,7 @@ import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogT
 import { CoreError } from '../../core-api';
 import { useSession } from '../../session';
 import { WorkspaceIcon } from '../../WorkspaceIcon';
+import { ImagePreview, isPreviewImage } from '../../ImagePreview';
 import { queryString, salesApi, uploadSalesFile, useSalesQuery } from '../api';
 import type { FileMeta, StorageStatus } from '../contracts';
 import { Panel, QueryState, stageLabels } from '../shared';
@@ -100,6 +101,8 @@ export default function AttachmentPanel({ id, scopeReady = true, saveDraft, canE
           <Box sx={{ overflowWrap: 'anywhere' }}>
             <Typography variant="body2" fontWeight={700}>{file.name}</Typography>
             <Typography variant="caption" color="text.secondary">{types[file.contentType] ?? 'Tệp'} · {sizeLabel(file.bytes)}{!stage && ' · ' + stageLabel(file.stage)}</Typography>
+            {file.state === 'Ready' && isPreviewImage(file.contentType) && <ImagePreview compact alt={file.name}
+              src={'/api/sales' + base(id!) + '/' + file.id + '/content?inline=true'}/>}
           </Box>
           <Stack direction="row" gap={.5} flexWrap="wrap" alignItems="center" flexShrink={0}>
             {file.state === 'Ready' ? <Button type="button" size="small" href={'/api/sales' + base(id!) + '/' + file.id + '/content'} download>Tải xuống</Button>

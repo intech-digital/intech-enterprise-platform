@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 interface Fixture {
   projectId: string; projectCode: string; outsideProjectId: string; author: string; controller: string; site: string; director: string;
   documentProposal: string; documentRevision: string;
+  signingRound: string;
   outside: string; organizationAdmin: string; password: string;
 }
 const fixture = JSON.parse(process.env.INTECH_PROC_TEST_STATE ?? '{}') as Fixture;
@@ -473,6 +474,23 @@ test('mobile opens the scoped Procurement navigation and registers', async ({ pa
   await expect(page.getByRole('table', { name: 'Kho công trình' })).toContainText('Kho tạo trên điện thoại');
 });
 
+test('desktop previews a signature in approvals before signing', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop');
+  await login(page, fixture.controller);
+  await page.goto('/procurement/approvals' + scope + '&round=' + fixture.signingRound);
+  const signature = page.getByRole('region', { name: 'Đề xuất mua hàng', exact: true });
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO0l8m0AAAAASUVORK5CYII=', 'base64');
+  await signature.getByLabel('Ảnh chữ ký').setInputFiles({ name: 'Chu-ky-ky-duyet.png', mimeType: 'image/png', buffer: bytes });
+  const local = signature.getByRole('img', { name: 'Ảnh chữ ký đã chọn' });
+  await expect.poll(() => local.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await clickWrite(page, 'Tải tệp lên', /\/my-signatures\/.*\/content$/);
+  const preview = signature.getByRole('img', { name: 'Chữ ký của tôi · Chu-ky-ky-duyet.png' });
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await expect(signature.getByRole('combobox', { name: /Chữ ký của tôi/ })).toContainText('Chu-ky-ky-duyet.png');
+  await page.reload();
+  await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+});
+
 test('desktop uploads and downloads private document bytes in the ERP and denies a foreign account', async ({ page, browser }, info) => {
   test.skip(info.project.name !== 'desktop');
   await login(page, fixture.author);
@@ -491,9 +509,26 @@ test('desktop uploads and downloads private document bytes in the ERP and denies
   const content = await response;
   expect(await content.body()).toEqual(bytes);
   expect((await download).suggestedFilename()).toBe('De xuat synthetic.pdf');
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO0l8m0AAAAASUVORK5CYII=', 'base64');
+  await documents.getByLabel('Tệp chứng từ').setInputFiles({ name: 'Anh-de-xuat.png', mimeType: 'image/png', buffer: photo });
+  const local = documents.getByRole('img', { name: 'Tệp chứng từ đã chọn' });
+  await expect.poll(() => local.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await clickWrite(page, 'Tải tệp lên', /\/documents\/proposal\/.*\/content$/);
+  const thumbnail = documents.getByRole('img', { name: 'Anh-de-xuat.png' });
+  await expect(thumbnail).toBeVisible();
+  await expect.poll(() => thumbnail.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await documents.getByRole('button', { name: 'Phóng to Anh-de-xuat.png' }).click();
+  const enlarged = page.getByRole('dialog', { name: 'Anh-de-xuat.png' });
+  await expect(enlarged.getByRole('img', { name: 'Anh-de-xuat.png' })).toBeVisible();
+  await enlarged.getByRole('button', { name: 'Đóng ảnh' }).click();
   await page.goto('/procurement/documents' + scope);
   const register = page.getByRole('table', { name: 'Chứng từ mua hàng' });
   await expect(register.getByRole('link', { name: 'De xuat synthetic.pdf' })).toBeVisible();
+  const photoRow = register.getByRole('row').filter({ hasText: 'Anh-de-xuat.png' });
+  await photoRow.getByRole('button', { name: 'Thông tin tệp' }).click();
+  const largePreview = page.getByRole('dialog', { name: 'Anh-de-xuat.png' }).getByRole('img', { name: 'Anh-de-xuat.png' });
+  await expect.poll(() => largePreview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
+  await page.getByRole('dialog', { name: 'Anh-de-xuat.png' }).getByRole('button', { name: 'Đóng chi tiết' }).click();
   await expect(register.getByText('Chu ky synthetic.png', { exact: true })).toHaveCount(0);
   const fileRow = register.getByRole('row').filter({ hasText: 'De xuat synthetic.pdf' });
   await fileRow.getByRole('cell', { name: /byte/ }).click();

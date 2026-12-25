@@ -4,20 +4,24 @@ import { useMutation } from '@tanstack/react-query';
 import { previewFile, query, useProcurement, type Choice, type Outcome } from './api';
 import { DecimalField, CommandForm, FormGrid, Pending, Pick, ProcurementIcon, Register, choice, number } from './shared';
 import { Documents } from './Documents';
+import { ImagePreview, isPreviewImage } from '../ImagePreview';
 
 export function useParticipants(project: string | undefined, kind: string, proposalId?: string, enabled = true) {
   return useProcurement<{ id: string; displayName: string }[]>(project ? '/projects/' + project + '/participants' + query({ kind, proposalId }) : null, enabled);
 }
 
 export function useEvidence(project: string | undefined, kind: string, enabled = true, targetId?: string) {
-  return useProcurement<Choice[]>(project ? '/projects/' + project + '/my-evidence' + query({ kind, targetId }) : null, enabled);
+  return useProcurement<(Choice & { contentType: string })[]>(project ? '/projects/' + project + '/my-evidence' + query({ kind, targetId }) : null, enabled);
 }
 
 export function EvidenceField({ project, kind, value, set, label, required = true, targetId }: { project: string; kind: 'signature' | 'receipt' | 'inspection'; value: string; set: (id: string) => void; label: string; required?: boolean; targetId?: string }) {
   const evidence = useEvidence(project, kind, true, targetId);
+  const asset = value ? evidence.data?.find(row => row.id === value) : evidence.data?.length === 1 ? evidence.data[0] : undefined;
   return <>
     <Pending loading={evidence.isPending} error={evidence.error}/>
     <Pick label={label} value={value} set={set} choices={evidence.data ?? []} required={required}/>
+    {asset && isPreviewImage(asset.contentType) && <ImagePreview alt={label + ' · ' + asset.name}
+      src={'/api/procurement/projects/' + project + '/my-evidence/' + asset.id + '/image' + query({ kind, targetId })}/>}
     {evidence.isSuccess && !evidence.data.length && <Alert severity="info">Chưa có tệp sẵn sàng trong phạm vi này.</Alert>}
     {kind === 'signature' ? <Documents kind="signature" selected={set}/> :
       <Documents project={project} kind={kind} targetId={targetId} selected={set}/>}

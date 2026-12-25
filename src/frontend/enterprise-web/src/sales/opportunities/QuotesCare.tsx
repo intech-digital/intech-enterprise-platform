@@ -7,6 +7,7 @@ import { CommandForm, DataTable, Panel, QueryState, useCommand, useNames, type F
 import { businessDate, money, vietnamToday } from '../money';
 import DraftCreateForm from '../DraftCreateForm';
 import { ownersForScope } from '../formScope';
+import { ImagePreview, isPreviewImage, LocalImagePreview } from '../../ImagePreview';
 
 export function QuoteSection({ detail, capabilities }: { detail: OpportunityDetail; capabilities: Capabilities }) {
   const d = detail.opportunity; const [editing, setEditing] = useState<{ quote: Quote | null; version: number } | null>(null); const [deleting, setDeleting] = useState<{ id: string; version: number } | null>(null); const command = useCommand(() => setDeleting(null));
@@ -37,7 +38,38 @@ export function QuoteSection({ detail, capabilities }: { detail: OpportunityDeta
 function QuoteFiles({ opportunity: d, quote: q, writable }: { opportunity: Opportunity; quote: Quote; writable: boolean }) {
   const base = `/opportunities/${d.id}/quotes/${q.id}/files`; const query = useSalesQuery<FileMeta[]>(['quote-files', d.id, q.id], base); const status = useSalesQuery<StorageStatus>(['storage-status'], '/storage-status'); const cache = useQueryClient(); const command = useCommand(); const [file, setFile] = useState<File | null>(null);
   const upload = useMutation({ mutationFn: () => { if (!file) throw new Error('Chọn tệp trước khi tải.'); return uploadSalesFile(base, file, d.version); }, onSuccess: async () => { setFile(null); await cache.invalidateQueries({ queryKey: ['sales'] }); } });
-  return <Panel title={'Tệp đính kèm · lần ' + q.ordinal}><QueryState pending={query.isPending || status.isPending} error={query.error || status.error}/>{status.data && !status.data.available && <Alert severity="warning" sx={{ mb: 2 }}>Kho tệp chưa sẵn sàng. Bạn vẫn xem được thông tin tệp; tải lên và tải xuống đang tạm khóa.</Alert>}{query.data && <DataTable rows={query.data} empty="Chưa có tệp đính kèm cho lần báo giá này." columns={[{ label: 'Tên tệp', render: f => f.name }, { label: 'Trạng thái', render: f => f.state }, { label: 'Dung lượng', render: f => f.bytes.toLocaleString('vi-VN') + ' bytes' }, { label: 'Thao tác', render: f => <Stack direction="row" flexWrap="wrap">{status.data?.available && f.state === 'Ready' && <Button component="a" href={'/api/sales' + base + '/' + f.id + '/content'}>Tải xuống</Button>}{writable && status.data?.available && <Button color="error" disabled={command.isPending} onClick={() => command.mutate({ path: base + '/' + f.id + (f.state === 'Ready' ? '' : '/reconcile'), method: f.state === 'Ready' ? 'DELETE' : 'POST', version: d.version })}>{f.state === 'Ready' ? 'Lưu trữ tệp' : 'Đối soát tệp lỗi'}</Button>}</Stack> }]}/>}<QueryState error={upload.error || command.error}/>{writable && status.data?.available && <Stack mt={2} gap={1}><Box component="label" sx={{ fontSize: 13 }}>Chọn PDF, PNG hoặc JPEG<input aria-label={'Tệp cho báo giá ' + q.ordinal} type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0] || null)} style={{ display: 'block', width: '100%', marginTop: 8 }}/></Box><Button disabled={!file || upload.isPending} onClick={() => upload.mutate()}>Tải tệp lên</Button></Stack>}</Panel>;
+  const content = (id: string) => '/api/sales' + base + '/' + id + '/content';
+  return <Panel title={'Tệp đính kèm · lần ' + q.ordinal}>
+    <QueryState pending={query.isPending || status.isPending} error={query.error || status.error}/>
+    {status.data && !status.data.available && <Alert severity="warning" sx={{ mb: 2 }}>
+      Kho tệp chưa sẵn sàng. Bạn vẫn xem được thông tin tệp; tải lên và tải xuống đang tạm khóa.
+    </Alert>}
+    {query.data && <DataTable rows={query.data} empty="Chưa có tệp đính kèm cho lần báo giá này." columns={[
+      { label: 'Tên tệp', render: f => <Stack gap={.75}>{f.name}
+        {status.data?.available && f.state === 'Ready' && isPreviewImage(f.contentType) &&
+          <ImagePreview compact src={content(f.id) + '?inline=true'} alt={f.name}/>}
+      </Stack> },
+      { label: 'Trạng thái', render: f => f.state },
+      { label: 'Dung lượng', render: f => f.bytes.toLocaleString('vi-VN') + ' byte' },
+      { label: 'Thao tác', render: f => <Stack direction="row" flexWrap="wrap">
+        {status.data?.available && f.state === 'Ready' && <Button component="a" href={content(f.id)}>Tải xuống</Button>}
+        {writable && status.data?.available && <Button color="error" disabled={command.isPending}
+          onClick={() => command.mutate({ path: base + '/' + f.id + (f.state === 'Ready' ? '' : '/reconcile'),
+            method: f.state === 'Ready' ? 'DELETE' : 'POST', version: d.version })}>
+          {f.state === 'Ready' ? 'Lưu trữ tệp' : 'Đối soát tệp lỗi'}
+        </Button>}
+      </Stack> },
+    ]}/>}
+    <QueryState error={upload.error || command.error}/>
+    {writable && status.data?.available && <Stack mt={2} gap={1}>
+      <Box component="label" sx={{ fontSize: 13 }}>Chọn PDF, PNG hoặc JPEG
+        <input aria-label={'Tệp cho báo giá ' + q.ordinal} type="file" accept="application/pdf,image/png,image/jpeg"
+          onChange={e => setFile(e.target.files?.[0] || null)} style={{ display: 'block', width: '100%', marginTop: 8 }}/>
+      </Box>
+      <LocalImagePreview file={file} alt="Ảnh báo giá đã chọn"/>
+      <Button disabled={!file || upload.isPending} onClick={() => upload.mutate()}>Tải tệp lên</Button>
+    </Stack>}
+  </Panel>;
 }
 export function CareSection({ detail, capabilities }: { detail: OpportunityDetail; capabilities: Capabilities }) {
   const d = detail.opportunity; const catalog = useCatalogs(); const names = useNames(); const [editing, setEditing] = useState<{ care: Care | null; version: number } | null>(null);

@@ -6,6 +6,7 @@ import { Alert, Box, Button, Checkbox, FormControlLabel, Link, MenuItem, Paper, 
 import { coreApi, CoreError, uploadCoreFile, type Company } from './core-api';
 import { useSession } from './CorePages';
 import { Heading, Panel, QueryState } from './sales/shared';
+import { ImagePreview, isPreviewImage, LocalImagePreview } from './ImagePreview';
 interface Policy { companyId: string | null; maxUploadBytes: number; allowedTypes: string[]; version: number }
 interface FileMetadata { id: string; name: string; contentType: string; bytes: number; sha256: string; state: string; version: number }
 const message = (e: Error | null) => e instanceof CoreError ? e.message : 'Không thể kết nối hoặc xử lý yêu cầu.';
@@ -60,12 +61,14 @@ export function FilesPage() {
   const change = useMutation({ mutationFn: ({ f, reconcile }: { f: FileMetadata; reconcile: boolean }) => coreApi('/api/core/files/' + f.id + (reconcile ? '/reconcile' : ''), reconcile ? 'POST' : 'DELETE', undefined, f.version), onSuccess: () => cache.invalidateQueries({ queryKey: ['files'] }) });
   return <Stack spacing={3}><Heading title="Tệp quản trị" description="Tải lên và tra cứu tệp dùng cho công việc quản trị." actions={<Button component={RouterLink} to="/sales/settings">Về Cài đặt</Button>}/><Paper variant="outlined" sx={{ p: 3 }}><Stack spacing={2}>
     <TextField select label="Công ty sở hữu file" value={company} onChange={e => setCompany(e.target.value)}><MenuItem value="">Chọn công ty</MenuItem>{companies.data?.filter(c => c.active).map(c => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}</TextField><TextField type="file" label="File PDF, PNG hoặc JPEG" slotProps={{ inputLabel: { shrink: true }, htmlInput: { accept: 'application/pdf,image/png,image/jpeg' } }} onChange={e => setFile((e.target as HTMLInputElement).files?.[0] ?? null)}/><Button variant="contained" disabled={!company || !file || upload.isPending} onClick={() => upload.mutate()}>Tải file lên</Button>{upload.isError && <Alert severity="error">{message(upload.error)}</Alert>}
+    <LocalImagePreview file={file} alt="Ảnh quản trị đã chọn"/>
   </Stack></Paper>{change.isError && <Alert severity="error">{message(change.error)}</Alert>}{files.isError && <Alert severity="error">{message(files.error)}</Alert>}
     {files.isPending && <LoadingState label="Đang tải tệp quản trị"/>}
     {files.data?.length === 0 && <Typography color="text.secondary">Chưa có tệp quản trị.</Typography>}
     {files.data?.map(f => <Paper variant="outlined" key={f.id} sx={{ p: 2 }}>
       <Typography fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{f.name}</Typography>
       <Typography variant="body2" color="text.secondary">{Math.ceil(f.bytes / 1024)} KB · {f.state === 'Ready' ? 'Sẵn sàng' : f.state === 'Archived' ? 'Đã gỡ' : 'Chưa hoàn tất'}</Typography>
+      {f.state === 'Ready' && isPreviewImage(f.contentType) && <ImagePreview compact alt={f.name} src={'/api/core/files/' + f.id + '/content?inline=true'}/>}
       <Box>{f.state === 'Ready' ? <><Link href={'/api/core/files/' + f.id + '/content'} sx={{ mr: 2 }}>Tải xuống</Link>
         <Button color="error" onClick={() => { if (window.confirm('Gỡ tệp ' + f.name + '?')) change.mutate({ f, reconcile: false }); }}>Gỡ tệp</Button></>
         : f.state !== 'Archived' && <Button onClick={() => change.mutate({ f, reconcile: true })}>Dọn tệp chưa hoàn tất</Button>}</Box>

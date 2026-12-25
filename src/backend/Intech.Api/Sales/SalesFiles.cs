@@ -16,11 +16,12 @@ public static class SalesFiles
         var g = app.MapGroup("/api/sales/opportunities/{id:guid}/quotes/{quoteId:guid}/files").RequireAuthorization().WithTags("Sales files");
         g.MapGet("", async (Guid id, Guid quoteId, SalesService s, SalesDbContext db, HttpContext c) => { await Parent(id, quoteId, s, db, c, false); return Results.Ok(await (from r in db.QuoteFiles join f in db.Set<StoredFile>() on r.FileId equals f.Id where r.OpportunityId == id && r.QuoteId == quoteId select new { f.Id, f.Name, f.ContentType, f.Bytes, f.State, f.Version }).ToArrayAsync()); });
         g.MapPost("", Upload);
-        g.MapGet("/{fileId:guid}/content", async (Guid id, Guid quoteId, Guid fileId, SalesService s, SalesDbContext db, HttpContext c) => {
+        g.MapGet("/{fileId:guid}/content", async (Guid id, Guid quoteId, Guid fileId, bool? inline, SalesService s, SalesDbContext db, HttpContext c) => {
             await Parent(id, quoteId, s, db, c, false); var f = await File(db, id, quoteId, fileId);
             if (f.State != "Ready") throw new SalesFault(409, "file_not_ready", "File chưa sẵn sàng");
             using var stream = new BoundedMemoryStream(f.Bytes); try { await Storage(c).CopyToAsync(f.ObjectKey, stream, c.RequestAborted); } catch { throw new SalesFault(503, "storage_unavailable", "Không đọc được kho file"); }
-            var bytes = stream.ToArray(); if (bytes.Length != f.Bytes || Hash(bytes) != f.Sha256) throw new SalesFault(409, "file_checksum", "File cần đối soát"); return Results.File(bytes, f.ContentType, f.Name);
+            var bytes = stream.ToArray(); if (bytes.Length != f.Bytes || Hash(bytes) != f.Sha256) throw new SalesFault(409, "file_checksum", "File cần đối soát");
+            return CoreStorageEndpoints.AttachmentContent(c, f, bytes, inline == true);
         });
         g.MapDelete("/{fileId:guid}", async (Guid id, Guid quoteId, Guid fileId, SalesService s, SalesDbContext db, HttpContext c) => {
             var d = await Parent(id, quoteId, s, db, c, true); SalesService.Match(SalesEndpoints.Version(c), d.Version); var f = await File(db, id, quoteId, fileId);

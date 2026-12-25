@@ -4,12 +4,14 @@ import { permits, query, useProcurement, type Page } from './api';
 import { choice, date, DetailDrawer, ExportButton, number, PageHeader, Pagination, Pending, Pick, Register, Section } from './shared';
 import { useProcurementContext } from './Workspace';
 import { ProposalReference } from './Proposals';
+import { ImagePreview, isPreviewImage } from '../ImagePreview';
 
 const kinds = { proposal: 'Đề xuất', quotation: 'Báo giá', receipt: 'Biên bản giao nhận' };
 interface Evidence {
   id: string; projectId: string; targetId: string; proposalId: string; proposalRevision: string; projectName: string;
-  businessNumber: string | null; kind: keyof typeof kinds; name: string; bytes: number; createdAt: string;
+  businessNumber: string | null; kind: keyof typeof kinds; name: string; contentType: string; bytes: number; createdAt: string;
 }
+const contentPath = (file: Evidence) => `/projects/${file.projectId}/documents/${file.kind}/${file.targetId}/${file.id}/content`;
 
 export default function OrderDocuments() {
   const { project, company, unit, projectType, projects } = useProcurementContext();
@@ -24,7 +26,7 @@ export default function OrderDocuments() {
   }) : null);
 
   const file = documents.data?.items.find(row => row.id === fileId);
-  const path = file && '/projects/' + file.projectId + '/documents/' + file.kind + '/' + file.targetId + '/' + file.id + '/content';
+  const path = file && contentPath(file);
   return <Stack gap={2}>
     <PageHeader title="Chứng từ"/>
     {canRead ? <>
@@ -47,7 +49,10 @@ export default function OrderDocuments() {
         <Register title="Chứng từ mua hàng" rows={documents.data.items} rowKey={row => row.id}
           headings={['Tên tệp', 'Loại', 'Đề xuất', 'Dự án', 'Ngày ghi nhận', 'Dung lượng', 'Thao tác']}
           render={row => [
-            <Link key="file" href={`/api/procurement/projects/${row.projectId}/documents/${row.kind}/${row.targetId}/${row.id}/content`}>{row.name}</Link>,
+            <Stack gap={.75}><Link href={'/api/procurement' + contentPath(row)}>{row.name}</Link>
+              {isPreviewImage(row.contentType) && <ImagePreview compact alt={row.name}
+                src={'/api/procurement' + contentPath(row) + '?inline=true'}/>}
+            </Stack>,
             kinds[row.kind],
             <ProposalReference key="proposal" id={row.proposalId} revision={row.proposalRevision} label={row.businessNumber ?? 'Xem đề xuất'}
               rowAction={false}
@@ -61,6 +66,7 @@ export default function OrderDocuments() {
       <DetailDrawer title={file?.name ?? 'Thông tin tệp'} subtitle={file?.projectName} open={Boolean(file)} close={() => setFile('')}
         footer={file && path && <ExportButton path={path} name={file.name}>Tải về</ExportButton>}>
         {file && <>
+          {isPreviewImage(file.contentType) && <ImagePreview alt={file.name} src={'/api/procurement' + contentPath(file) + '?inline=true'}/>}
           <Typography>{kinds[file.kind]} · {file.businessNumber ?? 'Chưa có số đề xuất'}</Typography>
           <Typography>Ngày ghi nhận {new Date(file.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</Typography>
           <Typography>Dung lượng {number(file.bytes)} byte</Typography>

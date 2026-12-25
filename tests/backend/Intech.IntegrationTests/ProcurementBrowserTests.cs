@@ -56,6 +56,12 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
         foreach (var person in new[] { author, controller, site, director }) await scenario.File(person.Id, "procurement-signature");
         await scenario.File(author.Id, "procurement-receipt");
         var document = await scenario.Purchase(project, author.Id);
+        var signing = await scenario.Purchase(project, author.Id);
+        var signingRound = new ApprovalRound { Id = Guid.NewGuid(), ProposalRevisionId = signing.Revision.Id,
+            Workflow = "proposal", SubmittedAt = DateTimeOffset.UtcNow, SubmittedBy = author.Id };
+        scenario.Db.AddRange(signingRound, new ApprovalStep { Id = Guid.NewGuid(), RoundId = signingRound.Id,
+            Position = 0, AssigneeId = controller.Id, RoleSnapshot = "Kiểm soát viên" });
+        await scenario.Db.SaveChangesAsync();
         using var host = scenario.Host.CreateClient(new() { BaseAddress = new Uri("http://127.0.0.1:5196") });
         Assert.Equal(5196, host.BaseAddress!.Port);
         using var health = await host.GetAsync("/health/live");
@@ -71,6 +77,7 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
         {
             projectId = project.Id, projectCode = project.Code, outsideProjectId = scenario.OtherProject.Id,
             documentProposal = document.Proposal.Id, documentRevision = document.Revision.Id,
+            signingRound = signingRound.Id,
             author = author.Username, controller = controller.Username, site = site.Username, director = director.Username, outside = outside.Username,
             organizationAdmin = organizationAdmin.Username, password = scenario.Password
         });

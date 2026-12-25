@@ -1,4 +1,5 @@
 using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Core;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +14,7 @@ internal static class ProcurementStocktake
         group.MapGet("/stocktake-register", Register);
         var route = group.MapGroup("/projects/{id:guid}/stocktake");
         route.MapGet("", Read);
+        route.MapGet("/signature", ReadApprovedSignature);
         route.MapPut("/lines/{materialId:guid}", (Guid id, Guid materialId, Observation input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "stocktake.observe", id, new { materialId, input }, c => c.ProjectPermission(id, ProcurementAction.InspectionWrite),
                 async c =>
@@ -149,14 +151,35 @@ internal static class ProcurementStocktake
             .OrderBy(row => row.Code).ThenBy(row => row.Id).ToArrayAsync(ct);
         var photos = await ReadyPhotos(db, core, id, ct);
         var actor = ProcurementAccess.Subject(http.User);
+        var signature = await ApprovedSignature(http, access, db, core, id, sheet, ct);
         return Results.Ok(new { state = sheet?.State ?? "draft", version = sheet?.Version ?? 0L, sheet?.SubmittedAt,
-            sheet?.DecidedAt, sheet?.ReviewNote, submittedByMe = sheet?.SubmittedBy == actor, lines = materials.Select(row =>
+            sheet?.DecidedAt, sheet?.ReviewNote, SignatureContentType = signature?.ContentType,
+            submittedByMe = sheet?.SubmittedBy == actor, lines = materials.Select(row =>
             {
                 var line = lines.GetValueOrDefault(row.Id);
                 var balance = frozen ? line?.Balance ?? row.OnHand : row.OnHand;
                 return new { materialId = row.Id, row.Code, row.Name, row.Unit, Balance = balance, line?.Physical,
                     line?.Condition, line?.Treatment, line?.Note, photos = photos.GetValueOrDefault(row.Id) };
             }) });
+    }
+
+    private static async Task<IResult> ReadApprovedSignature(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db,
+        FoundationDbContext core, CancellationToken ct)
+    {
+        if (!(await VisibleProjects(http, access, ct)).Contains(id)) return Results.NotFound();
+        var sheet = await db.Set<Stocktake>().AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == id, ct);
+        var signature = await ApprovedSignature(http, access, db, core, id, sheet, ct);
+        return await ProcurementDocuments.Download(http, signature, true, ct);
+    }
+
+    private static async Task<StoredFile?> ApprovedSignature(HttpContext http, ProcurementAccess access, ProcurementDbContext db,
+        FoundationDbContext core, Guid id, Stocktake? sheet, CancellationToken ct)
+    {
+        if (sheet is not { State: "approved", SignatureAssetId: Guid assetId, DecidedBy: Guid signer }
+            || !(await access.ProjectIds(http.User, ProcurementAction.SignatureRead, ct)).Contains(id)) return null;
+        var project = await db.Set<Project>().SingleAsync(row => row.Id == id, ct);
+        return await ProcurementApprovalAccess.SignatureFiles(core, project.CompanyId, project.BusinessUnitId)
+            .AsNoTracking().SingleOrDefaultAsync(row => row.Id == assetId && row.OwnerId == signer, ct);
     }
 
     private static async Task<Dictionary<Guid, int>> ReadyPhotos(ProcurementDbContext db, FoundationDbContext core, Guid project, CancellationToken ct)

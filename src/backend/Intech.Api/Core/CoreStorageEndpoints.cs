@@ -64,11 +64,11 @@ public static class CoreStorageEndpoints
                 throw new CoreFault(503, "Không lưu được file; đã ghi nhận để đối soát");
             }
         });
-        core.MapGet("/files/{id:guid}/content", async (Guid id, FoundationDbContext db, IServiceProvider services, HttpContext ctx) => {
+        core.MapGet("/files/{id:guid}/content", async (Guid id, bool? inline, FoundationDbContext db, IServiceProvider services, HttpContext ctx) => {
             var file = await Authorized(db, ctx, id); if (file.State != "Ready") throw new CoreFault(409, "File chưa sẵn sàng hoặc đã lưu trữ");
             using var memory = new BoundedMemoryStream(file.Bytes); await ResolveStorage(services).CopyToAsync(file.ObjectKey, memory, ctx.RequestAborted); var bytes = memory.ToArray();
             if (bytes.Length != file.Bytes || Convert.ToHexStringLower(SHA256.HashData(bytes)) != file.Sha256) throw new CoreFault(409, "Checksum file không khớp; cần đối soát");
-            return Results.File(bytes, file.ContentType, file.Name);
+            return AttachmentContent(ctx, file, bytes, inline == true);
         });
         core.MapDelete("/files/{id:guid}", async (Guid id, FoundationDbContext db, IServiceProvider services, HttpContext ctx) => {
             var file = await Authorized(db, ctx, id); Match(ctx, file.Version);
@@ -83,6 +83,14 @@ public static class CoreStorageEndpoints
             await ResolveStorage(services).DeleteAsync(file.ObjectKey, ctx.RequestAborted); file.State = "Archived";
             Audit(db, ctx, "file_reconciled", "file", id, company: file.CompanyId); await db.SaveChangesAsync(); return Results.NoContent();
         });
+    }
+
+    internal static IResult AttachmentContent(HttpContext http, StoredFile file, byte[] bytes, bool inline)
+    {
+        http.Response.Headers.CacheControl = "private, no-store";
+        http.Response.Headers.XContentTypeOptions = "nosniff";
+        var name = inline && file.ContentType is ("image/png" or "image/jpeg") ? null : file.Name;
+        return Results.File(bytes, file.ContentType, name);
     }
     public static bool ValidMagic(byte[] bytes, string type) => type switch { "application/pdf" => bytes.AsSpan().StartsWith("%PDF-"u8), "image/png" => bytes.AsSpan().StartsWith(new byte[] { 137,80,78,71,13,10,26,10 }), "image/jpeg" => bytes.Length >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255, _ => false };
     private static object View(StoredFile f) => new { f.Id, f.Name, f.ContentType, f.Bytes, f.Sha256, f.State, f.OwnerId, f.CompanyId, f.BusinessUnitId, f.Version, resourceType = "core-admin" };

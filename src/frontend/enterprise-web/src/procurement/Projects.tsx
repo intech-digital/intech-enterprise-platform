@@ -10,6 +10,7 @@ import { projectTypes } from './scope';
 import Administration, { AccessMatrix } from './Administration';
 import { procurementPage, procurementScreens } from './navigation';
 import type { Proposal } from './Proposals';
+import { SignatureEvidence } from './Documents';
 
 interface ProjectDetail extends Choice {
   hasNorm: boolean | null; version: number; projectType: string | null; contractAfterVat: number | null;
@@ -18,7 +19,7 @@ interface ProjectDetail extends Choice {
 interface Material extends Choice { unitId: string; unit: string }
 interface Norm { id: string; revision: number; previousRevisionId: string | null; sourceNumber: string | null; recordedAt: string }
 interface NormPricingLine { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice?: number | null }
-interface NormDetail { lines: (NormPricingLine & { materialId: string | null })[] }
+interface NormDetail { lines: (NormPricingLine & { materialId: string | null })[]; signedRounds?: string[] }
 interface CodeRequest { id: string; proposedCode: string; description: string; batchAnchorRevisionId: string | null }
 
 const taxCodePattern = /^[0-9]{10}(?:-[0-9]{3})?$/;
@@ -623,6 +624,7 @@ function NormRegister() {
       <Pending loading={Boolean(detail) && rows.isPending} error={rows.error}/>
       {rows.data && <Register sticky title="Vật tư" rows={rows.data.lines} rowKey={row => row.id} headings={['Mã', 'ĐVT', 'Số lượng', 'Đơn giá']}
         render={row => [row.materialCode, row.unitSnapshot, number(row.quantity), money(row.referencePrice)]}/>}
+      {detail && rows.data?.signedRounds?.map(round => <SignatureEvidence key={round} project={detail.projectId} round={round}/>)}
     </DetailDrawer>
   </Section>;
 }
@@ -678,6 +680,7 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
         choices={[...(register.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt))),
           ...(revision && !register.data?.items.some(row => row.id === revision) ? [choice(revision, 'Phiên bản đang xem')] : [])]}/>}
       {revision && permits(project, 'report.export', true) && <ExportButton path={root + '/norms/' + revision + '/export'} name="Dinh muc.xlsx"/>}
+      {detail.data?.signedRounds?.map(round => <SignatureEvidence key={round} project={project.id} round={round}/>)}
     </Section>}
     {tab === 'materials' && canRead && <Section title="Vật tư định mức">
       <TextField type="search" size="small" label="Tìm mã vật tư trong định mức" value={search} onChange={event => setSearch(event.target.value)}/>

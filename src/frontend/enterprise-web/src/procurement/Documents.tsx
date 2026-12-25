@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../session';
 import { command, documentBytes, permits, ProcurementError, uploadDocument, useProcurement, useWorkspace } from './api';
 import { date, ExportButton, number, Pending, Register } from './shared';
+import { ImagePreview, isPreviewImage, LocalImagePreview } from '../ImagePreview';
 
 type Kind = 'proposal' | 'quotation' | 'receipt' | 'inspection' | 'payment' | 'signature' | 'stocktake';
 interface DocumentRow { id: string; name: string; contentType: string; bytes: number; state: string; version: number; createdAt: string; archivedAt?: string | null; own: boolean; legacyProjectId?: string | null }
@@ -69,8 +70,7 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
         <Stack gap={.75}>
           <Typography variant="subtitle2">Chữ ký đang dùng</Typography>
           {recentSignature ? <>
-            <Box component="img" alt="Chữ ký của tôi" src={prefix + path + '/' + recentSignature.id + '/content?inline=true'}
-              sx={{ objectFit: 'contain', maxWidth: 240, maxHeight: 120, border: 1, borderColor: 'divider', borderRadius: 1 }}/>
+            <ImagePreview alt="Chữ ký của tôi" src={prefix + path + '/' + recentSignature.id + '/content?inline=true'}/>
             <Typography variant="caption" color="text.secondary">Ngày tạo {date(recentSignature.createdAt)}</Typography>
           </> : list.isSuccess && <Typography variant="body2" color="text.secondary">Chưa thiết lập chữ ký cho tài khoản.</Typography>}
         </Stack>
@@ -84,6 +84,7 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
             event.target.value = '';
           }}/>
       </Button>
+      <LocalImagePreview file={file} alt={inputLabel + ' đã chọn'}/>
       {file && <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
         <Typography variant="body2">{file.name}</Typography>
         <Button type="button" variant="contained" disabled={save.isPending} onClick={() => save.mutate(file)}>{save.isPending ? 'Đang kiểm tra tệp…' : 'Tải tệp lên'}</Button>
@@ -95,7 +96,12 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
     {canRead && !selected && <>
       <Pending loading={list.isPending} error={list.error}/>
       {list.data && <Register title="Chứng từ" rows={list.data} rowKey={row => row.id} headings={['Tên tệp', 'Dung lượng', 'Trạng thái', 'Thao tác']}
-        render={row => [row.name, number(row.bytes) + ' byte', row.legacyProjectId ? 'Chữ ký đã lưu theo dự án' :
+        render={row => [<Stack gap={.75}>
+          {row.name}
+          {row.state === 'Ready' && isPreviewImage(row.contentType) && <ImagePreview compact alt={row.name}
+            src={prefix + (row.legacyProjectId ? '/projects/' + row.legacyProjectId + '/documents/signature/' + actor : path)
+              + '/' + row.id + '/content?inline=true'}/>}
+        </Stack>, number(row.bytes) + ' byte', row.legacyProjectId ? 'Chữ ký đã lưu theo dự án' :
           row.archivedAt ? 'Lưu lịch sử' : row.state === 'Ready' ? 'Sẵn sàng' : 'Chờ tải',
           row.legacyProjectId ? <Button key={row.id} disabled={reuse.isPending || save.isPending} onClick={() => reuse.mutate(row)}>
             Chọn làm chữ ký tài khoản
@@ -172,6 +178,7 @@ function SignaturePad({ busy, completed, save }: { busy: boolean; completed?: Fi
       onPointerDown={start} onPointerMove={draw} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       sx={{ width: '100%', maxWidth: 520, height: 'auto', border: 1, borderColor: 'divider', borderRadius: 1.5,
         bgcolor: 'background.paper', touchAction: 'none', cursor: 'crosshair' }}/>
+    {image !== completed && <LocalImagePreview file={image} alt="Ảnh chữ ký đã vẽ"/>}
     <Stack direction="row" gap={1} flexWrap="wrap">
       <Button variant="outlined" disabled={busy || exporting || !ink} onClick={() => {
         const field = canvas.current;
@@ -207,7 +214,7 @@ function DocumentActions({ row, base, mutable, archive }: { row: DocumentRow; ba
   });
   const ready = row.state === 'Ready';
   return <Stack gap={.5}>
-    {ready && images.includes(row.contentType) && <Link data-record-detail href={prefix + path + '/content?inline=true'} target="_blank" rel="noreferrer">Xem ảnh</Link>}
+    {ready && isPreviewImage(row.contentType) && <Link data-record-detail href={prefix + path + '/content?inline=true'} target="_blank" rel="noreferrer">Mở ảnh gốc</Link>}
     {ready && <ExportButton path={path + '/content'} name={row.name}>Tải về</ExportButton>}
     {mutable && !row.archivedAt && (row.state === 'Pending' || ready && archive) && <Stack direction="row" gap={.5}>
       <Button type="button" disabled={remove.isPending} onClick={() => confirm ? remove.mutate() : choose(true)}>
@@ -229,8 +236,7 @@ export function SignatureEvidence({ project, round }: { project: string; round: 
   return <Stack direction="row" flexWrap="wrap" gap={2} aria-label="Chữ ký đã ghi nhận">
     {data.data.map(item => <Stack key={item.id + ':' + item.role} gap={.5}>
       <Typography variant="caption">{item.role ?? 'Người duyệt'} · {date(item.at)}</Typography>
-      {images.includes(item.contentType) ? <img src={prefix + path + '/' + item.id} alt={'Chữ ký ' + (item.role ?? 'người duyệt')}
-        style={{ width: 110, height: 52, objectFit: 'contain' }}/> :
+      {isPreviewImage(item.contentType) ? <ImagePreview compact src={prefix + path + '/' + item.id} alt={'Chữ ký ' + (item.role ?? 'người duyệt')}/> :
         <Link href={prefix + path + '/' + item.id}>Tải chứng từ chữ ký</Link>}
     </Stack>)}
   </Stack>;

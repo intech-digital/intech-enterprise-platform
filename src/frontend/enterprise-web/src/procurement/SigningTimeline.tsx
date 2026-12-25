@@ -3,6 +3,7 @@ import { Box, Stack, Step, StepLabel, Stepper, Tab, Tabs, Typography } from '@mu
 import { query, useProcurement, type Page } from './api';
 import { choice, date, Pagination, Pending, Pick, procLink, Register, Section, Status } from './shared';
 import { useProcurementContext } from './Workspace';
+import { SignatureEvidence } from './Documents';
 
 const kinds = {
   'norm.supplement': 'Đề xuất định mức',
@@ -16,6 +17,7 @@ const kinds = {
 };
 interface SigningRound {
   id: string; workflow: keyof typeof kinds; submittedAt: string; closedAt: string | null; author: string | null; mine: boolean;
+  signatureProjectId: string | null;
   steps: { position: number; role: string | null; name: string | null; outcome: string | null; at: string | null; current: boolean }[];
 }
 
@@ -50,7 +52,7 @@ export default function SigningTimeline({ history }: { history?: 'submitted' | '
 }
 
 function SigningSteps({ round }: { round: SigningRound }) {
-  return <Box sx={{ minWidth: round.steps.length * 155 }}>
+  return <Stack gap={1}><Box sx={{ minWidth: round.steps.length * 155 }}>
     <Stepper alternativeLabel activeStep={round.steps.findIndex(step => step.current)} aria-label="Các bước trình ký">
       {round.steps.map(step => <Step key={step.position} completed={step.outcome === 'approved'}>
         <StepLabel error={step.outcome === 'rejected'}>
@@ -63,5 +65,7 @@ function SigningSteps({ round }: { round: SigningRound }) {
         </StepLabel>
       </Step>)}
     </Stepper>
-  </Box>;
+  </Box>
+    {round.signatureProjectId && <SignatureEvidence project={round.signatureProjectId} round={round.id}/>}
+  </Stack>;
 }
