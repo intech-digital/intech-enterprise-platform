@@ -6,7 +6,10 @@ public sealed class NotificationInboxService(NotificationDbContext db,INotificat
 {
     public async Task<IQueryable<NotificationInbox>> Authorized(Guid user,CancellationToken ct=default)
     {
-        var ids=await source.AuthorizedResources(user,ct);return db.Inbox.Where(i=>i.UserId==user&&db.Events.Any(e=>e.Id==i.EventId&&ids.Contains(e.ResourceId)));
+        var ids = await source.AuthorizedResources(user, ct);
+        var procurement = await source.AuthorizedProcurementSourceIds(user, ct);
+        return db.Inbox.Where(i => i.UserId == user && db.Events.Any(e => e.Id == i.EventId
+            && (e.SourceModule == "sales" && ids.Contains(e.ResourceId) || e.SourceModule == "procurement" && procurement.Contains(e.SourceId))));
     }
     public static IQueryable<NotificationInbox> Filter(IQueryable<NotificationInbox> q,NotificationDbContext db,InboxFilter filter)
     {
@@ -33,7 +36,9 @@ public sealed class NotificationInboxService(NotificationDbContext db,INotificat
     {
         var x=await Item(id,user,ct);var active=await source.IsActive(x.Event,user,ct);var row=x.Inbox;var e=x.Event;
         var deliveries=await db.Deliveries.AsNoTracking().Where(d=>d.InboxId==id).OrderBy(d=>d.Id).Select(d=>new{d.Id,d.DeviceId,d.State,d.AttemptCount,d.ErrorCode,d.NextAttemptAt,d.AcceptedAt,d.Version}).ToArrayAsync(ct);
-        return new{row.Id,row.CreatedAt,row.ReadAt,row.Version,e.Category,e.Code,issueId=e.SourceId,occurrence=e.Occurrence,conditionActive=active,title="Cơ hội cần xử lý",resource=new{e.ResourceKind,e.ResourceId,url="/sales/opportunities/"+e.ResourceId},deliveries};
+        var url = await source.ResourceLink(e, user, ct);
+        return new{row.Id,row.CreatedAt,row.ReadAt,row.Version,e.Category,e.Code,issueId=e.SourceId,occurrence=e.Occurrence,conditionActive=active,
+            title=e.SourceModule == "procurement" ? "Hồ sơ mua hàng" : "Cơ hội cần xử lý",resource=new{e.ResourceKind,e.ResourceId,url},deliveries};
     }
     public async Task MarkRead(Guid id,Guid user,CancellationToken ct=default)
     {

@@ -1,6 +1,8 @@
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
 using Intech.Notifications;
+using Intech.Procurement;
+using Intech.Procurement.Persistence;
 using Intech.Sales.Application;
 using Intech.Sales.Infrastructure;
 using Intech.Sales.Automation;
@@ -29,7 +31,23 @@ builder.Services.AddDbContext<FoundationDbContext>(o=>o.UseNpgsql(builder.Config
 builder.Services.AddDbContext<SalesDbContext>(o=>o.UseNpgsql(builder.Configuration.GetConnectionString("Postgres"),n=>n.MigrationsHistoryTable("__SalesMigrationsHistory","sales")));
 builder.Services.AddDbContext<NotificationDbContext>(o=>o.UseNpgsql(builder.Configuration.GetConnectionString("Postgres"),n=>n.MigrationsHistoryTable("__NotificationMigrationsHistory","notifications")));
 builder.Services.AddScoped<SalesService>();builder.Services.AddScoped<SalesReports>();builder.Services.AddSalesAutomation(builder.Environment.EnvironmentName);
-builder.Services.AddNotifications(builder.Environment.EnvironmentName);builder.Services.AddScoped<INotificationSource,SalesNotificationSource>();
+builder.Services.AddNotifications(builder.Environment.EnvironmentName);
+builder.Services.AddScoped<SalesNotificationSource>();
+var procurementNotices = builder.Configuration.GetValue<bool>("Procurement:NotificationsEnabled");
+if (procurementNotices)
+{
+    var connection = builder.Configuration.GetConnectionString("Postgres");
+    var syntheticTest = builder.Environment.IsEnvironment("Test") && ProcurementSyntheticTarget.Matches(connection);
+    var syntheticDemo = builder.Environment.IsEnvironment("Demo") && await ProcurementSyntheticTarget.HasDemoReceipt(connection);
+    if (!syntheticTest && !syntheticDemo)
+        throw new InvalidOperationException("Procurement notifications require a verified synthetic Test or Demo target.");
+    builder.Services.AddDbContext<ProcurementDbContext>(options =>
+        ProcurementDbContext.Configure(options, connection));
+    builder.Services.AddScoped<ProcurementAccess>();
+    builder.Services.AddScoped<ProcurementNotificationSource>();
+}
+builder.Services.AddScoped<INotificationSource>(sp => new PlatformNotificationSource(sp.GetRequiredService<SalesNotificationSource>(),
+    procurementNotices ? sp.GetRequiredService<ProcurementNotificationSource>() : null));
 builder.Services.AddHostedService<PlatformWorker>();
 using var cancellation=new CancellationTokenSource();if(args.Contains("--smoke"))cancellation.CancelAfter(TimeSpan.FromSeconds(1));
 await builder.Build().RunAsync(cancellation.Token);

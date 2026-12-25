@@ -1,0 +1,180 @@
+using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Intech.Api.Procurement;
+
+internal static class ProcurementQuotationRegisters
+{
+    internal static void MapQuotationRegisters(this RouteGroupBuilder group)
+    {
+        group.MapGet("/evaluation-revisions/{id:guid}/comparison", Comparison);
+        group.MapGet("/evaluation-revisions/{id:guid}/comparison/export", ExportComparison);
+        group.MapGet("/reports/price-history", History);
+        group.MapGet("/projects/{projectId:guid}/suppliers/{supplierId:guid}/profile", SupplierProfile);
+    }
+
+    private static async Task<IResult> Comparison(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    {
+        var visible = await Visible(db, http, access, ct);
+        var data = await ReadComparison(id, visible, db, ct);
+        if (data is null) return Results.NotFound();
+        var rounds = await db.Set<ApprovalRound>().Where(row => row.Workflow == ProcurementRounds.Evaluation && row.EvaluationRevisionId == id)
+            .OrderByDescending(row => row.SubmittedAt).ThenBy(row => row.Id).Take(101).ToArrayAsync(ct);
+        if (rounds.Length > 100) return Results.BadRequest();
+        var ids = rounds.Select(round => round.Id).ToArray();
+        var steps = await (from step in db.Set<ApprovalStep>()
+                           join decision in db.Set<ApprovalDecision>() on step.Id equals decision.StepId into matches
+                           from decision in matches.DefaultIfEmpty()
+                           where ids.Contains(step.RoundId)
+                           orderby step.Position
+                           select new { step.RoundId, step.Position, step.AssigneeId, step.RoleSnapshot,
+                               Actor = decision == null ? null : decision.ActorId, Outcome = decision == null ? null : decision.Outcome,
+                               Reason = decision == null ? null : decision.Reason, RecordedAt = decision == null ? null : decision.RecordedAt }).ToArrayAsync(ct);
+        var current = rounds.Where(row => !rounds.Any(next => next.PreviousRoundId == row.Id)).Take(2).ToArray();
+        var state = current.Length switch
+        {
+            0 => "draft",
+            1 => ProcurementRounds.State(current[0], steps.Where(step => step.RoundId == current[0].Id)
+                .Select(step => new ProcurementStepState(step.Position, step.AssigneeId, step.RoleSnapshot, step.Outcome, step.Actor)).ToArray(),
+                ProcurementRounds.Evaluation),
+            _ => "unresolved"
+        };
+        var rating = await db.Set<SupplierRating>().Where(row => row.EvaluationRevisionId == id)
+            .Select(row => new { row.Quality, row.Schedule, row.Note, row.RatedAt }).SingleOrDefaultAsync(ct);
+        return Results.Ok(new { data.Revision, data.Quotes, data.Lines, data.Fees, state, rating,
+            rounds = rounds.Select(round => new { round.Id, round.SubmittedAt, steps = steps.Where(step => step.RoundId == round.Id)
+                .Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
+    }
+
+    private static async Task<IResult> ExportComparison(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    {
+        var visible = await Visible(db, http, access, ct);
+        var subject = ProcurementAccess.Subject(http.User)!.Value;
+        var permitted = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.ReportExport, ct));
+        var data = await ReadComparison(id, visible.Where(row => permitted.Any(proposal => proposal.Id == row.ProposalId)), db, ct);
+        if (data is null) return Results.NotFound();
+
+        var names = data.Quotes.ToDictionary(quote => quote.Id, quote => quote.SupplierSnapshot);
+        var suppliers = new List<object?[]> { new object?[] { "Nhà cung cấp", "Đã chọn", "Tiền tệ", "Vận chuyển", "VAT vận chuyển (%)",
+            "Trước thuế", "Thuế", "Sau thuế", "Điều khoản", "Phiên bản" } };
+        suppliers.AddRange(data.Quotes.Select(quote => new object?[] { quote.SupplierSnapshot, quote.Selected ? "Có" : "", quote.Currency,
+            quote.Shipping, quote.ShippingTaxRate, quote.Subtotal, quote.Tax, quote.Total, quote.TermsSnapshot, data.Revision.Revision }));
+        var lines = new List<object?[]> { new object?[] { "Nhà cung cấp", "Nội dung", "Đơn vị", "Số lượng", "Đơn giá", "VAT (%)", "Lý do đổi lượng" } };
+        lines.AddRange(data.Lines.Select(line => new object?[] { names[line.QuoteId], line.Description, line.UnitSnapshot,
+            line.Quantity, line.UnitPrice, line.TaxRate, line.QuantityChangeReason }));
+        var sheets = new List<ProcurementWorkbook.ExportSheet> { new("Bảng so sánh", suppliers), new("Chi tiết vật tư", lines) };
+        if (data.Fees.Length > 0)
+        {
+            var fees = new List<object?[]> { new object?[] { "Nhà cung cấp", "Chi phí đi kèm", "Đơn vị", "Số lượng", "Đơn giá", "VAT (%)", "Dòng nguồn" } };
+            fees.AddRange(data.Fees.Select(row => new object?[] { names[row.QuoteId], row.Description, row.Unit, row.Quantity, row.UnitPrice,
+                row.TaxRate, row.SourceRow }));
+            sheets.Add(new("Chi phí đi kèm", fees));
+        }
+        return Results.File(ProcurementWorkbook.Write(sheets),
+            ProcurementWorkbook.ContentType, "Bang so sanh gia.xlsx");
+    }
+
+    private static async Task<QuoteComparison?> ReadComparison(Guid id, IQueryable<EvaluationRevision> visible, ProcurementDbContext db, CancellationToken ct)
+    {
+        var target = await visible.Where(row => row.Id == id)
+            .Select(row => new ComparisonRevision(row.Id, row.ProposalRevisionId, row.Revision, row.RecordedAt))
+            .SingleOrDefaultAsync(ct);
+        if (target is null) return null;
+        var quotes = await db.Set<SupplierQuote>().Where(row => row.EvaluationRevisionId == id).OrderBy(row => row.Position)
+            .Select(row => new ComparisonQuote(row.Id, row.Position, row.SupplierId, row.SupplierSnapshot, row.Selected, row.TermsSnapshot,
+                row.Currency, row.Shipping, row.ShippingTaxRate, row.Subtotal, row.Tax, row.Total)).ToArrayAsync(ct);
+        var ids = quotes.Select(row => row.Id).ToArray();
+        var linePrices = await (from price in db.Set<QuoteLine>()
+                                join line in db.Set<ProposalLine>() on price.ProposalLineId equals line.Id
+                                where ids.Contains(price.QuoteId) && line.RevisionId == target.ProposalRevisionId
+                                orderby line.Position, price.QuoteId
+                                select new ComparisonLine(price.QuoteId, price.ProposalLineId, line.Description, line.UnitSnapshot, price.Quantity,
+                                    price.UnitPrice, price.TaxRate, price.QuantityChangeReason)).ToArrayAsync(ct);
+        var fees = await db.Set<QuoteFee>().Where(row => ids.Contains(row.QuoteId)).OrderBy(row => row.Position).ThenBy(row => row.QuoteId).ToArrayAsync(ct);
+        return new(target, quotes, linePrices, fees);
+    }
+
+    private static async Task<IResult> History(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string materialCode, bool? selectedOnly, int? offset, int? limit,
+        HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(materialCode) || materialCode.Length > 160
+            || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
+        var revisions = db.Set<EvaluationRevision>();
+        var visible = await Visible(db, http, access, ct);
+        var code = materialCode.Trim().ToUpperInvariant();
+        var query = from revision in visible
+                    join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
+                    join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+                    join quote in db.Set<SupplierQuote>() on revision.Id equals quote.EvaluationRevisionId
+                    join price in db.Set<QuoteLine>() on quote.Id equals price.QuoteId
+                    join proposalLine in db.Set<ProposalLine>() on price.ProposalLineId equals proposalLine.Id
+                    join material in db.Set<Material>() on proposalLine.MaterialId equals material.Id
+                    where proposal.RevokedAt == null && proposal.ArchivedAt == null && (!projectId.HasValue || projectId == proposal.ProjectId)
+                        && (!companyId.HasValue || project.CompanyId == companyId) && (!unitId.HasValue || project.BusinessUnitId == unitId)
+                        && (projectType == null || project.ProjectType == projectType)
+                        && proposalLine.RevisionId == revision.ProposalRevisionId && material.Code.ToUpper() == code
+                        && price.UnitPrice > 0 && quote.Currency == "VND"
+                        && !revisions.Any(other => other.EvaluationId == revision.EvaluationId && other.Revision > revision.Revision)
+                    select new
+                    {
+                        quote.Id, ProposalLineId = proposalLine.Id, revision.RecordedAt, revision.EvaluationId,
+                        proposal.ProjectId, ProposalNumber = proposal.BusinessNumber, quote.SupplierSnapshot, quote.Selected,
+                        Unit = proposalLine.UnitSnapshot, UnitPrice = price.UnitPrice!.Value, quote.Currency
+                    };
+        var summaries = await query.GroupBy(row => row.Unit).Select(rows => new
+        {
+            unit = rows.Key, quotes = rows.Count(), minimum = rows.Min(row => row.UnitPrice),
+            selected = rows.Count(row => row.Selected), selectedAverage = rows.Where(row => row.Selected).Average(row => (decimal?)row.UnitPrice),
+            latestSelected = rows.Where(row => row.Selected).OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id).ThenBy(row => row.ProposalLineId)
+                .Select(row => (decimal?)row.UnitPrice).FirstOrDefault()
+        }).ToArrayAsync(ct);
+        if (selectedOnly == true) query = query.Where(row => row.Selected);
+        var count = await query.CountAsync(ct);
+        var items = await query.OrderBy(row => row.UnitPrice).ThenByDescending(row => row.RecordedAt).ThenBy(row => row.Id).ThenBy(row => row.ProposalLineId)
+            .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
+        return Results.Ok(new { count, items, summaries });
+    }
+
+    private static async Task<IResult> SupplierProfile(Guid projectId, Guid supplierId, HttpContext http,
+        ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    {
+        if (!(await access.ProjectIds(http.User, ProcurementAction.SupplierRead, ct)).Contains(projectId)) return Results.NotFound();
+        var banking = (await access.ProjectIds(http.User, ProcurementAction.SupplierBankingRead, ct)).Contains(projectId);
+        var supplier = await (from link in db.Set<ProjectSupplier>()
+                              join row in db.Set<Supplier>() on link.SupplierId equals row.Id
+                              where link.ProjectId == projectId && link.SupplierId == supplierId
+                              select new { row.Id, row.Name, row.FullName, row.TaxCode, row.Address, row.Version,
+                                  BankAccount = banking ? row.BankAccount : null, Bank = banking ? row.Bank : null }).SingleOrDefaultAsync(ct);
+        if (supplier is null) return Results.NotFound();
+        var aliases = await db.Set<SupplierAlias>().Where(row => row.SupplierId == supplierId).OrderBy(row => row.Name)
+            .Select(row => row.Name).ToArrayAsync(ct);
+        var visible = await Visible(db, http, access, ct);
+        var ratings = await (from revision in visible
+                             join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
+                             join quote in db.Set<SupplierQuote>() on revision.Id equals quote.EvaluationRevisionId
+                             join rating in db.Set<SupplierRating>() on revision.Id equals rating.EvaluationRevisionId
+                             where proposal.ProjectId == projectId && quote.SupplierId == supplierId && quote.Selected
+                             orderby rating.RatedAt descending, rating.EvaluationRevisionId
+                             select new { rating.EvaluationRevisionId, proposal.BusinessNumber, rating.Quality, rating.Schedule, rating.RatedAt, rating.Note })
+            .Take(25).ToArrayAsync(ct);
+        return Results.Ok(new { supplier, aliases, ratings });
+    }
+
+    private sealed record ComparisonRevision(Guid Id, Guid ProposalRevisionId, int Revision, DateTimeOffset? RecordedAt);
+    private sealed record ComparisonQuote(Guid Id, int Position, Guid? SupplierId, string SupplierSnapshot, bool Selected,
+        string? TermsSnapshot, string? Currency, decimal? Shipping, decimal? ShippingTaxRate, decimal? Subtotal, decimal? Tax, decimal? Total);
+    private sealed record ComparisonLine(Guid QuoteId, Guid ProposalLineId, string Description, string? UnitSnapshot,
+        decimal? Quantity, decimal? UnitPrice, decimal? TaxRate, string? QuantityChangeReason);
+    private sealed record QuoteComparison(ComparisonRevision Revision, ComparisonQuote[] Quotes, ComparisonLine[] Lines, QuoteFee[] Fees);
+
+    private static async Task<IQueryable<EvaluationRevision>> Visible(ProcurementDbContext db, HttpContext http, ProcurementAccess access,
+        CancellationToken ct)
+    {
+        var actor = ProcurementAccess.Subject(http.User)!.Value;
+        var evaluable = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
+        var priced = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.PriceRead, ct));
+        return db.Set<EvaluationRevision>().Where(row => evaluable.Any(proposal => proposal.Id == row.ProposalId)
+            && priced.Any(proposal => proposal.Id == row.ProposalId));
+    }
+}

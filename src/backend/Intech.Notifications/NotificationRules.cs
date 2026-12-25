@@ -6,12 +6,12 @@ namespace Intech.Notifications;
 
 public static class NotificationRules
 {
-    public static readonly string[] Categories=["over","due","stale"];
+    public static readonly string[] Categories=["over","due","stale","procurement"];
     public static readonly string[] Roles=["sale","manager","director"];
     public static void Demand(bool condition,int status=403,string code="notification_forbidden",string message="Không có quyền thực hiện")
     {if(!condition)throw new NotificationFault(status,code,message);}
     public static void Match(long expected,long actual)=>Demand(expected==actual,412,"notification_conflict","Bản ghi đã đổi; tải bản mới để đối chiếu");
-    public static void ValidateCategories(string[]? values)=>Demand(values is {Length:>0 and <=3}&&values.Distinct().Count()==values.Length&&values.All(Categories.Contains),400,"notification_categories","Chọn nhóm cảnh báo hợp lệ, không trùng");
+    public static void ValidateCategories(string[]? values)=>Demand(values is {Length:>0}&&values.Length<=Categories.Length&&values.Distinct().Count()==values.Length&&values.All(Categories.Contains),400,"notification_categories","Chọn nhóm cảnh báo hợp lệ, không trùng");
     public static void Validate(PolicyInput p)
     {
         ValidateCategories(p.Categories);Demand(p.ScanSeconds is >=30 and <=3600&&p.Roles is {Length:>0 and <=3}&&p.Roles.Distinct().Count()==p.Roles.Length&&p.Roles.All(Roles.Contains),400,"notification_policy","Chu kỳ30–3600giây; vai trò sale/manager/director không trùng");

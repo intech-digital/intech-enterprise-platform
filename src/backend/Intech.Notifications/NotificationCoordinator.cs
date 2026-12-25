@@ -38,7 +38,7 @@ public sealed class NotificationCoordinator(NotificationDbContext db,INotificati
     private async Task<bool> Queue(NotificationPolicy p,IssueOccurrence issue,bool allowPush,CancellationToken ct)
     {
         if(await db.Events.AnyAsync(e=>e.SourceModule==issue.Resource.Module&&e.SourceId==issue.IssueId&&e.Occurrence==issue.Episode,ct))return false;
-        db.Add(new NotificationEvent{PolicyId=p.Id,SourceId=issue.IssueId,Occurrence=issue.Episode,SourceModule=issue.Resource.Module,ResourceKind=issue.Resource.Kind,ResourceId=issue.Resource.Id,CompanyId=issue.Resource.CompanyId,BusinessUnitId=issue.Resource.BusinessUnitId,OwnerId=issue.Resource.OwnerId,Category=issue.Category,Code=issue.Code,AllowPush=allowPush,CreatedAt=clock.GetUtcNow()});return true;
+        db.Add(new NotificationEvent{PolicyId=p.Id,SourceId=issue.IssueId,Occurrence=issue.Episode,SourceModule=issue.Resource.Module,ResourceKind=issue.Resource.Kind,ResourceId=issue.Resource.Id,CompanyId=issue.Resource.CompanyId,BusinessUnitId=issue.Resource.BusinessUnitId,OwnerId=issue.Resource.OwnerId,Category=issue.Category,Code=issue.Code,AllowPush=allowPush&&issue.Resource.Module!="procurement",CreatedAt=clock.GetUtcNow()});return true;
     }
     public async Task<int> ScanDue(Guid? requestedPolicy=null,Guid? actor=null,CancellationToken ct=default)
     {
@@ -78,7 +78,20 @@ public sealed class NotificationCoordinator(NotificationDbContext db,INotificati
             }
             item.LeaseToken=null;item.LeaseUntil=null;await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
         }catch(OperationCanceledException)when(ct.IsCancellationRequested){throw;}
-        catch{db.ChangeTracker.Clear();var failed=await db.Events.SingleAsync(e=>e.Id==item!.Id,ct);if(failed.LeaseToken==token){failed.State="Failed";failed.ErrorCode="notification_event_failed";failed.LeaseToken=null;failed.LeaseUntil=null;await db.SaveChangesAsync(ct);}}
+        catch
+        {
+            db.ChangeTracker.Clear();
+            var failed = await db.Events.SingleAsync(e=>e.Id==item!.Id,ct);
+            if (failed.LeaseToken == token)
+            {
+                var retry = failed.SourceModule == "procurement" && failed.Attempts < 3;
+                failed.State = retry ? "Processing" : "Failed";
+                failed.ErrorCode = "notification_event_failed";
+                failed.LeaseToken = null;
+                failed.LeaseUntil = retry ? clock.GetUtcNow().AddSeconds(30 * failed.Attempts) : null;
+                await db.SaveChangesAsync(ct);
+            }
+        }
         return true;
     }
     public async Task<bool> Dispatch(CancellationToken ct=default)

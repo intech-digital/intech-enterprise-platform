@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../Intech.BuildingBlocks/Intech.BuildingBlocks.csproj" />
     <ProjectReference Include="../Intech.Sales/Intech.Sales.csproj" />
+    <ProjectReference Include="../Intech.Procurement/Intech.Procurement.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../Intech.Notifications/Intech.Notifications.csproj" /></ItemGroup>

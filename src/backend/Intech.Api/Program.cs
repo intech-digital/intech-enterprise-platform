@@ -1,4 +1,6 @@
 using Intech.Notifications;
+using Intech.Procurement.Persistence;
+using Intech.Api.Procurement;
 using Intech.Api.Notifications;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
@@ -59,8 +61,17 @@ builder.Services.AddOpenTelemetry().ConfigureResource(r => r.AddService("Intech.
 builder.Services.AddDbContext<FoundationDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("Postgres")));
 builder.Services.AddDbContext<SalesDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("Postgres"), n => n.MigrationsHistoryTable("__SalesMigrationsHistory", "sales")));
 builder.Services.AddDbContext<NotificationDbContext>((sp,o)=>o.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("Postgres"),n=>n.MigrationsHistoryTable("__NotificationMigrationsHistory","notifications")));
+builder.Services.AddDbContext<ProcurementDbContext>((sp, options) =>
+    ProcurementDbContext.Configure(options, sp.GetRequiredService<IConfiguration>().GetConnectionString("Postgres")));
+builder.Services.AddScoped<ProcurementAccess>();
+builder.Services.AddScoped<ProcurementApprovalAccess>();
+builder.Services.AddScoped<ProcurementResources>();
+builder.Services.AddScoped<ProcurementCommands>();
 builder.Services.AddNotifications(builder.Environment.EnvironmentName);
-builder.Services.AddScoped<INotificationSource,SalesNotificationSource>();
+builder.Services.AddScoped<SalesNotificationSource>();
+builder.Services.AddScoped<ProcurementNotificationSource>();
+builder.Services.AddScoped<INotificationSource>(sp => new PlatformNotificationSource(sp.GetRequiredService<SalesNotificationSource>(),
+    sp.GetRequiredService<IConfiguration>().GetValue<bool>("Procurement:NotificationsEnabled") ? sp.GetRequiredService<ProcurementNotificationSource>() : null));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<SalesService>();
 builder.Services.AddScoped<ISalesService>(sp => sp.GetRequiredService<SalesService>());
@@ -108,6 +119,20 @@ app.Use(async (context, next) =>
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseCoreSecurity();
+var procurementConnection = app.Configuration.GetConnectionString("Postgres");
+var procurementTarget = ProcurementSyntheticHost.IsSyntheticTarget(procurementConnection);
+var procurementEnabled = app.Configuration.GetValue<bool>("Procurement:AccessEnabled");
+var procurementTest = app.Environment.IsEnvironment("Test") && procurementTarget;
+var procurementDemo = procurementEnabled && app.Environment.IsEnvironment("Demo") &&
+    await ProcurementSyntheticTarget.HasDemoReceipt(procurementConnection);
+if (app.Configuration.GetValue<bool>("Procurement:NotificationsEnabled") && (!procurementEnabled || !procurementTest && !procurementDemo))
+    throw new InvalidOperationException("Procurement notifications require a verified synthetic Test or Demo target.");
+if (procurementEnabled && !procurementTest && !procurementDemo)
+    throw new InvalidOperationException("Procurement access requires an isolated synthetic Test target or a verified local Demo target.");
+if (procurementTarget || procurementDemo)
+    app.UseProcurementIsolation();
+if (procurementEnabled)
+    app.MapProcurement();
 app.MapOpenApi();
 app.MapGet("/health/live", async (HealthCheckService health, CancellationToken ct) =>
 {

@@ -16,7 +16,21 @@ public sealed class NotificationRuntime(IConfiguration config,string environment
     public Guid? ApplePilotUserId=>Guid.TryParse(config["Notifications:ApplePilotUserId"],out var id)&&id!=Guid.Empty?id:null;
     public bool Synthetic
     {
-        get{if(environment=="Packaging")return PackagingSafety.IsSynthetic(config,environment);if(environment=="Staging")return DeploymentSafety.IsSynthetic(config,environment);try{var c=new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres"));return environment is "Demo" or "Test"&&LocalSafety.IsLoopback(c.Host)&&System.Text.RegularExpressions.Regex.IsMatch(c.Database??"","^intech_(demo|test)_[a-f0-9]{32}$");}catch{return false;}}
+        get
+        {
+            if (environment == "Packaging") return PackagingSafety.IsSynthetic(config,environment);
+            if (environment == "Staging") return DeploymentSafety.IsSynthetic(config,environment);
+            var connectionString = config.GetConnectionString("Postgres");
+            if (environment == "Test" && config.GetValue<bool>("Procurement:NotificationsEnabled") && ProcurementSyntheticTarget.Matches(connectionString))
+                return true;
+            try
+            {
+                var c = new NpgsqlConnectionStringBuilder(connectionString);
+                return environment is "Demo" or "Test" && LocalSafety.IsLoopback(c.Host)
+                    && System.Text.RegularExpressions.Regex.IsMatch(c.Database ?? "", "^intech_(demo|test)_[a-f0-9]{32}$");
+            }
+            catch { return false; }
+        }
     }
     public void Validate()
     {

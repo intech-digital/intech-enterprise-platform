@@ -1,0 +1,214 @@
+using System.Security.Claims;
+using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Intech.Api.Procurement;
+
+internal static class ProcurementWorkflowQueries
+{
+    internal static void MapWorkflowQueries(this RouteGroupBuilder group)
+    {
+        group.MapGet("/proposals", async (string? search, Guid? projectId, Guid? companyId, Guid? unitId, DateOnly? fromDate, DateOnly? toDate, int? offset, int? limit,
+            string? view, string? projectType,
+            HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (search?.Length > 120 || fromDate > toDate || view is not (null or "mine" or "control" or "quotes" or "revoked")
+                || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
+            if (view == "quotes")
+            {
+                var evaluation = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
+                var edit = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationWrite, ct));
+                scoped = scoped.Where(row => evaluation.Any(match => match.Id == row.Id) || edit.Any(match => match.Id == row.Id));
+            }
+            var query = from proposal in scoped
+                        join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+                        join rev in db.Set<ProposalRevision>() on proposal.Id equals rev.ProposalId
+                        where proposal.ArchivedAt == null && (!projectId.HasValue || proposal.ProjectId == projectId)
+                           && (!companyId.HasValue || project.CompanyId == companyId) && (!unitId.HasValue || project.BusinessUnitId == unitId)
+                           && (projectType == null || project.ProjectType == projectType)
+                           && (view != "mine" || db.Set<ProposalRevision>().Any(own => own.ProposalId == proposal.Id && own.Revision == 1 && own.RecordedBy == actor))
+                           && (view != "revoked" || proposal.RevokedAt != null || rev.LegacyState == "revoked")
+                           && (view != "control" && view != "quotes" || proposal.RevokedAt == null
+                                && !db.Set<Proposal>().Any(next => next.ReplacesProposalId == proposal.Id))
+                           && (!fromDate.HasValue || rev.BusinessDate >= fromDate) && (!toDate.HasValue || rev.BusinessDate <= toDate)
+                           && !db.Set<ProposalRevision>().Any(next => next.ProposalId == proposal.Id && next.Revision > rev.Revision)
+                           && (string.IsNullOrEmpty(search) || proposal.BusinessNumber != null && proposal.BusinessNumber.Contains(search))
+                        select new { proposal.Id, proposal.ProjectId, proposal.BusinessNumber, proposal.Version, proposal.RevokedAt,
+                            RevisionId = rev.Id, rev.Revision, rev.BusinessDate, rev.LegacyState };
+            if (view is "control" or "quotes")
+            {
+                var candidates = await query.Take(5001).ToArrayAsync(ct);
+                if (candidates.Length > 5000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
+                var states = await ProcurementOperationalReports.States(db, candidates.Select(row => new ProcurementOperationalReports.ProposalRow
+                {
+                    Id = row.Id, ProjectId = row.ProjectId, ProjectName = "", RevisionId = row.RevisionId, LegacyState = row.LegacyState
+                }).ToArray(), ct);
+                var live = candidates.Where(row => states[row.RevisionId].Status == "approved")
+                    .OrderByDescending(row => row.BusinessDate).ThenBy(row => row.Id).ToArray();
+                return Results.Ok(new { count = live.Length,
+                    items = live.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)) });
+            }
+            var count = await query.CountAsync(ct);
+            var items = await query.OrderByDescending(row => row.BusinessDate).ThenBy(row => row.Id)
+                .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
+            return Results.Ok(new { count, items });
+        });
+
+        group.MapGet("/proposals/{id:guid}/revisions", async (Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db,
+            int? offset, int? limit, CancellationToken ct) =>
+        {
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
+            if (!await scoped.AnyAsync(row => row.Id == id, ct)) return Results.NotFound();
+            var query = db.Set<ProposalRevision>().Where(row => row.ProposalId == id);
+            var count = await query.CountAsync(ct);
+            var items = await query.OrderByDescending(row => row.Revision).Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100))
+                .Select(row => new { row.Id, row.Revision, row.BusinessDate, row.RecordedAt, row.RecordedBy }).ToArrayAsync(ct);
+            return Results.Ok(new { count, items });
+        });
+
+        group.MapGet("/proposals/{id:guid}/revisions/{revisionId:guid}/export", async (Guid id, Guid revisionId, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            var readable = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
+            var exportable = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ReportExport, ct));
+            var header = await (from revision in db.Set<ProposalRevision>()
+                                join proposal in readable on revision.ProposalId equals proposal.Id
+                                join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+                                where proposal.Id == id && revision.Id == revisionId && exportable.Any(row => row.Id == id)
+                                select new { project.Name, proposal.BusinessNumber, revision.BusinessDate, revision.Revision, revision.Note })
+                .SingleOrDefaultAsync(ct);
+            if (header is null) return Results.NotFound();
+            var lines = await db.Set<ProposalLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
+                .Take(501).ToArrayAsync(ct);
+            if (lines.Length > 500) return Results.BadRequest();
+            List<object?[]> cells = [["ĐỀ XUẤT MUA HÀNG"], ["Công trình", header.Name], ["Số đề xuất", header.BusinessNumber],
+                ["Ngày đề xuất", header.BusinessDate], ["Phiên bản", header.Revision], ["Ghi chú", header.Note],
+                ["Nội dung", "Đơn vị", "Số lượng", "Định mức", "Lũy kế", "Ngày cần", "Lý do"]];
+            cells.AddRange(lines.Select(line => new object?[] { line.Description, line.UnitSnapshot, line.RequestedQuantity,
+                line.NormQuantity, line.PriorQuantity, line.RequiredOn, line.VarianceReason }));
+            return Results.File(ProcurementWorkbook.Write([new("Đề xuất", cells)]), ProcurementWorkbook.ContentType, "Chi tiet de xuat.xlsx");
+        });
+        group.MapGet("/proposals/{id:guid}/revisions/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
+            var revision = await (from row in db.Set<ProposalRevision>()
+                                  join proposal in scoped on row.ProposalId equals proposal.Id
+                                  where proposal.Id == id && row.Id == revisionId
+                                  select new { row.Id, row.Revision, row.BusinessDate, row.RecordedAt, row.Note, row.LegacyState, row.Urgent, proposal.Version,
+                                      proposal.ProjectId, proposal.BusinessNumber, proposal.RevokedAt, proposal.ArchivedAt })
+                .SingleOrDefaultAsync(ct);
+            if (revision is null) return Results.NotFound();
+            var attachments = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.AttachmentRead, ct));
+            var canReadDocuments = await attachments.AnyAsync(row => row.Id == id, ct);
+            var lines = await (from row in db.Set<ProposalLine>()
+                               join tracking in db.Set<PurchaseTracking>() on row.Id equals tracking.ProposalLineId into matches
+                               from tracking in matches.DefaultIfEmpty()
+                               where row.RevisionId == revisionId
+                               orderby row.Position
+                               select new { row.Id, row.MaterialId, row.Description, row.RequestedQuantity, row.UnitSnapshot,
+                                   row.NormQuantity, row.PriorQuantity, row.RequiredOn, row.VarianceReason,
+                                   TrackingVersion = tracking == null ? (long?)null : tracking.Version,
+                                   OrderedOn = tracking == null ? null : tracking.OrderedOn,
+                                   PromisedOn = tracking == null ? null : tracking.PromisedOn,
+                                   CommittedOn = tracking == null ? null : tracking.CommittedOn,
+                                   DeliveredOn = tracking == null ? null : tracking.DeliveredOn,
+                                   QuoteStamped = canReadDocuments && tracking != null ? tracking.QuoteStamped : null,
+                                   InvoiceReceived = canReadDocuments && tracking != null ? tracking.InvoiceReceived : null,
+                                   Handover = canReadDocuments && tracking != null ? (bool?)tracking.HandedOverAt.HasValue : null,
+                                   Cancelled = tracking != null && tracking.LegacyCancelled,
+                                   Received = db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == row.Id) }).ToArrayAsync(ct);
+            var rounds = await db.Set<ApprovalRound>().Where(row => row.ProposalRevisionId == revisionId
+                    && (row.Workflow == ProcurementApprovalAccess.ProposalWorkflow || row.Workflow == "legacy_proposal"))
+                .OrderByDescending(row => row.SubmittedAt).ThenBy(row => row.Id).Take(101).ToArrayAsync(ct);
+            if (rounds.Length > 100) return Results.BadRequest();
+            var roundIds = rounds.Select(row => row.Id).ToArray();
+            var steps = await (from step in db.Set<ApprovalStep>()
+                               join decision in db.Set<ApprovalDecision>() on step.Id equals decision.StepId into matches
+                               from decision in matches.DefaultIfEmpty()
+                                   where roundIds.Contains(step.RoundId)
+                               orderby step.Position
+                                   select new { step.RoundId, step.Position, step.RoleSnapshot, step.AssigneeId,
+                                   Outcome = decision == null ? null : decision.Outcome, Actor = decision == null ? null : decision.ActorId,
+                                   Reason = decision == null ? null : decision.Reason, RecordedAt = decision == null ? null : decision.RecordedAt }).ToArrayAsync(ct);
+            var superseded = rounds.Select(row => row.PreviousRoundId).OfType<Guid>().ToHashSet();
+            var current = rounds.Where(row => !superseded.Contains(row.Id)).Take(2).ToArray();
+            var state = revision.ArchivedAt.HasValue ? "archived" : revision.RevokedAt.HasValue ? "revoked" : revision.LegacyState ?? (current.Length switch
+            {
+                0 => "draft",
+                1 => ProcurementRounds.State(current[0], steps.Where(step => step.RoundId == current[0].Id).Select(step =>
+                    new ProcurementStepState(step.Position, step.AssigneeId, step.RoleSnapshot, step.Outcome, step.Actor)).ToArray(), ProcurementApprovalAccess.ProposalWorkflow),
+                _ => "unresolved"
+            });
+            return Results.Ok(new { revision, lines, state,
+                rounds = rounds.Select(row => new { row.Id, row.SubmittedAt, row.ClosedAt, row.Version,
+                    Steps = steps.Where(step => step.RoundId == row.Id).Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
+        });
+
+        group.MapGet("/approvals/mine", async (HttpContext http, ProcurementAccess access, ProcurementDbContext db, int? offset, int? limit, CancellationToken ct) =>
+        {
+            var subject = ProcurementAccess.Subject(http.User)!.Value;
+            var scopes = ProcurementApprovalAccess.ProposalSteps.Select(step => step.Action).ToArray();
+            var controller = await access.ProjectIds(http.User, scopes[0], ct);
+            var site = await access.ProjectIds(http.User, scopes[1], ct);
+            var director = await access.ProjectIds(http.User, scopes[2], ct);
+
+            var query = from round in db.Set<ApprovalRound>()
+                        join rev in db.Set<ProposalRevision>() on round.ProposalRevisionId equals rev.Id
+                        join proposal in db.Set<Proposal>() on rev.ProposalId equals proposal.Id
+                        join step in db.Set<ApprovalStep>() on round.Id equals step.RoundId
+                        where round.Workflow == ProcurementApprovalAccess.ProposalWorkflow && round.ClosedAt == null
+                            && round.SubmittedAt != null && round.SubmittedBy != subject
+                            && proposal.ArchivedAt == null && proposal.RevokedAt == null && step.AssigneeId == subject
+                            && (step.Position == 0 && controller.Contains(proposal.ProjectId) || step.Position == 1 && site.Contains(proposal.ProjectId)
+                                || step.Position == 2 && director.Contains(proposal.ProjectId))
+                            && !db.Set<Proposal>().Any(next => next.ReplacesProposalId == proposal.Id)
+                            && !db.Set<ProposalRevision>().Any(next => next.ProposalId == proposal.Id && next.Revision > rev.Revision)
+                            && !db.Set<ApprovalRound>().Any(next => next.PreviousRoundId == round.Id)
+                            && !db.Set<ApprovalDecision>().Any(d => d.StepId == step.Id)
+                            && !db.Set<ApprovalStep>().Any(prior => prior.RoundId == round.Id && prior.Position < step.Position
+                                && !db.Set<ApprovalDecision>().Any(d => d.StepId == prior.Id && d.Outcome == "approved" && d.ActorId == prior.AssigneeId))
+                        select new { ProposalId = proposal.Id, RevisionId = rev.Id, RoundId = round.Id, StepId = step.Id,
+                            step.RoleSnapshot, round.Version, round.SubmittedAt };
+            var count = await query.CountAsync(ct);
+            var items = await query.OrderBy(row => row.SubmittedAt).ThenBy(row => row.StepId)
+                .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
+            return Results.Ok(new { count, items });
+        });
+
+        group.MapGet("/proposals/{id:guid}/revisions/{revisionId:guid}/tracking", async (Guid id, Guid revisionId, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, int? offset, int? limit, CancellationToken ct) =>
+        {
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
+            var allowed = await (from revision in db.Set<ProposalRevision>() join proposal in scoped on revision.ProposalId equals proposal.Id
+                                 where revision.Id == revisionId && proposal.Id == id select revision.Id).AnyAsync(ct);
+            if (!allowed) return Results.NotFound();
+            var query = from tracking in db.Set<TrackingEvent>()
+                        join line in db.Set<ProposalLine>() on tracking.ProposalLineId equals line.Id
+                        where line.RevisionId == revisionId
+                        select tracking;
+            var count = await query.CountAsync(ct);
+            var items = await query.OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+                .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
+            return Results.Ok(new { count, items });
+        });
+
+        group.MapGet("/projects/{id:guid}/inventory/{materialId:guid}/movements", async (Guid id, Guid materialId, int? offset,
+            int? limit, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.InventoryRead, ct)).Contains(id)) return Results.NotFound();
+            var query = db.Set<StockMovement>().Where(row => row.ProjectId == id && row.MaterialId == materialId);
+            var count = await query.CountAsync(ct);
+            var items = await query.OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+                .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
+            return Results.Ok(new { count, items });
+        });
+    }
+}

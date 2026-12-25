@@ -1,0 +1,146 @@
+using System.Text.Json;
+using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
+using Microsoft.EntityFrameworkCore;
+using static Intech.Api.Procurement.ProcurementCommandContext;
+
+namespace Intech.Api.Procurement;
+
+internal static class ProcurementCatalogCommands
+{
+    internal static void MapCatalogCommands(this RouteGroupBuilder group)
+    {
+        group.MapPut("/projects/{id:guid}/configuration", (Guid id, ProjectConfigurationInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "project.configure", id, input, c => c.ProjectPermission(id, ProcurementAction.ProjectConfigure), async c =>
+            {
+                var project = await c.Db.Set<Project>().SingleAsync(row => row.Id == id, c.Ct);
+                var version = c.Advance(project, input.ExpectedVersion);
+                project.Name = Text(input.Name, 400);
+                project.HasNorm = input.HasNorm;
+                if (input.ProjectType is not null)
+                {
+                    Require(input.ProjectType is "" or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh", "invalid_project_type");
+                    project.ProjectType = input.ProjectType.Length > 0 ? input.ProjectType : null;
+                }
+                if (input.ContractAfterVat.HasValue || input.ClearContract)
+                {
+                    await c.ProjectPermission(id, ProcurementAction.PriceRead);
+                    Require(!input.ClearContract || !input.ContractAfterVat.HasValue, "invalid_contract_amount");
+                    project.ContractAfterVat = input.ContractAfterVat.HasValue ? Amount(input.ContractAfterVat.Value) : null;
+                }
+                return new(id, Version: version);
+            }));
+        group.MapPost("/projects/{id:guid}/warehouses", (Guid id, WarehouseInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "warehouse.create", id, input, c => c.ProjectPermission(id, ProcurementAction.ProjectConfigure), c =>
+            {
+                var warehouse = new Warehouse { Id = Guid.NewGuid(), ProjectId = id, Code = Text(input.Code, 120), Name = Text(input.Name, 400) };
+                c.Db.Add(warehouse);
+                return Task.FromResult(new CommandOutcome(warehouse.Id));
+            }));
+        group.MapPost("/projects/{id:guid}/material-units", (Guid id, UnitInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "unit.register", id, input, c => c.ProjectPermission(id, ProcurementAction.CatalogMaintain), async c =>
+            {
+                var code = Text(input.Code, 80);
+                var name = Text(input.Name, 160);
+                var unit = await c.Db.Set<MaterialUnit>().SingleOrDefaultAsync(row => row.Code == code, c.Ct);
+                if (unit is not null)
+                {
+                    Require(unit.Name == name, "unit_code_conflict", 409);
+                    return new(unit.Id);
+                }
+                unit = new MaterialUnit { Id = Guid.NewGuid(), Code = code, Name = name };
+                c.Db.Add(unit);
+                return new(unit.Id);
+            }));
+        group.MapPost("/projects/{id:guid}/materials", (Guid id, MaterialInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "material.create", id, input, c => c.ProjectPermission(id, ProcurementAction.CatalogMaintain), async c =>
+            {
+                var code = Text(input.Code, 160);
+                var name = Text(input.Name, 400);
+                Require(await c.Db.Set<MaterialUnit>().AnyAsync(row => row.Id == input.UnitId, c.Ct), "invalid_material_unit");
+                Require(!await (from link in c.Db.Set<ProjectMaterial>()
+                               join item in c.Db.Set<Material>() on link.MaterialId equals item.Id
+                               where link.ProjectId == id && item.Code == code && item.UnitId == input.UnitId
+                               select item.Id).AnyAsync(c.Ct), "material_already_exists", 409);
+                var material = new Material { Id = Guid.NewGuid(), UnitId = input.UnitId, Code = code, Name = name };
+                c.Db.Add(material);
+                c.Db.Add(new ProjectMaterial { ProjectId = id, MaterialId = material.Id });
+                return new(material.Id, Version: material.Version);
+            }));
+        group.MapPost("/projects/{id:guid}/materials/{materialId:guid}/aliases", (Guid id, Guid materialId, AliasInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "material.alias", materialId, new { id, input }, c => c.ProjectPermission(id, ProcurementAction.CatalogMaintain), async c =>
+            {
+                Require(await c.Db.Set<ProjectMaterial>().AnyAsync(row => row.ProjectId == id && row.MaterialId == materialId, c.Ct)
+                    && !await c.Db.Set<ProjectMaterial>().AnyAsync(row => row.ProjectId != id && row.MaterialId == materialId, c.Ct), "resource_not_found", 404);
+                var alias = Text(input.Value, 160);
+                if (!await c.Db.Set<MaterialAlias>().AnyAsync(row => row.MaterialId == materialId && row.Code == alias, c.Ct))
+                    c.Db.Add(new MaterialAlias { MaterialId = materialId, Code = alias });
+                return new(materialId);
+            }));
+        group.MapPut("/projects/{id:guid}/inventory-policy/{materialId:guid}", (Guid id, Guid materialId, InventoryPolicyInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "inventory.policy", materialId, new { id, input }, c => c.ProjectPermission(id, ProcurementAction.InventoryWrite), async c =>
+            {
+                var item = await c.Db.Set<ProjectMaterial>().SingleOrDefaultAsync(row => row.ProjectId == id && row.MaterialId == materialId, c.Ct)
+                    ?? throw new ProcurementCommandFault(404, "resource_not_found");
+                var version = c.Advance(item, input.ExpectedVersion);
+                item.IsAvailableFromStock = input.Available;
+                item.LowStockThreshold = input.LowThreshold.HasValue ? Amount(input.LowThreshold.Value) : null;
+                item.OrderBy = input.OrderBy;
+                return new(materialId, Version: version);
+            }));
+        group.MapGet("/projects/{id:guid}/configuration/reasons", async (Guid id, HttpContext http, ProcurementAccess access,
+            ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.BusinessConfigWrite, ct)).Contains(id)) return Results.NotFound();
+            var latest = await db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == "proposal.reasons")
+                .OrderByDescending(row => row.Revision).Select(row => new { row.Revision, row.Settings }).FirstOrDefaultAsync(ct);
+            return Results.Ok(new { revision = latest?.Revision ?? 0, reasons = latest is null ? [] : JsonSerializer.Deserialize<string[]>(latest.Settings) });
+        });
+        group.MapPost("/projects/{id:guid}/configuration/reasons", (Guid id, ReasonPolicyInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "policy.reasons", id, input, c => c.ProjectPermission(id, ProcurementAction.BusinessConfigWrite), async c =>
+            {
+                Require(input.Reasons is { Length: <= 100 }, "invalid_reasons");
+                var reasons = input.Reasons!.Select(reason => Text(reason, 120)).ToArray();
+                Require(reasons.Distinct(StringComparer.OrdinalIgnoreCase).Count() == reasons.Length, "duplicate_reasons");
+                var current = await c.Db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == "proposal.reasons")
+                    .MaxAsync(row => (int?)row.Revision, c.Ct) ?? 0;
+                Require(current == input.ExpectedRevision, "stale_version", 412);
+                var policy = new BusinessPolicy { Id = Guid.NewGuid(), ProjectId = id, Key = "proposal.reasons", Revision = current + 1,
+                    Settings = JsonSerializer.Serialize(reasons), RecordedAt = c.Now };
+                c.Db.Add(policy);
+                return new(policy.Id, Version: policy.Revision);
+            }));
+        group.MapGet("/projects/{id:guid}/materials", async (Guid id, string? search, int? offset, int? limit, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            if (!(await access.WorkspaceActions(actor, ct)).Any(row => row.ProjectId == id && row.Reach == ProcurementReach.Project
+                && row.Action is ProcurementAction.CatalogRead or ProcurementAction.CatalogMaintain or ProcurementAction.NormWrite
+                    or ProcurementAction.ProposalWrite or ProcurementAction.InventoryWrite)) return Results.NotFound();
+            var query = from location in db.Set<ProjectMaterial>()
+                        join material in db.Set<Material>() on location.MaterialId equals material.Id
+                        join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
+                        where location.ProjectId == id
+                        select new { material.Id, material.Code, material.Name, material.UnitId, Unit = unit.Code };
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                if (search.Length > 120) return Results.BadRequest();
+                query = query.Where(row => row.Name.Contains(search) || row.Code.Contains(search)
+                    || db.Set<MaterialAlias>().Any(alias => alias.MaterialId == row.Id && alias.Code.Contains(search)));
+            }
+            var count = await query.CountAsync(ct);
+            var items = await query.OrderBy(row => row.Code).ThenBy(row => row.Id)
+                .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
+            return Results.Ok(new { count, items });
+        });
+    }
+
+    private sealed record ProjectConfigurationInput(long ExpectedVersion, string Name, bool HasNorm,
+        string? ProjectType = null, decimal? ContractAfterVat = null, bool ClearContract = false);
+    private sealed record WarehouseInput(string Code, string Name);
+    private sealed record UnitInput(string Code, string Name);
+    private sealed record MaterialInput(string Code, string Name, Guid UnitId);
+    private sealed record AliasInput(string Value);
+    private sealed record InventoryPolicyInput(long ExpectedVersion, bool? Available, decimal? LowThreshold, DateOnly? OrderBy);
+    private sealed record ReasonPolicyInput(int ExpectedRevision, string[] Reasons);
+}

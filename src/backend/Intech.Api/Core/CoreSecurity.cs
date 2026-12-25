@@ -38,7 +38,7 @@ public static class CoreSecurity
                 try { await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context); }
                 catch (AntiforgeryValidationException) { await Results.Problem(statusCode: 400, title: "Mã bảo vệ yêu cầu không hợp lệ", extensions: new Dictionary<string, object?> { ["code"] = "csrf_invalid" }).ExecuteAsync(context); return; }
             }
-            if (context.User.Identity?.IsAuthenticated == true && context.User.FindFirstValue("mustChange") == "true" && (context.Request.Path.StartsWithSegments("/api/core") || context.Request.Path.StartsWithSegments("/api/sales") || context.Request.Path.StartsWithSegments("/api/notifications")))
+            if (context.User.Identity?.IsAuthenticated == true && context.User.FindFirstValue("mustChange") == "true" && (context.Request.Path.StartsWithSegments("/api/core") || context.Request.Path.StartsWithSegments("/api/sales") || context.Request.Path.StartsWithSegments("/api/notifications") || context.Request.Path.StartsWithSegments("/api/procurement")))
             { await Results.Problem(statusCode: 403, title: "Cần đổi mật khẩu trước", extensions: new Dictionary<string, object?> { ["code"] = "password_change_required" }).ExecuteAsync(context); await CoreAuthEndpoints.RecordDenial(context); return; }
             await next(context);
             if (context.Response.StatusCode == 403) await CoreAuthEndpoints.RecordDenial(context);

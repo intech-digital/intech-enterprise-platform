@@ -1,0 +1,114 @@
+using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
+using Microsoft.EntityFrameworkCore;
+using static Intech.Api.Procurement.ProcurementCommandContext;
+
+namespace Intech.Api.Procurement;
+
+internal static class ProcurementNormCommands
+{
+    internal static void MapNormCommands(this RouteGroupBuilder group)
+    {
+        group.MapPost("/projects/{id:guid}/norms", (Guid id, NormInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "norm.revise", id, input, c => c.ProjectPermission(id, ProcurementAction.NormWrite), c => Revise(c, id, input)));
+
+        group.MapPost("/projects/{id:guid}/norms/{revisionId:guid}/submit", (Guid id, Guid revisionId, NormSubmitInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "norm.submit", revisionId, new { id, input }, c => c.ProjectPermission(id, ProcurementAction.NormWrite), async c =>
+            {
+                var revision = await Latest(c, id, revisionId);
+                Require((await ProcurementNormAdjustments.RevisionStatus(c, revision.Id)).State == "draft", "norm_already_submitted", 409);
+                Require(input.Signers is { Length: 1 or 2 }, "invalid_signers");
+                await ProcurementRounds.RequireSigners(c, id, input.Signers,
+                    Enumerable.Repeat(ProcurementAction.NormApprove, input.Signers!.Length).ToArray(), false);
+                var round = ProcurementRounds.Start(c, ProcurementRounds.Norm, revisionId, input.Signers, [id]);
+                return new(round.Id, revisionId, 0, "pending");
+            }));
+
+        group.MapPost("/projects/{id:guid}/norms/{revisionId:guid}/rounds/{roundId:guid}/steps/{stepId:guid}/decision",
+            (Guid id, Guid revisionId, Guid roundId, Guid stepId, DecisionInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "norm.decide", roundId, new { id, revisionId, stepId, input }, c => c.ProjectPermission(id, ProcurementAction.NormApprove), async c =>
+            {
+                await Latest(c, id, revisionId);
+                var state = await ProcurementRounds.Current(c, revisionId, ProcurementRounds.Norm);
+                Require(state.Round?.Id == roundId && state.State == "pending", "invalid_norm_round", 409);
+                return await ProcurementRounds.Decide(c, state.Round!, stepId, input, id);
+            }));
+
+        group.MapGet("/projects/{id:guid}/norms", async (Guid id, int? offset, int? limit, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.NormRead, ct)).Contains(id)) return Results.NotFound();
+            var query = db.Set<NormRevision>().Where(row => row.ProjectId == id);
+            var count = await query.CountAsync(ct);
+            var items = await query.OrderByDescending(row => row.Revision).Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100))
+                .Select(row => new { row.Id, row.Revision, row.PreviousRevisionId, row.SourceNumber, row.RecordedAt }).ToArrayAsync(ct);
+            return Results.Ok(new { count, items });
+        });
+        group.MapGet("/projects/{id:guid}/norms/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.NormRead, ct)).Contains(id)) return Results.NotFound();
+            var revision = await db.Set<NormRevision>().Where(row => row.ProjectId == id && row.Id == revisionId)
+                .Select(row => new { row.Id, row.Revision, row.PreviousRevisionId, row.SourceNumber }).SingleOrDefaultAsync(ct);
+            if (revision is null) return Results.NotFound();
+            var prices = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
+            var lines = await db.Set<NormLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
+                .Select(row => new { row.Id, row.MaterialId, row.MaterialCode, row.UnitSnapshot, row.Quantity,
+                    ReferencePrice = prices ? row.ReferencePrice : null }).ToArrayAsync(ct);
+            return Results.Ok(new { revision, lines });
+        });
+    }
+
+    internal static async Task<NormRevision> Latest(ProcurementCommandContext c, Guid project, Guid revisionId)
+    {
+        var revision = await c.Db.Set<NormRevision>().Where(row => row.ProjectId == project)
+            .OrderByDescending(row => row.Revision).FirstOrDefaultAsync(c.Ct);
+        if (revision?.Id != revisionId)
+            throw new ProcurementCommandFault(409, "norm_revision_not_current");
+        return revision;
+    }
+
+    internal static async Task<CommandOutcome> Revise(ProcurementCommandContext c, Guid id, NormInput input)
+    {
+        var latest = await c.Db.Set<NormRevision>().Where(row => row.ProjectId == id)
+            .OrderByDescending(row => row.Revision).FirstOrDefaultAsync(c.Ct);
+        Require(latest?.Id == input.PreviousRevisionId, "norm_revision_not_current", 412);
+        if (latest is not null)
+            Require((await ProcurementNormAdjustments.RevisionStatus(c, latest.Id)).State is not ("pending" or "pricing"), "norm_is_pending", 409);
+
+        Require(input.Lines is { Length: > 0 and <= 1000 } && input.Lines.All(row => row is not null)
+            && input.Lines.Select(row => row.MaterialId).Distinct().Count() == input.Lines.Length, "invalid_norm_lines");
+        var ids = input.Lines!.Select(row => row.MaterialId).ToArray();
+        var catalog = await Catalog(c, id, ids);
+        if (input.Lines!.Any(row => row.ReferencePrice.HasValue))
+            await c.ProjectPermission(id, ProcurementAction.NormPrice);
+
+        var revision = new NormRevision { Id = Guid.NewGuid(), ProjectId = id, PreviousRevisionId = latest?.Id, Revision = (latest?.Revision ?? 0) + 1,
+            SourceNumber = OptionalText(input.SourceNumber, 160), RecordedAt = c.Now, RecordedBy = c.UserId };
+        c.Db.Add(revision);
+        for (var i = 0; i < input.Lines!.Length; i++)
+        {
+            var row = input.Lines[i];
+            var item = catalog[row.MaterialId];
+            c.Db.Add(new NormLine { Id = Guid.NewGuid(), RevisionId = revision.Id, Position = i, MaterialId = row.MaterialId,
+                MaterialCode = item.Code, UnitSnapshot = item.Unit, Quantity = Quantity(row.Quantity),
+                ReferencePrice = row.ReferencePrice.HasValue ? Amount(row.ReferencePrice.Value) : null,
+                PricingActorId = row.ReferencePrice.HasValue ? c.UserId : null });
+        }
+        return new(revision.Id, latest?.Id, revision.Revision, "draft");
+    }
+
+    internal static async Task<Dictionary<Guid, CatalogItem>> Catalog(ProcurementCommandContext c, Guid projectId, Guid[] ids)
+    {
+        var rows = await (from link in c.Db.Set<ProjectMaterial>()
+                          join material in c.Db.Set<Material>() on link.MaterialId equals material.Id
+                          join unit in c.Db.Set<MaterialUnit>() on material.UnitId equals unit.Id
+                          where link.ProjectId == projectId && ids.Contains(material.Id)
+                          select new { material.Id, material.Code, material.Name, Unit = unit.Code }).ToArrayAsync(c.Ct);
+        Require(rows.Length == ids.Distinct().Count(), "material_outside_project");
+        return rows.ToDictionary(row => row.Id, row => new CatalogItem(row.Code, row.Name, row.Unit));
+    }
+
+    internal sealed record CatalogItem(string Code, string Name, string Unit);
+    internal sealed record NormInput(Guid? PreviousRevisionId, string? SourceNumber, NormLineInput[] Lines);
+    internal sealed record NormLineInput(Guid MaterialId, decimal Quantity, decimal? ReferencePrice);
+    private sealed record NormSubmitInput(Guid[] Signers);
+}
