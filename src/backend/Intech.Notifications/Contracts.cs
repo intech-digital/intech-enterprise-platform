@@ -19,6 +19,9 @@ public interface INotificationSource
     Task<bool> CanAccess(Guid user,BusinessResource resource,CancellationToken ct=default);
     Task<bool> IsActive(NotificationEvent item,Guid user,CancellationToken ct=default);
     Task<Guid[]> Recipients(NotificationEvent item,NotificationPolicy policy,CancellationToken ct=default);
+    Task<Guid[]> AuthorizedProcurementSourceIds(Guid user, CancellationToken ct = default) => Task.FromResult(Array.Empty<Guid>());
+    Task<string> ResourceLink(NotificationEvent item, Guid user, CancellationToken ct = default) =>
+        Task.FromResult("/sales/opportunities/" + item.ResourceId);
 }
 public sealed record PolicyInput(Guid CompanyId,Guid? BusinessUnitId,bool Enabled,int ScanSeconds,string[] Categories,string[] Roles,bool PushEnabled);
 public sealed record PreferenceInput(bool InboxEnabled,bool PushEnabled,string[] Categories);

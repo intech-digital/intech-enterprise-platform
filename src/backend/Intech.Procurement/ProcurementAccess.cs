@@ -1,0 +1,121 @@
+using System.Security.Claims;
+using Intech.BuildingBlocks;
+using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Intech.Procurement;
+
+public sealed record ProjectActionScope(Guid ProjectId, ProcurementReach Reach);
+public sealed record ScopedProcurementAction(Guid ProjectId, ProcurementAction Action, ProcurementReach Reach);
+
+public sealed class ProcurementAccess(ProcurementDbContext db, FoundationDbContext core, TimeProvider clock)
+{
+    public static Guid? Subject(ClaimsPrincipal principal) =>
+        principal.Identity?.IsAuthenticated == true && principal.FindFirstValue("mustChange") != "true"
+        && Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) && id != Guid.Empty
+            ? id
+            : null;
+
+    public async Task<ProjectActionScope[]> Scope(ClaimsPrincipal principal, ProcurementAction action, CancellationToken ct)
+    {
+        var subject = Subject(principal);
+        return subject.HasValue ? await ScopeForCurrentAccount(subject.Value, action, ct) : [];
+    }
+
+    public async Task<Guid[]> ProjectIds(ClaimsPrincipal principal, ProcurementAction action, CancellationToken ct) =>
+        (await Scope(principal, action, ct)).Where(scope => scope.Reach == ProcurementReach.Project)
+            .Select(scope => scope.ProjectId).Distinct().ToArray();
+
+    public async Task<bool> HasModule(ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var id = Subject(principal);
+        return id.HasValue && await HasModuleForAccount(id.Value, ct);
+    }
+
+    public Task<bool> IsProcurementOnly(Guid userId, CancellationToken ct) =>
+        db.Set<ProcurementEnrollment>().AnyAsync(row => row.UserId == userId && row.ProcurementOnly, ct);
+
+    public Task<ScopedProcurementAction[]> WorkspaceActions(Guid userId, CancellationToken ct) => CurrentActions(userId, null, ct);
+
+    public async Task<Guid[]> NotificationRecipients(Guid proposalId, IReadOnlyCollection<Guid> candidates, CancellationToken ct)
+    {
+        var projectId = await db.Set<Proposal>().Where(row => row.Id == proposalId && row.RevokedAt == null && row.ArchivedAt == null)
+            .Select(row => (Guid?)row.ProjectId).SingleOrDefaultAsync(ct);
+        if (!projectId.HasValue)
+            return [];
+
+        var recipients = new List<Guid>();
+        foreach (var candidate in candidates.Distinct())
+        {
+            var notice = await ScopeForCurrentAccount(candidate, ProcurementAction.NotificationRead, ct);
+            if (!notice.Any(scope => scope.ProjectId == projectId && scope.Reach == ProcurementReach.Project))
+                continue;
+
+            var scopes = await ScopeForCurrentAccount(candidate, ProcurementAction.ProposalRead, ct);
+            if (await Proposals(candidate, scopes).AnyAsync(row => row.Id == proposalId, ct))
+                recipients.Add(candidate);
+        }
+        return recipients.ToArray();
+    }
+
+    public IQueryable<Proposal> Proposals(Guid userId, ProjectActionScope[] scopes)
+    {
+        var projectIds = scopes.Where(scope => scope.Reach == ProcurementReach.Project).Select(scope => scope.ProjectId).ToArray();
+        var assignedIds = scopes.Where(scope => scope.Reach == ProcurementReach.Assigned).Select(scope => scope.ProjectId).ToArray();
+        var ownedIds = scopes.Where(scope => scope.Reach == ProcurementReach.Owner).Select(scope => scope.ProjectId).ToArray();
+        return db.Set<Proposal>().Where(row =>
+            projectIds.Contains(row.ProjectId)
+            || (assignedIds.Contains(row.ProjectId) && db.Set<ProposalBuyer>().Any(link => link.ProposalId == row.Id && link.BuyerId == userId))
+            || (ownedIds.Contains(row.ProjectId) && db.Set<ProposalRevision>().Any(revision =>
+                revision.ProposalId == row.Id && revision.Revision == 1 && revision.RecordedBy == userId)));
+    }
+
+    public async Task<bool> CanAssignSigner(Guid actorId, Guid projectId, ProcurementAction action, CancellationToken ct) =>
+        (await ScopeForCurrentAccount(actorId, action, ct)).Any(scope => scope.ProjectId == projectId && scope.Reach == ProcurementReach.Project);
+
+    public async Task<bool> CanAssignBuyer(Guid actorId, Guid projectId, CancellationToken ct) =>
+        (await ScopeForCurrentAccount(actorId, ProcurementAction.EvaluationWrite, ct)).Any(scope =>
+            scope.ProjectId == projectId && scope.Reach is ProcurementReach.Project or ProcurementReach.Assigned);
+
+    private async Task<bool> HasModuleForAccount(Guid userId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        return await core.Users.AnyAsync(user => user.Id == userId && user.Active && !user.MustChangePassword, ct)
+            && await db.Set<ProcurementEnrollment>().AnyAsync(row => row.UserId == userId
+                && row.GrantedAt <= now && row.RevokedAt == null, ct);
+    }
+
+    private async Task<ProjectActionScope[]> ScopeForCurrentAccount(Guid userId, ProcurementAction action, CancellationToken ct)
+        => (await CurrentActions(userId, action, ct)).Select(grant => new ProjectActionScope(grant.ProjectId, grant.Reach)).Distinct().ToArray();
+
+    private async Task<ScopedProcurementAction[]> CurrentActions(Guid userId, ProcurementAction? action, CancellationToken ct)
+    {
+        if (action.HasValue && !Enum.IsDefined(action.Value) || !await HasModuleForAccount(userId, ct))
+            return [];
+
+        var now = clock.GetUtcNow();
+        var grants = await (from grant in db.Set<ProcurementProjectGrant>()
+                            join project in db.Set<Project>() on grant.ProjectId equals project.Id
+                            where grant.UserId == userId && (!action.HasValue || grant.Action == action) && grant.GrantedAt <= now
+                                && grant.RevokedAt == null && grant.CompanyId == project.CompanyId
+                                && grant.BusinessUnitId == project.BusinessUnitId && project.ArchivedAt == null
+                            select new { project.Id, project.CompanyId, project.BusinessUnitId, grant.Reach, grant.Action }).ToListAsync(ct);
+        if (grants.Count == 0)
+            return [];
+
+        var memberships = await (from member in core.Memberships
+                                 join company in core.Companies on member.CompanyId equals company.Id
+                                 where member.UserId == userId && company.Active
+                                 select new { member.CompanyId, member.BusinessUnitId }).ToListAsync(ct);
+        var unitIds = grants.Where(row => row.BusinessUnitId.HasValue).Select(row => row.BusinessUnitId!.Value).Distinct().ToArray();
+        var units = await core.BusinessUnits.Where(unit => unit.Active && unitIds.Contains(unit.Id))
+            .Select(unit => new { unit.Id, unit.CompanyId }).ToDictionaryAsync(unit => unit.Id, unit => unit.CompanyId, ct);
+
+        return grants.Where(grant => memberships.Any(member => member.CompanyId == grant.CompanyId
+                    && (member.BusinessUnitId == null || member.BusinessUnitId == grant.BusinessUnitId))
+                && (!grant.BusinessUnitId.HasValue
+                    || (units.TryGetValue(grant.BusinessUnitId.Value, out var company) && company == grant.CompanyId)))
+            .Where(grant => Enum.IsDefined(grant.Action)).Select(grant => new ScopedProcurementAction(grant.Id, grant.Action, grant.Reach)).Distinct().ToArray();
+    }
+}

@@ -6,6 +6,7 @@
     <Project Path="src/backend/Intech.DataMigration/Intech.DataMigration.csproj" />
     <Project Path="src/backend/Intech.Sales/Intech.Sales.csproj" />
     <Project Path="src/backend/Intech.Notifications/Intech.Notifications.csproj" />
+    <Project Path="src/backend/Intech.Procurement/Intech.Procurement.csproj" />
     <Project Path="src/backend/Intech.Worker/Intech.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/" />
