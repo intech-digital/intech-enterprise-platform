@@ -6,9 +6,10 @@ export interface Page<T> { count: number; items: T[] }
 export interface Choice { id: string; name: string; code?: string }
 export interface Grant { key: string; reach: 'Project' | 'Assigned' | 'Owner' }
 export interface Project extends Choice {
-  companyId: string; businessUnitId: string | null; company: string | null; unit: string | null; projectType?: string | null; grants: Grant[];
+  companyId: string; businessUnitId: string | null; company: string | null; unit: string | null;
+  projectType?: string | null; createdByMe?: boolean; grants: Grant[];
 }
-export interface Creation { companyId: string; businessUnitId: string | null; company: string; unit: string | null }
+export interface Creation { companyId: string; businessUnitId: string | null; companyCode?: string; company: string; unit: string | null }
 export interface Workspace { procurementOnly: boolean; notificationsEnabled: boolean; projects: Project[]; creation: Creation[] }
 export interface Outcome { id: string; relatedId: string | null; version: number | null; state: string | null }
 export type Method = 'POST' | 'PUT';
@@ -28,6 +29,12 @@ export class ProcurementError extends Error {
       415: 'Chỉ nhận tệp Excel định dạng XLSX.',
     };
     const reasons: Record<string, string> = {
+      project_code_conflict: 'Mã dự án đã tồn tại trong công ty và đơn vị đã chọn.',
+      invalid_project_workbook_name: 'Mã dự án phải có phần sau đầu mã. Mã và tên dự án không được chứa dấu gạch dưới.',
+      invalid_project_type: 'Chọn một loại dự án trong danh sách.',
+      invalid_project_contract: 'Giá trị hợp đồng sau VAT phải là số nguyên VND lớn hơn 0.',
+      invalid_project_tax_code: 'Mã số thuế gồm 10 chữ số hoặc 10 chữ số kèm dấu gạch ngang và 3 chữ số của chi nhánh.',
+      project_creation_denied: 'Bạn không có quyền tạo dự án cho công ty và đơn vị đã chọn.',
       reason_in_use: 'Lý do đã được dùng trong hồ sơ. Hãy giữ lại lý do gốc.',
       duplicate_supplier: 'Tên giao dịch, tên cũ hoặc mã số thuế đã có trong dự án.',
       workbook_already_imported: 'Tệp này đã được nhập vào công trình.',
@@ -97,9 +104,12 @@ export async function uploadDocument(path: string, file: File, key: string) {
   await call(path, 'PUT', file, key, undefined, file.type);
 }
 
+export async function documentBytes(path: string) {
+  return (await call(path, 'GET')).blob();
+}
+
 export async function download(path: string, name: string) {
-  const response = await call(path, 'GET');
-  const href = URL.createObjectURL(await response.blob());
+  const href = URL.createObjectURL(await documentBytes(path));
   const a = document.createElement('a');
   a.href = href;
   a.download = name;

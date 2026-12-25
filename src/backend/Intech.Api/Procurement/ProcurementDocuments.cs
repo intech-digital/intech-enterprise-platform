@@ -9,7 +9,7 @@ using static Intech.Api.Procurement.ProcurementCommandContext;
 
 namespace Intech.Api.Procurement;
 
-internal static class ProcurementDocuments
+internal static partial class ProcurementDocuments
 {
     private const int MaxBytes = 3 * 1024 * 1024;
     private static readonly string[] ImageTypes = ["image/png", "image/jpeg"];
@@ -17,6 +17,7 @@ internal static class ProcurementDocuments
     internal static void MapProcurementDocuments(this RouteGroupBuilder group)
     {
         group.MapGet("/documents/order-register", OrderEvidence);
+        MapAccountSignatures(group);
         var files = group.MapGroup("/projects/{projectId:guid}/documents/{kind}/{targetId:guid}");
         files.MapGet("", List);
         files.MapPost("", Reserve);
@@ -141,23 +142,7 @@ internal static class ProcurementDocuments
                 var asset = await Own(c, projectId, kind, targetId, id);
                 var document = await LockPending(c, id);
                 Require(asset.State == "Pending" && document.ArchivedAt == null, "document_not_pending", 409);
-                Require(bytes.Length == asset.Bytes && http.Request.ContentType == asset.ContentType
-                    && CoreStorageEndpoints.ValidMagic(bytes, asset.ContentType), "invalid_document_content");
-                await CheckPolicy(c, asset.CompanyId, asset.ContentType, asset.Bytes);
-                var storage = Storage(http);
-                try
-                {
-                    using var stream = new MemoryStream(bytes, writable: false);
-                    await storage.PutAsync(asset.ObjectKey, stream, asset.ContentType, c.Ct);
-                    await Verified(storage, asset.ObjectKey, asset.Bytes, digest, c.Ct);
-                }
-                catch (Exception error) when (error is not OperationCanceledException)
-                {
-                    // The pending reservation owns the key even if the process exits before committing.
-                    throw new ProcurementCommandFault(503, "document_upload_incomplete");
-                }
-                asset.Sha256 = digest;
-                asset.State = "Ready";
+                await StoreContent(c, http, asset, bytes, digest);
                 var version = c.Advance(document, 0);
                 return new(id, Version: version, State: "Ready");
             });
@@ -223,8 +208,8 @@ internal static class ProcurementDocuments
                             select decision.ActorId).ToArrayAsync(ct);
         if (round.SubmitterSignatureAssetId == fileId) actors = [.. actors, round.SubmittedBy];
         var project = await db.Set<Project>().SingleAsync(row => row.Id == projectId, ct);
-        var asset = await core.Files.AsNoTracking().SingleOrDefaultAsync(row => row.Id == fileId && actors.Contains(row.OwnerId)
-            && row.CompanyId == project.CompanyId && row.BusinessUnitId == project.BusinessUnitId && row.ResourceType == ProcurementApprovalAccess.SignatureResource, ct);
+        var asset = await ProcurementApprovalAccess.SignatureFiles(core, project.CompanyId, project.BusinessUnitId)
+            .AsNoTracking().SingleOrDefaultAsync(row => row.Id == fileId && actors.Contains(row.OwnerId), ct);
         return await Download(http, asset, true, ct);
     }
 
@@ -242,8 +227,7 @@ internal static class ProcurementDocuments
         if (round.SubmitterSignatureAssetId is Guid submitter) references.Insert(0, new(submitter, round.SubmittedBy, "Người trình", round.SubmittedAt));
         var ids = references.Select(row => row.Id).ToArray();
         var project = await db.Set<Project>().SingleAsync(row => row.Id == projectId, ct);
-        var assets = await core.Files.Where(row => ids.Contains(row.Id) && row.CompanyId == project.CompanyId
-            && row.BusinessUnitId == project.BusinessUnitId && row.State == "Ready" && row.ResourceType == ProcurementApprovalAccess.SignatureResource)
+        var assets = await ProcurementApprovalAccess.SignatureFiles(core, project.CompanyId, project.BusinessUnitId).Where(row => ids.Contains(row.Id))
             .ToDictionaryAsync(row => row.Id, ct);
         return Results.Ok(references.Where(row => assets.TryGetValue(row.Id, out var asset) && asset.OwnerId == row.Actor)
             .Select(row => new { row.Id, row.Role, row.At, assets[row.Id].ContentType, assets[row.Id].Version }));
@@ -350,10 +334,31 @@ internal static class ProcurementDocuments
         return rows.Single();
     }
 
-    private static async Task CheckPolicy(ProcurementCommandContext c, Guid company, string type, long bytes)
+    private static async Task CheckPolicy(ProcurementCommandContext c, Guid? company, string type, long bytes)
     {
         var rules = await c.Core.FilePolicies.Where(row => row.CompanyId == null || row.CompanyId == company).ToArrayAsync(c.Ct);
         Require(rules.All(row => bytes <= row.MaxUploadBytes && row.AllowedTypes.Contains(type)), "document_policy_denied", 413);
+    }
+
+    private static async Task StoreContent(ProcurementCommandContext c, HttpContext http, StoredFile asset, byte[] bytes, string digest)
+    {
+        Require(bytes.Length == asset.Bytes && http.Request.ContentType == asset.ContentType
+            && CoreStorageEndpoints.ValidMagic(bytes, asset.ContentType), "invalid_document_content");
+        await CheckPolicy(c, asset.CompanyId, asset.ContentType, asset.Bytes);
+        try
+        {
+            var storage = Storage(http);
+            using var stream = new MemoryStream(bytes, writable: false);
+            await storage.PutAsync(asset.ObjectKey, stream, asset.ContentType, c.Ct);
+            await Verified(storage, asset.ObjectKey, asset.Bytes, digest, c.Ct);
+        }
+        catch (Exception error) when (error is not OperationCanceledException and not ProcurementCommandFault)
+        {
+            // The pending reservation owns the key until the transaction commits.
+            throw new ProcurementCommandFault(503, "document_upload_incomplete");
+        }
+        asset.Sha256 = digest;
+        asset.State = "Ready";
     }
 
     private static IObjectStorage Storage(HttpContext http)

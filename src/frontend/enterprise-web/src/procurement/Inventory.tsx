@@ -21,23 +21,24 @@ export default function Inventory() {
   const [params] = useSearchParams();
   const stocktake = params.get('view') === 'stocktake';
   if (stocktake) return project ? <Stocktake key={project.id} project={project}/> : <StocktakeProjects/>;
-  if (project) return <StockProject key={project.id} project={project}/>;
-  const visible = projects.filter(row => permits(row, 'inventory.read', true) || permits(row, 'inventory.write', true));
+  if (project) return <StockProject key={project.id + ':' + (params.get('open') ?? '')} project={project} startWithLedger={params.get('open') === 'ledger'}/>;
+  const visible = projects.filter(row => ['inventory.read', 'inventory.write', 'inspection.write', 'inspection.approve']
+    .some(action => permits(row, action, true)));
   return <Stack gap={2}><PageHeader title="Vật tư công trình"/>
     <Section title="Kho theo dự án">
       <Register title="Kho theo dự án" rows={visible} rowKey={row => row.id} headings={['Mã dự án', 'Dự án', 'Công ty', 'Đơn vị']}
-        render={row => [row.code, procLink('/procurement/inventory?' + new URLSearchParams([...params, ['project', row.id]]), row.name), row.company, row.unit]}/>
+        render={row => [row.code, procLink('/procurement/inventory?' + new URLSearchParams([...params, ['project', row.id]]), row.name, true), row.company, row.unit]}/>
     </Section>
   </Stack>;
 }
-function StockProject({ project }: { project: Project }) {
+function StockProject({ project, startWithLedger }: { project: Project; startWithLedger: boolean }) {
   const id = project.id;
   const root = '/projects/' + id;
   const [search, searchBy] = useState('');
   const [status, setStatus] = useState('');
   const [offset, page] = useState(0);
   const [material, setMaterial] = useState('');
-  const [showLedger, openLedger] = useState(false);
+  const [showLedger, openLedger] = useState(startWithLedger);
   const [warehouse, setWarehouse] = useState('');
   const [kind, setKind] = useState('in');
   const [qty, setQty] = useState('');
@@ -89,6 +90,7 @@ function StockProject({ project }: { project: Project }) {
         ]}/><Pagination count={register.data.count} offset={offset} change={page}/></>}
     </Section>}
     <DetailDrawer open={showLedger && (read || write)} close={() => openLedger(false)} title="Sổ vật tư" subtitle={project.name} wide>
+      {startWithLedger && !material && <Typography variant="body2" color="text.secondary">Chọn vật tư để xem lịch sử xuất nhập của dự án.</Typography>}
       <Pick label="Vật tư trong kho" value={material} set={value => { setMaterial(value); reverse(''); }} choices={choices}/>
       <Pick label="Kho" value={warehouse} set={setWarehouse} choices={warehouses.data?.items ?? []} all={write ? 'Kho công trình chung' : 'Tất cả kho'}/>
       {balance.data && <Alert severity="info">Đã nhận {number(balance.data.received)} · Đã dùng {number(balance.data.used)} · Còn tồn {number(balance.data.onHand)}</Alert>}
@@ -114,7 +116,7 @@ function StockProject({ project }: { project: Project }) {
           .map(row => choice(row.id, date(row.businessDate) + ' · ' + number(row.quantity)))}/>
       </CommandForm>}
     </DetailDrawer>
-    {inspectHistory && <Section title="Biên bản kiểm tra">
+    {inspectHistory && <Section title="Biên bản kiểm tra" anchor="project-inspections">
       <Pending error={inspections.error} loading={inspections.isPending}/>
       {inspections.data && <>
         <Register title="Lịch sử kiểm tra" rows={inspections.data.items} rowKey={row => row.id}

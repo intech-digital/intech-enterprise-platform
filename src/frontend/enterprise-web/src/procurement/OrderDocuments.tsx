@@ -29,8 +29,8 @@ export default function OrderDocuments() {
     <PageHeader title="Chứng từ"/>
     {canRead ? <>
       <CoverageSection/>
-      <Section title="Tệp chứng từ">
-      <Stack component="form" direction={{ xs: 'column', sm: 'row' }} gap={1.25} onSubmit={event => {
+      <Section title="Tệp chứng từ" anchor="project-order-documents">
+      <Stack component="form" direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap" onSubmit={event => {
         event.preventDefault();
         setTerm(search.trim());
         paginate(0);
@@ -50,9 +50,10 @@ export default function OrderDocuments() {
             <Link key="file" href={`/api/procurement/projects/${row.projectId}/documents/${row.kind}/${row.targetId}/${row.id}/content`}>{row.name}</Link>,
             kinds[row.kind],
             <ProposalReference key="proposal" id={row.proposalId} revision={row.proposalRevision} label={row.businessNumber ?? 'Xem đề xuất'}
+              rowAction={false}
               tab={row.kind === 'receipt' ? 'tracking' : row.kind === 'quotation' ? 'quote' : undefined}/>,
             row.projectName, date(row.createdAt.slice(0, 10)), row.bytes.toLocaleString('vi-VN') + ' byte',
-            <Button size="small" onClick={() => setFile(row.id)}>Thông tin tệp</Button>,
+            <Button data-record-detail size="small" onClick={() => setFile(row.id)}>Thông tin tệp</Button>,
           ]}/>
         <Pagination count={documents.data.count} offset={offset} change={paginate}/>
       </>}
@@ -96,7 +97,7 @@ function CoverageSection() {
   return <Section title="Theo dự án">
     <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
     {result.data && <>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
         {([
           ['Chứng từ đã có', totals.completed], ['Chứng từ còn thiếu', totals.needed - totals.completed],
           ['Dự án còn thiếu chứng từ', all.filter(row => row.completed < row.needed).length],
@@ -119,7 +120,7 @@ function CoverageSection() {
         headings={['Dự án', 'Báo giá có dấu', 'Hóa đơn', 'Biên bản bàn giao', 'Tổng', 'Trạng thái', '']}
         render={row => [`${row.code} · ${row.name}`, coverage(row.quotation), coverage(row.invoice), coverage(row.handover), coverage(row),
           !row.needed ? 'Chưa phát sinh' : row.needed === row.completed ? 'Hoàn thành' : 'Chưa hoàn thành',
-          row.needed > 0 ? <Button size="small" aria-expanded={open === row.id} onClick={() => setOpen(open === row.id ? '' : row.id)}>
+          row.needed > 0 ? <Button data-record-detail size="small" aria-expanded={open === row.id} onClick={() => setOpen(open === row.id ? '' : row.id)}>
             {open === row.id ? 'Thu gọn' : 'Chi tiết'}</Button> : null]}/>
       {current && <Stack gap={1.5}>
         <Typography variant="subtitle1" fontWeight={700}>{current.name}</Typography>

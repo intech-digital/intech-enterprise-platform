@@ -3,7 +3,7 @@ import { Box, Button, Checkbox, FormControlLabel, Stack, TextField, Typography }
 import { permits, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, Participant, QuotationWorkbook } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
-import { DecimalField, CommandForm, DetailDrawer, ExportButton, Pending, Pick, Register, Section, Status, choice, date, money, number } from './shared';
+import { DecimalField, CommandForm, DetailDrawer, ExportButton, FormGrid, Pending, Pick, Register, Section, Status, choice, date, money, number } from './shared';
 import type { ProposalDetail, ProposalLine } from './Proposals';
 
 interface Evaluation { id: string; businessNumber: string | null; revisionId: string; revision: number; version: number }
@@ -71,25 +71,25 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
     <Stack direction="row" gap={1} flexWrap="wrap">{detail.lines.map(line => <FormControlLabel key={line.id}
       control={<Checkbox checked={lineIds.includes(line.id)} onChange={e => setLines(e.target.checked ? [...lineIds, line.id] : lineIds.filter(item => item !== line.id))}/>}
       label={line.description}/>)}</Stack>
-    {chosenLines.map(line => <Stack key={line.id} gap={1} direction={{ xs: 'column', sm: 'row' }}>
+    {chosenLines.map(line => <FormGrid key={line.id}>
       <DecimalField size="small" label={'Lượng báo giá · ' + line.description} value={quantities[line.id] ?? line.requestedQuantity}
         change={value => setQuantities({ ...quantities, [line.id]: value })} min={0}/>
       {Number(quantities[line.id] ?? line.requestedQuantity) !== line.requestedQuantity && <TextField size="small" required
         label={'Lý do đổi lượng · ' + line.description} value={reasons[line.id] ?? ''} onChange={e => setReasons({ ...reasons, [line.id]: e.target.value })}/>}
-    </Stack>)}
-    {options.map((option, i) => <Stack key={i} gap={1.25} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.25 }}>
+    </FormGrid>)}
+    {options.map((option, i) => <Stack key={i} gap={2} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2 }}>
       <Typography component="h3" variant="subtitle2">Phương án {i + 1}</Typography>
       <Pick label={'Nhà cung cấp ' + (i + 1)} value={option.supplierId} set={supplierId => {
         if (option.supplierId === selected) choose('');
         change(i, { supplierId });
       }} choices={suppliers.data?.items ?? []}/>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap">
+      <FormGrid>
         <DecimalField size="small" label="Vận chuyển" value={option.shipping} change={value => change(i, { shipping: value })}/>
         <DecimalField size="small" label="VAT % vận chuyển" value={option.vat} change={value => change(i, { vat: value })}/>
         <TextField size="small" label="Điều kiện giao hàng" value={option.delivery} onChange={e => change(i, { delivery: e.target.value })}/>
         <TextField size="small" label="Điều kiện thanh toán" value={option.payment} onChange={e => change(i, { payment: e.target.value })}/>
         <TextField size="small" label="Bảo hành" value={option.warranty} onChange={e => change(i, { warranty: e.target.value })}/>
-      </Stack>
+      </FormGrid>
       <QuoteFees fees={option.fees} update={fees => change(i, { fees })}/>
       {options.length > 1 && <Button color="error" onClick={() => {
         if (option.supplierId === selected) choose('');
@@ -104,7 +104,7 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
       })]}
       render={line => [line.description, line.unitSnapshot, ...options.map((option, index) => {
         const label = line.description + (options.length > 1 ? ' · phương án ' + (index + 1) : '');
-        return <Stack gap={.75} sx={{ minWidth: 160, p: .5, bgcolor: selected && option.supplierId === selected ? 'action.selected' : undefined }}>
+        return <Stack gap={1.5} sx={{ minWidth: 176, p: 1, bgcolor: selected && option.supplierId === selected ? 'action.selected' : undefined }}>
           <DecimalField size="small" value={option.prices[line.id] ?? ''} label={'Đơn giá · ' + label}
             change={value => change(index, { prices: { ...option.prices, [line.id]: value } })} min={0}/>
           <DecimalField size="small" label={'VAT % · ' + label} value={option.rates[line.id] ?? '8'}
@@ -118,8 +118,9 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
 
 function QuoteFees({ fees, update }: { fees: FeeInput[]; update: (fees: FeeInput[]) => void }) {
   function change(index: number, patch: Partial<FeeInput>) { update(fees.map((fee, i) => i === index ? { ...fee, ...patch } : fee)); }
-  return <Stack gap={1}>
-    {fees.map((fee, i) => <Stack key={fee.id ?? i} direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1}>
+  return <Stack gap={2}>
+    {fees.map((fee, i) => <Stack key={fee.id ?? i} gap={1.5}>
+      <FormGrid>
       <TextField size="small" label="Nội dung phí" value={fee.description} onChange={e => change(i, { description: e.target.value })}/>
       <TextField size="small" label="Đơn vị phí" value={fee.unit ?? ''} onChange={e => change(i, { unit: e.target.value })}/>
       <DecimalField size="small" label="Số lượng phí" value={fee.quantity} change={quantity => change(i, { quantity })}
@@ -128,7 +129,8 @@ function QuoteFees({ fees, update }: { fees: FeeInput[]; update: (fees: FeeInput
         change={unitPrice => change(i, { unitPrice })} min={0}/>
       <DecimalField size="small" label="VAT phí %" value={fee.taxRate} change={taxRate => change(i, { taxRate })}
         min={0} max={100}/>
-      <Button type="button" onClick={() => update(fees.filter((_, index) => index !== i))}>Bỏ dòng phí</Button>
+      </FormGrid>
+      <Button type="button" sx={{ alignSelf: 'flex-start' }} onClick={() => update(fees.filter((_, index) => index !== i))}>Bỏ dòng phí</Button>
     </Stack>)}
     {fees.length < 100 && <Button type="button" sx={{ alignSelf: 'flex-start' }}
       onClick={() => update([...fees, { description: '', unit: null, quantity: '1', unitPrice: '', taxRate: '8', sourceRow: null }])}>Thêm chi phí đi kèm</Button>}

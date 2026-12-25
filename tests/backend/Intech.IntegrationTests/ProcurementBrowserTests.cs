@@ -32,14 +32,19 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
         var controller = await scenario.AddUser();
         var site = await scenario.AddUser();
         var director = await scenario.AddUser();
+        var organizationAdmin = await scenario.AddUser(role: "admin");
         var outside = await scenario.AddUser();
-        foreach (var person in new[] { author, controller, site, director, outside })
+        foreach (var person in new[] { author, controller, site, director, organizationAdmin, outside })
             await scenario.Enroll(person, procurementOnly: true);
         var actions = ProcurementPermissions.Catalog.Select(row => row.Action).Except([
             ProcurementAction.ProposalSignController, ProcurementAction.ProposalSignSiteLead, ProcurementAction.ProposalSignDirector,
             ProcurementAction.NormApprove, ProcurementAction.CatalogApprove, ProcurementAction.EvaluationApprove, ProcurementAction.PaymentApprove
         ]).ToArray();
         await scenario.Grant(author, project, actions);
+        scenario.Db.Add(new ProjectCreationGrant { Id = Guid.NewGuid(), UserId = author.Id, CompanyId = project.CompanyId,
+            BusinessUnitId = project.BusinessUnitId, GrantedBy = scenario.OperatorId, GrantedAt = DateTimeOffset.UtcNow,
+            InitialProjectActions = ProcurementPermissions.Catalog.Where(permission => actions.Contains(permission.Action))
+                .Select(permission => permission.Key).ToArray() });
         await scenario.Grant(controller, project, ProcurementAction.ProposalSignController, ProcurementAction.NormApprove,
             ProcurementAction.ProposalRead, ProcurementAction.EvaluationApprove, ProcurementAction.EvaluationRead, ProcurementAction.PriceRead);
         await scenario.Grant(site, project, ProcurementAction.ProposalSignSiteLead, ProcurementAction.ProposalRead,
@@ -67,7 +72,7 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
             projectId = project.Id, projectCode = project.Code, outsideProjectId = scenario.OtherProject.Id,
             documentProposal = document.Proposal.Id, documentRevision = document.Revision.Id,
             author = author.Username, controller = controller.Username, site = site.Username, director = director.Username, outside = outside.Username,
-            password = scenario.Password
+            organizationAdmin = organizationAdmin.Username, password = scenario.Password
         });
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start Playwright.");
         var output = process.StandardOutput.ReadToEndAsync();

@@ -53,7 +53,7 @@ const menu: { title: string; items: Entry[] }[] = [
     screen('chung-tu', 'Chứng từ', '/documents', icons.document, ['attachment.read']),
   ] },
   { title: 'Kho & công trình', items: [
-    screen('cong-trinh', 'Vật tư công trình', '/inventory', icons.inventory, ['inventory.read', 'inventory.write']),
+    screen('cong-trinh', 'Vật tư công trình', '/inventory', icons.inventory, ['inventory.read', 'inventory.write', 'inspection.write', 'inspection.approve']),
     screen('kiem-ke', 'Kiểm kê kho', '/inventory', icons.check, ['inventory.read', 'inventory.write', 'inspection.write', 'inspection.approve'], { view: 'stocktake' }),
   ] },
   { title: 'Tài chính & dữ liệu', items: [
@@ -74,7 +74,7 @@ const menu: { title: string; items: Entry[] }[] = [
   ] },
   { title: 'Hệ thống', items: [
     group('Cài đặt', icons.settings,
-      screen('cai-dat', 'Chữ ký của tôi', '/signatures', icons.signature, ['signature.write']),
+      screen('cai-dat', 'Chữ ký của tôi', '/signatures', icons.signature),
       screen('nhan-vien', 'Tài khoản nhân viên', '/employees', icons.people, [], { coreAdmin: true }),
       screen('mat-khau', 'Đổi mật khẩu', '/password', icons.key),
       screen('ly-do', 'Lý do phát sinh', '/projects', icons.list, ['business_config.write'], { view: 'reasons' })),
@@ -103,6 +103,8 @@ export function procurementPage(path: string, params: URLSearchParams) {
       : params.get('tab') === 'tracking' || params.get('view') === 'control' ? 'de-xuat' : 'lap-de-xuat';
     return procurementScreens.find(item => item.id === id);
   }
+  if (path === '/procurement/proposals' && params.get('view') === 'project')
+    return procurementScreens.find(item => item.id === 'de-xuat');
   const legacyTab = path.endsWith('/projects') ? params.get('tab') : null;
   const view = params.get('view') ?? (legacyTab && ['norm', 'access', 'catalog'].includes(legacyTab) ? legacyTab : undefined);
   const screens = procurementScreens.filter(item => path === item.to);
@@ -114,7 +116,7 @@ export function procurementTarget(item: ProcurementScreen, params: URLSearchPara
   const search = new URLSearchParams();
   for (const key of ['company', 'unit', 'project', 'projectType']) {
     const value = params.get(key);
-    if (value) search.set(key, value);
+    if (value && item.id !== 'cai-dat') search.set(key, value);
   }
   if (item.view) search.set('view', item.view);
   return { pathname: item.to, search: search.toString() };

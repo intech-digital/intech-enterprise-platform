@@ -37,8 +37,13 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var sheet = root + "/stocktake";
         using var forbidden = await outside.GetAsync("/api/procurement" + sheet);
         Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        var emptyDraft = await edit.GetFromJsonAsync<JsonElement>("/api/procurement" + sheet);
+        Assert.Equal(JsonValueKind.Null, emptyDraft.GetProperty("lines")[0].GetProperty("physical").ValueKind);
         await Execute(edit, HttpMethod.Put, sheet + $"/lines/{material}",
             new { expectedVersion = 0, physical = 9m, condition = "tot", treatment = "thu-hoi" });
+        var savedDraft = await edit.GetFromJsonAsync<JsonElement>("/api/procurement" + sheet);
+        Assert.Equal("draft", savedDraft.GetProperty("state").GetString());
+        Assert.Equal(9m, savedDraft.GetProperty("lines")[0].GetProperty("physical").GetDecimal());
         var photoMissing = await Execute(edit, HttpMethod.Post, sheet + "/submit", new { expectedVersion = 1 }, expected: HttpStatusCode.Conflict);
         Assert.Equal("stocktake_photo_required", photoMissing.GetProperty("code").GetString());
 
@@ -505,6 +510,66 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
     }
 
     [Fact]
+    public async Task Configured_creation_issues_only_the_approved_actions_for_the_new_project()
+    {
+        await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
+        var creator = await scenario.AddUser(role: "director");
+        var other = await scenario.AddUser();
+        await scenario.Enroll(creator);
+        await scenario.Grant(other, scenario.Project, ProcurementAction.ProjectRead, ProcurementAction.NormRead);
+        var template = scenario.Project;
+        string[] actions = ["project.read", "project.configure", "project.access.manage", "price.read", "norm.read", "norm.write",
+            "inventory.read", "proposal.read", "proposal.write", "attachment.read", "supplier.read", "payment.read", "report.read"];
+        scenario.Db.Add(new ProjectCreationGrant
+        {
+            Id = Guid.NewGuid(), UserId = creator.Id, CompanyId = template.CompanyId, BusinessUnitId = template.BusinessUnitId,
+            GrantedBy = scenario.OperatorId, GrantedAt = DateTimeOffset.UtcNow, InitialProjectActions = actions,
+        });
+        await scenario.Db.SaveChangesAsync();
+        using var client = await Session(scenario, creator);
+        using var outsider = await Session(scenario, other);
+        var input = new { template.CompanyId, template.BusinessUnitId, code = "NEW-ACCESS", name = "Synthetic project", hasNorm = true,
+            projectType = "xay-lap", contractAfterVat = 128_000_000m, taxCode = "0000000001" };
+        await Execute(client, HttpMethod.Post, "/projects", new
+        {
+            input.CompanyId, input.BusinessUnitId, input.code, input.name, input.hasNorm, input.projectType, input.contractAfterVat,
+            input.taxCode, initialProjectActions = new[] { "payment.post" },
+        }, expected: HttpStatusCode.BadRequest);
+        var intent = Guid.NewGuid();
+        var id = Id(await Execute(client, HttpMethod.Post, "/projects", input, intent));
+        Assert.Equal(id, Id(await Execute(client, HttpMethod.Post, "/projects", input, intent)));
+        var project = $"/projects/{id}";
+        var grants = await scenario.Db.Set<ProcurementProjectGrant>().Where(row => row.ProjectId == id).ToArrayAsync();
+        Assert.Equal(actions.Length, grants.Length);
+        Assert.All(grants, grant =>
+        {
+            Assert.Equal(creator.Id, grant.UserId);
+            Assert.Equal(scenario.OperatorId, grant.GrantedBy);
+            Assert.Equal(template.CompanyId, grant.CompanyId);
+            Assert.Equal(template.BusinessUnitId, grant.BusinessUnitId);
+        });
+        var workspace = await client.GetFromJsonAsync<JsonElement>("/api/procurement/workspace");
+        var visible = Assert.Single(workspace.GetProperty("projects").EnumerateArray(), row => Id(row) == id);
+        Assert.Equal(actions.Order(), visible.GetProperty("grants").EnumerateArray().Select(row => row.GetProperty("key").GetString()).Order());
+        var detail = await client.GetFromJsonAsync<JsonElement>("/api/procurement" + project);
+        Assert.Equal(128_000_000m, detail.GetProperty("contractAfterVat").GetDecimal());
+        foreach (var path in new[] { project + "/norms", project + "/warehouses", project + "/stocktake", project + "/access",
+            project + "/inventory-register", project + "/suppliers", "/proposals?projectId=" + id, "/payment-requests?projectId=" + id,
+            "/documents/order-register?projectId=" + id, "/reports/dashboard?projectId=" + id })
+        {
+            using var response = await client.GetAsync("/api/procurement" + path);
+            Assert.True(response.IsSuccessStatusCode, $"{path}: {(int)response.StatusCode}");
+        }
+        await Execute(client, HttpMethod.Post, project + "/warehouses", new { code = "KHO-NEW", name = "Kho kiểm thử" });
+        using var oldProject = await client.GetAsync($"/api/procurement/projects/{template.Id}/norms");
+        Assert.Equal(HttpStatusCode.NotFound, oldProject.StatusCode);
+        using var outsideNorms = await outsider.GetAsync("/api/procurement" + project + "/norms");
+        Assert.Equal(HttpStatusCode.NotFound, outsideNorms.StatusCode);
+        await Execute(client, HttpMethod.Post, "/projects", input with { BusinessUnitId = scenario.OtherBuProject.BusinessUnitId, code = "OUTSIDE" },
+            expected: HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
     public async Task Project_creation_and_catalog_approval_require_explicit_scopes()
     {
         await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
@@ -515,13 +580,54 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await scenario.Grant(signer, project, ProcurementAction.CatalogApprove);
         using var client = await Session(scenario, user);
         using var reviewer = await Session(scenario, signer);
-        var projectInput = new { project.CompanyId, project.BusinessUnitId, code = "VERIFY", name = "Synthetic new project", hasNorm = false };
+        var projectInput = new { project.CompanyId, project.BusinessUnitId, code = "VERIFY", name = "Synthetic new project",
+            hasNorm = false, projectType = "bao-tri", contractAfterVat = "1250000000", taxCode = "0000000001-002", address = " Synthetic address " };
         await Execute(client, HttpMethod.Post, "/projects", projectInput, expected: HttpStatusCode.Forbidden);
-        scenario.Db.Add(new ProjectCreationGrant { Id = Guid.NewGuid(), UserId = user.Id, CompanyId = project.CompanyId,
-            BusinessUnitId = project.BusinessUnitId, GrantedBy = scenario.OperatorId, GrantedAt = DateTimeOffset.UtcNow });
+        var creation = new ProjectCreationGrant { Id = Guid.NewGuid(), UserId = user.Id, CompanyId = project.CompanyId,
+            BusinessUnitId = project.BusinessUnitId, GrantedBy = scenario.OperatorId, GrantedAt = DateTimeOffset.UtcNow };
+        var beforeFix = new Project { Id = Guid.NewGuid(), CompanyId = project.CompanyId, BusinessUnitId = project.BusinessUnitId,
+            Code = "BEFORE-FIX", Name = "Synthetic project created before visibility fix" };
+        scenario.Db.AddRange(creation, beforeFix, new CommandReceipt { ActorId = user.Id, Action = ProjectCreationGrant.CreateAction,
+            TargetId = project.CompanyId, IntentId = Guid.NewGuid(), ResultId = beforeFix.Id, Fingerprint = "test", RecordedAt = DateTimeOffset.UtcNow });
         await scenario.Db.SaveChangesAsync();
-        var newProject = Id(await Execute(client, HttpMethod.Post, "/projects", projectInput));
+        await Execute(client, HttpMethod.Post, "/projects", new { project.CompanyId, project.BusinessUnitId, projectInput.code,
+            projectInput.name, projectInput.hasNorm }, expected: HttpStatusCode.BadRequest);
+        await Execute(client, HttpMethod.Post, "/projects", projectInput with { taxCode = "invalid" }, expected: HttpStatusCode.BadRequest);
+        await Execute(client, HttpMethod.Post, "/projects", projectInput with { contractAfterVat = "0" }, expected: HttpStatusCode.BadRequest);
+        await Execute(client, HttpMethod.Post, "/projects", projectInput with { projectType = "invalid" }, expected: HttpStatusCode.BadRequest);
+        await Execute(client, HttpMethod.Post, "/projects", projectInput with { code = "VERIFY." }, expected: HttpStatusCode.BadRequest);
+        var intent = Guid.NewGuid();
+        var newProject = Id(await Execute(client, HttpMethod.Post, "/projects", projectInput, intent));
+        Assert.Equal(newProject, Id(await Execute(client, HttpMethod.Post, "/projects", projectInput, intent)));
+        await Execute(client, HttpMethod.Post, "/projects", projectInput with { code = "verify" }, expected: HttpStatusCode.Conflict);
         Assert.False(await scenario.Db.Set<ProcurementProjectGrant>().AnyAsync(row => row.ProjectId == newProject));
+        var stored = await scenario.Db.Set<Project>().SingleAsync(row => row.Id == newProject);
+        Assert.Equal(1_250_000_000m, stored.ContractAfterVat);
+        var workspace = await client.GetFromJsonAsync<JsonElement>("/api/procurement/workspace");
+        var visibleProjects = workspace.GetProperty("projects").EnumerateArray().ToArray();
+        Assert.Contains(visibleProjects, row => Id(row) == beforeFix.Id && row.GetProperty("createdByMe").GetBoolean());
+        var visible = Assert.Single(visibleProjects, row => Id(row) == newProject);
+        Assert.True(visible.GetProperty("createdByMe").GetBoolean());
+        Assert.Empty(visible.GetProperty("grants").EnumerateArray());
+        var list = await client.GetFromJsonAsync<JsonElement>("/api/procurement/projects");
+        Assert.Contains(list.GetProperty("items").EnumerateArray(), row => Id(row) == newProject);
+        var detailPath = $"/api/procurement/projects/{newProject}";
+        var detail = await client.GetFromJsonAsync<JsonElement>(detailPath);
+        Assert.Equal("bao-tri", detail.GetProperty("projectType").GetString());
+        Assert.Equal("0000000001-002", detail.GetProperty("taxCode").GetString());
+        Assert.Equal("Synthetic address", detail.GetProperty("address").GetString());
+        Assert.False(detail.GetProperty("hasNorm").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("contractAfterVat").ValueKind);
+        using var outsideDetail = await reviewer.GetAsync(detailPath);
+        Assert.Equal(HttpStatusCode.NotFound, outsideDetail.StatusCode);
+        await Execute(client, HttpMethod.Put, $"/projects/{newProject}/configuration",
+            new { expectedVersion = 0, projectInput.name, projectInput.hasNorm }, expected: HttpStatusCode.NotFound);
+        creation.RevokedAt = DateTimeOffset.UtcNow;
+        await scenario.Db.SaveChangesAsync();
+        using var revokedDetail = await client.GetAsync(detailPath);
+        Assert.Equal(HttpStatusCode.NotFound, revokedDetail.StatusCode);
+        workspace = await client.GetFromJsonAsync<JsonElement>("/api/procurement/workspace");
+        Assert.DoesNotContain(workspace.GetProperty("projects").EnumerateArray(), row => Id(row) == newProject || Id(row) == beforeFix.Id);
 
         var unit = Id(await Execute(client, HttpMethod.Post, $"/projects/{project.Id}/material-units", new { code = "EA", name = "Cái" }));
         var request = await Execute(client, HttpMethod.Post, $"/projects/{project.Id}/code-requests",

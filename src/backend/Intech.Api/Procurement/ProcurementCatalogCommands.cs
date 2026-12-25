@@ -19,10 +19,11 @@ internal static class ProcurementCatalogCommands
                 project.Name = Text(input.Name, 400);
                 project.HasNorm = input.HasNorm;
                 if (input.ProjectType is not null)
-                {
-                    Require(input.ProjectType is "" or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh", "invalid_project_type");
-                    project.ProjectType = input.ProjectType.Length > 0 ? input.ProjectType : null;
-                }
+                    project.ProjectType = ProcurementCatalogRequests.ProjectType(input.ProjectType);
+                if (input.TaxCode is not null)
+                    project.TaxCode = ProcurementCatalogRequests.ProjectTaxCode(input.TaxCode);
+                if (input.Address is not null)
+                    project.Address = OptionalText(input.Address, 400);
                 if (input.ContractAfterVat.HasValue || input.ClearContract)
                 {
                     await c.ProjectPermission(id, ProcurementAction.PriceRead);
@@ -209,7 +210,8 @@ internal static class ProcurementCatalogCommands
         select line;
 
     private sealed record ProjectConfigurationInput(long ExpectedVersion, string Name, bool HasNorm,
-        string? ProjectType = null, decimal? ContractAfterVat = null, bool ClearContract = false);
+        string? ProjectType = null, decimal? ContractAfterVat = null, bool ClearContract = false,
+        string? TaxCode = null, string? Address = null);
     private sealed record WarehouseInput(string Code, string Name);
     private sealed record UnitInput(string Code, string Name);
     private sealed record MaterialInput(string Code, string Name, Guid UnitId);

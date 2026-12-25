@@ -38,7 +38,10 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
         b.Entity<CoreSession>(e => { e.ToTable("sessions", "identity"); e.HasKey(x => x.Id); e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict); e.HasIndex(x => new { x.UserId, x.ExpiresAt }); });
         b.Entity<AuditEvent>(e => { e.ToTable("events", "audit"); e.HasKey(x => x.Id); e.HasIndex(x => x.At); e.HasIndex(x => new { x.ActorId, x.At }); e.Property(x => x.Details).HasColumnType("jsonb"); e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.ActorId).OnDelete(DeleteBehavior.Restrict); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); });
         b.Entity<StoredFile>(e => {
-            e.ToTable("objects", "storage"); e.HasKey(x => x.Id); e.HasIndex(x => x.ObjectKey).IsUnique(); e.HasIndex(x => new { x.CompanyId, x.State });
+            e.ToTable("objects", "storage", table => table.HasCheckConstraint("ck_objects_scope",
+                $"(\"ResourceType\" = '{StoredFile.AccountSignatureResource}' AND \"CompanyId\" IS NULL AND \"BusinessUnitId\" IS NULL) OR "
+                + $"(\"ResourceType\" <> '{StoredFile.AccountSignatureResource}' AND \"CompanyId\" IS NOT NULL)"));
+            e.HasKey(x => x.Id); e.HasIndex(x => x.ObjectKey).IsUnique(); e.HasIndex(x => new { x.CompanyId, x.State });
             e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<BusinessUnit>().WithMany().HasForeignKey(x => new { x.BusinessUnitId, x.CompanyId }).HasPrincipalKey(x => new { x.Id, x.CompanyId }).OnDelete(DeleteBehavior.Restrict);

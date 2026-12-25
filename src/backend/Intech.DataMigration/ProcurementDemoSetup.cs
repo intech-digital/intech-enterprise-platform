@@ -5,6 +5,7 @@ using System.Text.Json;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
 using Intech.Notifications;
+using Intech.Procurement;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +25,8 @@ internal sealed partial class ProcurementDemoSetup(FoundationDbContext core, Pro
         NormWrite, NormApprove, NormPrice, ProposalWrite, ProposalAssign, ProposalArchive, ProposalSignDirector,
         SupplierWrite, SupplierBankingRead, EvaluationRead, PriceRead, EvaluationApprove, InventoryRead, InspectionApprove,
         PaymentRead, PaymentApprove, ReportExport, AttachmentRead, SignatureRead, SignatureWrite, NotificationRead, BusinessConfigWrite];
+    private static readonly string[] DirectorCreationActions = ProcurementPermissions.Catalog.Where(permission => Director.Contains(permission.Action))
+        .Select(permission => permission.Key).ToArray();
     private static readonly ProcurementAction[] Buyer = [.. Read, EvaluationRead, EvaluationWrite, PriceRead, TrackingWrite, DeliveryConfirm,
         AttachmentRead, AttachmentWrite, SignatureRead, SignatureWrite, NotificationRead];
     private static readonly Persona[] Personas =
@@ -54,8 +57,8 @@ internal sealed partial class ProcurementDemoSetup(FoundationDbContext core, Pro
         internal Guid Id => ProcurementDemoSetup.Id("person/" + Key);
     }
 
-    private readonly Guid[] companies = [CoreBootstrap.CompanyId("ISV"), CoreBootstrap.CompanyId("INSTI"), Id("company/LAB")];
-    private readonly Guid[] units = [Id("unit/ISV"), Id("unit/INSTI"), Id("unit/LAB")];
+    private static readonly Guid[] companies = [CoreBootstrap.CompanyId("ISV"), CoreBootstrap.CompanyId("INSTI"), Id("company/LAB")];
+    private static readonly Guid[] units = [Id("unit/ISV"), Id("unit/INSTI"), Id("unit/LAB")];
     private readonly DateOnly today = DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(7)).DateTime);
     private static readonly Guid Operator = Id("offline-seed");
     private static Guid Person(string key) => Id("person/" + key);
@@ -80,16 +83,19 @@ internal sealed partial class ProcurementDemoSetup(FoundationDbContext core, Pro
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(904042)");
         var prepared = await db.Set<SourceRecord>().AnyAsync(row => row.Id == Marker && row.SourceDataset == Dataset);
         using var assets = await ProcurementDemoAssets.Open(manifest.Database, allowCreate: !prepared);
+        await core.Database.UseTransactionAsync(tx.GetDbTransaction());
         if (prepared)
         {
-            await AddCatalogPolicies(db, DateTimeOffset.UtcNow);
+            var at = DateTimeOffset.UtcNow;
+            await InitializeExistingDirectorProjects(core, db, at);
+            await AddCatalogPolicies(db, at);
+            await core.SaveChangesAsync();
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             Console.WriteLine("PASS: persistent Procurement Demo fixture already exists.");
             return;
         }
 
-        await core.Database.UseTransactionAsync(tx.GetDbTransaction());
         await using var notifications = new NotificationDbContext(new DbContextOptionsBuilder<NotificationDbContext>()
             .UseNpgsql(connection, options => options.MigrationsHistoryTable("__NotificationMigrationsHistory", "notifications")).Options);
         await notifications.Database.UseTransactionAsync(tx.GetDbTransaction());
@@ -104,6 +110,61 @@ internal sealed partial class ProcurementDemoSetup(FoundationDbContext core, Pro
         await tx.CommitAsync();
         Console.WriteLine("PASS: persistent Procurement Demo fixture created.");
     }
+
+    private static async Task InitializeExistingDirectorProjects(FoundationDbContext core, ProcurementDbContext db, DateTimeOffset at)
+    {
+        var director = await core.Users.Where(user => user.Username == "director-demo" && user.LegacyKey == "director-demo"
+            && user.Role == "director" && user.Active && !user.MustChangePassword).Select(user => (Guid?)user.Id).SingleOrDefaultAsync();
+        if (director is not Guid actor || !await db.Set<ProcurementEnrollment>().AnyAsync(row =>
+            row.UserId == actor && row.GrantedAt <= at && row.RevokedAt == null)) return;
+
+        var fixtureGrantIds = Enumerable.Range(0, companies.Length).Select(index => Id("creation/" + index)).ToArray();
+        var originalGrants = await db.Set<ProjectCreationGrant>().Where(row => row.UserId == actor && row.GrantedBy == Operator
+            && row.RevokedAt == null && row.GrantedAt <= at && fixtureGrantIds.Contains(row.Id) && row.InitialProjectActions == null).ToArrayAsync();
+        if (originalGrants.Length == 0) return;
+        var access = new ProcurementAccess(db, core, TimeProvider.System);
+        var eligible = (await access.CreationScopes(actor, CancellationToken.None))
+            .Select(row => (row.CompanyId, row.BusinessUnitId)).ToHashSet();
+        var canConfigure = (await access.WorkspaceActions(actor, CancellationToken.None))
+            .Where(action => action.Action == ProjectConfigure && action.Reach == ProcurementReach.Project).Select(action => action.ProjectId).ToArray();
+        foreach (var grant in originalGrants.Where(row => eligible.Contains((row.CompanyId, row.BusinessUnitId))))
+        {
+            grant.InitialProjectActions = DirectorCreationActions;
+            var companyIndex = Array.IndexOf(fixtureGrantIds, grant.Id);
+            if (grant.BusinessUnitId == null && grant.CompanyId == companies[companyIndex])
+            {
+                var unit = units[companyIndex];
+                if (await db.Set<Project>().AnyAsync(row => canConfigure.Contains(row.Id)
+                        && row.CompanyId == grant.CompanyId && row.BusinessUnitId == unit)
+                    && !await db.Set<ProjectCreationGrant>().AnyAsync(row => row.UserId == actor && row.CompanyId == grant.CompanyId
+                        && row.BusinessUnitId == unit))
+                    db.Add(UnitCreationGrant(actor, companyIndex, at));
+            }
+            var projects = await db.Set<Project>().Where(project => project.CompanyId == grant.CompanyId
+                && project.BusinessUnitId == grant.BusinessUnitId && project.ArchivedAt == null
+                && db.Set<CommandReceipt>().Any(receipt => receipt.ActorId == actor && receipt.Action == ProjectCreationGrant.CreateAction
+                    && receipt.TargetId == project.CompanyId && receipt.ResultId == project.Id && receipt.RecordedAt >= grant.GrantedAt)
+                && !db.Set<ProcurementProjectGrant>().Any(existing => existing.ProjectId == project.Id && existing.UserId == actor))
+                .ToArrayAsync();
+            foreach (var project in projects)
+            {
+                var actions = grant.InitializeProjectAccess(project, at);
+                db.AddRange(actions);
+                core.AuditEvents.Add(new AuditEvent
+                {
+                    Action = "project.initialize_access", ResourceType = "procurement",
+                    ResourceId = project.Id, CompanyId = project.CompanyId, At = at, CorrelationId = "synthetic-offline",
+                    Details = JsonSerializer.Serialize(new { userId = actor, grantedBy = Operator, creationGrantId = grant.Id, count = actions.Length }),
+                });
+            }
+        }
+    }
+
+    private static ProjectCreationGrant UnitCreationGrant(Guid director, int index, DateTimeOffset at) => new()
+    {
+        Id = Id("creation-unit/" + index), UserId = director, CompanyId = companies[index], BusinessUnitId = units[index],
+        GrantedBy = Operator, GrantedAt = at, InitialProjectActions = DirectorCreationActions,
+    };
 
     private static async Task AddCatalogPolicies(ProcurementDbContext db, DateTimeOffset at)
     {
@@ -164,7 +225,8 @@ internal sealed partial class ProcurementDemoSetup(FoundationDbContext core, Pro
             if (!directorMemberships.Contains(companies[index]))
                 core.Memberships.Add(new Membership { UserId = director, CompanyId = companies[index] });
             db.Add(new ProjectCreationGrant { Id = Id("creation/" + index), UserId = director,
-                CompanyId = companies[index], GrantedBy = Operator, GrantedAt = now });
+                CompanyId = companies[index], GrantedBy = Operator, GrantedAt = now, InitialProjectActions = DirectorCreationActions });
+            db.Add(UnitCreationGrant(director, index, now));
             notifications.Policies.Add(new NotificationPolicy { Id = Id("notification-policy/" + index), CompanyId = companies[index],
                 BusinessUnitId = units[index], CreatorId = director, Categories = ["procurement"], Enabled = true, PushEnabled = false,
                 InitializedAt = now, NextScanAt = now, UpdatedAt = now });

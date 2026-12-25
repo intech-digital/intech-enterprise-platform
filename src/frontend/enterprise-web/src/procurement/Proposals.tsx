@@ -3,7 +3,7 @@ import { Alert, Button, Checkbox, Chip, Divider, FormControlLabel, Stack, Tab, T
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, MaterialLines, Participant, WorkbookForm, emptyLine, validLines, type EditLine } from './forms';
-import { CommandForm, DetailButton, DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number, procLink } from './shared';
+import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 import { Quotations, Tracking } from './Fulfillment';
 import { Documents, SignatureEvidence } from './Documents';
@@ -41,12 +41,13 @@ function ProposalRegister({ view }: { view: string }) {
   const [open, setOpen] = useState('');
   const [selected, selectProposal] = useState<{ id: string; projectId: string; title: string; revision?: string }>();
   const [revoked, showRevoked] = useState(false);
-  const title = view === 'quotes' ? 'So sánh nhà cung cấp' : view === 'control' ? 'Kiểm soát đề xuất MH' : 'Lập đề xuất';
+  const title = view === 'quotes' ? 'So sánh nhà cung cấp' : view === 'control' ? 'Kiểm soát đề xuất MH'
+    : view === 'project' ? 'Đề xuất của dự án' : 'Lập đề xuất';
   const canSeeActive = view === 'mine' && (project ? [project] : projects).some(item => permits(item, 'report.read', true) && permits(item, 'proposal.read'));
   const activeList = canSeeActive && list === 'open';
   const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
   const register = useProcurement<Page<Proposal>>(activeList ? null : '/proposals' + query({ ...scope,
-    offset, search, view: revoked ? 'revoked' : view }));
+    offset, search, view: revoked ? 'revoked' : view === 'project' ? undefined : view }));
   const processing = useProcurement<Page<TimelineItem> & { statusCounts: { status: keyof typeof timelineStatuses; count: number }[] }>(activeList ? '/reports/dashboard' + query({
     ...scope, timelineOnly: true, timelineView: mine ? 'open-mine' : 'open', offset, search,
   }) : null);
@@ -92,7 +93,7 @@ function ProposalRegister({ view }: { view: string }) {
         <Tab value="control" label="Đề xuất đã duyệt"/>
         <Tab value="revoked" label="Lệnh đã thu hồi"/>
       </Tabs>}
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
         <TextField size="small" type="search" label={activeList ? 'Tìm công trình hoặc số đề xuất' : 'Tìm theo số đề xuất'}
           slotProps={{ htmlInput: { maxLength: 120 } }} value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }}/>
         {activeList && <FormControlLabel label="Chỉ liên quan đến tôi"
@@ -119,7 +120,7 @@ function ProposalRegister({ view }: { view: string }) {
       {!activeList && <Pending loading={register.isPending} error={register.error} retry={() => void register.refetch()}/>}
       {!activeList && register.data && <><Register sticky title="Sổ đề xuất" rows={register.data.items} headings={['Số đề xuất', 'Dự án', 'Ngày', 'Phiên bản', 'Trạng thái lịch sử']}
         rowKey={row => row.id} render={row => [view === 'control' || view === 'quotes'
-          ? procLink('/procurement/proposals/' + row.id + query({ project: row.projectId, view, tab }), row.businessNumber ?? 'Đề xuất nháp')
+          ? procLink('/procurement/proposals/' + row.id + query({ project: row.projectId, view, tab }), row.businessNumber ?? 'Đề xuất nháp', true)
           : <DetailButton key="proposal" onClick={() => selectProposal({
           id: row.id, projectId: row.projectId, title: row.businessNumber ?? 'Đề xuất nháp',
         })}>{row.businessNumber ?? 'Đề xuất nháp'}</DetailButton>,
@@ -151,9 +152,11 @@ function ProposalDraft({ project, proposal, existing, stock, done }: { project: 
       : { path: '/projects/' + project.id + '/proposals', body: draft };
   }
   return <CommandForm label={existing ? 'Lưu phiên bản nháp' : 'Lưu đề xuất nháp'} request={request} disabled={!validLines(lines, true)} onDone={done}>
-    <TextField label="Ngày đề xuất" type="date" size="small" value={businessDate} onChange={e => setDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}/>
+    <FormGrid>
+      <TextField label="Ngày đề xuất" type="date" size="small" value={businessDate} onChange={e => setDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}/>
+      <FormControlLabel label="Đề xuất gấp" control={<Checkbox checked={urgent} onChange={e => setUrgent(e.target.checked)}/>}/>
+    </FormGrid>
     <TextField label="Ghi chú đề xuất" size="small" multiline value={note} onChange={e => setNote(e.target.value)}/>
-    <FormControlLabel label="Đề xuất gấp" control={<Checkbox checked={urgent} onChange={e => setUrgent(e.target.checked)}/>}/>
     <Pending error={reasons.error}/>
     <MaterialLines items={stock && !catalog.data?.items.some(row => row.id === stock.material.id)
       ? [stock.material, ...(catalog.data?.items ?? [])] : catalog.data?.items ?? []} lines={lines} change={setLines} variant="proposal" reasons={reasons.data}/>
@@ -185,18 +188,20 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
       <CommandForm label="Trình ký đề xuất" disabled={!signature || new Set([controller, lead, director].filter(Boolean)).size !== 3 || !data.lines.length}
           request={() => ({ path: '/proposals/' + id + '/submit', body: { ...refs, signers: [controller, lead, director], signatureId: signature, confirmOverNorm: over } })}
           onDone={done}>
-          <Participant project={project.id} kind="controller" proposalId={id} label="Kiểm soát viên" value={controller} set={setController}/>
-          <Participant project={project.id} kind="site-lead" proposalId={id} label="Chỉ huy trưởng" value={lead} set={setLead}/>
-          <Participant project={project.id} kind="director" proposalId={id} label="Giám đốc" value={director} set={setDirector}/>
+          <FormGrid>
+            <Participant project={project.id} kind="controller" proposalId={id} label="Kiểm soát viên" value={controller} set={setController}/>
+            <Participant project={project.id} kind="site-lead" proposalId={id} label="Chỉ huy trưởng" value={lead} set={setLead}/>
+            <Participant project={project.id} kind="director" proposalId={id} label="Giám đốc" value={director} set={setDirector}/>
+          </FormGrid>
           <EvidenceField project={project.id} kind="signature" label="Chữ ký người trình" value={signature} set={setSignature}/>
           <FormControlLabel control={<Checkbox checked={over} onChange={e => setOver(e.target.checked)}/>} label="Xác nhận có dòng vượt định mức"/>
       </CommandForm>
     </>}
-    {data.state === 'approved' && permits(project, 'proposal.assign') && <CommandForm label="Phân công mua hàng" disabled={!buyer}
+    {data.state === 'approved' && permits(project, 'proposal.assign') && <CommandForm label="Phân công mua hàng" disabled={!buyer} inline
       request={() => ({ path: '/proposals/' + id + '/buyers', method: 'PUT', body: { ...refs, buyers: [buyer] } })}>
       <Participant project={project.id} kind="buyer" proposalId={id} label="Người mua phụ trách" value={buyer} set={setBuyer}/>
     </CommandForm>}
-    {lifecycle && data.state !== 'archived' && <CommandForm label={data.state === 'revoked' ? 'Khôi phục đề xuất' : action === 'archive' ? 'Lưu trữ đề xuất' : 'Thu hồi đề xuất'}
+    {lifecycle && data.state !== 'archived' && <CommandForm inline label={data.state === 'revoked' ? 'Khôi phục đề xuất' : action === 'archive' ? 'Lưu trữ đề xuất' : 'Thu hồi đề xuất'}
       disabled={data.state !== 'revoked' && !reason.trim()} confirm="Xác nhận thay đổi trạng thái hồ sơ."
       request={() => ({ path: '/proposals/' + id + '/' + (data.state === 'revoked' ? 'restore' : action), body: { ...refs, confirm: true, reason } })}>
       {data.state !== 'revoked' && <Pick label="Thay đổi trạng thái" value={action} set={setAction} choices={[choice('revoke', 'Thu hồi'), choice('archive', 'Lưu trữ')]}/>}
@@ -210,10 +215,10 @@ export function ProposalPage() {
   return <ProposalDetailView key={id} id={id}/>;
 }
 
-export function ProposalReference({ id, label, revision, tab }: { id: string; label: string; revision?: string; tab?: string }) {
+export function ProposalReference({ id, label, revision, tab, rowAction }: { id: string; label: string; revision?: string; tab?: string; rowAction?: boolean }) {
   const [open, show] = useState(false);
   return <>
-    <DetailButton onClick={() => show(true)}>{label}</DetailButton>
+    <DetailButton rowAction={rowAction} onClick={() => show(true)}>{label}</DetailButton>
     <DetailDrawer open={open} close={() => show(false)} wide printable title={label}>
       {open && <ProposalDetailView id={id} initialRevision={revision} initialTab={tab} drawer/>}
     </DetailDrawer>
@@ -271,7 +276,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
       retry={() => { void history.refetch(); if (revision) void detail.refetch(); }}/>
     {data && project && <>
       {data.revision.legacyState && <Alert severity="info">Hồ sơ lịch sử từ Legacy. Xem nội dung và tiến độ đã lưu.</Alert>}
-      <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1.25} className="no-print">
+      <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" alignItems={{ sm: 'center' }} gap={2} className="no-print">
         <Pick label="Phiên bản đề xuất" value={revision ?? ''} set={value => select('revision', value)}
           choices={(history.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt)))}/>
         <Status value={data.state}/>

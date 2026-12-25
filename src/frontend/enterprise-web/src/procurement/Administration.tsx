@@ -26,14 +26,14 @@ export function AccessMatrix() {
   }
   return <Section title="Quyền theo dự án và vai trò ERP">
     <Typography variant="body2">Mỗi ô hiển thị số tài khoản có quyền trực tiếp trên tổng số tài khoản hoạt động thuộc phạm vi dự án, trừ tài khoản của bạn.</Typography>
-    <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+    <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
       <TextField size="small" label="Tìm dự án" value={search} onChange={event => setSearch(event.target.value)}/>
       <Pick label="Vai trò ERP" value={role} set={setRole} all="Tất cả" choices={Object.entries(roles).map(([id, label]) => choice(id, label))}/>
     </Stack>
     <Pending loading={result.isPending} error={result.error}/>
     {result.data && <Register sticky title="Ma trận phân quyền" rows={visible} rowKey={row => row.id}
       headings={['Dự án', 'Công ty', ...columns.map(([, title]) => title)]}
-      render={row => [procLink(link(row.id), row.code + ' · ' + row.name), row.company, ...columns.map(([key]) => {
+      render={row => [procLink(link(row.id), row.code + ' · ' + row.name, true), row.company, ...columns.map(([key]) => {
         const item = result.data?.find(record => record.id === row.id)?.roles.find(record => record.role === key);
         return item ? procLink(link(row.id, key), item.granted + '/' + item.members) : '—';
       })]}/>}
@@ -60,7 +60,7 @@ export default function Administration({ project }: { project: Project }) {
   });
   const clear = () => setChecked([]);
   return <Section title="Phân quyền dự án">
-    <Stack direction={{ xs: 'column', md: 'row' }} gap={1} flexWrap="wrap">
+    <Stack direction={{ xs: 'column', md: 'row' }} gap={2} flexWrap="wrap">
       <TextField size="small" label="Tìm tài khoản theo tên" value={search} onChange={event => { setSearch(event.target.value); select(''); clear(); }}/>
       <Pick label="Vai trò ERP" value={role} set={value => { setRole(value); clear(); }} choices={Object.entries(roles).map(([id, name]) => choice(id, name))} all="Tất cả"/>
       <Pick label="Tham gia phân hệ" value={membership} set={value => { setMembership(value); clear(); }}

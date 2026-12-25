@@ -28,7 +28,7 @@ export function StocktakeProjects() {
       <Pending loading={list.isPending} error={list.error} retry={() => { void list.refetch(); }}/>
       {list.data && <Register title="Kiểm kê kho cuối dự án" rows={list.data} rowKey={row => row.id}
         headings={['Dự án', 'Tình trạng', 'Số mã', 'Thu hồi', 'Thanh lý']}
-        render={row => [procLink('/procurement/inventory?' + new URLSearchParams([...params, ['project', row.id]]), row.name + ' · ' + row.code),
+        render={row => [procLink('/procurement/inventory?' + new URLSearchParams([...params, ['project', row.id]]), row.name + ' · ' + row.code, true),
           row.state ? labels[row.state] : 'Chưa kiểm kê', number(row.counted), number(row.recovery), number(row.disposal)]}/>}
     </Section>
   </Stack>;
@@ -95,7 +95,7 @@ export default function Stocktake({ project }: { project: Project }) {
       </Button>}
       {lines.length ? <Register sticky title="Danh sách kiểm kê" rows={rows} rowKey={row => row.materialId}
         headings={[...headings, 'Ảnh', '']}
-        render={row => [...cells(row), canOpenPhotos ? <DetailButton key="photos" onClick={() => setPhotoTarget(row.materialId)}>
+        render={row => [...cells(row), canOpenPhotos ? <DetailButton key="photos" rowAction={!editing} onClick={() => setPhotoTarget(row.materialId)}>
           {row.photos ? `Ảnh (${row.photos})` : 'Ảnh kiểm kê'}</DetailButton> : row.photos,
           editing ? <DetailButton key="edit" onClick={() => setSelected(row.materialId)}>
             {row.physical != null ? 'Sửa kiểm kê' : 'Nhập số thực tế'}</DetailButton> : null]}/>
@@ -114,7 +114,7 @@ export default function Stocktake({ project }: { project: Project }) {
       <DetailDrawer open={Boolean(photo && canOpenPhotos)} close={() => setPhotoTarget('')} title="Ảnh kiểm kê" subtitle={photo?.name}>
         {photo && canOpenPhotos && <Documents key={photo.materialId} project={project.id} kind="stocktake" targetId={photo.materialId} readOnly={!editing}/>}
       </DetailDrawer>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap" className="no-print">
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap" className="no-print">
         {editing && <CommandForm label="Gửi duyệt kiểm kê" disabled={!lines.length || complete.length < lines.length
           || lines.some(row => (row.physical ?? 0) > 0 && row.photos < 1)}
           confirm="Gửi biên bản kiểm kê để duyệt." request={() => request('submit')}/>}

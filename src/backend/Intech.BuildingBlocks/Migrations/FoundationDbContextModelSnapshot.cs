@@ -354,7 +354,7 @@ namespace Intech.BuildingBlocks.Migrations
                     b.Property<long>("Bytes")
                         .HasColumnType("bigint");
 
-                    b.Property<Guid>("CompanyId")
+                    b.Property<Guid?>("CompanyId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("ContentType")
@@ -407,7 +407,10 @@ namespace Intech.BuildingBlocks.Migrations
 
                     b.HasIndex("CompanyId", "State");
 
-                    b.ToTable("objects", "storage");
+                    b.ToTable("objects", "storage", t =>
+                        {
+                            t.HasCheckConstraint("ck_objects_scope", "(\"ResourceType\" = 'procurement-account-signature' AND \"CompanyId\" IS NULL AND \"BusinessUnitId\" IS NULL) OR (\"ResourceType\" <> 'procurement-account-signature' AND \"CompanyId\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Intech.BuildingBlocks.Core.AuditEvent", b =>
@@ -493,8 +496,7 @@ namespace Intech.BuildingBlocks.Migrations
                     b.HasOne("Intech.BuildingBlocks.Core.Company", null)
                         .WithMany()
                         .HasForeignKey("CompanyId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
                         .WithMany()

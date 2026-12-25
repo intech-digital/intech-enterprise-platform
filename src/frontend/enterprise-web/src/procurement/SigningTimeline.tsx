@@ -42,7 +42,7 @@ export default function SigningTimeline({ history }: { history?: 'submitted' | '
           kinds[row.workflow] ?? row.workflow,
           row.author ?? '—', date(row.submittedAt), <SigningSteps round={row}/>,
           row.mine && !row.closedAt ? procLink('/procurement/approvals' + query({ round: row.id, project: project?.id }),
-            'Xem bước ký') : null,
+            'Xem bước ký', true) : null,
         ]}/>
       <Pagination count={rounds.data.count} offset={offset} change={page}/>
     </>}

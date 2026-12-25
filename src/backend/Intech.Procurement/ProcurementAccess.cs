@@ -8,6 +8,7 @@ namespace Intech.Procurement;
 
 public sealed record ProjectActionScope(Guid ProjectId, ProcurementReach Reach);
 public sealed record ScopedProcurementAction(Guid ProjectId, ProcurementAction Action, ProcurementReach Reach);
+public sealed record ProjectCreationScope(Guid CompanyId, Guid? BusinessUnitId, string CompanyCode, string Company, string? Unit);
 
 public sealed class ProcurementAccess(ProcurementDbContext db, FoundationDbContext core, TimeProvider clock)
 {
@@ -37,6 +38,45 @@ public sealed class ProcurementAccess(ProcurementDbContext db, FoundationDbConte
         db.Set<ProcurementEnrollment>().AnyAsync(row => row.UserId == userId && row.ProcurementOnly, ct);
 
     public Task<ScopedProcurementAction[]> WorkspaceActions(Guid userId, CancellationToken ct) => CurrentActions(userId, null, ct);
+
+    public async Task<ProjectCreationScope[]> CreationScopes(Guid userId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var grants = await db.Set<ProjectCreationGrant>().Where(row => row.UserId == userId && row.RevokedAt == null && row.GrantedAt <= now)
+            .Select(row => new { row.CompanyId, row.BusinessUnitId }).Distinct().ToArrayAsync(ct);
+        if (grants.Length == 0) return [];
+
+        var companyIds = grants.Select(row => row.CompanyId).Distinct().ToArray();
+        var unitIds = grants.Select(row => row.BusinessUnitId).OfType<Guid>().Distinct().ToArray();
+        var companies = await core.Companies.Where(row => row.Active && companyIds.Contains(row.Id))
+            .Select(row => new { row.Id, row.Code, row.Name }).ToDictionaryAsync(row => row.Id, ct);
+        var units = await core.BusinessUnits.Where(row => row.Active && unitIds.Contains(row.Id))
+            .Select(row => new { row.Id, row.CompanyId, row.Name }).ToDictionaryAsync(row => row.Id, ct);
+        var memberships = await core.Memberships.Where(row => row.UserId == userId && companyIds.Contains(row.CompanyId))
+            .Select(row => new { row.CompanyId, row.BusinessUnitId }).ToArrayAsync(ct);
+
+        return grants.Where(row => companies.ContainsKey(row.CompanyId)
+                && (!row.BusinessUnitId.HasValue || units.GetValueOrDefault(row.BusinessUnitId.Value)?.CompanyId == row.CompanyId)
+                && memberships.Any(member => member.CompanyId == row.CompanyId && (member.BusinessUnitId == null || member.BusinessUnitId == row.BusinessUnitId)))
+            .Select(row => new ProjectCreationScope(row.CompanyId, row.BusinessUnitId, companies[row.CompanyId].Code,
+                companies[row.CompanyId].Name, row.BusinessUnitId is Guid unit ? units[unit].Name : null))
+            .OrderBy(row => row.Company).ThenBy(row => row.Unit).ThenBy(row => row.CompanyId).ThenBy(row => row.BusinessUnitId).ToArray();
+    }
+
+    // Receipts already identify projects created before creator visibility was available.
+    // This lookup is for the project catalog only and leaves action scopes untouched.
+    public async Task<Guid[]> CreatedProjectIds(Guid userId, CancellationToken ct, ProjectCreationScope[]? scopes = null)
+    {
+        scopes ??= await CreationScopes(userId, ct);
+        if (scopes.Length == 0) return [];
+        var eligible = scopes.Select(row => (row.CompanyId, row.BusinessUnitId)).ToHashSet();
+        var created = await (from receipt in db.Set<CommandReceipt>()
+                             join project in db.Set<Project>() on receipt.ResultId equals (Guid?)project.Id
+                             where receipt.ActorId == userId && receipt.Action == ProjectCreationGrant.CreateAction
+                                 && receipt.TargetId == project.CompanyId && project.ArchivedAt == null
+                             select new { project.Id, project.CompanyId, project.BusinessUnitId }).ToArrayAsync(ct);
+        return created.Where(row => eligible.Contains((row.CompanyId, row.BusinessUnitId))).Select(row => row.Id).Distinct().ToArray();
+    }
 
     public async Task<Guid[]> NotificationRecipients(Guid proposalId, IReadOnlyCollection<Guid> candidates, CancellationToken ct)
     {

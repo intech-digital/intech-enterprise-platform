@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { permits, query, useProcurement, type Page, type Project } from './api';
 import { Participant } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
-import { DetailDrawer, DetailButton, DecimalField, CommandForm, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money } from './shared';
+import { DetailDrawer, DetailButton, DecimalField, CommandForm, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money } from './shared';
 import { useProcurementContext } from './Workspace';
 
 interface Order { revisionId: string; projectId: string; projectName: string; evaluationNumber: string | null; supplierId: string; supplier: string; outstanding?: number;
@@ -43,14 +43,14 @@ export default function Payments() {
   return <Stack gap={2}><PageHeader title="Đề xuất thanh toán"
     actions={canReport && canExport && <ExportButton path={'/reports/payment-control/export' + query(scope)} name="Kiem soat thanh toan NCC.xlsx"/>}/>
     {canReport && <Section title="Sổ công nợ nhà cung cấp">
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
         <TextField label="Tìm nhà cung cấp / công trình" size="small" value={search} onChange={e => { setSearch(e.target.value); page(0); }}/>
         <Pick label="Trạng thái công nợ" value={status} set={value => { setStatus(value); page(0); }}
           choices={[choice('open', 'Còn phải trả'), choice('overdue', 'Quá hạn'), choice('soon', 'Sắp đến hạn'), choice('paid', 'Đã trả đủ')]} all="Tất cả"/>
       </Stack>
       <Pending loading={report.isPending} error={report.error} retry={() => void report.refetch()}/>
       {report.data && <>
-        <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap">
+        <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
           {([['Giá trị đã duyệt', report.data.totals.total], ['Đã chi', report.data.totals.paid],
             ['Còn phải trả', report.data.totals.remaining], ['Quá hạn', report.data.totals.overdueAmount]] as const).map(([label, amount]) =>
             <Paper key={label} variant="outlined" sx={{ px: 1.5, py: 1, flex: '1 1 165px' }}><Typography variant="body2">{label}</Typography>
@@ -65,7 +65,7 @@ export default function Payments() {
         </Stack>
         {grouped && !supplierId ? <Register title="Nhà cung cấp trong trang" rows={[...new Map(report.data.items.map(row => [row.supplierId, row])).values()]}
           rowKey={row => row.supplierId} headings={['Nhà cung cấp trong trang hiện tại', 'Chi tiết']}
-          render={row => [row.supplier, <Button onClick={() => { setSupplier(row.supplierId); page(0); }}>Xem các đơn của NCC</Button>]}/> :
+          render={row => [row.supplier, <Button data-record-detail onClick={() => { setSupplier(row.supplierId); page(0); }}>Xem các đơn của NCC</Button>]}/> :
         <Register sticky title="Công nợ nhà cung cấp" rows={report.data.items} rowKey={row => row.revisionId}
           headings={['NCC', 'Dự án', 'Phiếu duyệt giá', 'Tổng sau thuế', 'Đã chi', 'Còn lại', 'Hạn', 'Trạng thái', 'Sổ chi']}
           render={row => [row.supplier, row.projectName, row.evaluationNumber, money(row.total), money(row.paid), money(row.remaining), date(row.due),
@@ -108,11 +108,13 @@ function PaymentForm({ orders, done }: { orders: Order[]; done: (id: string) => 
       items: ids.map(evaluationRevisionId => ({ evaluationRevisionId, amount: amounts[evaluationRevisionId] ? Number(amounts[evaluationRevisionId]) : null })) } })}
     onDone={result => { if (result.relatedId) done(result.relatedId); }}>
     <Pick label="Loại đề nghị" value={kind} set={chooseKind} choices={kinds}/>
-    {ids.map((id, i) => <Stack key={i} direction={{ xs: 'column', md: 'row' }} gap={1} alignItems={{ md: 'center' }}>
+    {ids.map((id, i) => <Stack key={i} gap={1.5}>
+      <FormGrid>
       <Pick label={'Khoản công nợ ' + (i + 1)} value={id} set={value => { if (!i) sign(''); setIds(ids.map((old, index) => i === index ? value : old)); }}
         choices={orders.filter(row => i === 0 || first?.supplierId === row.supplierId).map(row => choice(row.revisionId, row.supplier + ' · ' + row.projectName + ' · ' + money(row.remaining)))}/>
       <DecimalField size="small" label="Số tiền đề nghị" placeholder="Để trống nếu trả hết" value={amounts[id] ?? ''} change={value => pay({ ...amounts, [id]: value })}/>
-      {i > 0 && <Button onClick={() => setIds(ids.filter((_, index) => index !== i))}>Bỏ dòng</Button>}
+      </FormGrid>
+      {i > 0 && <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setIds(ids.filter((_, index) => index !== i))}>Bỏ dòng</Button>}
     </Stack>)}
     <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setIds([...ids, ''])}>Thêm khoản cùng nhà cung cấp</Button>
     <TextField size="small" type="date" label="Ngày thanh toán" value={day} onChange={e => chooseDay(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}/>

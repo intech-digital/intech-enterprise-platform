@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Core;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,11 @@ internal sealed class ProcurementApprovalAccess(ProcurementDbContext db, Foundat
 {
     internal const string ProposalWorkflow = "proposal";
     internal const string SignatureResource = "procurement-signature";
+
+    internal static IQueryable<StoredFile> SignatureFiles(FoundationDbContext core, Guid company, Guid? unit) =>
+        core.Files.Where(asset => asset.State == "Ready" &&
+            (asset.ResourceType == StoredFile.AccountSignatureResource
+                || asset.ResourceType == SignatureResource && asset.CompanyId == company && asset.BusinessUnitId == unit));
 
     internal static readonly (string Label, ProcurementAction Action)[] ProposalSteps =
     [
@@ -77,8 +83,7 @@ internal sealed class ProcurementApprovalAccess(ProcurementDbContext db, Foundat
                 return false;
         }
 
-        return !approve || (signatureId.HasValue && await core.Files.AnyAsync(asset => asset.Id == signatureId
-            && asset.OwnerId == subject && asset.ResourceType == SignatureResource && asset.State == "Ready"
-            && asset.CompanyId == target.CompanyId && asset.BusinessUnitId == target.BusinessUnitId, ct));
+        return !approve || (signatureId.HasValue && await SignatureFiles(core, target.CompanyId, target.BusinessUnitId)
+            .AnyAsync(asset => asset.Id == signatureId && asset.OwnerId == subject, ct));
     }
 }

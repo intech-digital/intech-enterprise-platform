@@ -1,14 +1,16 @@
 import type { MouseEvent } from 'react';
 
-const detail = '[data-record-detail]:not([disabled])';
-const interactive = 'a,button,input,select,textarea,label,summary,[role="button"],[role="link"],[contenteditable]';
+const detail = '[data-record-detail]:not([disabled]):not([aria-disabled="true"])';
+const interactive = 'a,button,input,select,textarea,label,summary,[role="button"],[role="link"],[role="checkbox"],[role="combobox"],[role="switch"],[contenteditable]';
 
 export function openRecordDetails(event: MouseEvent<HTMLElement>) {
   const target = event.target;
   if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
       !(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(interactive) ||
       event.currentTarget.ownerDocument.getSelection()?.type === 'Range') return;
-  event.currentTarget.querySelector<HTMLElement>(detail)?.click();
+  const action = event.currentTarget.querySelector<HTMLElement>(detail);
+  action?.focus({ preventScroll: true });
+  action?.click();
 }
 
 export const recordDetailsStyle = {

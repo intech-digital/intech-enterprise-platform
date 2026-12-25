@@ -1,3 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Intech.BuildingBlocks.Core;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -5,23 +9,41 @@ using static Intech.Api.Procurement.ProcurementCommandContext;
 
 namespace Intech.Api.Procurement;
 
-internal static class ProcurementCatalogRequests
+internal static partial class ProcurementCatalogRequests
 {
     internal static void MapCatalogRequests(this RouteGroupBuilder group)
     {
         group.MapPost("/projects", (CreateProjectInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "project.create", input.CompanyId, input, async c =>
-            {
-                await VerifyCreationScope(c, input);
-            }, async c =>
+            commands.Run(http, ProjectCreationGrant.CreateAction, input.CompanyId, input, c => VerifyCreationScope(c, input), async c =>
             {
                 var code = Text(input.Code, 120);
                 var name = Text(input.Name, 400);
+                Require(!code.EndsWith('.') && !code.Contains('_') && !name.Contains('_'), "invalid_project_workbook_name");
+                Require(input.HasNorm.HasValue, "project_norm_required");
+                Require(input.ContractAfterVat is > 0m and var amount && amount == decimal.Truncate(amount), "invalid_project_contract");
+                var contract = Amount(input.ContractAfterVat!.Value);
+                var taxCode = ProjectTaxCode(input.TaxCode, required: true);
+                var projectType = ProjectType(input.ProjectType, required: true);
+                var normalizedCode = code.ToUpperInvariant();
                 Require(!await c.Db.Set<Project>().AnyAsync(row => row.CompanyId == input.CompanyId && row.BusinessUnitId == input.BusinessUnitId
-                    && row.Code == code, c.Ct), "project_code_conflict", 409);
+                    && row.Code.ToUpper() == normalizedCode, c.Ct), "project_code_conflict", 409);
                 var project = new Project { Id = Guid.NewGuid(), CompanyId = input.CompanyId, BusinessUnitId = input.BusinessUnitId,
-                    Code = code, Name = name, HasNorm = input.HasNorm };
+                    Code = code, Name = name, HasNorm = input.HasNorm, ProjectType = projectType,
+                    TaxCode = taxCode, Address = OptionalText(input.Address, 400), ContractAfterVat = contract };
+                c.AuditCompany = input.CompanyId;
                 c.Db.Add(project);
+                var authorization = await c.Db.Set<ProjectCreationGrant>().SingleAsync(row => row.UserId == c.UserId
+                    && row.CompanyId == input.CompanyId && row.BusinessUnitId == input.BusinessUnitId
+                    && row.RevokedAt == null && row.GrantedAt <= c.Now, c.Ct);
+                var grants = authorization.InitializeProjectAccess(project, c.Now);
+                c.Db.AddRange(grants);
+                if (grants.Length > 0)
+                    c.Core.AuditEvents.Add(new AuditEvent
+                    {
+                        ActorId = c.UserId, Action = "project.initialize_access", ResourceType = "procurement",
+                        ResourceId = project.Id, CompanyId = project.CompanyId, At = c.Now, CorrelationId = http.TraceIdentifier,
+                        Details = JsonSerializer.Serialize(new { grantedBy = authorization.GrantedBy, creationGrantId = authorization.Id, count = grants.Length }),
+                    });
                 return new(project.Id, Version: 0);
             }));
 
@@ -79,14 +101,9 @@ internal static class ProcurementCatalogRequests
 
     private static async Task VerifyCreationScope(ProcurementCommandContext c, CreateProjectInput input)
     {
-        var grant = await c.Db.Set<ProjectCreationGrant>().AnyAsync(row => row.UserId == c.UserId
-            && row.CompanyId == input.CompanyId && row.BusinessUnitId == input.BusinessUnitId
-            && row.GrantedAt <= c.Now && row.RevokedAt == null, c.Ct);
-        Require(grant && await c.Core.Companies.AnyAsync(row => row.Id == input.CompanyId && row.Active, c.Ct)
-            && await c.Core.Memberships.AnyAsync(row => row.UserId == c.UserId && row.CompanyId == input.CompanyId
-                && (row.BusinessUnitId == null || row.BusinessUnitId == input.BusinessUnitId), c.Ct)
-            && (!input.BusinessUnitId.HasValue || await c.Core.BusinessUnits.AnyAsync(row => row.Id == input.BusinessUnitId
-                && row.CompanyId == input.CompanyId && row.Active, c.Ct)), "project_creation_denied", 403);
+        var scopes = await c.Access.CreationScopes(c.UserId, c.Ct);
+        Require(scopes.Any(row => row.CompanyId == input.CompanyId && row.BusinessUnitId == input.BusinessUnitId),
+            "project_creation_denied", 403);
     }
 
     internal static async Task CheckCode(ProcurementCommandContext c, Guid projectId, string code, Guid? unitId, bool includePending)
@@ -106,6 +123,26 @@ internal static class ProcurementCatalogRequests
                 "code_request_pending", 409);
     }
 
-    private sealed record CreateProjectInput(Guid CompanyId, Guid? BusinessUnitId, string Code, string Name, bool HasNorm);
+    internal static string? ProjectType(string? value, bool required = false)
+    {
+        if (!required && string.IsNullOrWhiteSpace(value)) return null;
+        Require(value is "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh", "invalid_project_type");
+        return value;
+    }
+
+    internal static string? ProjectTaxCode(string? value, bool required = false)
+    {
+        var code = value?.Trim();
+        if (!required && string.IsNullOrEmpty(code)) return null;
+        Require(code is { Length: 10 or 14 } && TaxCodePattern().IsMatch(code), "invalid_project_tax_code");
+        return code;
+    }
+
+    [GeneratedRegex(@"\A[0-9]{10}(?:-[0-9]{3})?\z")]
+    private static partial Regex TaxCodePattern();
+
+    private sealed record CreateProjectInput(Guid CompanyId, Guid? BusinessUnitId, string Code, string Name, bool? HasNorm,
+        string? ProjectType, string? TaxCode, string? Address,
+        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal? ContractAfterVat);
     private sealed record CodeRequestInput(string Code, string Description, Guid UnitId, Guid[] Signers);
 }

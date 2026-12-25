@@ -77,7 +77,7 @@ export default function Approvals() {
         <Pick label="Loại hồ sơ" value={workflow} set={value => { setWorkflow(value); setOffset(0); }} choices={Object.entries(names).map(([id, label]) => choice(id, label))} all="Tất cả"/>
         <Register title="Hồ sơ cần tôi ký" rows={rows.slice(offset, offset + 25)} rowKey={row => row.roundId}
           headings={['Nghiệp vụ', 'Dự án', 'Vai trò', 'Ngày trình']}
-          render={row => [<Button size="small" aria-label={'Xem bước ký · ' + (names[row.workflow] ?? row.workflow)}
+          render={row => [<Button data-record-detail size="small" aria-label={'Xem bước ký · ' + (names[row.workflow] ?? row.workflow)}
             aria-pressed={active?.roundId === row.roundId} onClick={() => setRound(row.roundId)}>
             {names[row.workflow] ?? row.workflow}</Button>, row.projectIds.map(id => name.get(id)).filter(Boolean).join(', '),
             row.roleSnapshot ?? 'Bước ' + (row.position + 1), date(row.submittedAt)]}/>

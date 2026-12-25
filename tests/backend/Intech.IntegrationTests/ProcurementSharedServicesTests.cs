@@ -2,6 +2,7 @@ using System.Net;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Intech.BuildingBlocks.Core;
 using Intech.Notifications;
 using Intech.Procurement.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -79,6 +80,73 @@ public sealed class ProcurementSharedServicesTests(ProcurementFixture fixture) :
         Assert.Equal(1, await scenario.Core.AuditEvents.CountAsync(row => row.Action == "document.upload" && row.ResourceId == document));
         Assert.True(await scenario.Core.AuditEvents.AnyAsync(row => row.Action == "document.archive" && row.ResourceId == document
             && row.ActorId == author.Id && row.CompanyId == project.CompanyId && row.CorrelationId != ""));
+    }
+
+    [Fact]
+    public async Task Account_signature_is_private_reusable_across_companies_and_keeps_signed_bytes()
+    {
+        await using var storage = new ProcurementStorageFixture();
+        await storage.Start();
+        await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture, settings: storage.Settings);
+        var signer = await scenario.AddUser();
+        var peer = await scenario.AddUser();
+        await scenario.Enroll(signer);
+        await scenario.Enroll(peer);
+        using var owner = await scenario.Login(signer);
+        using var other = await scenario.Login(peer);
+        await CoreFixture.Csrf(owner);
+        await CoreFixture.Csrf(other);
+        const string path = "/api/procurement/my-signatures";
+        var first = await Reserve(owner, path, Png, "image/png", "account-signature.png");
+        using var forbidden = await Upload(other, path, first, Png, "image/png");
+        Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        using var stored = await Upload(owner, path, first, Png, "image/png");
+        stored.EnsureSuccessStatusCode();
+        Assert.Equal(Png, await owner.GetByteArrayAsync($"{path}/{first}/content"));
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"{path}/{first}/content")).StatusCode);
+        Assert.Equal(0, (await other.GetFromJsonAsync<JsonElement>(path)).GetArrayLength());
+        Assert.Null((await scenario.Core.Files.SingleAsync(row => row.Id == first)).CompanyId);
+
+        var secondCompany = scenario.OtherCompanyProject;
+        scenario.Core.Add(new Membership { UserId = signer.Id, CompanyId = secondCompany.CompanyId });
+        await scenario.Core.SaveChangesAsync();
+        var signatures = new List<string>();
+        foreach (var project in new[] { scenario.Project, secondCompany })
+        {
+            await scenario.Grant(signer, project, ProcurementAction.ProposalSignController,
+                ProcurementAction.ProposalRead, ProcurementAction.SignatureRead);
+            var purchase = await scenario.Purchase(project, peer.Id);
+            var round = new ApprovalRound { Id = Guid.NewGuid(), ProposalRevisionId = purchase.Revision.Id, Workflow = "proposal",
+                SubmittedAt = DateTimeOffset.UtcNow, SubmittedBy = peer.Id };
+            var step = new ApprovalStep { Id = Guid.NewGuid(), RoundId = round.Id, Position = 0,
+                AssigneeId = signer.Id, RoleSnapshot = "Kiểm soát viên" };
+            scenario.Db.AddRange(round, step, new ApprovalStep { RoundId = round.Id, Position = 1,
+                AssigneeId = Guid.NewGuid(), RoleSnapshot = "Chỉ huy trưởng" },
+                new ApprovalStep { RoundId = round.Id, Position = 2, AssigneeId = Guid.NewGuid(), RoleSnapshot = "Giám đốc" });
+            await scenario.Db.SaveChangesAsync();
+            var evidence = await owner.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/my-evidence?kind=signature");
+            Assert.Equal(first, Assert.Single(evidence.EnumerateArray()).GetProperty("id").GetGuid());
+            var decision = $"/api/procurement/proposals/{purchase.Proposal.Id}/rounds/{round.Id}/steps/{step.Id}/decision";
+            using var signed = await Send(owner, HttpMethod.Post, decision,
+                new { revisionId = purchase.Revision.Id, decision = new { expectedVersion = round.Version, approve = true, signatureId = first } });
+            signed.EnsureSuccessStatusCode();
+            signatures.Add($"/api/procurement/projects/{project.Id}/approval-rounds/{round.Id}/signatures");
+        }
+
+        var replacement = Png.ToArray();
+        replacement[^1] ^= 1;
+        var latest = await Reserve(owner, path, replacement, "image/png", "replacement.png");
+        using var replaced = await Upload(owner, path, latest, replacement, "image/png");
+        replaced.EnsureSuccessStatusCode();
+        var choices = await owner.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{secondCompany.Id}/my-evidence?kind=signature");
+        Assert.Equal(latest, Assert.Single(choices.EnumerateArray()).GetProperty("id").GetGuid());
+        foreach (var dossier in signatures)
+        {
+            Assert.Equal(first, Assert.Single((await owner.GetFromJsonAsync<JsonElement>(dossier)).EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal(Png, await owner.GetByteArrayAsync(dossier + "/" + first));
+            Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(dossier + "/" + latest)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(dossier + "/" + first)).StatusCode);
+        }
     }
 
     [Fact]

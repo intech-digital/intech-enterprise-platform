@@ -1,16 +1,12 @@
-import { Alert, Stack } from '@mui/material';
-import { permits } from './api';
+import { Stack } from '@mui/material';
 import { Documents } from './Documents';
 import { PageHeader, Section } from './shared';
-import { useProcurementContext } from './Workspace';
 
 export default function SignatureSettings() {
-  const { project } = useProcurementContext();
   return <Stack gap={2}>
-    <PageHeader title="Chữ ký của tôi">{project?.name}</PageHeader>
-    {!project ? <Alert severity="info">Chọn dự án để xem chữ ký.</Alert> : permits(project, 'signature.write', true) ?
-      <Section title="Ảnh chữ ký theo dự án">
-        <Documents key={project.id} project={project.id} kind="signature" drawSignature/>
-      </Section> : <Alert severity="info">Bạn chưa có quyền quản lý chữ ký tại dự án này.</Alert>}
+    <PageHeader title="Chữ ký của tôi">Dùng chung khi trình ký và ký duyệt hồ sơ mua hàng.</PageHeader>
+    <Section title="Ảnh chữ ký tài khoản">
+      <Documents kind="signature" drawSignature/>
+    </Section>
   </Stack>;
 }

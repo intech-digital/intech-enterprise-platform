@@ -54,7 +54,7 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
       {data ? 'Tiến độ tính đến ' + date(data.asOf) : undefined}
     </PageHeader>
     {!canQuery && <Alert severity="info">Chưa có công trình được cấp quyền xem báo cáo.</Alert>}
-    {canQuery && <><Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1} alignItems={{ sm: 'center' }}>
+    {canQuery && <><Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={2} alignItems={{ sm: 'center' }}>
       <TextField size="small" label="Từ ngày" type="date" value={dates.fromDate} onChange={e => { setDates({ ...dates, fromDate: e.target.value }); setOffset(0); }} slotProps={{ inputLabel: { shrink: true } }}/>
       <TextField size="small" label="Đến ngày" type="date" value={dates.toDate} onChange={e => { setDates({ ...dates, toDate: e.target.value }); setOffset(0); }} slotProps={{ inputLabel: { shrink: true } }}/>
       <Pick label="Tiến độ" value={progress} set={value => { setProgress(value); setOffset(0); }}
@@ -67,7 +67,7 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
       {progressSection}
     </DashboardOverview>}
     {data && !overview && <>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.25} flexWrap="wrap">
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
         {data.workflow.map(row => <Paper key={row.status} variant="outlined" sx={{ flex: '1 1 130px', px: 1.5, py: 1.25, borderRadius: 2 }}>
           <Status value={row.status}/><Typography variant="h4" fontWeight={800} mt={.75}>{row.count}</Typography>
         </Paper>)}
@@ -78,7 +78,7 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
       <Section title="Tiến độ theo người mua">
         <Register sticky title="Người mua phụ trách" rows={data.summary.buyers} rowKey={row => row.id}
           headings={['Người mua', 'Đề xuất', 'Dòng vật tư', 'Đã đặt', 'Đã giao', 'Trễ', 'Vượt giá ĐM', 'Thiếu chứng từ']}
-          render={row => [<Button size="small" onClick={() => { setMine(false); setBuyer(row.id); setOffset(0); }}>{row.name}</Button>,
+          render={row => [<Button data-record-detail size="small" onClick={() => { setMine(false); setBuyer(row.id); setOffset(0); }}>{row.name}</Button>,
             row.proposals, row.lines, row.ordered,
             <Stack gap={.5} sx={{ minWidth: 90 }}>
               <Typography variant="caption">{row.delivered}/{row.lines}</Typography>

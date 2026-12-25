@@ -6,7 +6,7 @@ import { coreApi, clearCsrf, CoreError, type Session, type User, type Company, t
 import { openRecordDetails, recordDetailsStyle } from './recordDetails';
 import { normalizeVietnamese } from './sales/liveFilters';
 import LoadingState from './LoadingState';
-import { DetailDrawer, PageHeader, Register, Section } from './procurement/shared';
+import { DetailButton, DetailDrawer, FormGrid, PageHeader, RecordFacts, Register, Section } from './procurement/shared';
 import { useProcurementContext } from './procurement/Workspace';
 
 export { CoreGuard, SessionLinks, useSession } from './session';
@@ -77,7 +77,7 @@ export function UsersPage({ procurement = false }: { procurement?: boolean } = {
       <Chip variant="outlined" label={users.data.filter(row => row.mustChangePassword).length + ' cần đổi mật khẩu'}/>
     </Stack>}
     <Paper variant="outlined" sx={{ p: 2, overflowX: 'auto' }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} mb={2}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={procurement ? 2 : 1} mb={2}>
         <TextField label="Tìm tài khoản" placeholder="Họ tên hoặc tên đăng nhập" type="search" value={search}
           onChange={e => setSearch(e.target.value)} sx={{ width: { sm: 270 } }}/>
         <TextField select label="Lọc vai trò" value={roleFilter} onChange={e => setRoleFilter(e.target.value)} sx={{ minWidth: 160 }}>
@@ -127,7 +127,9 @@ export function OrganizationPage({ procurement = false }: { procurement?: boolea
     const companyRows = (companies.data ?? []).filter(row => matches(row));
     const unitRows = (units.data ?? []).filter(row => (!parent || row.companyId === parent) && matches(row, companyName(row.companyId)));
     const activeLabel = (row: Company | Unit) => row.active ? 'Đang hoạt động' : 'Ngừng hoạt động';
-    const openActions = (row: Company | Unit) => <Button size="small" aria-haspopup="dialog" onClick={() => view(row)}>{row.name}</Button>;
+    const openActions = (row: Company | Unit) => <DetailButton onClick={() => view(row)}>{row.name}</DetailButton>;
+    const selectedUnit = viewing && 'companyId' in viewing ? viewing : undefined;
+    const selectedCompany = viewing && !selectedUnit ? viewing : undefined;
     return <Stack gap={2}>
       <PageHeader title="Công ty và đơn vị kinh doanh" actions={tab === 'units' || session.data?.user.role === 'director' ?
         <Button variant="contained" onClick={() => open(tab)}>{tab === 'companies' ? 'Thêm công ty' : 'Thêm đơn vị'}</Button> : undefined}/>
@@ -135,12 +137,12 @@ export function OrganizationPage({ procurement = false }: { procurement?: boolea
         <Tabs value={tab} onChange={(_, value: 'companies' | 'units') => setTab(value)} aria-label="Danh mục tổ chức">
           <Tab value="companies" label="Công ty"/><Tab value="units" label="Đơn vị kinh doanh"/>
         </Tabs>
-        <Stack direction={{ xs: 'column', md: 'row' }} gap={1}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={2}>
           <TextField size="small" label="Tìm theo mã hoặc tên" value={search} onChange={event => setSearch(event.target.value)}/>
-          <TextField size="small" select label="Trạng thái tổ chức" value={status} onChange={event => setStatus(event.target.value)}>
+          <TextField size="small" select label="Trạng thái tổ chức" sx={{ minWidth: { sm: '12rem' } }} value={status} onChange={event => setStatus(event.target.value)}>
             <MenuItem value="">Tất cả</MenuItem><MenuItem value="active">Đang hoạt động</MenuItem><MenuItem value="inactive">Ngừng hoạt động</MenuItem>
           </TextField>
-          {tab === 'units' && <TextField size="small" select label="Công ty chủ quản" value={parent} onChange={event => setParent(event.target.value)}>
+          {tab === 'units' && <TextField size="small" select label="Công ty chủ quản" sx={{ minWidth: { sm: '14rem' }, maxWidth: '100%' }} value={parent} onChange={event => setParent(event.target.value)}>
             <MenuItem value="">Tất cả công ty</MenuItem>
             {companies.data?.map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
           </TextField>}
@@ -157,29 +159,47 @@ export function OrganizationPage({ procurement = false }: { procurement?: boolea
         footer={viewing && ('companyId' in viewing || session.data?.user.role === 'director') && <Button variant="contained" onClick={() => {
           open('companyId' in viewing ? 'units' : 'companies', viewing); view(undefined);
         }}>Chỉnh sửa</Button>}>
-        {viewing && <>
-          <Typography>{activeLabel(viewing)}</Typography>
-          {'companyId' in viewing && <>
-            <Typography>Công ty chủ quản · {companyName(viewing.companyId)}</Typography>
-            <Typography>Ngành hàng · {viewing.line || '—'}</Typography>
-            <Typography>Địa điểm · {viewing.location || '—'}</Typography>
-          </>}
+        {selectedCompany && <>
+          <Section title="Thông tin công ty">
+            <RecordFacts fields={[
+              ['Tên công ty', selectedCompany.name], ['Mã công ty', selectedCompany.code],
+              ['Trạng thái', activeLabel(selectedCompany)], ['Dự án được xem', <ProjectCount company={selectedCompany.id}/>],
+            ]}/>
+          </Section>
+          <Section title="Đơn vị kinh doanh trong phạm vi">
+            <Register title="Đơn vị kinh doanh của công ty"
+              rows={(units.data ?? []).filter(unit => unit.companyId === selectedCompany.id)} rowKey={row => row.id}
+              headings={['Mã đơn vị', 'Tên đơn vị', 'Trạng thái']}
+              render={row => [row.code, openActions(row), activeLabel(row)]}/>
+          </Section>
         </>}
+        {selectedUnit && <Section title="Thông tin đơn vị kinh doanh">
+          <RecordFacts fields={[
+            ['Tên đơn vị', selectedUnit.name], ['Mã đơn vị', selectedUnit.code],
+            ['Công ty chủ quản', companyName(selectedUnit.companyId)], ['Trạng thái', activeLabel(selectedUnit)],
+            ['Ngành hàng', selectedUnit.line || null], ['Địa điểm', selectedUnit.location || null],
+            ['Dự án được xem', <ProjectCount company={selectedUnit.companyId} unit={selectedUnit.id}/>],
+          ]}/>
+        </Section>}
       </DetailDrawer>
       <DetailDrawer title={typeof editing === 'string' ? (kind === 'companies' ? 'Thêm công ty' : 'Thêm đơn vị')
         : (kind === 'companies' ? 'Chỉnh sửa công ty' : 'Chỉnh sửa đơn vị')} open={Boolean(editing)} close={() => setEditing(null)}
         footer={<><Button onClick={() => setEditing(null)}>Hủy</Button><Button variant="contained"
           disabled={!code.trim() || !name.trim() || save.isPending || (kind === 'units' && !companyId)}
           onClick={() => save.mutate()}>Lưu thay đổi</Button></>}>
-        <TextField required size="small" label="Tên" value={name} onChange={event => setName(event.target.value)}/>
-        <TextField required size="small" label="Mã" value={code} onChange={event => setCode(event.target.value)}/>
+        <FormGrid>
+          <TextField required size="small" label="Tên" value={name} onChange={event => setName(event.target.value)}/>
+          <TextField required size="small" label="Mã" value={code} onChange={event => setCode(event.target.value)}/>
+        </FormGrid>
         {kind === 'units' && <>
           <TextField required size="small" select label="Công ty chủ quản" value={companyId} disabled={typeof editing === 'object'} onChange={event => setCompany(event.target.value)}>
             <MenuItem value="">Chọn công ty</MenuItem>
             {companies.data?.filter(row => row.active || row.id === companyId).map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
           </TextField>
-          <TextField size="small" label="Ngành hàng" value={line} onChange={event => setLine(event.target.value)}/>
-          <TextField size="small" label="Địa điểm" value={location} onChange={event => setLocation(event.target.value)}/>
+          <FormGrid>
+            <TextField size="small" label="Ngành hàng" value={line} onChange={event => setLine(event.target.value)}/>
+            <TextField size="small" label="Địa điểm" value={location} onChange={event => setLocation(event.target.value)}/>
+          </FormGrid>
         </>}
         <FormControlLabel label="Đang hoạt động" control={<Checkbox checked={active} onChange={event => setActive(event.target.checked)}/>}/>
         {save.isError && <Alert severity="error">{errorText(save.error)}</Alert>}

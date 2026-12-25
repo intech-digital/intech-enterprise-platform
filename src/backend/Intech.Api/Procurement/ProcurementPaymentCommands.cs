@@ -246,9 +246,11 @@ internal static class ProcurementPaymentCommands
     private static async Task VerifyPaymentSignature(ProcurementCommandContext c, Guid[] projects, Guid? id)
     {
         var asset = await c.Core.Files.SingleOrDefaultAsync(row => row.Id == id && row.OwnerId == c.UserId && row.State == "Ready"
-            && row.ResourceType == ProcurementApprovalAccess.SignatureResource, c.Ct);
-        Require(asset is not null && await c.Db.Set<Project>().AnyAsync(row => projects.Contains(row.Id) && row.CompanyId == asset.CompanyId
-            && row.BusinessUnitId == asset.BusinessUnitId, c.Ct), "signature_scope_denied", 403);
+            && (row.ResourceType == ProcurementApprovalAccess.SignatureResource
+                || row.ResourceType == Intech.BuildingBlocks.Core.StoredFile.AccountSignatureResource), c.Ct);
+        Require(asset is not null && (asset.ResourceType == Intech.BuildingBlocks.Core.StoredFile.AccountSignatureResource
+            || await c.Db.Set<Project>().AnyAsync(row => projects.Contains(row.Id) && row.CompanyId == asset.CompanyId
+                && row.BusinessUnitId == asset.BusinessUnitId, c.Ct)), "signature_scope_denied", 403);
         Require(!await c.Db.Set<ProcurementDocument>().AnyAsync(row => row.Id == id
             && (!projects.Contains(row.ProjectId) || row.TargetId != c.UserId || row.ArchivedAt != null), c.Ct), "signature_scope_denied", 403);
     }

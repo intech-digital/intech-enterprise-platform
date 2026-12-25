@@ -62,7 +62,7 @@ export function DashboardOverview({ value, month, changeMonth, changeBuyer, scop
       <Register title="Theo nhân viên mua hàng" rows={value.buyers} rowKey={row => row.id}
         headings={['Nhân viên', 'Đề xuất', 'Dòng', 'Đã đặt', 'Đã giao', 'Trễ', 'Vượt giá', 'Thiếu CT']}
         render={row => [row.id === '00000000-0000-0000-0000-000000000000' ? row.name :
-          <Chip key="buyer" label={row.name} size="small" onClick={() => changeBuyer(row.id)}/>,
+          <Chip key="buyer" data-record-detail label={row.name} size="small" onClick={() => changeBuyer(row.id)}/>,
         row.proposals, row.lines, row.ordered, row.delivered, row.late, row.overPrice, row.missingDocuments]}/>
     </Section>
     {children}
@@ -70,7 +70,7 @@ export function DashboardOverview({ value, month, changeMonth, changeBuyer, scop
       <Register title="Tổng hợp theo dự án" rows={value.projects} rowKey={row => row.id}
         headings={['Công ty', 'Dự án', 'Giá trị HĐ sau VAT', 'Định mức vật tư', 'Đã chốt NCC', 'Dự báo', 'Thất thoát', 'Mức dùng định mức', 'Giá vượt ĐM', 'Trễ giao', 'Vượt KL / ngoài ĐM', 'Thiếu CT']}
         render={row => [projects.find(project => project.id === row.id)?.company,
-          procLink('/procurement' + query({ ...scope, project: row.id }), `${row.code} · ${row.name}`),
+          procLink('/procurement' + query({ ...scope, project: row.id }), `${row.code} · ${row.name}`, true),
           money(row.contract), money(row.budget), money(row.committed), money(row.forecast),
           money(row.loss), <BudgetUsage key="budget-usage" forecast={row.forecast} budget={row.budget}/>, money(row.overPrice), row.overdue,
           `${row.overQuantity} / ${row.outside}`, count(row.missingDocuments)]}/>

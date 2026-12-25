@@ -29,7 +29,7 @@ export default function Timeline() {
         <Tab value="mine" label="Chờ tôi xử lý"/><Tab value="open" label="Đang xử lý"/><Tab value="receive" label="Chờ xác nhận nhận hàng"/>
         <Tab value="done" label="Hoàn thành"/><Tab value="all" label="Tất cả"/>
       </Tabs>
-      <Stack component="form" direction={{ xs: 'column', sm: 'row' }} gap={1.25} onSubmit={event => {
+      <Stack component="form" direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap" onSubmit={event => {
         event.preventDefault();
         setTerm(search.trim());
         paginate(0);

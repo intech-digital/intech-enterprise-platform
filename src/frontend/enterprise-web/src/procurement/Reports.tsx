@@ -63,7 +63,7 @@ function PriceHistory() {
         <Tab value="selected" label={summary ? 'Có phương án được chọn (' + number(summary.selected) + ')' : 'Có phương án được chọn'}/>
         <Tab value="above-minimum" label={summary ? 'Giá chọn cao hơn giá thấp nhất (' + number(summary.aboveMinimum) + ')' : 'Giá chọn cao hơn giá thấp nhất'}/>
       </Tabs>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
         <TextField label="Tìm mã hoặc tên vật tư" type="search" size="small" value={search} slotProps={{ htmlInput: { maxLength: 160 } }}
           onChange={event => { find(event.target.value); page(0); }}/>
         <TextField label="Từ ngày báo giá" type="date" size="small" value={from} slotProps={{ inputLabel: { shrink: true } }}
@@ -105,7 +105,7 @@ function PriceHistory() {
         headings={['Dự án', 'Đề xuất', 'Nhà cung cấp', 'ĐVT', 'Đơn giá trước VAT', 'Ngày', 'Lựa chọn']}
         render={row => [names.get(row.projectId),
           row.proposalId && permits(projects.find(project => project.id === row.projectId), 'proposal.read') ?
-            procLink('/procurement/proposals/' + row.proposalId + query({ project: row.projectId, revision: row.proposalRevisionId, tab: 'quote' }), row.proposalNumber ?? 'Mở đề xuất')
+            procLink('/procurement/proposals/' + row.proposalId + query({ project: row.projectId, revision: row.proposalRevisionId, tab: 'quote' }), row.proposalNumber ?? 'Mở đề xuất', true)
             : row.proposalNumber, row.supplierSnapshot, row.unit, money(row.unitPrice), historyDate(row.recordedAt), row.selected ? 'Được chọn' : '']}/>
         <Pagination count={prices.data.count} offset={detailOffset} change={detailPage}/></>}
     </DetailDrawer>
@@ -131,7 +131,7 @@ function ApprovalPeriod({ project }: { project: Project }) {
     '/projects/' + project.id + '/reports/approval-period' + query({ month, mine }) : null);
   const hours = (value: number) => number(Math.round(value * 10) / 10);
   return <Section title="Thời gian ký duyệt theo tháng">
-    <Stack className="no-print" direction={{ xs: 'column', sm: 'row' }} gap={1}>
+    <Stack className="no-print" direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
       <TextField label="Tháng ký duyệt" size="small" type="month" value={month} onChange={e => setMonth(e.target.value)}
         slotProps={{ inputLabel: { shrink: true } }}/>
       <FormControlLabel label="Chỉ bước ký của tôi" control={<Checkbox checked={mine} onChange={e => setMine(e.target.checked)}/>}/>
@@ -152,8 +152,8 @@ function OrderBonus({ project }: { project: Project }) {
   const result = useProcurement<BonusReport>(month ? root + '/reports/order-bonus' + query({ month, mine }) : null);
   const data = result.data;
   const configure = permits(project, 'business_config.write', true) && ['director', 'admin'].includes(session.data?.user.role ?? '');
-  return <Section title="Thưởng đơn hàng hoàn thành">
-    <Stack className="no-print" direction={{ xs: 'column', sm: 'row' }} gap={1} alignItems={{ sm: 'center' }}>
+  return <Section title="Thưởng đơn hàng hoàn thành" anchor="project-order-bonus">
+    <Stack className="no-print" direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap" alignItems={{ sm: 'center' }}>
       <TextField label="Tháng tính thưởng" size="small" type="month" value={month} onChange={e => setMonth(e.target.value)}
         slotProps={{ inputLabel: { shrink: true } }}/>
       <FormControlLabel label="Đơn tôi phụ trách" control={<Checkbox checked={mine} onChange={e => setMine(e.target.checked)}/>}/>

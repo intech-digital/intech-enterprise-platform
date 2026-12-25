@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Stack, Tabs, Tab, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Choice, type Page, type Project } from './api';
-import { DetailDrawer, DetailButton, CommandForm, PageHeader, Pagination, Pending, Pick, Register, Section, date, money, number } from './shared';
+import { DetailDrawer, DetailButton, CommandForm, FormGrid, PageHeader, Pagination, Pending, Pick, Register, Section, date, money, number } from './shared';
 import { useProcurementContext } from './Workspace';
 
 interface Supplier extends Choice { fullName: string | null; taxCode: string | null; address: string | null; bankAccount: string | null; bank: string | null; version: number }
@@ -18,8 +18,10 @@ function SupplierForm({ project, existing, after }: { project: Project; existing
   return <CommandForm label={existing ? 'Lưu thông tin nhà cung cấp' : 'Thêm nhà cung cấp'} disabled={!profile.name.trim() || Boolean(existing && !banking)}
     request={() => existing ? { path: path + '/' + existing.id, method: 'PUT', body: { expectedVersion: existing.version, profile } } : { path, body: profile }}
     onDone={result => after?.(result.id)}>
-    {(Object.keys(list) as (keyof typeof list)[]).filter(key => banking || (key !== 'bank' && key !== 'bankAccount')).map(key =>
-      <TextField key={key} size="small" label={list[key]} value={profile[key]} onChange={e => set({ ...profile, [key]: e.target.value })} required={key === 'name'}/>)}
+    <FormGrid>
+      {(Object.keys(list) as (keyof typeof list)[]).filter(key => banking || (key !== 'bank' && key !== 'bankAccount')).map(key =>
+        <TextField key={key} size="small" label={list[key]} value={profile[key]} onChange={e => set({ ...profile, [key]: e.target.value })} required={key === 'name'}/>)}
+    </FormGrid>
     {existing && !banking && <Alert severity="info">Cập nhật hồ sơ đầy đủ cần quyền xem thông tin thanh toán để bảo toàn dữ liệu ngân hàng.</Alert>}
   </CommandForm>;
 }
@@ -97,7 +99,7 @@ function Purchases({ project, supplier }: { project: Project; supplier: string }
       <Register title="Lịch sử mua và công nợ" rows={history.data.items} rowKey={row => row.revisionId}
         headings={['Đề xuất', 'Ngày duyệt', 'Giá trị', 'Đã trả', 'Còn nợ', 'Chi tiết']}
         render={row => [row.proposalNumber, date(row.approvedAt), money(row.total), money(row.paid), money(row.remaining),
-          permits(project, 'evaluation.read') && <Button key="price" onClick={() => select(row.revisionId)}>Xem giá mua</Button>]}/>
+          permits(project, 'evaluation.read') && <Button key="price" data-record-detail onClick={() => select(row.revisionId)}>Xem giá mua</Button>]}/>
       <Pagination count={history.data.count} offset={offset} change={value => { page(value); select(''); }}/>
     </>}
     {winner && prices.data && <Register title="Chi tiết giá mua" rows={prices.data.lines.filter(row => row.quoteId === winner.id)}

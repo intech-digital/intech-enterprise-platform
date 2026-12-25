@@ -55,7 +55,7 @@ export default function ConstructionReport() {
       </Stack>
       <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
       {summary && <>
-        <Stack direction={{ xs: 'column', md: 'row' }} flexWrap="wrap" gap={1}>
+        <Stack direction={{ xs: 'column', md: 'row' }} flexWrap="wrap" gap={2}>
           {[
             ['Đơn đề xuất', number(summary.count)], ['Đơn gấp / sát ngày', number(summary.urgent)], ['Đặt trước trung bình', number(summary.averageLead)],
             ['Chi phí thất thoát', money(summary.loss)], ['Chưa xác nhận nhận hàng', number(summary.awaitingReceipt)],

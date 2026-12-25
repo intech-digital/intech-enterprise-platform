@@ -14,6 +14,8 @@ public sealed class Project : IVersionedProcurementRecord
     public required string Name { get; set; }
     public bool? HasNorm { get; set; }
     public string? ProjectType { get; set; }
+    public string? TaxCode { get; set; }
+    public string? Address { get; set; }
     public decimal? ContractAfterVat { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }
     public long Version { get; set; }

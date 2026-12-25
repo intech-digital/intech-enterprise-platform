@@ -2,25 +2,27 @@ import { useRef, useState, type PointerEvent } from 'react';
 import { Box, Button, Link, Stack, Typography } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../session';
-import { command, permits, ProcurementError, uploadDocument, useProcurement, useWorkspace } from './api';
+import { command, documentBytes, permits, ProcurementError, uploadDocument, useProcurement, useWorkspace } from './api';
 import { date, ExportButton, number, Pending, Register } from './shared';
 
 type Kind = 'proposal' | 'quotation' | 'receipt' | 'inspection' | 'payment' | 'signature' | 'stocktake';
-interface DocumentRow { id: string; name: string; contentType: string; bytes: number; state: string; version: number; createdAt: string; archivedAt: string | null; own: boolean }
+interface DocumentRow { id: string; name: string; contentType: string; bytes: number; state: string; version: number; createdAt: string; archivedAt?: string | null; own: boolean; legacyProjectId?: string | null }
 interface UploadIntent { file: File; reserve: string; transfer: string; id?: string }
 const images = ['image/png', 'image/jpeg'];
 const allowed = [...images, 'application/pdf'];
 const prefix = '/api/procurement';
 
-export function Documents({ project, targetId, kind, selected, readOnly, drawSignature }: {
-  project: string; targetId?: string; kind: Kind; selected?: (id: string) => void; readOnly?: boolean; drawSignature?: boolean;
-}) {
+type DocumentProps = { selected?: (id: string) => void; readOnly?: boolean } & (
+  { kind: 'signature'; drawSignature?: boolean; project?: never; targetId?: never } |
+  { kind: Exclude<Kind, 'signature'>; drawSignature?: never; project: string; targetId?: string }
+);
+
+export function Documents({ project, targetId, kind, selected, readOnly, drawSignature }: DocumentProps) {
   const actor = useSession().data?.user.id;
   const workspace = useWorkspace();
   const scope = workspace.data?.projects.find(row => row.id === project);
-  const target = kind === 'signature' ? actor : targetId;
-  const path = target ? '/projects/' + project + '/documents/' + kind + '/' + target : null;
-  const canWrite = !readOnly && (kind === 'signature' ? permits(scope, 'signature.write', true) :
+  const path = kind === 'signature' ? '/my-signatures' : targetId ? '/projects/' + project + '/documents/' + kind + '/' + targetId : null;
+  const canWrite = !readOnly && (kind === 'signature' ? Boolean(actor) :
     permits(scope, 'attachment.write') && permits(scope, ({ proposal: 'proposal.write', quotation: 'evaluation.write',
       receipt: 'receipt.confirm', inspection: 'inspection.write', payment: 'payment.write', stocktake: 'inspection.write' })[kind]));
   const canRead = kind === 'signature' ? canWrite : permits(scope, 'attachment.read');
@@ -48,22 +50,29 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
       intent.current = null;
     },
   });
+  const reuse = useMutation({
+    mutationFn: async (row: DocumentRow) => {
+      const legacyPath = '/projects/' + row.legacyProjectId + '/documents/signature/' + actor + '/' + row.id + '/content';
+      return new File([await documentBytes(legacyPath)], row.name, { type: row.contentType });
+    },
+    onSuccess: source => { save.reset(); setFile(source); },
+  });
   if (!path || (!canWrite && !canRead) || (selected && !canWrite)) return null;
-  const recentSignature = drawSignature && list.data?.find(row => row.state === 'Ready' && !row.archivedAt && images.includes(row.contentType));
-  return <Stack gap={1}>
-    {canWrite && <Stack gap={1}>
+  const recentSignature = drawSignature && list.data?.find(row => row.state === 'Ready' && !row.legacyProjectId);
+  return <Stack gap={2}>
+    {canWrite && <Stack gap={2}>
       {drawSignature && kind === 'signature' && <Stack direction={{ xs: 'column', md: 'row' }} gap={2.5} alignItems="flex-start">
         <SignaturePad busy={save.isPending} completed={save.isSuccess ? save.variables : undefined} save={image => {
           setFile(null);
           save.mutate(image);
         }}/>
         <Stack gap={.75}>
-          <Typography variant="subtitle2">Chữ ký sẵn sàng được tạo gần nhất</Typography>
+          <Typography variant="subtitle2">Chữ ký đang dùng</Typography>
           {recentSignature ? <>
             <Box component="img" alt="Chữ ký của tôi" src={prefix + path + '/' + recentSignature.id + '/content?inline=true'}
               sx={{ objectFit: 'contain', maxWidth: 240, maxHeight: 120, border: 1, borderColor: 'divider', borderRadius: 1 }}/>
             <Typography variant="caption" color="text.secondary">Ngày tạo {date(recentSignature.createdAt)}</Typography>
-          </> : list.isSuccess && <Typography variant="body2" color="text.secondary">Chưa có ảnh chữ ký sẵn sàng ở dự án này.</Typography>}
+          </> : list.isSuccess && <Typography variant="body2" color="text.secondary">Chưa thiết lập chữ ký cho tài khoản.</Typography>}
         </Stack>
       </Stack>}
       <Button component="label" variant="outlined" disabled={save.isPending} sx={{ alignSelf: 'flex-start' }}>
@@ -80,13 +89,17 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
         <Button type="button" variant="contained" disabled={save.isPending} onClick={() => save.mutate(file)}>{save.isPending ? 'Đang kiểm tra tệp…' : 'Tải tệp lên'}</Button>
       </Stack>}
       <Pending error={save.error}/>
+      <Pending error={reuse.error}/>
       {save.isSuccess && <Typography role="status" variant="body2">Tệp đã sẵn sàng.</Typography>}
     </Stack>}
     {canRead && !selected && <>
       <Pending loading={list.isPending} error={list.error}/>
       {list.data && <Register title="Chứng từ" rows={list.data} rowKey={row => row.id} headings={['Tên tệp', 'Dung lượng', 'Trạng thái', 'Thao tác']}
-        render={row => [row.name, number(row.bytes) + ' byte', row.archivedAt ? 'Lưu lịch sử' : row.state === 'Ready' ? 'Sẵn sàng' : 'Chờ tải',
-          <DocumentActions key={row.id} row={row} base={path} mutable={canWrite && row.own}
+        render={row => [row.name, number(row.bytes) + ' byte', row.legacyProjectId ? 'Chữ ký đã lưu theo dự án' :
+          row.archivedAt ? 'Lưu lịch sử' : row.state === 'Ready' ? 'Sẵn sàng' : 'Chờ tải',
+          row.legacyProjectId ? <Button key={row.id} disabled={reuse.isPending || save.isPending} onClick={() => reuse.mutate(row)}>
+            Chọn làm chữ ký tài khoản
+          </Button> : <DocumentActions key={row.id} row={row} base={path} mutable={canWrite && row.own}
             archive={['proposal','quotation','payment','stocktake'].includes(kind)}/>]}/>}
     </>}
   </Stack>;
@@ -194,7 +207,7 @@ function DocumentActions({ row, base, mutable, archive }: { row: DocumentRow; ba
   });
   const ready = row.state === 'Ready';
   return <Stack gap={.5}>
-    {ready && images.includes(row.contentType) && <Link href={prefix + path + '/content?inline=true'} target="_blank" rel="noreferrer">Xem ảnh</Link>}
+    {ready && images.includes(row.contentType) && <Link data-record-detail href={prefix + path + '/content?inline=true'} target="_blank" rel="noreferrer">Xem ảnh</Link>}
     {ready && <ExportButton path={path + '/content'} name={row.name}>Tải về</ExportButton>}
     {mutable && !row.archivedAt && (row.state === 'Pending' || ready && archive) && <Stack direction="row" gap={.5}>
       <Button type="button" disabled={remove.isPending} onClick={() => confirm ? remove.mutate() : choose(true)}>

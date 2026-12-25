@@ -18,31 +18,25 @@ internal static class ProcurementWorkspace
     }
 
     private static async Task<IResult> Read(HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core,
-        TimeProvider time, CancellationToken ct)
+        CancellationToken ct)
     {
         var actor = ProcurementAccess.Subject(http.User)!.Value;
         var grants = (await access.WorkspaceActions(actor, ct)).Where(row => Keys.ContainsKey(row.Action)).ToLookup(row => row.ProjectId);
-        var ids = grants.Select(group => group.Key).ToArray();
+        var creation = await access.CreationScopes(actor, ct);
+        var created = (await access.CreatedProjectIds(actor, ct, creation)).ToHashSet();
+        var ids = grants.Select(group => group.Key).Union(created).ToArray();
         var projects = await db.Set<Project>().Where(row => ids.Contains(row.Id)).OrderBy(row => row.Code).ThenBy(row => row.Id)
             .Select(row => new { row.Id, row.Code, row.Name, row.CompanyId, row.BusinessUnitId, row.ProjectType }).ToArrayAsync(ct);
-        var now = time.GetUtcNow();
-        var creation = await db.Set<ProjectCreationGrant>().Where(row => row.UserId == actor && row.RevokedAt == null && row.GrantedAt <= now)
-            .Select(row => new { row.CompanyId, row.BusinessUnitId }).ToArrayAsync(ct);
-        var companyIds = projects.Select(row => row.CompanyId).Concat(creation.Select(row => row.CompanyId)).Distinct().ToArray();
-        var unitIds = projects.Select(row => row.BusinessUnitId).Concat(creation.Select(row => row.BusinessUnitId)).OfType<Guid>().Distinct().ToArray();
+        var companyIds = projects.Select(row => row.CompanyId).Distinct().ToArray();
+        var unitIds = projects.Select(row => row.BusinessUnitId).OfType<Guid>().Distinct().ToArray();
         var companies = await core.Companies.Where(row => row.Active && companyIds.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.Name, ct);
         var units = await core.BusinessUnits.Where(row => row.Active && unitIds.Contains(row.Id))
-            .ToDictionaryAsync(row => row.Id, row => new { row.CompanyId, row.Name }, ct);
-        var memberships = await core.Memberships.Where(row => row.UserId == actor && companyIds.Contains(row.CompanyId))
-            .Select(row => new { row.CompanyId, row.BusinessUnitId }).ToArrayAsync(ct);
-        var createScopes = creation.Where(row => companies.ContainsKey(row.CompanyId)
-                && (!row.BusinessUnitId.HasValue || units.GetValueOrDefault(row.BusinessUnitId.Value)?.CompanyId == row.CompanyId)
-                && memberships.Any(member => member.CompanyId == row.CompanyId && (member.BusinessUnitId == null || member.BusinessUnitId == row.BusinessUnitId)))
-            .Select(row => new { row.CompanyId, row.BusinessUnitId, Company = companies[row.CompanyId], Unit = row.BusinessUnitId is Guid unit ? units[unit].Name : null });
-        return Results.Ok(new { ProcurementOnly = await access.IsProcurementOnly(actor, ct), Creation = createScopes,
+            .ToDictionaryAsync(row => row.Id, row => row.Name, ct);
+        return Results.Ok(new { ProcurementOnly = await access.IsProcurementOnly(actor, ct), Creation = creation,
             NotificationsEnabled = http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Procurement:NotificationsEnabled"),
             Projects = projects.Select(row => new { row.Id, row.Code, row.Name, row.CompanyId, row.BusinessUnitId, row.ProjectType,
-                Company = companies.GetValueOrDefault(row.CompanyId), Unit = row.BusinessUnitId is Guid unit ? units.GetValueOrDefault(unit)?.Name : null,
+                Company = companies.GetValueOrDefault(row.CompanyId), Unit = row.BusinessUnitId is Guid unit ? units.GetValueOrDefault(unit) : null,
+                CreatedByMe = created.Contains(row.Id),
                 Grants = grants[row.Id].Select(grant => new { Key = Keys[grant.Action], Reach = grant.Reach.ToString() }).OrderBy(grant => grant.Key) }) });
     }
 
@@ -93,12 +87,22 @@ internal static class ProcurementWorkspace
         {
             "signature" when grants.Overlaps([ProcurementAction.ProposalWrite, ProcurementAction.ProposalSignController,
                 ProcurementAction.ProposalSignSiteLead, ProcurementAction.ProposalSignDirector, ProcurementAction.NormApprove,
-                ProcurementAction.CatalogApprove, ProcurementAction.EvaluationApprove, ProcurementAction.PaymentApprove]) => ProcurementApprovalAccess.SignatureResource,
+                ProcurementAction.CatalogApprove, ProcurementAction.EvaluationApprove, ProcurementAction.PaymentApprove])
+                || grants.Contains(ProcurementAction.InspectionApprove) && grants.Contains(ProcurementAction.SignatureWrite)
+                => ProcurementApprovalAccess.SignatureResource,
             "receipt" when grants.Contains(ProcurementAction.ReceiptConfirm) && grants.Contains(ProcurementAction.AttachmentWrite) => "procurement-receipt",
             "inspection" when grants.Contains(ProcurementAction.InspectionWrite) && grants.Contains(ProcurementAction.AttachmentWrite) => "procurement-inspection",
             _ => null
         };
         if (type is null) return Results.NotFound();
+        if (kind == "signature")
+        {
+            var personal = await core.Files.Where(row => row.OwnerId == actor && row.State == "Ready"
+                && row.ResourceType == Intech.BuildingBlocks.Core.StoredFile.AccountSignatureResource)
+                .OrderByDescending(row => row.UpdatedAt).ThenBy(row => row.Id)
+                .Select(row => new { row.Id, row.Name }).FirstOrDefaultAsync(ct);
+            if (personal is not null) return Results.Ok(new[] { personal });
+        }
         var project = await db.Set<Project>().SingleAsync(row => row.Id == id, ct);
         var files = await core.Files.Where(row => row.OwnerId == actor && row.CompanyId == project.CompanyId
                 && row.BusinessUnitId == project.BusinessUnitId && row.ResourceType == type && row.State == "Ready")

@@ -1010,6 +1010,10 @@ namespace Intech.Procurement.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Address")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
                     b.Property<DateTimeOffset?>("ArchivedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1040,6 +1044,10 @@ namespace Intech.Procurement.Migrations
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
 
+                    b.Property<string>("TaxCode")
+                        .HasMaxLength(14)
+                        .HasColumnType("character varying(14)");
+
                     b.Property<long>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
@@ -1068,6 +1076,9 @@ namespace Intech.Procurement.Migrations
 
                     b.Property<Guid>("GrantedBy")
                         .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<string[]>("InitialProjectActions")
+                        .HasColumnType("text[]");
 
                     b.Property<DateTimeOffset?>("RevokedAt")
                         .HasColumnType("timestamp with time zone");

@@ -1,8 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Alert, Box, Button, Chip, Divider, Drawer, GlobalStyles, IconButton, Link, MenuItem, Paper, Stack, SvgIcon, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography, type TextFieldProps } from '@mui/material';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import LoadingState from '../LoadingState';
+import { openRecordDetails, recordDetailsStyle } from '../recordDetails';
 import { command, download, ProcurementError, type Choice, type Outcome, type Request } from './api';
 
 export function PageHeader({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
@@ -13,21 +14,50 @@ export function PageHeader({ title, children, actions }: { title: string; childr
   </Stack>;
 }
 
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children, anchor }: { title: string; children: ReactNode; anchor?: string }) {
   const id = useId();
-  return <Paper component="section" aria-labelledby={id} variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', minWidth: 0 }}>
-    <Typography id={id} component="h2" variant="h6" fontWeight={750} sx={{ px: { xs: 1.5, md: 2 }, py: 1.25 }}>{title}</Typography>
-    <Divider/><Stack spacing={1.5} sx={{ p: { xs: 1.5, md: 2 } }}>{children}</Stack>
+  return <Paper component="section" id={anchor} tabIndex={anchor ? -1 : undefined} aria-labelledby={id} variant="outlined"
+    sx={{ borderRadius: 2, overflow: 'hidden', minWidth: 0, scrollMarginTop: 16 }}>
+    <Typography id={id} component="h2" variant="h6" fontWeight={750} sx={{ px: { xs: 1.5, md: 2 }, py: 1.25 }}>
+      {title}
+    </Typography>
+    <Divider/><Stack gap={2} sx={{ p: { xs: 1.75, md: 2 } }}>{children}</Stack>
+    {anchor && <SectionNavigation anchor={anchor}/>}
   </Paper>;
 }
 
+function SectionNavigation({ anchor }: { anchor: string }) {
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    if (hash !== '#' + anchor) return;
+    const section = document.getElementById(anchor);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: 'start' });
+  }, [anchor, hash, key]);
+  return null;
+}
 export function ProcurementIcon({ path }: { path: string }) {
   return <SvgIcon fontSize="small"><path d={path} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></SvgIcon>;
 }
 
-export function DetailButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
-  return <Button size="small" onClick={onClick} aria-haspopup="dialog" sx={{ textAlign: 'left', justifyContent: 'flex-start', px: 0, minWidth: 0 }}
+export function DetailButton({ children, onClick, rowAction = true }: { children: ReactNode; onClick: () => void; rowAction?: boolean }) {
+  return <Button data-record-detail={rowAction || undefined} size="small" onClick={onClick} aria-haspopup="dialog" sx={{ textAlign: 'left', justifyContent: 'flex-start', px: 0, minWidth: 0 }}
     endIcon={<ProcurementIcon path="m9 6 6 6-6 6"/>}>{children}</Button>;
+}
+
+export function FormGrid({ children }: { children: ReactNode }) {
+  return <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
+    gap: 2, width: '100%', maxWidth: '48rem', '& > *': { minWidth: 0 } }}>{children}</Box>;
+}
+
+export function RecordFacts({ fields }: { fields: [string, ReactNode][] }) {
+  return <Box component="dl" sx={{ m: 0, display: 'grid', gap: 2,
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))' }}>
+    {fields.map(([label, value]) => <Box key={label} sx={{ minWidth: 0 }}>
+      <Typography component="dt" variant="body2" color="text.secondary">{label}</Typography>
+      <Typography component="dd" sx={{ m: 0, mt: .25, fontWeight: 600, overflowWrap: 'anywhere' }}>{value ?? '—'}</Typography>
+    </Box>)}
+  </Box>;
 }
 
 export function DetailDrawer({ title, subtitle, open, close, wide, printable, footer, children }: {
@@ -55,8 +85,8 @@ export function DetailDrawer({ title, subtitle, open, close, wide, printable, fo
       </Box>
       <IconButton aria-label="Đóng chi tiết" onClick={close}><ProcurementIcon path="M6 6l12 12M18 6 6 18"/></IconButton>
     </Stack>
-    <Stack gap={2} sx={{ px: { xs: 2, md: 3 }, py: 2, minWidth: 0 }}>{children}</Stack>
-    {footer && <Stack component="footer" className="no-print" direction="row" gap={1} justifyContent="flex-end"
+    <Stack gap={2.5} sx={{ px: { xs: 2, md: 3 }, py: 2.5, minWidth: 0 }}>{children}</Stack>
+    {footer && <Stack component="footer" className="no-print" direction="row" flexWrap="wrap" gap={1.5} justifyContent="flex-end"
       sx={{ position: 'sticky', bottom: 0, mt: 'auto', px: { xs: 2, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
       {footer}
     </Stack>}
@@ -81,8 +111,10 @@ export function Register<T>({ title, rows, headings, render, rowKey, sticky }: {
   }} tabIndex={0} role="region" aria-label={title}>
     <Table stickyHeader={sticky} size="small" aria-label={title}><TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
       {headings.map((label, index) => <TableCell key={index} sx={{ fontWeight: 750, whiteSpace: 'nowrap', ...(index === 0 && sticky ? { ...firstColumn, zIndex: 3 } : {}) }}>{label}</TableCell>)}
-    </TableRow></TableHead><TableBody>{rows.map(row => <TableRow hover key={rowKey(row)}>
-      {render(row).map((cell, index) => <TableCell key={index} sx={{ py: .9, verticalAlign: 'middle', ...(index === 0 ? firstColumn : {}) }}>
+    </TableRow></TableHead><TableBody>{rows.map(row => <TableRow key={rowKey(row)} onClick={openRecordDetails} sx={recordDetailsStyle}>
+      {render(row).map((cell, index) => <TableCell key={index} sx={{ py: .9, verticalAlign: 'middle',
+        '& > .MuiFormControl-root': { minWidth: '9rem', my: .5 },
+        ...(index === 0 ? firstColumn : {}) }}>
         {typeof cell === 'number' ? number(cell) : cell ?? '—'}
       </TableCell>)}
     </TableRow>)}</TableBody></Table>
@@ -102,7 +134,10 @@ export function Pick({ label, value, set, choices, all, disabled, required }: {
   label: string; value: string; set: (id: string) => void; choices: Choice[]; all?: string; disabled?: boolean; required?: boolean;
 }) {
   return <TextField select size="small" label={label} value={value} onChange={e => set(e.target.value)}
-    disabled={disabled} required={required} sx={{ minWidth: { xs: '100%', sm: 185 } }}>
+    disabled={disabled} required={required} sx={{ minWidth: { xs: 0, sm: 'min(100%, 12rem)' }, maxWidth: '100%',
+      '& .MuiSelect-select': { minHeight: '1.5em' },
+    }} slotProps={{ select: { MenuProps: { slotProps: { paper: { sx: { maxHeight: 'min(24rem, 65vh)',
+      '& .MuiMenuItem-root': { whiteSpace: 'normal', minHeight: 40 } } } } } } }}>
     <MenuItem value="">{all ?? 'Chọn…'}</MenuItem>
     {choices.map(item => <MenuItem key={item.id} value={item.id}>{item.code && item.code !== item.name ? item.code + ' · ' : ''}{item.name}</MenuItem>)}
   </TextField>;
@@ -126,7 +161,8 @@ const vietnameseNumber = new Intl.NumberFormat('vi-VN', { maximumFractionDigits:
 export const number = (value?: number | null) => value == null ? '—' : vietnameseNumber.format(value);
 export const money = (value?: number | null) => value == null ? '—' : number(value) + ' ₫';
 export const date = (value?: string | null) => !value ? '—' : value.slice(0, 10).split('-').reverse().join('/');
-export const procLink = (to: string, text: ReactNode) => <Link component={RouterLink} to={to} underline="hover">{text}</Link>;
+export const procLink = (to: string, text: ReactNode, rowAction = false) =>
+  <Link data-record-detail={rowAction || undefined} component={RouterLink} to={to} underline="hover">{text}</Link>;
 export const choice = (id: string, name: string): Choice => ({ id, name });
 
 export function readDecimalInput(text: string): string | undefined {
@@ -229,8 +265,8 @@ export function CommandForm({ label, request, children, disabled, confirm, inlin
   }
 
   return <Box component="form" id={formId} onSubmit={submit} aria-busy={saving} sx={{ minWidth: 0 }}>
-    <Stack spacing={1}>
-      {children && <Stack direction={inline ? { xs: 'column', sm: 'row' } : 'column'} flexWrap="wrap" gap={1} alignItems={inline ? { sm: 'center' } : undefined}>{children}</Stack>}
+    <Stack gap={2}>
+      {children && (inline ? <FormGrid>{children}</FormGrid> : <Stack gap={2}>{children}</Stack>)}
       {asked && <Alert severity="warning" action={<Button color="inherit" onClick={() => setAsked(false)}>Hủy</Button>}>{confirm}</Alert>}
       {!formId && <Button variant="contained" type="submit" disabled={disabled || saving} sx={{ alignSelf: 'flex-start' }}>
         {result.isPending ? 'Đang xử lý…' : asked ? 'Xác nhận ' + label.toLowerCase() : label}

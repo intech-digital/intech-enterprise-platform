@@ -94,13 +94,12 @@ internal static class ProcurementRounds
 
     public static async Task VerifySignature(ProcurementCommandContext c, Guid projectId, Guid? assetId)
     {
-        Require(assetId.HasValue && await (from file in c.Core.Files
-            where file.Id == assetId && file.OwnerId == c.UserId && file.ResourceType == ProcurementApprovalAccess.SignatureResource
-                && file.State == "Ready"
-            select file).AnyAsync(c.Ct), "signature_required", 403);
+        Require(assetId.HasValue && await c.Core.Files.AnyAsync(file => file.Id == assetId && file.OwnerId == c.UserId
+            && file.State == "Ready" && (file.ResourceType == ProcurementApprovalAccess.SignatureResource
+                || file.ResourceType == Intech.BuildingBlocks.Core.StoredFile.AccountSignatureResource), c.Ct), "signature_required", 403);
         var project = await c.Db.Set<Project>().SingleAsync(x => x.Id == projectId, c.Ct);
-        Require(await c.Core.Files.AnyAsync(file => file.Id == assetId && file.CompanyId == project.CompanyId
-            && file.BusinessUnitId == project.BusinessUnitId, c.Ct), "signature_scope_denied", 403);
+        Require(await ProcurementApprovalAccess.SignatureFiles(c.Core, project.CompanyId, project.BusinessUnitId)
+            .AnyAsync(file => file.Id == assetId, c.Ct), "signature_scope_denied", 403);
         Require(!await c.Db.Set<ProcurementDocument>().AnyAsync(row => row.Id == assetId
             && (row.ProjectId != projectId || row.TargetId != c.UserId || row.ArchivedAt != null), c.Ct), "signature_scope_denied", 403);
     }

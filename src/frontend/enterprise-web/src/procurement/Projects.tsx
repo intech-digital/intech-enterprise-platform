@@ -1,55 +1,161 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, FormControlLabel, Stack, Switch, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useIsMutating, useQuery } from '@tanstack/react-query';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { permits, previewCode, ProcurementError, query, useProcurement, type Choice, type Page, type Project } from './api';
+import { Link as RouterLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { permits, previewCode, ProcurementError, query, useProcurement, type Choice, type Creation, type Outcome, type Page, type Project } from './api';
 import { emptyLine, MaterialLines, Participant, validLines, QuotationWorkbook, WorkbookForm, type EditLine } from './forms';
-import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money, number, procLink, statusLabel } from './shared';
+import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, money, number, procLink, statusLabel } from './shared';
 import { useProcurementContext } from './Workspace';
+import { projectTypes } from './scope';
 import Administration, { AccessMatrix } from './Administration';
 import { procurementPage, procurementScreens } from './navigation';
 import type { Proposal } from './Proposals';
 
-interface ProjectDetail extends Choice { hasNorm: boolean | null; version: number; projectType: string | null; contractAfterVat: number | null }
+interface ProjectDetail extends Choice {
+  hasNorm: boolean | null; version: number; projectType: string | null; contractAfterVat: number | null;
+  taxCode: string | null; address: string | null;
+}
 interface Material extends Choice { unitId: string; unit: string }
 interface Norm { id: string; revision: number; previousRevisionId: string | null; sourceNumber: string | null; recordedAt: string }
 interface NormPricingLine { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice?: number | null }
 interface NormDetail { lines: (NormPricingLine & { materialId: string | null })[] }
 interface CodeRequest { id: string; proposedCode: string; description: string; batchAnchorRevisionId: string | null }
 
-function ProjectCreate({ close }: { close: () => void }) {
+const taxCodePattern = /^[0-9]{10}(?:-[0-9]{3})?$/;
+const taxCodeHelp = '10 chữ số, hoặc 10 chữ số và hậu tố chi nhánh -XXX.';
+const creationKey = (row: Creation) => row.companyId + '/' + (row.businessUnitId ?? '');
+
+function projectPrefixes(scope: Creation | undefined, projects: Project[]) {
+  if (!scope) return [];
+  const companyCode = scope.companyCode?.toUpperCase() ?? '';
+  const defaults = companyCode === 'INSTI' ? ['IST.ISV.'] : companyCode === 'ISV' ? ['ISV.ISV.'] :
+    /^[A-Z0-9]+$/.test(companyCode) ? [companyCode + '.ISV.', companyCode + '.'] : [];
+  return [...new Set([...defaults, ...projects.filter(project => project.companyId === scope.companyId)
+    .flatMap(project => project.code?.toUpperCase().match(/^[A-Z0-9]+\.[A-Z0-9]+\./) ?? [])])];
+}
+
+function ProjectCreate({ close, created }: { close: () => void; created: (outcome: Outcome, scope: Creation, projectType: string) => void }) {
   const { workspace } = useProcurementContext();
   const formId = useId();
   const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
-  const [scope, choose] = useState('');
+  const [scope, setScope] = useState('');
+  const [prefix, setPrefix] = useState('');
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [hasNorm, setNorm] = useState(true);
-  const item = workspace.creation[Number(scope)];
-  const disabled = scope === '' || !item || !code.trim() || !name.trim();
-  return <DetailDrawer open close={close} title="Tạo dự án" footer={<>
-    <Button onClick={close}>Hủy</Button>
+  const [projectType, setType] = useState('');
+  const [contract, setContract] = useState('');
+  const [taxCode, setTaxCode] = useState('');
+  const [address, setAddress] = useState('');
+  const [normOverride, setNorm] = useState<boolean>();
+  const item = workspace.creation.find(row => creationKey(row) === scope);
+  const hasNorm = normOverride ?? (item?.companyCode?.toUpperCase() !== 'INSTI');
+  const prefixes = projectPrefixes(item, workspace.projects);
+  const projectCode = code.trim();
+  const invalidCode = projectCode.endsWith('.') || projectCode.includes('_');
+  const invalidName = name.includes('_');
+  const invalidTax = Boolean(taxCode.trim()) && !taxCodePattern.test(taxCode.trim());
+  const invalidContract = Boolean(contract) && !/^0*[1-9][0-9]{0,19}$/.test(contract);
+  const formAvailable = workspace.creation.every(row => row.companyCode !== undefined);
+  const disabled = !formAvailable || !item || !projectCode || invalidCode || !name.trim() || invalidName || !projectType ||
+    !contract || invalidContract || !taxCode.trim() || invalidTax;
+
+  function applyPrefix(next: string) {
+    setCode(current => {
+      const suffix = prefix && current.toUpperCase().startsWith(prefix) ? current.slice(prefix.length).trimStart() : current.trim();
+      return next && !suffix.toUpperCase().startsWith(next) ? next + suffix : suffix;
+    });
+    setPrefix(next);
+  }
+
+  function chooseScope(value: string) {
+    setScope(value);
+    const next = workspace.creation.find(row => creationKey(row) === value);
+    if (next?.companyId !== item?.companyId)
+      applyPrefix(projectPrefixes(next, workspace.projects)[0] ?? '');
+  }
+
+  return <DetailDrawer open close={() => { if (!saving) close(); }} title="Tạo dự án" footer={<>
+    <Button onClick={close} disabled={saving}>Hủy</Button>
     <Button type="submit" form={formId} variant="contained" disabled={disabled || saving}>{saving ? 'Đang tạo…' : 'Tạo dự án'}</Button>
   </>}>
-    <CommandForm formId={formId} label="Tạo dự án" disabled={disabled} onDone={close}
-      request={() => ({ path: '/projects', body: { companyId: item.companyId, businessUnitId: item.businessUnitId, code, name, hasNorm } })}>
-      <TextField label="Tên dự án" size="small" value={name} onChange={e => setName(e.target.value)} required slotProps={{ inputLabel: { shrink: true } }}/>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)' }, gap: 1.5 }}>
-        <TextField label="Mã dự án" size="small" value={code} onChange={e => setCode(e.target.value)} required slotProps={{ inputLabel: { shrink: true } }}/>
-        <Pick label="Công ty và đơn vị" value={scope} set={choose} choices={workspace.creation.map((row, i) => choice(String(i), [row.company, row.unit].filter(Boolean).join(' · ')))}/>
-      </Box>
-      <NormSwitch value={hasNorm} change={setNorm}/>
+    {!formAvailable && <Alert severity="warning">API mua hàng cần được cập nhật để lưu đầy đủ thông tin dự án.</Alert>}
+    <CommandForm formId={formId} label="Tạo dự án" disabled={disabled} onDone={outcome => created(outcome, item!, projectType)}
+      request={() => ({ path: '/projects', body: { companyId: item!.companyId, businessUnitId: item!.businessUnitId,
+        code: projectCode, name: name.trim(), hasNorm, projectType, contractAfterVat: contract, taxCode: taxCode.trim(), address: address.trim() } })}>
+      <Pick label="Công ty và đơn vị" required disabled={saving} value={scope} set={chooseScope}
+        choices={workspace.creation.map(row => choice(creationKey(row), row.company + ' · ' + (row.unit ?? 'Cấp công ty')))}/>
+      <FormGrid>
+        <Pick label="Đầu mã (khách hàng)" value={prefix} set={applyPrefix} disabled={!item || saving} all="Tự nhập mã"
+          choices={prefixes.map(value => choice(value, value + '…'))}/>
+        <TextField label="Mã dự án" size="small" value={code} onChange={event => setCode(event.target.value)} required disabled={!item || saving}
+          error={invalidCode} helperText={invalidCode ? 'Điền đủ mã và bỏ dấu gạch dưới.' : undefined}
+          slotProps={{ htmlInput: { maxLength: 120 } }}/>
+      </FormGrid>
+      <TextField label="Tên dự án" size="small" value={name} onChange={event => setName(event.target.value)} required disabled={saving}
+        error={invalidName} helperText={invalidName ? 'Tên dự án không được chứa dấu gạch dưới.' : undefined}
+        slotProps={{ htmlInput: { maxLength: 400 } }}/>
+      <FormGrid>
+        <Pick label="Loại dự án" required disabled={saving} value={projectType} set={setType} choices={projectTypes}/>
+        <DecimalField label="Hợp đồng sau VAT (VND)" size="small" required whole min={1} value={contract} change={setContract} disabled={saving}
+          error={invalidContract} helperText={invalidContract ? 'Nhập giá trị nguyên VND lớn hơn 0, tối đa 20 chữ số.' : undefined}/>
+      </FormGrid>
+      <FormGrid>
+        <TextField label="Mã số thuế" size="small" value={taxCode} onChange={event => setTaxCode(event.target.value)} required disabled={saving}
+          error={invalidTax} helperText={taxCodeHelp} slotProps={{ htmlInput: { maxLength: 14 } }}/>
+        <TextField label="Địa chỉ dự án" size="small" value={address} onChange={event => setAddress(event.target.value)} disabled={saving}
+          slotProps={{ htmlInput: { maxLength: 400 } }}/>
+      </FormGrid>
+      <NormSwitch value={hasNorm} change={setNorm} disabled={saving}/>
+      <Typography variant="body2" color="text.secondary">Khi nhập Excel, đặt tên tệp theo mẫu Mã dự án_Tên dự án_Nhiệm vụ.</Typography>
     </CommandForm>
   </DetailDrawer>;
 }
 
-function NormSwitch({ value, change }: { value: boolean; change: (checked: boolean) => void }) {
+function NormSwitch({ value, change, disabled }: { value: boolean; change: (checked: boolean) => void; disabled?: boolean }) {
   return <Box>
-    <FormControlLabel control={<Switch checked={value} onChange={event => change(event.target.checked)}/>} label="Áp định mức"/>
+    <FormControlLabel control={<Switch checked={value} disabled={disabled} onChange={event => change(event.target.checked)}/>} label="Áp định mức"/>
     <Typography variant="body2" color="text.secondary">
       {value ? 'Đề xuất vật tư được đối chiếu với định mức của dự án.' : 'Dự án có thể lập đề xuất theo luồng dành cho dự án không áp định mức.'}
     </Typography>
   </Box>;
+}
+
+const canOpenNorms = (project: Project) =>
+  ['norm.read', 'norm.write', 'norm.price'].some(action => permits(project, action, true));
+
+const projectPage = (project: Project, view?: string) => '/procurement/projects' + query({ project: project.id, view });
+
+function ProjectDependencies({ project, counts }: { project: Project; counts: Record<string, number> }) {
+  const allows = (action: string) => permits(project, action, true);
+  const projectId = project.id;
+  const inventory = '/procurement/inventory' + query({ project: projectId });
+  const link = (allowed: boolean, to: string, label: string) => allowed ? procLink(to, label) : null;
+  const dependencies: Record<string, { label: string; links: ReactNode[] }> = {
+    norms: { label: 'Định mức', links: [link(canOpenNorms(project), projectPage(project, 'norm'), 'Định mức dự án')] },
+    proposals: { label: 'Đề xuất', links: [link(permits(project, 'proposal.read'), '/procurement/proposals' + query({ project: projectId, view: 'project' }), 'Đề xuất của dự án')] },
+    moves: { label: 'Bút toán kho', links: [link(allows('inventory.read'), '/procurement/inventory' + query({ project: projectId, open: 'ledger' }), 'Sổ vật tư')] },
+    warehouses: { label: 'Kho', links: [link(allows('inventory.read'), projectPage(project) + '#project-warehouses', 'Kho công trình')] },
+    materials: { label: 'Vật tư', links: [link(allows('catalog.read') || allows('catalog.maintain'), projectPage(project, 'catalog'), 'Thư viện mã hạng mục')] },
+    suppliers: { label: 'Nhà cung cấp', links: [link(allows('supplier.read'), '/procurement/suppliers' + query({ project: projectId }), 'Thông tin NCC')] },
+    requests: { label: 'Yêu cầu mã', links: [link(allows('catalog.read'), projectPage(project, 'code-request') + '#project-code-requests', 'Phiếu tạo mã mới')] },
+    inspections: { label: 'Biên bản kiểm tra', links: [link(allows('inspection.write') || allows('inspection.approve'), inventory + '#project-inspections', 'Biên bản kiểm tra')] },
+    stocktakes: { label: 'Kiểm kê kho', links: [link(allows('inventory.read') || allows('inspection.write') || allows('inspection.approve'),
+      '/procurement/inventory' + query({ project: projectId, view: 'stocktake' }), 'Kiểm kê kho')] },
+    documents: { label: 'Chứng từ', links: [link(permits(project, 'attachment.read'), '/procurement/documents' + query({ project: projectId }) + '#project-order-documents', 'Chứng từ mua hàng')] },
+    policies: { label: 'Cấu hình nghiệp vụ', links: [
+      link(allows('catalog.read') || allows('business_config.write'), projectPage(project, 'conventions'), 'Quy ước đặt mã'),
+      link(allows('business_config.write'), projectPage(project, 'reasons'), 'Lý do phát sinh'),
+      link(allows('report.read') && allows('price.read'), '/procurement/reports' + query({ project: projectId }) + '#project-order-bonus', 'Thưởng đơn hàng'),
+    ] },
+  };
+  return <Register title="Hồ sơ phụ thuộc" headings={['Nhóm hồ sơ', 'Số lượng', 'Xem hồ sơ']} rows={Object.entries(counts)}
+    rowKey={entry => entry[0]} render={([key, total]) => {
+      const group = dependencies[key];
+      const links = group?.links.filter(Boolean);
+      return [group?.label ?? key, number(total), links?.length ? <Stack direction="row" gap={2} flexWrap="wrap">
+        {links.map((item, index) => <Box key={index}>{item}</Box>)}
+      </Stack> : '—'];
+    }}/>;
 }
 
 function ProjectConfiguration({ project, value }: { project: Project; value?: ProjectDetail }) {
@@ -57,44 +163,69 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
   const [hasNorm, norm] = useState(value?.hasNorm === true);
   const [projectType, setType] = useState(value?.projectType ?? '');
   const [contract, setContract] = useState(value?.contractAfterVat?.toString() ?? '');
+  const [taxCode, setTaxCode] = useState(value?.taxCode ?? '');
+  const [address, setAddress] = useState(value?.address ?? '');
+  const invalidTax = Boolean(taxCode.trim()) && !taxCodePattern.test(taxCode.trim());
   const [code, setCode] = useState('');
   const [warehouse, setWarehouse] = useState('');
   const [dependencies, show] = useState(false);
   const [editing, edit] = useState(false);
   const canConfigure = permits(project, 'project.configure', true);
   const canReadPrice = permits(project, 'price.read', true);
-  const warehouses = useProcurement<Page<Choice>>(permits(project, 'inventory.read', true) ? '/projects/' + project.id + '/warehouses' : null);
+  const canReadWarehouses = permits(project, 'inventory.read', true);
+  const savedType = value ? value.projectType : project.projectType;
+  const warehouses = useProcurement<Page<Choice>>(canReadWarehouses ? '/projects/' + project.id + '/warehouses' : null);
   const info = useProcurement<Record<string, number>>(dependencies ? '/projects/' + project.id + '/archive-dependencies' : null);
-  const fields: Record<string, string> = { norms: 'Định mức', proposals: 'Đề xuất', moves: 'Bút toán kho', warehouses: 'Kho',
-    materials: 'Vật tư', suppliers: 'Nhà cung cấp', requests: 'Yêu cầu mã', inspections: 'Biên bản kiểm tra', documents: 'Chứng từ', policies: 'Cấu hình nghiệp vụ' };
+  const facts: [string, string | null | undefined][] = [
+    ['Tên dự án', value?.name ?? project.name],
+    ['Mã dự án', project.code],
+    ['Công ty', project.company],
+    ['Đơn vị kinh doanh', project.businessUnitId ? project.unit : 'Cấp công ty'],
+    ['Loại dự án', projectTypes.find(type => type.id === savedType)?.name ?? savedType],
+  ];
+  if (value) {
+    facts.push(['Mã số thuế', value.taxCode], ['Địa chỉ dự án', value.address]);
+    facts.push(['Áp định mức', value.hasNorm == null ? 'Chưa cấu hình' : value.hasNorm ? 'Có' : 'Không']);
+    if (canReadPrice || project.createdByMe)
+      facts.push(['Hợp đồng sau VAT', canReadPrice ? money(value.contractAfterVat) : 'Cần quyền xem giá']);
+  }
   return <Stack gap={2}>
     <Section title="Thông tin dự án">
-      <Typography>{project.code} · {project.company}{project.unit && ' · ' + project.unit}</Typography>
-      {value && <Typography variant="body2" color="text.secondary">{value.hasNorm == null ? 'Chưa cấu hình định mức' : value.hasNorm ? 'Có áp định mức' : 'Dự án không áp định mức'}</Typography>}
-      {canReadPrice && value?.contractAfterVat != null && <Typography variant="body2">Hợp đồng sau VAT {money(value.contractAfterVat)}</Typography>}
+      <RecordFacts fields={facts}/>
+      {canOpenNorms(project) && <Button component={RouterLink} to={projectPage(project, 'norm')} sx={{ alignSelf: 'flex-start' }}>Xem định mức dự án</Button>}
       {canConfigure && value && !editing && <Button sx={{ alignSelf: 'flex-start' }} variant="outlined" onClick={() => edit(true)}>Chỉnh sửa thông tin dự án</Button>}
-      {canConfigure && value && editing && <CommandForm label="Lưu cấu hình" onDone={() => edit(false)} disabled={!name.trim() || (!!contract && (!Number.isFinite(Number(contract)) || Number(contract) < 0))} request={() => ({
+      {canConfigure && value && editing && <CommandForm label="Lưu cấu hình" onDone={() => edit(false)} disabled={!name.trim() || invalidTax || (!!contract && (!Number.isFinite(Number(contract)) || Number(contract) < 0))} request={() => ({
         path: '/projects/' + project.id + '/configuration', method: 'PUT', body: { expectedVersion: value.version, name, hasNorm, projectType,
+          taxCode: taxCode.trim(), address: address.trim(),
           ...(canReadPrice && contract !== (value.contractAfterVat?.toString() ?? '') ? { contractAfterVat: contract ? Number(contract) : null, clearContract: contract === '' } : {}) },
       })}><TextField label="Tên dự án" size="small" value={name} onChange={e => setName(e.target.value)} required/>
+        <FormGrid>
+          <Pick label="Loại dự án" value={projectType} set={setType} choices={projectTypes} all="Chưa chọn"/>
+          {canReadPrice && <DecimalField label="Hợp đồng sau VAT (VND)" size="small" value={contract} change={setContract}/>}
+        </FormGrid>
+        <FormGrid>
+          <TextField label="Mã số thuế" size="small" value={taxCode} onChange={event => setTaxCode(event.target.value)}
+            error={invalidTax} helperText={taxCodeHelp} slotProps={{ htmlInput: { maxLength: 14 } }}/>
+          <TextField label="Địa chỉ dự án" size="small" value={address} onChange={event => setAddress(event.target.value)}
+            slotProps={{ htmlInput: { maxLength: 400 } }}/>
+        </FormGrid>
         <NormSwitch value={hasNorm} change={norm}/>
-        <Pick label="Loại dự án" value={projectType} set={setType} choices={[choice('xay-lap', 'Xây lắp'), choice('bao-tri', 'Bảo trì'), choice('do-kiem', 'Đo kiểm'), choice('bao-hanh', 'Bảo hành')]} all="Chưa chọn"/>
-        {canReadPrice && <DecimalField label="Hợp đồng sau VAT (VND)" size="small" value={contract} change={value => setContract(value)}/>}
         <Button sx={{ alignSelf: 'flex-start' }} onClick={() => {
-          setName(value.name); norm(value.hasNorm === true); setType(value.projectType ?? ''); setContract(value.contractAfterVat?.toString() ?? ''); edit(false);
+          setName(value.name); norm(value.hasNorm === true); setType(value.projectType ?? ''); setContract(value.contractAfterVat?.toString() ?? '');
+          setTaxCode(value.taxCode ?? ''); setAddress(value.address ?? ''); edit(false);
         }}>Hủy chỉnh sửa</Button>
       </CommandForm>}
-      {canConfigure && <Button sx={{ alignSelf: 'flex-start' }} onClick={() => show(!dependencies)}>Kiểm tra phụ thuộc dự án</Button>}
-      {dependencies && <><Pending loading={info.isPending} error={info.error}/>
-        {info.data && <Register title="Hồ sơ phụ thuộc" headings={['Nhóm hồ sơ', 'Số lượng']} rows={Object.entries(info.data)} rowKey={entry => entry[0]}
-          render={([key, total]) => [fields[key] ?? key, total]}/>}
+      {canConfigure && value && <Button sx={{ alignSelf: 'flex-start' }} aria-expanded={dependencies}
+        onClick={() => show(!dependencies)}>Kiểm tra phụ thuộc dự án</Button>}
+      {dependencies && <><Pending loading={info.isPending} error={info.error} retry={() => void info.refetch()}/>
+        {info.data && <ProjectDependencies project={project} counts={info.data}/>}
         {info.data && value && (Object.values(info.data).every(count => count === 0) ?
           <CommandForm label="Lưu trữ dự án" confirm="Dự án trống sẽ được đưa ra khỏi danh sách làm việc."
             request={() => ({path: '/projects/' + project.id + '/archive', method: 'PUT', body: { expectedVersion: value.version, confirm: true }})}/> :
           <Typography variant="body2" color="text.secondary">Dự án còn hồ sơ hoặc cấu hình cần bảo toàn.</Typography>)}
       </>}
     </Section>
-    <Section title="Kho công trình">
+    {(canConfigure || canReadWarehouses) && <Section title="Kho công trình" anchor="project-warehouses">
       <Pending error={warehouses.error}/>
       {warehouses.data && <Register title="Kho công trình" rows={warehouses.data.items} rowKey={row => row.id} headings={['Mã kho', 'Tên kho']} render={row => [row.code, row.name]}/>}
       {canConfigure && <CommandForm label="Thêm kho" disabled={!code || !warehouse} inline
@@ -102,7 +233,7 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
         <TextField label="Mã kho" size="small" value={code} onChange={e => setCode(e.target.value)} required/>
         <TextField label="Tên kho" size="small" value={warehouse} onChange={e => setWarehouse(e.target.value)} required/>
       </CommandForm>}
-    </Section>
+    </Section>}
   </Stack>;
 }
 
@@ -129,7 +260,7 @@ function Catalog({ project }: { project: Project }) {
   const detail = useProcurement<{ material: Choice & { version: number }; aliases: string[]; shared: boolean }>(selected ? path + '/materials/' + selected : null);
   const pairs = policy.data?.settings.pairs ?? [];
   return <Section title="Thư viện mã hạng mục">
-    {canRead && <><Stack direction={{ xs: 'column', md: 'row' }} gap={1} flexWrap="wrap">
+    {canRead && <><Stack direction={{ xs: 'column', md: 'row' }} gap={2} flexWrap="wrap">
       <TextField size="small" label="Tìm mã, tên hoặc mã thay thế" value={search} onChange={e => { find(e.target.value); page(0); }}/>
       {pairs.length > 0 && <Pick label="Lọc hạng mục" value={category} set={value => { setCategory(value); setType(''); page(0); }} all="Tất cả"
         choices={[...new Set(pairs.map(row => row.category))].map(value => choice(value, value))}/>}
@@ -234,11 +365,11 @@ function NewMaterialCode({ project }: { project: Project }) {
         onDone={() => { setBatch([]); paste(''); setForm({ category: '', type: '', specification: '', brand: '', origin: '', unit: '', name: '' }); }}>
         <details open={batch.length > 0}>
           <summary>Dán nhiều dòng từ Excel hoặc bảng Word</summary>
-          <Stack gap={1} mt={1}>
+          <Stack gap={2} mt={2}>
             <Typography variant="body2">Thứ tự cột là hạng mục, loại, thông số, hãng, xuất xứ, đơn vị tính, tên vật tư. Dán dữ liệu cách nhau bằng tab, bỏ dòng tiêu đề.</Typography>
             <TextField size="small" multiline minRows={3} maxRows={8} label="Dữ liệu vật tư" value={pasted}
               onChange={event => { paste(event.target.value); setBatch([]); setPasteError(''); }} slotProps={{ htmlInput: { maxLength: 40000 } }}/>
-            <Stack direction="row" gap={1}>
+            <Stack direction="row" gap={1.5} flexWrap="wrap">
               <Button variant="outlined" type="button" disabled={!pasted.trim()} onClick={parseBatch}>Kiểm tra lô mã</Button>
               <Button type="button" onClick={() => { setBatch([]); paste(''); setPasteError(''); }}>Xóa dữ liệu đã dán</Button>
             </Stack>
@@ -246,18 +377,19 @@ function NewMaterialCode({ project }: { project: Project }) {
           </Stack>
         </details>
         {!pasted.trim() && <>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
-        <Pick label="Hạng mục" value={form.category} set={category => setForm({ ...form, category, type: '' })}
-          choices={choices(settings.pairs.map(row => row.category))}/>
-        <Pick label="Loại vật tư" value={form.type} set={type => setForm({ ...form, type })}
-          choices={choices(settings.pairs.filter(row => row.category === form.category).map(row => row.type))}/>
-        <TextField label="Thông số" size="small" value={form.specification} onChange={event => setForm({ ...form, specification: event.target.value })}/>
-        <Pick label="Hãng sản xuất" value={form.brand} set={brand => setForm({ ...form, brand })} choices={choices(settings.brands)} all="Không chọn hãng"/>
-        <Pick label="Xuất xứ" value={form.origin} set={origin => setForm({ ...form, origin })} choices={choices(settings.origins)}/>
-        <Pick label="Đơn vị tính" value={form.unit} set={unit => setForm({ ...form, unit })}
-          choices={(units.data ?? []).flatMap(item => item.code ? [choice(item.code, item.name)] : [])}/>
-        </Box>
-        <TextField label="Tên vật tư" size="small" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/>
+          <FormGrid>
+            <Pick label="Hạng mục" value={form.category} set={category => setForm({ ...form, category, type: '' })}
+              choices={choices(settings.pairs.map(row => row.category))}/>
+            <Pick label="Loại vật tư" value={form.type} set={type => setForm({ ...form, type })}
+              choices={choices(settings.pairs.filter(row => row.category === form.category).map(row => row.type))}/>
+            <TextField label="Thông số" size="small" value={form.specification} onChange={event => setForm({ ...form, specification: event.target.value })}/>
+            <Pick label="Hãng sản xuất" value={form.brand} set={brand => setForm({ ...form, brand })} choices={choices(settings.brands)} all="Không chọn hãng"/>
+            <Pick label="Xuất xứ" value={form.origin} set={origin => setForm({ ...form, origin })} choices={choices(settings.origins)}/>
+            <Pick label="Đơn vị tính" value={form.unit} set={unit => setForm({ ...form, unit })}
+              choices={(units.data ?? []).flatMap(item => item.code ? [choice(item.code, item.name)] : [])}/>
+          </FormGrid>
+          <TextField label="Tên vật tư" size="small" sx={{ width: '100%', maxWidth: '48rem' }}
+            value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/>
         </>}
         {ready && <Pending loading={preview.isFetching} error={preview.error}/>}
         {ready && candidates && <Register title="Mã dự kiến" rows={candidates.map((row, index) => ({ ...row, index }))} rowKey={row => String(row.index)}
@@ -266,11 +398,13 @@ function NewMaterialCode({ project }: { project: Project }) {
             : row.error ? 'Kiểm tra thành phần mã và đơn vị tính' : 'Hợp lệ']}/>}
         {similar.data && similar.data.items.length > 0 && <Register title="Mã cùng hạng mục và loại" rows={similar.data.items}
           rowKey={row => row.id} headings={['Mã cùng loại', 'Tên vật tư', 'ĐVT']} render={row => [row.code, row.name, row.unit]}/>}
-        <Participant label="Người ký 1" project={project.id} kind="catalog" value={signer} set={setSigner}/>
-        <Participant label="Người ký 2" project={project.id} kind="catalog" value={second} set={setSecond}/>
+        <FormGrid>
+          <Participant label="Người ký 1" project={project.id} kind="catalog" value={signer} set={setSigner}/>
+          <Participant label="Người ký 2" project={project.id} kind="catalog" value={second} set={setSecond}/>
+        </FormGrid>
       </CommandForm>}
     </Section>}
-    <Section title="Phiếu tạo mã mới">
+    <Section title="Phiếu tạo mã mới" anchor="project-code-requests">
     <Pending loading={permits(project, 'catalog.read', true) && requests.isPending} error={requests.error}/>
     {requests.data && <Register title="Yêu cầu cấp mã" rows={requests.data.items} rowKey={row => row.id}
       headings={['Mã đề nghị', 'Nội dung', 'Nhóm']} render={row => [row.proposedCode, row.description, row.batchAnchorRevisionId ? 'Lô mã' : 'Phiếu chính']}/>}
@@ -311,7 +445,7 @@ function Reasons({ path, policy }: { path: string; policy: ReasonList }) {
         set={value => setRows(current => current.map(item => item.id === row.id ? { ...item, loss: value ? value === 'loss' : undefined } : item))}
         choices={[choice('loss', 'Thất thoát'), choice('regular', 'Không thất thoát')]}/>, used.get(row.value) ?? 0,
       <Button type="button" color="error" disabled={used.has(row.value)} onClick={() => setRows(current => current.filter(item => item.id !== row.id))}>Bỏ khỏi danh sách</Button>]}/>
-    <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+    <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
       <TextField size="small" fullWidth label="Thêm lý do mới" value={newReason} onChange={event => setNewReason(event.target.value)}
         slotProps={{ htmlInput: { maxLength: 120 } }}/>
       <Button type="button" variant="outlined" disabled={!newReason.trim() || rows.length >= 100} onClick={() => {
@@ -360,7 +494,7 @@ function Convention({ project }: { project: Project }) {
     <Tabs value={tab} onChange={(_, value: string) => { setTab(value); setSearch(''); page(0); }} variant="scrollable" scrollButtons="auto" aria-label="Thư viện quy ước">
       {definitions.map(([id, label]) => <Tab key={id} value={id} label={label + ' (' + rowsByTab[id].length + ')'}/>)}
     </Tabs>
-    <Stack direction="row" gap={1} flexWrap="wrap">
+    <Stack direction="row" gap={2} flexWrap="wrap">
       <TextField label="Tìm mã hoặc tên" size="small" value={search} onChange={event => { setSearch(event.target.value); page(0); }}/>
       {writable && <Button variant="contained" onClick={() => edit([])}>Thêm mã quy ước</Button>}
       {write && ['cats', 'types'].includes(tab) && <Button onClick={() => { setTab('catmap'); page(0); setSearch(''); }}>Sửa cặp hạng mục và loại</Button>}
@@ -469,7 +603,7 @@ function NormRegister() {
       if (id) navigate(link(id) + '&pricing=1');
     }} choices={pricers.map(row => choice(row.id, row.code + ' · ' + row.name))}/>}
     {readable && <>
-      <Stack direction="row" flexWrap="wrap" gap={1}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={2}>
         <TextField size="small" label="Tìm dự án hoặc số hồ sơ" value={search} onChange={event => { setSearch(event.target.value); page(0); }}/>
         <Pick label="Trạng thái hồ sơ" value={state} set={value => { setState(value); page(0); }}
           choices={(register.data?.summary ?? []).map(row => choice(row.state, statusLabel(row.state) + ' (' + row.count + ')'))} all="Tất cả"/>
@@ -536,9 +670,13 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
     </Tabs>
     {canRead && <Section title="Phiên bản định mức đang xem">
       <Pending loading={register.isPending} error={register.error}/>
-      <Pick label="Phiên bản định mức" value={revision} set={value => { select(value); setPrices({}); }}
+      {register.data?.count === 0 && !revision ? <Alert severity="info"
+        action={canWrite && tab !== 'approval' && view !== 'norm-request' ?
+          <Button color="inherit" onClick={() => setTab('approval')}>Lập định mức</Button> : undefined}>
+        Chưa có định mức cho dự án này.
+      </Alert> : <Pick label="Phiên bản định mức" value={revision} set={value => { select(value); setPrices({}); }}
         choices={[...(register.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt))),
-          ...(revision && !register.data?.items.some(row => row.id === revision) ? [choice(revision, 'Phiên bản đang xem')] : [])]}/>
+          ...(revision && !register.data?.items.some(row => row.id === revision) ? [choice(revision, 'Phiên bản đang xem')] : [])]}/>}
       {revision && permits(project, 'report.export', true) && <ExportButton path={root + '/norms/' + revision + '/export'} name="Dinh muc.xlsx"/>}
     </Section>}
     {tab === 'materials' && canRead && <Section title="Vật tư định mức">
@@ -551,7 +689,7 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
     </Section>}
     {tab === 'history' && register.data && <Section title="Lịch sử định mức">
       <Register sticky title="Lịch sử định mức" rows={register.data.items} rowKey={row => row.id}
-        headings={['Phiên bản', 'Số hồ sơ', 'Ngày ghi']} render={row => [<Button size="small" onClick={() => {
+        headings={['Phiên bản', 'Số hồ sơ', 'Ngày ghi']} render={row => [<Button data-record-detail size="small" onClick={() => {
           select(row.id); setPrices({}); setTab('materials');
         }}>Phiên bản {row.revision}</Button>, row.sourceNumber, date(row.recordedAt)]}/>
     </Section>}
@@ -565,14 +703,16 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
           body: { previousRevisionId: revision || null, lines: editable, ...(mode !== 'new' ? { pricerId: pricer } : {}), ...(mode === 'supplements' ? { signers } : {}) } })}
         onDone={result => { setLast(mode === 'supplements' ? result.relatedId ?? result.id : result.id); select(''); }}>
         <MaterialLines items={materials.data?.items ?? []} lines={lines} change={setLines} variant="norm" price={canPrice && mode === 'new'}/>
-        {mode !== 'new' && <Participant project={project.id} kind="pricer" label="Nhân sự áp giá" value={pricer} set={choosePricer}/>}
-        {mode === 'supplements' && <>
-          <Participant project={project.id} kind="norm" label="Kiểm soát viên định mức" value={signer} set={setSigner}/>
-          <Participant project={project.id} kind="norm" label="Trưởng phòng dự án" value={second} set={setSecond}/>
-          <Participant project={project.id} kind="norm" label="Giám đốc định mức" value={third} set={setThird}/>
-        </>}
+        {mode !== 'new' && <FormGrid>
+          <Participant project={project.id} kind="pricer" label="Nhân sự áp giá" value={pricer} set={choosePricer}/>
+          {mode === 'supplements' && <>
+            <Participant project={project.id} kind="norm" label="Kiểm soát viên định mức" value={signer} set={setSigner}/>
+            <Participant project={project.id} kind="norm" label="Trưởng phòng dự án" value={second} set={setSecond}/>
+            <Participant project={project.id} kind="norm" label="Giám đốc định mức" value={third} set={setThird}/>
+          </>}
+        </FormGrid>}
       </CommandForm>
-      {mode === 'new' && revision && <CommandForm label="Trình ký định mức" disabled={!signer}
+      {mode === 'new' && revision && <CommandForm label="Trình ký định mức" disabled={!signer} inline
         request={() => ({ path: root + '/norms/' + revision + '/submit', body: { signers: [signer, second].filter(Boolean) } })}>
         <Participant project={project.id} kind="norm" label="Người ký định mức" value={signer} set={setSigner}/>
         <Participant project={project.id} kind="norm" label="Người ký thứ hai" value={second} set={setSecond}/>
@@ -596,9 +736,11 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
           render={row => [row.materialCode, row.unitSnapshot, row.quantity, money(row.referencePrice),
             <DecimalField size="small" label={'Giá đề nghị · ' + row.materialCode + ' · dòng ' + (pricingLines.indexOf(row) + 1)} value={prices[row.id] ?? ''}
               change={value => setPrices(current => ({ ...current, [row.id]: value }))} min={0}/>]}/>
-        <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ nhất" value={signer} set={setSigner}/>
-        <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ hai" value={second} set={setSecond}/>
-        {flow !== 'first' && <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ ba" value={third} set={setThird}/>}
+        <FormGrid>
+          <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ nhất" value={signer} set={setSigner}/>
+          <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ hai" value={second} set={setSecond}/>
+          {flow !== 'first' && <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ ba" value={third} set={setThird}/>}
+        </FormGrid>
       </CommandForm>}
     </Section>}
   </Stack>;
@@ -607,27 +749,42 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
 export default function Projects() {
   const { workspace, projects, project } = useProcurementContext();
   const location = useLocation();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const screen = procurementPage(location.pathname, params);
   const mode = screen?.view ?? 'detail';
   const [selection, select] = useState<{ mode: string; id: string }>();
   const [creating, showCreate] = useState(false);
   const active = !project && selection?.mode === mode ? projects.find(row => row.id === selection.id) : undefined;
+  const createdId = (location.state as { createdProjectId?: string } | null)?.createdProjectId;
+  const createdProject = mode === 'detail' && !project ? projects.find(row => row.id === createdId && row.createdByMe) : undefined;
+  function showCreated(outcome: Outcome, scope: Creation, projectType: string) {
+    showCreate(false);
+    const next = new URLSearchParams(params);
+    if (next.has('company') && next.get('company') !== scope.companyId) next.delete('company');
+    if (next.has('unit') && next.get('unit') !== scope.businessUnitId) next.delete('unit');
+    if (next.has('projectType') && next.get('projectType') !== projectType) next.delete('projectType');
+    setParams(next, { replace: true, state: { createdProjectId: outcome.id } });
+  }
   if (mode === 'access' && !project) return <Stack gap={2}><PageHeader title="Phân quyền dự án"/><AccessMatrix/></Stack>;
   if (mode === 'norm-request' && (!project || params.get('edit') !== '1'))
     return <Stack gap={2}><PageHeader title="Đề xuất định mức">{project?.name}</PageHeader><NormRegister/></Stack>;
   return <Stack gap={2}><PageHeader title={screen?.label ?? 'Dự án triển khai'}
     actions={!project && mode === 'detail' && workspace.creation.length > 0 &&
       <Button variant="contained" onClick={() => showCreate(true)}>Tạo dự án</Button>}>{project?.name}</PageHeader>
+    {createdProject && <Alert severity="success" role="status"
+      action={<Button color="inherit" onClick={() => select({ mode, id: createdProject.id })}>Xem dự án</Button>}>
+      Đã tạo dự án {createdProject.code}.
+    </Alert>}
     {!project && <><Section title={mode === 'detail' ? 'Danh sách dự án' : 'Chọn dự án'}>
-      <Register title="Dự án triển khai" headings={['Mã dự án', 'Tên dự án', 'Công ty', 'Đơn vị']}
+      <Register title="Dự án triển khai" headings={['Mã dự án', 'Tên dự án', 'Công ty', 'Đơn vị', ...(mode === 'detail' ? ['Định mức'] : [])]}
         rows={mode === 'detail' ? projects : projects.filter(row => screen?.actions.some(action => permits(row, action)))}
         rowKey={row => row.id} render={row => [row.code,
           ['norm', 'norm-request', 'access', 'import', 'conventions', 'reasons'].includes(mode)
-            ? procLink('/procurement/projects?' + new URLSearchParams([...params, ['project', row.id]]), row.name)
-            : <DetailButton key="project" onClick={() => select({ mode, id: row.id })}>{row.name}</DetailButton>, row.company, row.unit]}/>
+            ? procLink('/procurement/projects?' + new URLSearchParams([...params, ['project', row.id]]), row.name, true)
+            : <DetailButton key="project" onClick={() => select({ mode, id: row.id })}>{row.name}</DetailButton>, row.company, row.unit,
+          ...(mode === 'detail' ? [canOpenNorms(row) ? procLink(projectPage(row, 'norm'), 'Xem định mức') : '—'] : [])]}/>
     </Section></>}
-    {mode === 'detail' && creating && <ProjectCreate close={() => showCreate(false)}/>}
+    {mode === 'detail' && creating && <ProjectCreate close={() => showCreate(false)} created={showCreated}/>}
     <DetailDrawer open={Boolean(active)} close={() => select(undefined)} title={active?.name ?? 'Chi tiết dự án'} subtitle={active?.code} wide>
       {active && <ProjectScreen key={active.id + ':' + mode} mode={mode} project={active}/>}
     </DetailDrawer>
@@ -636,10 +793,11 @@ export default function Projects() {
 }
 
 function ProjectScreen({ mode, project }: { mode: string; project: Project }) {
-  const config = mode === 'detail' && (permits(project, 'project.read') || permits(project, 'project.configure', true));
+  const creatorView = mode === 'detail' && project.createdByMe;
+  const config = mode === 'detail' && (creatorView || permits(project, 'project.read') || permits(project, 'project.configure', true));
   const detail = useProcurement<ProjectDetail>(config ? '/projects/' + project.id : null);
   const current = procurementScreens.find(item => item.to === '/procurement/projects' && item.view === (mode === 'detail' ? undefined : mode));
-  if (current && !current.actions.some(action => permits(project, action)))
+  if (current && !creatorView && !current.actions.some(action => permits(project, action)))
     return <Alert severity="info">Bạn chưa được cấp quyền ở dự án này.</Alert>;
   switch (mode) {
     case 'detail': return <><Pending loading={config && detail.isPending} error={detail.error}/><ProjectConfiguration key={detail.data?.version} project={project} value={detail.data}/></>;
@@ -701,7 +859,7 @@ function ImportFiles({ project }: { project: Project }) {
     </Button>
     {warning && <Alert severity="warning">{warning}</Alert>}
     {files.length > 0 && <Register title="Tệp trong hàng đợi" rows={files} rowKey={row => row.id} headings={['Tệp', 'Loại nhận diện', 'Trạng thái', '']}
-      render={row => [<Button size="small" aria-pressed={selection === row.id} onClick={() => select(row.id)}>{row.file.name}</Button>,
+      render={row => [<Button data-record-detail size="small" aria-pressed={selection === row.id} onClick={() => select(row.id)}>{row.file.name}</Button>,
         forms.find(form => form.id === row.kind)?.label ?? 'Cần chọn loại', row.done ? 'Đã nhập' : 'Chờ xử lý',
         <Button size="small" onClick={() => setFiles(items => items.filter(item => item.id !== row.id))}>Bỏ khỏi hàng đợi</Button>]}/>}
     {selected && !selected.done && <>

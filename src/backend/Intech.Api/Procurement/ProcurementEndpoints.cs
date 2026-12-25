@@ -44,7 +44,9 @@ internal static class ProcurementEndpoints
 
         group.MapGet("/projects", async (HttpContext http, ProcurementAccess access, ProcurementDbContext db, int? offset, int? limit, CancellationToken ct) =>
         {
-            var ids = await access.ProjectIds(http.User, ProcurementAction.ProjectRead, ct);
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            var ids = (await access.ProjectIds(http.User, ProcurementAction.ProjectRead, ct))
+                .Union(await access.CreatedProjectIds(actor, ct)).ToArray();
             var query = db.Set<Project>().Where(row => ids.Contains(row.Id));
             var count = await query.CountAsync(ct);
             var items = await query.OrderBy(row => row.Code).ThenBy(row => row.Id)
@@ -55,11 +57,14 @@ internal static class ProcurementEndpoints
 
         group.MapGet("/projects/{id:guid}", async (Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
         {
-            var ids = (await access.ProjectIds(http.User, ProcurementAction.ProjectRead, ct))
-                .Union(await access.ProjectIds(http.User, ProcurementAction.ProjectConfigure, ct)).ToArray();
+            var actor = ProcurementAccess.Subject(http.User)!.Value;
+            var canRead = (await access.ProjectIds(http.User, ProcurementAction.ProjectRead, ct)).Contains(id)
+                || (await access.ProjectIds(http.User, ProcurementAction.ProjectConfigure, ct)).Contains(id)
+                || (await access.CreatedProjectIds(actor, ct)).Contains(id);
+            if (!canRead) return Results.NotFound();
             var canReadPrice = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
-            var item = await db.Set<Project>().Where(row => row.Id == id && ids.Contains(row.Id))
-                .Select(row => new { row.Id, row.Code, row.Name, row.HasNorm, row.ProjectType, row.Version,
+            var item = await db.Set<Project>().Where(row => row.Id == id && row.ArchivedAt == null)
+                .Select(row => new { row.Id, row.Code, row.Name, row.HasNorm, row.ProjectType, row.Version, row.TaxCode, row.Address,
                     ContractAfterVat = canReadPrice ? row.ContractAfterVat : null }).SingleOrDefaultAsync(ct);
             return item is null ? Results.NotFound() : Results.Ok(item);
         });
@@ -183,9 +188,8 @@ internal static class ProcurementEndpoints
             .Distinct().ToArrayAsync(ct);
         if (visible.Length != 1) return Results.NotFound();
         var permitted = visible[0];
-        var asset = await core.Files.Where(file => file.Id == assetId && file.ResourceType == ProcurementApprovalAccess.SignatureResource
-                && file.OwnerId == permitted.ActorId && file.CompanyId == permitted.CompanyId
-                && file.BusinessUnitId == permitted.BusinessUnitId && file.State == "Ready")
+        var asset = await ProcurementApprovalAccess.SignatureFiles(core, permitted.CompanyId, permitted.BusinessUnitId)
+            .Where(file => file.Id == assetId && file.OwnerId == permitted.ActorId)
             .Select(file => new { file.Id, file.ContentType }).SingleOrDefaultAsync(ct);
         return asset is null ? Results.NotFound() : Results.Ok(asset);
     }

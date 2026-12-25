@@ -80,7 +80,7 @@ public sealed class SalesImportTests(CoreFixture f) : IClassFixture<CoreFixture>
         var priorSales = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
         Assert.Equal(6, priorSales.Length);
         await db.Database.MigrateAsync(); await core.Database.MigrateAsync(); await db.Database.MigrateAsync();
-        Assert.Equal(6, (await core.Database.GetAppliedMigrationsAsync()).Count()); Assert.True(before.SequenceEqual((await core.Database.GetAppliedMigrationsAsync()).Take(5)));
+        Assert.Equal(7, (await core.Database.GetAppliedMigrationsAsync()).Count()); Assert.True(before.SequenceEqual((await core.Database.GetAppliedMigrationsAsync()).Take(5)));
         Assert.Equal(priorSales.Concat(["20261223012945_LegacyOptionalRelations", "20261223083742_OpportunityAttachments", "20261224020530_SalesFormDrafts"]),
             await db.Database.GetAppliedMigrationsAsync());
         Assert.False(db.Database.HasPendingModelChanges()); Assert.False(core.Database.HasPendingModelChanges());

@@ -29,6 +29,8 @@ internal static partial class ProcurementModel
     {
         var project = Table<Project>(model, "projects");
         project.Property(row => row.ProjectType).HasMaxLength(24);
+        project.Property(row => row.TaxCode).HasMaxLength(14);
+        project.Property(row => row.Address).HasMaxLength(400);
         project.Property(x => x.Code).HasMaxLength(120);
         project.Property(x => x.Name).HasMaxLength(400);
         project.HasIndex(x => new { x.CompanyId, x.BusinessUnitId, x.Code });

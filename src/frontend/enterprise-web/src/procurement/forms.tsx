@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Alert, Button, Stack, TextField, Typography } from '@mui/material';
 import { useMutation } from '@tanstack/react-query';
 import { previewFile, query, useProcurement, type Choice, type Outcome } from './api';
-import { DecimalField, CommandForm, Pending, Pick, ProcurementIcon, Register, choice, number } from './shared';
+import { DecimalField, CommandForm, FormGrid, Pending, Pick, ProcurementIcon, Register, choice, number } from './shared';
 import { Documents } from './Documents';
 
 export function useParticipants(project: string | undefined, kind: string, proposalId?: string, enabled = true) {
@@ -19,7 +19,8 @@ export function EvidenceField({ project, kind, value, set, label, required = tru
     <Pending loading={evidence.isPending} error={evidence.error}/>
     <Pick label={label} value={value} set={set} choices={evidence.data ?? []} required={required}/>
     {evidence.isSuccess && !evidence.data.length && <Alert severity="info">Chưa có tệp sẵn sàng trong phạm vi này.</Alert>}
-    <Documents project={project} kind={kind} targetId={targetId} selected={set}/>
+    {kind === 'signature' ? <Documents kind="signature" selected={set}/> :
+      <Documents project={project} kind={kind} targetId={targetId} selected={set}/>}
   </>;
 }
 
@@ -44,21 +45,24 @@ export function MaterialLines({ items, lines, change, variant, price, reasons }:
   function update(i: number, fields: Partial<EditLine>) {
     change(lines.map((line, index) => index === i ? { ...line, ...fields } : line));
   }
-  return <Stack gap={1.25}>
-    {lines.map((line, i) => <Stack key={i} direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1} alignItems={{ sm: 'center' }}>
-      <Pick label={'Vật tư ' + (i + 1)} value={line.materialId} set={materialId => update(i, { materialId })} choices={items} required/>
-      <DecimalField size="small" label={'Số lượng ' + (i + 1)} value={line.quantity} change={value => update(i, { quantity: value })}
-        required min={0.00000001} sx={{ maxWidth: { sm: 137 } }}/>
-      {variant === 'proposal' && <>
-        <TextField size="small" label="Ngày cần giao" type="date" value={line.requiredOn} onChange={e => update(i, { requiredOn: e.target.value })} slotProps={{ inputLabel: { shrink: true } }}/>
-        {reasons?.length ? <Pick label={'Lý do ngoài hoặc vượt định mức ' + (i + 1)} value={line.varianceReason}
-          set={varianceReason => update(i, { varianceReason })} all="Chưa chọn lý do"
-          choices={[...new Set([...reasons, line.varianceReason].filter(Boolean))].map(reason => choice(reason, reason))}/> :
-          <TextField size="small" label="Lý do ngoài hoặc vượt định mức" value={line.varianceReason} onChange={e => update(i, { varianceReason: e.target.value })}/>}
-      </>}
-      {price && <DecimalField size="small" label="Đơn giá định mức" value={line.price} change={value => update(i, { price: value })}
-        min={0}/>}
-      {lines.length > 1 && <Button color="error" size="small" onClick={() => change(lines.filter((_, index) => index !== i))}>Bỏ dòng {i + 1}</Button>}
+  return <Stack gap={2}>
+    {lines.map((line, i) => <Stack key={i} gap={1.5} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2 }}>
+      <FormGrid>
+        <Pick label={'Vật tư ' + (i + 1)} value={line.materialId} set={materialId => update(i, { materialId })} choices={items} required/>
+        <DecimalField size="small" label={'Số lượng ' + (i + 1)} value={line.quantity} change={value => update(i, { quantity: value })}
+          required min={0.00000001}/>
+        {variant === 'proposal' && <>
+          <TextField size="small" label="Ngày cần giao" type="date" value={line.requiredOn} onChange={e => update(i, { requiredOn: e.target.value })} slotProps={{ inputLabel: { shrink: true } }}/>
+          {reasons?.length ? <Pick label={'Lý do ngoài hoặc vượt định mức ' + (i + 1)} value={line.varianceReason}
+            set={varianceReason => update(i, { varianceReason })} all="Chưa chọn lý do"
+            choices={[...new Set([...reasons, line.varianceReason].filter(Boolean))].map(reason => choice(reason, reason))}/> :
+            <TextField size="small" label="Lý do ngoài hoặc vượt định mức" value={line.varianceReason} onChange={e => update(i, { varianceReason: e.target.value })}/>}
+        </>}
+        {price && <DecimalField size="small" label="Đơn giá định mức" value={line.price} change={value => update(i, { price: value })}
+          min={0}/>}
+      </FormGrid>
+      {lines.length > 1 && <Button color="error" size="small" sx={{ alignSelf: 'flex-start' }}
+        onClick={() => change(lines.filter((_, index) => index !== i))}>Bỏ dòng {i + 1}</Button>}
     </Stack>)}
     <Button onClick={() => change([...lines, emptyLine()])} sx={{ alignSelf: 'flex-start' }}>Thêm dòng vật tư</Button>
   </Stack>;

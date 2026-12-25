@@ -28,7 +28,7 @@ public static class CoreStorageEndpoints
         });
         core.MapGet("/files", async (FoundationDbContext db, HttpContext ctx) => {
             var a = await Current(db, ctx); var grants = await Grants(db, a.Id);
-            return Results.Ok((await db.Files.Where(f => f.ResourceType == "core-admin").OrderByDescending(f => f.UpdatedAt).Take(500).ToArrayAsync()).Where(f => CorePolicy.CanResource(a, grants, f.CompanyId, f.BusinessUnitId, f.OwnerId, false)).Select(View));
+            return Results.Ok((await db.Files.Where(f => f.ResourceType == "core-admin").OrderByDescending(f => f.UpdatedAt).Take(500).ToArrayAsync()).Where(f => f.CompanyId is Guid company && CorePolicy.CanResource(a, grants, company, f.BusinessUnitId, f.OwnerId, false)).Select(View));
         });
         core.MapPost("/files", async (Guid companyId, Guid? businessUnitId, FoundationDbContext db, IServiceProvider services, HttpContext ctx) => {
             var a = await Current(db, ctx); Demand(CorePolicy.InScope(a, await Grants(db, a.Id), companyId, businessUnitId));
@@ -88,7 +88,7 @@ public static class CoreStorageEndpoints
     private static object View(StoredFile f) => new { f.Id, f.Name, f.ContentType, f.Bytes, f.Sha256, f.State, f.OwnerId, f.CompanyId, f.BusinessUnitId, f.Version, resourceType = "core-admin" };
     private static IObjectStorage ResolveStorage(IServiceProvider services) { try { return services.GetRequiredService<IObjectStorage>(); } catch { throw new CoreFault(503, "Storage runtime chưa được cấu hình hoặc xác minh"); } }
     private static async Task<StoredFile> Authorized(FoundationDbContext db, HttpContext ctx, Guid id)
-    { var f = await db.Files.SingleOrDefaultAsync(f => f.Id == id && f.ResourceType == "core-admin") ?? throw new CoreFault(404, "Không tìm thấy file"); var a = await Current(db, ctx); Demand(CorePolicy.CanResource(a, await Grants(db, a.Id), f.CompanyId, f.BusinessUnitId, f.OwnerId, false)); return f; }
+    { var f = await db.Files.SingleOrDefaultAsync(f => f.Id == id && f.ResourceType == "core-admin") ?? throw new CoreFault(404, "Không tìm thấy file"); var a = await Current(db, ctx); Demand(f.CompanyId is Guid company && CorePolicy.CanResource(a, await Grants(db, a.Id), company, f.BusinessUnitId, f.OwnerId, false)); return f; }
     private static async Task SettingScope(FoundationDbContext db, HttpContext ctx, Guid? company)
     { var a = await Current(db, ctx); if (company is null) Demand(a.Role == "director"); else { Demand(CorePolicy.InScope(a, await Grants(db, a.Id), company.Value, null)); if (!await db.Companies.AnyAsync(c => c.Id == company && c.Active)) throw new CoreFault(400, "Công ty không hợp lệ"); } }
 }
