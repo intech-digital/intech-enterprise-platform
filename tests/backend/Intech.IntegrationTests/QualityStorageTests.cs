@@ -33,7 +33,24 @@ public sealed class QualityStorageTests
             .WithEnvironment("RUSTFS_ACCESS_KEY",key).WithEnvironment("RUSTFS_SECRET_KEY",secret).WithEnvironment("RUSTFS_CONSOLE_ENABLE","false").WithEnvironment("RUSTFS_OBS_LOGGER_LEVEL","error")
             .WithCommand("/data").WithPortBinding(port,9000).WithCreateParameterModifier(p=>{foreach(var b in p.HostConfig!.PortBindings!.Values.SelectMany(x=>x))b.HostIP="127.0.0.1";p.HostConfig.SecurityOpt=["no-new-privileges:true"];p.HostConfig.Memory=1024L*1024*1024;p.HostConfig.NanoCPUs=2000000000;})
             .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r=>r.ForPort(9000).ForPath("/health"))).Build();
-        await provider.StartAsync();var endpoint="http://127.0.0.1:"+port;using var s3=new AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(key,secret),new AmazonS3Config{ServiceURL=endpoint,ForcePathStyle=true,AuthenticationRegion="us-east-1"});var bucket="qa-"+Guid.NewGuid().ToString("N");await s3.PutBucketAsync(bucket);
+        await provider.StartAsync();
+        var endpoint = "http://127.0.0.1:" + port;
+        using var s3 = new AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(key, secret),
+            new AmazonS3Config { ServiceURL = endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
+        var bucket = "qa-" + Guid.NewGuid().ToString("N");
+        // The health endpoint can respond before the object layer accepts S3 operations.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await s3.PutBucketAsync(bucket);
+                break;
+            }
+            catch (AmazonS3Exception error) when (error.StatusCode == HttpStatusCode.ServiceUnavailable && attempt < 39)
+            {
+                await Task.Delay(250);
+            }
+        }
         var bytes="%PDF-1.4\nSynthetic Phase09 private content\n%%EOF"u8.ToArray();var storage=new S3ObjectStorage(s3,bucket);await storage.PutAsync("qa/exact.pdf",new MemoryStream(bytes),"application/pdf",CancellationToken.None);using var copy=new MemoryStream();await storage.CopyToAsync("qa/exact.pdf",copy,CancellationToken.None);Assert.Equal(bytes,copy.ToArray());
         using(var anonymous=new HttpClient()){var r=await anonymous.GetAsync(endpoint+"/"+bucket+"/qa/exact.pdf");Assert.Contains(r.StatusCode,new[]{HttpStatusCode.Forbidden,HttpStatusCode.Unauthorized});}
         var restart=System.Diagnostics.Stopwatch.StartNew();await provider.StopAsync();await provider.StartAsync();
