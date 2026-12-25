@@ -37,22 +37,67 @@ internal static class ProcurementMaterialExports
     private static async Task<IResult> Inventory(Guid id, string? search, string? status, int? offset, int? limit, bool export,
         HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
     {
-        if (search?.Length > 120 || status is not (null or "all" or "low" or "out" or "none" or "ok" or "available")) return Results.BadRequest();
+        if (search?.Length > 120 || status is not (null or "all" or "low" or "out" or "none" or "ok" or "available" or "over-norm" or "not-proposed"))
+            return Results.BadRequest();
         if (!(await access.ProjectIds(http.User, ProcurementAction.InventoryRead, ct)).Contains(id)
             || !(await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct)).Contains(id)
             || export && !(await access.ProjectIds(http.User, ProcurementAction.ReportExport, ct)).Contains(id)) return Results.NotFound();
-        var query = InventoryRows(db, id);
+        var canReadNorm = (await access.ProjectIds(http.User, ProcurementAction.NormRead, ct)).Contains(id);
+        var canReadProposals = (await access.ProjectIds(http.User, ProcurementAction.ProposalRead, ct)).Contains(id);
+        var norms = canReadNorm
+            ? await ProcurementOperationalReports.EffectiveDashboardNorms(db, [id], ct)
+            : [];
+        var approved = Array.Empty<Guid>();
+        var pending = Array.Empty<Guid>();
+        if (canReadProposals)
+        {
+            var proposals = await ProcurementOperationalReports.VisibleProposals(db, db.Set<Proposal>().Where(row => row.RevokedAt == null),
+                [id], id, null, null, null).Take(5001).ToArrayAsync(ct);
+            if (proposals.Length > 5000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
+            var states = await ProcurementOperationalReports.States(db, proposals, ct);
+            approved = proposals.Where(row => states[row.RevisionId].Status == "approved").Select(row => row.RevisionId).ToArray();
+            pending = proposals.Where(row => states[row.RevisionId].Status == "pending").Select(row => row.RevisionId).ToArray();
+        }
+        var stock = InventoryRows(db, id);
+        var budget = db.Set<NormLine>().Where(row => norms.Contains(row.RevisionId));
+        var requests = from line in db.Set<ProposalLine>()
+                       join track in db.Set<PurchaseTracking>() on line.Id equals track.ProposalLineId into matches
+                       from track in matches.DefaultIfEmpty()
+                       where (approved.Contains(line.RevisionId) || pending.Contains(line.RevisionId))
+                           && (track == null || !track.LegacyCancelled)
+                       select new { line.MaterialId, line.RequestedQuantity, line.RevisionId, line.NormQuantity,
+                           DeliveredOn = track == null ? null : track.DeliveredOn };
+        var query = from row in stock
+                    let norm = budget.Where(line => line.MaterialId == row.Id).Sum(line => line.Quantity)
+                    let hasNorm = budget.Any(line => line.MaterialId == row.Id)
+                    let committed = requests.Where(line => line.MaterialId == row.Id && (approved.Contains(line.RevisionId) || line.NormQuantity > 0))
+                        .Sum(line => line.RequestedQuantity ?? 0)
+                    let incoming = requests.Where(line => line.MaterialId == row.Id && approved.Contains(line.RevisionId) && line.DeliveredOn == null)
+                        .Sum(line => line.RequestedQuantity ?? 0)
+                    select new InventoryRow { Id = row.Id, Code = row.Code, Name = row.Name, Unit = row.Unit, Received = row.Received,
+                        Used = row.Used, OnHand = row.OnHand, Threshold = row.Threshold, Available = row.Available, OrderBy = row.OrderBy,
+                        Status = row.Status, Norm = hasNorm ? norm : null, Incoming = canReadProposals ? incoming : null,
+                        Unrequested = canReadProposals && hasNorm ? (row.Available || norm <= committed ? 0 : norm - committed) : null };
+        var scoped = query;
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLowerInvariant();
             query = query.Where(row => row.Code.ToLower().Contains(term) || row.Name.ToLower().Contains(term));
         }
         if (status == "available") query = query.Where(row => row.Available);
+        else if (status == "over-norm") query = query.Where(row => row.Used > row.Norm);
+        else if (status == "not-proposed") query = query.Where(row => row.Unrequested > 0);
         else if (status is not (null or "all")) query = query.Where(row => row.Status == status);
         var ordered = query.OrderBy(row => row.Code).ThenBy(row => row.Id);
         if (!export)
+        {
+            var onSite = await stock.CountAsync(row => row.Status != "none", ct);
+            var low = await stock.CountAsync(row => row.Status == "low", ct);
+            var outOfStock = await stock.CountAsync(row => row.Status == "out", ct);
+            int? unrequested = canReadNorm && canReadProposals ? await scoped.CountAsync(row => row.Unrequested > 0, ct) : null;
             return Results.Ok(new { count = await query.CountAsync(ct), items = await ordered.Skip(Math.Max(0, offset ?? 0))
-                .Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct) });
+                .Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct), summary = new { onSite, low, outOfStock, unrequested } });
+        }
         return await ExportInventory(ordered, ct);
     }
 
@@ -88,9 +133,9 @@ internal static class ProcurementMaterialExports
         var stock = await ordered.Take(2001).ToArrayAsync(ct);
         if (stock.Length > 2000) return Results.BadRequest(new { code = "export_limit_exceeded" });
         List<object?[]> cells = [["TỒN VẬT TƯ TẠI CÔNG TRÌNH"], [], ["Mã hàng", "Nội dung", "ĐVT", "Đã nhận", "Đã dùng", "Còn tại CT",
-            "Ngưỡng cảnh báo", "Hàng có sẵn", "Hạn đặt hàng", "Tình trạng"]];
+            "Ngưỡng cảnh báo", "Hàng có sẵn", "Hạn đặt hàng", "Tình trạng", "Định mức", "Đang về", "Định mức chưa đề xuất"]];
         cells.AddRange(stock.Select(row => new object?[] { row.Code, row.Name, row.Unit, row.Received, row.Used, row.OnHand, row.Threshold,
-            row.Available ? "Có" : "", row.OrderBy, row.Status }));
+            row.Available ? "Có" : "", row.OrderBy, row.Status, row.Norm, row.Incoming, row.Unrequested }));
         return Results.File(ProcurementWorkbook.Write([new("Tồn vật tư", cells)]), ProcurementWorkbook.ContentType, "Ton vat tu.xlsx");
     }
 
@@ -107,5 +152,8 @@ internal static class ProcurementMaterialExports
         public bool Available { get; init; }
         public DateOnly? OrderBy { get; init; }
         public required string Status { get; init; }
+        public decimal? Norm { get; init; }
+        public decimal? Incoming { get; init; }
+        public decimal? Unrequested { get; init; }
     }
 }

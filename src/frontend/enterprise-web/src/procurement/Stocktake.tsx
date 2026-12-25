@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
-import { permits, query, useProcurement, type Project } from './api';
+import { permits, query, useProcurement, type Choice, type Page, type Project } from './api';
 import { Documents } from './Documents';
 import { EvidenceField } from './forms';
-import { CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, number } from './shared';
+import { DetailDrawer, DetailButton, DecimalField, CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 
 const conditions = [choice('tot', 'Còn tốt, dùng được'), choice('cu', 'Đã qua sử dụng'), choice('hong', 'Hỏng / không dùng được')];
@@ -20,20 +20,16 @@ interface StocktakeProject { id: string; code: string; name: string; state: keyo
 
 export function StocktakeProjects() {
   const { company, unit, projectType } = useProcurementContext();
-  const [, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const list = useProcurement<StocktakeProject[]>('/stocktake-register' + query({ companyId: company, unitId: unit, projectType }));
   return <Stack gap={2}>
     <PageHeader title="Kiểm kê kho"/>
     <Section title="Kiểm kê kho cuối dự án · tất cả dự án">
       <Pending loading={list.isPending} error={list.error} retry={() => { void list.refetch(); }}/>
       {list.data && <Register title="Kiểm kê kho cuối dự án" rows={list.data} rowKey={row => row.id}
-        headings={['Dự án', 'Tình trạng', 'Số mã', 'Thu hồi', 'Thanh lý', '']}
-        render={row => [row.name + ' · ' + row.code, row.state ? labels[row.state] : 'Chưa kiểm kê', row.counted, row.recovery, row.disposal,
-          <Button key="open" onClick={() => setParams(current => {
-            const next = new URLSearchParams(current);
-            next.set('project', row.id);
-            return next;
-          })}>Xem dự án này</Button>]}/>}
+        headings={['Dự án', 'Tình trạng', 'Số mã', 'Thu hồi', 'Thanh lý']}
+        render={row => [procLink('/procurement/inventory?' + new URLSearchParams([...params, ['project', row.id]]), row.name + ' · ' + row.code),
+          row.state ? labels[row.state] : 'Chưa kiểm kê', number(row.counted), number(row.recovery), number(row.disposal)]}/>}
     </Section>
   </Stack>;
 }
@@ -49,19 +45,29 @@ export default function Stocktake({ project }: { project: Project }) {
   const [signature, setSignature] = useState('');
   const [selected, setSelected] = useState('');
   const [photoTarget, setPhotoTarget] = useState('');
+  const [adding, add] = useState(false);
+  const [lookUp, setLookUp] = useState('');
+  const [extra, setExtra] = useState('');
   const sheet = inspection.data;
   const lines = sheet?.lines ?? [];
   const complete = lines.filter(row => row.physical != null);
   const rows = lines.filter(row => (!search || (row.code + ' ' + row.name).toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi')))
     && (view === 'all' || (view === 'todo' ? row.physical == null : row.physical != null && row.physical !== row.balance)));
   const editing = sheet && write && (sheet.state === 'draft' || sheet.state === 'rejected');
-  const entry = lines.find(row => row.materialId === selected);
+  const canAdd = editing && permits(project, 'catalog.read', true);
+  const available = useProcurement<Page<Choice & { unit: string }>>(adding && canAdd ? root + '/materials' + query({ search: lookUp, limit: 100 }) : null);
+  const candidates = (available.data?.items ?? []).filter(row => !lines.some(line => line.materialId === row.id));
+  const outside = candidates.find(row => row.id === extra);
+  const entry = lines.find(row => row.materialId === selected) ?? (outside && {
+    materialId: outside.id, code: outside.code ?? '', name: outside.name, unit: outside.unit, balance: 0,
+    physical: null, condition: null, treatment: null, note: null, photos: 0,
+  });
   const photo = lines.find(row => row.materialId === photoTarget);
   const canOpenPhotos = permits(project, 'attachment.read', true) || (editing && permits(project, 'attachment.write', true));
   const request = (action: string, data: object = {}) => ({ path: root + '/stocktake/' + action, body: { expectedVersion: sheet?.version, ...data } });
-  const cells = (line: Line) => [line.code, line.name, line.unit, number(line.balance), number(line.physical),
+  const cells = (line: Line) => [line.code, line.name, line.unit, number(line.balance), number(line.physical), number(line.physical == null ? null : line.physical - line.balance),
     conditions.find(item => item.id === line.condition)?.name, treatments.find(item => item.id === line.treatment)?.name, line.note];
-  const headings = ['Mã hàng', 'Nội dung', 'ĐVT', 'Hệ thống tính', 'SL thực tế', 'Tình trạng', 'Đề xuất xử lý', 'Ghi chú'];
+  const headings = ['Mã hàng', 'Nội dung', 'ĐVT', 'Hệ thống tính', 'SL thực tế', 'Chênh lệch', 'Tình trạng', 'Đề xuất xử lý', 'Ghi chú'];
   const countTreatment = (...values: string[]) => complete.filter(row => (row.physical ?? 0) > 0 && row.treatment && values.includes(row.treatment)).length;
   return <Stack gap={2}>
     <PageHeader title="Kiểm kê kho">{project.name}</PageHeader>
@@ -73,6 +79,7 @@ export default function Stocktake({ project }: { project: Project }) {
       {sheet.reviewNote && <Alert severity="info">Lý do từ chối: {sheet.reviewNote}</Alert>}
       <Stack direction="row" flexWrap="wrap" gap={2}>
         <Typography>Đã kiểm {complete.length}/{lines.length}</Typography>
+        <Typography>Chênh lệch {complete.filter(row => row.physical !== row.balance).length}</Typography>
         <Typography>Thu hồi về kho {countTreatment('thu-hoi')}</Typography>
         <Typography>Đề xuất thanh lý {countTreatment('thanh-ly')}</Typography>
         <Typography>Để lại / trả NCC {countTreatment('de-lai', 'tra-ncc')}</Typography>
@@ -83,18 +90,30 @@ export default function Stocktake({ project }: { project: Project }) {
         <Tab value="all" label="Tất cả"/><Tab value="todo" label="Chưa kiểm xong"/><Tab value="diff" label="Lệch so với hệ thống"/>
       </Tabs>
       <TextField size="small" type="search" label="Tìm mã, tên vật tư" value={search} onChange={event => setSearch(event.target.value)}/>
-      {lines.length ? <Register title="Danh sách kiểm kê" rows={rows} rowKey={row => row.materialId}
+      {canAdd && <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} onClick={() => { add(true); setExtra(''); setSelected(''); }}>
+        Thêm vật tư ngoài danh sách kiểm kê
+      </Button>}
+      {lines.length ? <Register sticky title="Danh sách kiểm kê" rows={rows} rowKey={row => row.materialId}
         headings={[...headings, 'Ảnh', '']}
-        render={row => [...cells(row), canOpenPhotos ? <Button key="photos" onClick={() => setPhotoTarget(row.materialId)}>
-          {row.photos ? `Ảnh (${row.photos})` : 'Ảnh kiểm kê'}</Button> : row.photos,
-          editing ? <Button key="edit" onClick={() => setSelected(row.materialId)}>
-            {row.physical != null ? 'Sửa kiểm kê' : 'Nhập số thực tế'}</Button> : null]}/>
+        render={row => [...cells(row), canOpenPhotos ? <DetailButton key="photos" onClick={() => setPhotoTarget(row.materialId)}>
+          {row.photos ? `Ảnh (${row.photos})` : 'Ảnh kiểm kê'}</DetailButton> : row.photos,
+          editing ? <DetailButton key="edit" onClick={() => setSelected(row.materialId)}>
+            {row.physical != null ? 'Sửa kiểm kê' : 'Nhập số thực tế'}</DetailButton> : null]}/>
         : <Alert severity="info">Chưa có vật tư nào tại công trình. Vật tư đã giao và vật tư ghi ở tab Vật tư công trình sẽ hiện ở đây.</Alert>}
-      {editing && entry && <Entry key={entry.materialId + ':' + sheet.version} root={root} line={entry}
-        version={sheet.version} close={() => setSelected('')}/>}
-      {photo && canOpenPhotos && <Section title={'Ảnh · ' + photo.code}>
-        <Documents key={photo.materialId} project={project.id} kind="stocktake" targetId={photo.materialId} readOnly={!editing}/>
-      </Section>}
+      <DetailDrawer open={Boolean(editing && (entry || adding))} close={() => { setSelected(''); setExtra(''); add(false); }}
+        title={adding ? 'Bổ sung vào biên bản kiểm kê' : entry?.name ?? 'Nhập số thực tế'} subtitle={entry?.code}>
+        {adding && canAdd && <>
+          <TextField size="small" label="Tìm trong danh mục dự án" value={lookUp} onChange={event => { setLookUp(event.target.value); setExtra(''); }}/>
+          <Pending loading={available.isPending} error={available.error}/>
+          <Pick label="Mã chưa có trong biên bản" value={extra} set={setExtra} choices={candidates}/>
+          <Typography variant="body2">Số thực tế chỉ ghi vào biên bản. Hệ thống đối chiếu tồn kho khi lưu.</Typography>
+        </>}
+        {editing && entry && <Entry key={entry.materialId + ':' + sheet.version} root={root} line={entry}
+          version={sheet.version} close={() => { setSelected(''); setExtra(''); add(false); }}/>}
+      </DetailDrawer>
+      <DetailDrawer open={Boolean(photo && canOpenPhotos)} close={() => setPhotoTarget('')} title="Ảnh kiểm kê" subtitle={photo?.name}>
+        {photo && canOpenPhotos && <Documents key={photo.materialId} project={project.id} kind="stocktake" targetId={photo.materialId} readOnly={!editing}/>}
+      </DetailDrawer>
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap" className="no-print">
         {editing && <CommandForm label="Gửi duyệt kiểm kê" disabled={!lines.length || complete.length < lines.length
           || lines.some(row => (row.physical ?? 0) > 0 && row.photos < 1)}
@@ -131,8 +150,11 @@ function Entry({ root, line, version, close }: { root: string; line: Line; versi
   return <CommandForm label="Lưu kiểm kê" disabled={quantity === '' || Number(quantity) < 0 || !condition || !treatment}
     request={() => ({ path: root + '/stocktake/lines/' + line.materialId, method: 'PUT',
       body: { expectedVersion: version, physical: Number(quantity), condition, treatment, note } })} onDone={close}>
-    <TextField label="Số lượng thực tế" type="number" size="small" value={quantity} onChange={event => setQuantity(event.target.value)}
-      slotProps={{ htmlInput: { min: 0, step: 'any' } }}/>
+    <DecimalField label="Số lượng thực tế" size="small" value={quantity} change={value => setQuantity(value)}
+      min={0}/>
+    <Button type="button" variant="outlined" disabled={line.balance < 0} onClick={() => setQuantity(String(line.balance))}>
+      Điền theo số hệ thống ({number(line.balance)})
+    </Button>
     <Pick label="Tình trạng" value={condition} set={setCondition} choices={conditions}/>
     <Pick label="Đề xuất xử lý" value={treatment} set={setTreatment} choices={treatments}/>
     <TextField label="Ghi chú" size="small" value={note} onChange={event => setNote(event.target.value)}/>
