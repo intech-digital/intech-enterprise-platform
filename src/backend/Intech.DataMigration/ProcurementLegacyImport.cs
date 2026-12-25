@@ -1,0 +1,422 @@
+using System.Text.Json;
+using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Core;
+using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using static Intech.DataMigration.ProcurementLegacyFormat;
+
+namespace Intech.DataMigration;
+
+public static class ProcurementLegacyImport
+{
+    private const string Dataset = "legacy-demo";
+    private const string Source = "legacy-procurement-json";
+    private static readonly string[] Companies = ["ISV", "INSTI", "LAB"];
+
+    public sealed record Disposition(string Collection, string Reference, string Status, Guid? TargetId,
+        string? MediaType, int? Bytes, string? FileSha256);
+    public sealed record Result(string MappingVersion, string SourceSha256, bool Preview, bool Replay, Disposition[] Records);
+
+    public static Result Preview(byte[] input)
+    {
+        var snapshot = Read(input);
+        using var db = new ProcurementDbContext(new DbContextOptionsBuilder<ProcurementDbContext>().UseNpgsql().Options);
+        var previewCompanies = Companies.ToDictionary(code => code,
+            code => code == "LAB" ? Id("organization-preview", code) : CoreBootstrap.CompanyId(code));
+        var reconciled = new Projection(db, previewCompanies).Map(snapshot.Entries);
+        return new(MappingVersion, snapshot.Sha256, true, false, snapshot.Entries.Select(row => reconciled[row]).ToArray());
+    }
+
+    public static async Task<Result> Apply(byte[] input, string reviewedSha256, string connectionString, CancellationToken ct = default,
+        bool requireEmpty = false)
+    {
+        var snapshot = Read(input);
+        if (!string.Equals(snapshot.Sha256, reviewedSha256, StringComparison.Ordinal) || !ProcurementSyntheticTarget.Matches(connectionString))
+            throw new InvalidDataException();
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(ct);
+        await using (var proof = new NpgsqlCommand("""
+            SELECT pg_catalog.shobj_description(oid, 'pg_database') FROM pg_catalog.pg_database
+            WHERE datname = pg_catalog.current_database()
+            """, connection))
+        {
+            var targetId = connection.Database["intech_proc_test_".Length..];
+            if (await proof.ExecuteScalarAsync(ct) as string != ProcurementMigrationCli.CommentPrefix + targetId)
+                throw new InvalidOperationException("procurement_target_rejected");
+        }
+        var options = new DbContextOptionsBuilder<ProcurementDbContext>().UseNpgsql(connection,
+            npgsql => npgsql.MigrationsHistoryTable(ProcurementDbContext.HistoryTable, ProcurementDbContext.Schema));
+        await using var db = new ProcurementDbContext(options.Options);
+        await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(904073)", ct);
+        var existing = await db.Set<SourceRecord>().Where(row => row.SourceDataset == Dataset && row.SourceSystem == Source)
+            .ToArrayAsync(ct);
+        if (existing.Length > 0)
+        {
+            if (requireEmpty) throw new InvalidOperationException("procurement_restore_target_not_empty");
+            if (existing.Length != snapshot.Entries.Count(row => row.Collection != "auth") || existing.Any(row => row.Generation != snapshot.Sha256))
+                throw new InvalidOperationException("procurement_snapshot_conflict");
+            var origins = existing.ToDictionary(row => row.ExternalId);
+            var originIds = existing.Select(row => row.Id).ToArray();
+            var links = (await db.Set<SourceLink>().Where(row => originIds.Contains(row.SourceRecordId)).ToArrayAsync(ct))
+                .ToDictionary(link => link.SourceRecordId, link => link.TargetId);
+            return new Result(MappingVersion, snapshot.Sha256, false, true, snapshot.Entries.Select(row =>
+            {
+                var origin = origins.GetValueOrDefault(Reference(row));
+                return Report(row, origin?.Disposition ?? row.Status, origin != null && links.TryGetValue(origin.Id, out var id) ? id : null);
+            }).ToArray());
+        }
+        if (await db.Set<Project>().AnyAsync(ct) || await db.Set<Supplier>().AnyAsync(ct) || await db.Set<Material>().AnyAsync(ct))
+            throw new InvalidOperationException("procurement_target_not_empty");
+
+        var allowed = await core.Companies.Where(row => Companies.Contains(row.Code) && row.Active)
+            .ToDictionaryAsync(row => row.Code, row => row.Id, ct);
+        var map = new Projection(db, allowed);
+        var reconciled = map.Map(snapshot.Entries);
+        foreach (var (entry, report) in reconciled.Where(pair => pair.Key.Collection != "auth"))
+        {
+            var id = Id("source", report.Reference);
+            db.Add(new SourceRecord { Id = id, SourceSystem = Source, SourceDataset = Dataset, Generation = snapshot.Sha256,
+                Collection = report.Collection, ExternalId = report.Reference, SourceVersion = MappingVersion, Disposition = report.Status, ObservedAt = snapshot.ExportedAt });
+            if (report.TargetId is Guid target) db.Add(new SourceLink { SourceRecordId = id, TargetId = target, TargetKind = entry.Collection });
+        }
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new Result(MappingVersion, snapshot.Sha256, false, false, snapshot.Entries.Select(entry => reconciled[entry]).ToArray());
+    }
+
+    private static Guid Id(string type, string key) => SnapshotValidator.StableId(MappingVersion + "/" + type + "/" + key);
+    private static Disposition Report(Entry row, string status, Guid? id = null) =>
+        new(row.Collection, Reference(row), status, id, row.Attachment?.ContentType, row.Attachment?.Length, row.Attachment?.Sha256);
+
+    private sealed class Projection(ProcurementDbContext db, Dictionary<string, Guid> companies)
+    {
+        private readonly Dictionary<string, Project> projects = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Draft> proposals = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, MaterialUnit> units = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Material> materials = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<Supplier>> suppliers = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<(Guid ProjectId, Guid MaterialId), ProjectMaterial> locations = [];
+        private readonly HashSet<(Guid ProjectId, Guid SupplierId)> supply = [];
+        private readonly Dictionary<string, (Guid Revision, Guid Project)> evaluations = new(StringComparer.Ordinal);
+
+        internal Dictionary<Entry, Disposition> Map(Entry[] entries)
+        {
+            var order = new[] { "projects", "suppliers", "proposals", "track", "evals", "stock", "ratings", "cfg" };
+            var result = new Dictionary<Entry, Disposition>();
+            foreach (var collection in order)
+                foreach (var entry in entries.Where(row => row.Collection == collection)) result.Add(entry, Map(entry));
+            foreach (var entry in entries.Where(row => !result.ContainsKey(row))) result.Add(entry, Report(entry, entry.Status));
+            return result;
+        }
+
+        private Disposition Map(Entry source) => source.Collection switch
+        {
+            "projects" => ProjectRecord(source),
+            "suppliers" => SupplierRecord(source),
+            "proposals" => ProposalRecord(source),
+            "track" => TrackingRecord(source),
+            "evals" => EvaluationRecord(source),
+            "stock" => StockPolicyRecord(source),
+            "ratings" => RatingRecord(source),
+            "cfg" when source.Key == "org" => LossReasonRecord(source),
+            "cfg" when source.Key == "bonus" => BonusPolicyRecord(source),
+            _ => Report(source, source.Status)
+        };
+
+        private Disposition ProjectRecord(Entry source)
+        {
+            var row = source.Body;
+            var code = Text(row, "code", 120);
+            var name = Text(row, "name", 400);
+            var company = Text(row, "co", 20);
+            if (code is null || name is null) return Report(source, "invalid_project");
+            company ??= code.StartsWith("IST.", StringComparison.OrdinalIgnoreCase) ? "INSTI" :
+                Companies.FirstOrDefault(candidate => code.StartsWith(candidate + ".", StringComparison.OrdinalIgnoreCase));
+            if (company is null || !companies.TryGetValue(company, out var companyId))
+                return Report(source, "organization_mapping_required");
+            if (projects.Values.Any(item => item.CompanyId == companyId && item.Code.Equals(code, StringComparison.OrdinalIgnoreCase)))
+                return Report(source, "duplicate_project_code");
+            var type = Text(row, "ptype", 24);
+            var project = new Project { Id = Id(source.Collection, source.Key), CompanyId = companyId, Code = code, Name = name,
+                HasNorm = Boolean(row, "hasDM") ?? company != "INSTI",
+                ProjectType = type is "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh" ? type : null,
+                ContractAfterVat = Number(row, "contractVat") is >= 0m and var amount ? amount : null };
+            projects.Add(source.Key, project);
+            db.Add(project);
+            var items = Items(row, "items");
+            if (items.Length == 0) return Report(source, "project_mapped", project.Id);
+            if (items.Length > 2000 || items.Any(item => Text(item, "code", 160) is null || Text(item, "unit", 160) is null ||
+                Number(item, "qty") is not >= 0 || Number(item, "price") is < 0 || Number(item, "amount") is < 0))
+                return Report(source, "project_norm_requires_review", project.Id);
+            var revision = new NormRevision { Id = Id("norm", source.Key), ProjectId = project.Id, Revision = 1,
+                RecordedAt = Timestamp(row, "importedAt") ?? Timestamp(row, "createdAt") };
+            db.Add(revision);
+            for (var i = 0; i < items.Length; i++)
+            {
+                var item = items[i];
+                var material = GetMaterial(Text(item, "code", 160)!, Text(item, "desc", 400), Text(item, "unit", 160)!);
+                LinkMaterial(project.Id, material);
+                db.Add(new NormLine { Id = Id("norm-line", source.Key + "/" + i), RevisionId = revision.Id, Position = i + 1,
+                    MaterialId = material?.Id, MaterialCode = Text(item, "code", 160)!, UnitSnapshot = Text(item, "unit", 160),
+                    Quantity = Number(item, "qty"), ReferencePrice = Number(item, "price"), AmountSnapshot = Number(item, "amount") });
+            }
+            return Report(source, "project_norm_snapshot", project.Id);
+        }
+
+        private Material? GetMaterial(string code, string? description, string unitName)
+        {
+            if (!units.TryGetValue(unitName, out var unit))
+            {
+                var id = Id("unit", unitName.ToUpperInvariant());
+                unit = new MaterialUnit { Id = id, Code = id.ToString("N")[..12], Name = unitName };
+                units.Add(unitName, unit);
+                db.Add(unit);
+            }
+            if (materials.TryGetValue(code, out var current))
+                return current.UnitId == unit.Id ? current : null;
+            var created = new Material { Id = Id("material", code.ToUpperInvariant()), Code = code, Name = description ?? code, UnitId = unit.Id };
+            materials.Add(code, created);
+            db.Add(created);
+            return created;
+        }
+
+        private void LinkMaterial(Guid projectId, Material? material)
+        {
+            if (material is null || locations.ContainsKey((projectId, material.Id))) return;
+            var location = new ProjectMaterial { ProjectId = projectId, MaterialId = material.Id };
+            locations.Add((projectId, material.Id), location);
+            db.Add(location);
+        }
+
+        private Disposition StockPolicyRecord(Entry source)
+        {
+            var projectKey = Text(source.Body, "pid", 400) ?? source.Key;
+            if (!projects.TryGetValue(projectKey, out var project)) return Report(source, "unresolved_stock_project");
+            var items = Field(source.Body, "items");
+            if (items.ValueKind != JsonValueKind.Object) return Report(source, "invalid_stock_policy");
+            var pending = new Dictionary<ProjectMaterial, (bool? Available, DateOnly? OrderBy)>();
+            foreach (var entry in items.EnumerateObject())
+            {
+                if (!entry.Name.StartsWith("C:", StringComparison.Ordinal) || !materials.TryGetValue(entry.Name[2..], out var material) ||
+                    !locations.TryGetValue((project.Id, material.Id), out var location) || pending.ContainsKey(location))
+                    return Report(source, "unresolved_stock_material");
+                var available = Boolean(entry.Value, "avail");
+                var orderBy = Date(entry.Value, "orderBy");
+                if (available is null && orderBy is null) return Report(source, "invalid_stock_policy");
+                pending.Add(location, (available, orderBy));
+            }
+            foreach (var (location, value) in pending)
+            {
+                location.IsAvailableFromStock = value.Available;
+                location.OrderBy = value.OrderBy;
+            }
+            return Report(source, "stock_policy_snapshot", project.Id);
+        }
+
+        private Disposition RatingRecord(Entry source)
+        {
+            var key = Text(source.Body, "evalKey", 400) ?? source.Key;
+            if (!evaluations.TryGetValue(key, out var evaluation) || Text(source.Body, "pid", 400) is not { } pid ||
+                !projects.TryGetValue(pid, out var project) || evaluation.Project != project.Id)
+                return Report(source, "unresolved_rating_evaluation");
+            if (Integer(source.Body, "quality") is not (>= 1 and <= 5) || Integer(source.Body, "schedule") is not (>= 1 and <= 5) ||
+                db.Set<SupplierRating>().Local.Any(row => row.EvaluationRevisionId == evaluation.Revision))
+                return Report(source, "invalid_supplier_rating");
+            db.Add(new SupplierRating { EvaluationRevisionId = evaluation.Revision, Quality = Integer(source.Body, "quality")!.Value,
+                Schedule = Integer(source.Body, "schedule")!.Value, RatedAt = Timestamp(source.Body, "at"), Note = Text(source.Body, "note", 1200) });
+            return Report(source, "supplier_rating_snapshot", evaluation.Revision);
+        }
+
+        private Disposition BonusPolicyRecord(Entry source)
+        {
+            if (Number(source.Body, "rate") is not (>= 0 and <= 100000000) || projects.Count == 0)
+                return Report(source, "invalid_bonus_policy");
+            var rate = Number(source.Body, "rate")!.Value;
+            foreach (var project in projects.Values)
+                db.Add(new BusinessPolicy { Id = Id("bonus", project.Id.ToString("N")), ProjectId = project.Id, Key = "purchase.bonus", Revision = 1,
+                    RecordedAt = Timestamp(source.Body, "updatedAt") ?? DateTimeOffset.UnixEpoch, Settings = JsonSerializer.Serialize(rate) });
+            return Report(source, "bonus_policy_snapshot");
+        }
+
+        private Disposition LossReasonRecord(Entry source)
+        {
+            var reasons = Items(source.Body, "reasons");
+            var ids = reasons.Select(row => Text(row, "id", 120)).ToArray();
+            if (reasons.Length is 0 or > 100 || ids.Any(id => id == null) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+                return Report(source, "organization_reason_mapping_required");
+            var policy = new BusinessPolicy { Id = Id("loss-reasons", source.Key), Key = "legacy.loss-reasons", Revision = 1,
+                RecordedAt = Timestamp(source.Body, "updatedAt") ?? DateTimeOffset.UnixEpoch,
+                Settings = JsonSerializer.Serialize(reasons.Where(row => Boolean(row, "loss") == true).Select(row => Text(row, "id", 120))) };
+            db.Add(policy);
+            return Report(source, "loss_reasons_snapshot_only", policy.Id);
+        }
+
+        private Disposition SupplierRecord(Entry source)
+        {
+            var row = source.Body;
+            var name = Text(row, "name", 400);
+            if (name is null) return Report(source, "invalid_supplier");
+            var supplier = new Supplier { Id = Id(source.Collection, source.Key), Name = name, FullName = Text(row, "fullName", 400) };
+            db.Add(supplier);
+            if (!suppliers.TryGetValue(name, out var matches)) suppliers.Add(name, matches = []);
+            matches.Add(supplier);
+            return Report(source, "supplier_basic_fields", supplier.Id);
+        }
+
+        private Disposition ProposalRecord(Entry source)
+        {
+            var row = source.Body;
+            var pid = Text(row, "projectId", 400);
+            if (pid is null || !projects.TryGetValue(pid, out var project)) return Report(source, "unresolved_project_reference");
+            var items = Items(row, "items");
+            var keys = items.Select(item => Integer(item, "idx")).ToArray();
+            if (items.Length is 0 or > 500 || keys.Any(key => !key.HasValue || key < 0) || keys.Distinct().Count() != keys.Length ||
+                items.Any(item => Text(item, "desc", 600) is null || Text(item, "unit", 160) is null || Number(item, "qty") is not > 0))
+                return Report(source, "invalid_proposal_lines");
+            var sign = Field(row, "sign");
+            var revoked = Field(row, "revoked");
+            var status = revoked.ValueKind == JsonValueKind.Object ? "revoked" : Text(sign, "status", 16);
+            status = status switch { "pending" or "approved" or "rejected" or "revoked" => status,
+                null when sign.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null => "approved", _ => "unresolved" };
+            var proposal = new Proposal { Id = Id(source.Collection, source.Key), ProjectId = project.Id,
+                BusinessNumber = Text(row, "number", 160) ?? Text(row, "code", 160) };
+            var revision = new ProposalRevision { Id = Id("proposal-revision", source.Key), ProposalId = proposal.Id, Revision = 1,
+                SourceNumber = Text(row, "number", 160), BusinessDate = Date(row, "date"), RecordedAt = Timestamp(row, "importedAt"),
+                LegacyState = status, Urgent = Urgent(Text(row, "priority", 40)) };
+            var draft = new Draft(proposal, revision, []);
+            db.AddRange(proposal, revision);
+            for (var i = 0; i < items.Length; i++)
+            {
+                var item = items[i];
+                var idx = keys[i]!.Value;
+                var code = Text(item, "code", 160);
+                var unit = Text(item, "unit", 160)!;
+                var description = Text(item, "desc", 600)!;
+                var material = code is null ? null : GetMaterial(code, description, unit);
+                LinkMaterial(project.Id, material);
+                var line = new ProposalLine { Id = Id("proposal-line", source.Key + "/" + idx), RevisionId = revision.Id,
+                    Position = i + 1, MaterialId = material?.Id, Description = description, UnitSnapshot = unit,
+                    RequestedQuantity = Number(item, "qty"), NormQuantity = Number(item, "qtyDM") is > 0 and var norm ? norm : null,
+                    PriorQuantity = Number(item, "qtyPrior"), RequiredOn = Date(item, "reqDate"), VarianceReason = Text(item, "reason", 200) };
+                db.Add(line);
+                draft.Lines.Add(idx, new LineReference(line, code, Text(item, "tt", 80)));
+            }
+            proposals.Add(source.Key, draft);
+            HistoricRound(source, draft, sign);
+            return Report(source, "proposal_read_only_history", proposal.Id);
+        }
+
+        private void HistoricRound(Entry source, Draft draft, JsonElement sign)
+        {
+            var history = Items(sign, "steps");
+            if (history.Length == 0 || history.Length > 20) return;
+            var round = new ApprovalRound { Id = Id("proposal-round", source.Key), ProposalRevisionId = draft.Revision.Id,
+                Workflow = "legacy_proposal", SubmittedAt = Timestamp(sign, "submittedAt"),
+                ClosedAt = draft.Revision.LegacyState is "approved" or "rejected" ? history.Select(row => Timestamp(row, "at")).Max() : null };
+            db.Add(round);
+            for (var index = 0; index < history.Length; index++)
+            {
+                var item = history[index];
+                var step = new ApprovalStep { Id = Id("proposal-step", source.Key + "/" + index), RoundId = round.Id,
+                    Position = index, RoleSnapshot = Text(item, "label", 120) };
+                db.Add(step);
+                var outcome = Text(item, "status", 16);
+                if (outcome is "approved" or "rejected")
+                {
+                    var actor = Text(item, "key", 400);
+                    db.Add(new ApprovalDecision { StepId = step.Id, Outcome = outcome, RecordedAt = Timestamp(item, "at"),
+                        HistoricalActorReference = actor is null ? null : Id("legacy-staff", actor).ToString("N"), Reason = Text(item, "note", 1000) });
+                }
+            }
+        }
+
+        private Disposition TrackingRecord(Entry source)
+        {
+            var idx = source.Key.LastIndexOf('~');
+            if (idx < 1 || !int.TryParse(source.Key.AsSpan(idx + 1), out var number) ||
+                !proposals.TryGetValue(source.Key[..idx], out var draft) || !draft.Lines.TryGetValue(number, out var reference))
+                return Report(source, "unresolved_tracking_line");
+            var row = source.Body;
+            var line = reference.Line;
+            if (Boolean(row, "cancelled") == true)
+            {
+                db.Add(new PurchaseTracking { ProposalLineId = line.Id, LegacyCancelled = true });
+                return Report(source, "cancelled_tracking_snapshot", line.Id);
+            }
+            db.Add(new PurchaseTracking { ProposalLineId = line.Id, RequestedOn = Date(row, "reqDate"),
+                OrderedOn = Date(row, "poDate"), CommittedOn = Date(row, "commitDate"), PromisedOn = Date(row, "promise"),
+                DeliveredOn = Date(row, "delivered"), QuoteStamped = Boolean(row, "quoteStamped"), InvoiceReceived = Boolean(row, "invoice"),
+                HandedOverAt = Timestamp(row, "handoverAt") });
+            var received = Field(row, "received");
+            if (received.ValueKind != JsonValueKind.Object || Date(row, "delivered") is null)
+                return Report(source, "tracking_snapshot", line.Id);
+            var receipt = new Receipt { Id = Id("receipt", source.Key), ProposalRevisionId = draft.Revision.Id,
+                ConfirmedAt = Timestamp(received, "at"), Note = Text(received, "note", 1200) };
+            db.AddRange(receipt, new ReceiptLine { ReceiptId = receipt.Id, ProposalRevisionId = draft.Revision.Id, ProposalLineId = line.Id });
+            return Report(source, "tracking_receipt_without_asset", line.Id);
+        }
+
+        private Disposition EvaluationRecord(Entry source)
+        {
+            var row = source.Body;
+            var parent = Text(row, "proposalKey", 400);
+            if (parent is null || !proposals.TryGetValue(parent, out var draft))
+                return Report(source, "unresolved_quotation_proposal");
+            var names = Items(row, "suppliers").Select(item => item.ValueKind == JsonValueKind.String ? item.GetString()?.Trim() : null).ToArray();
+            var totals = Items(row, "totals");
+            var chosen = Integer(row, "chosen");
+            if (names.Length is 0 or > 25 || names.Any(name => name is null or { Length: 0 or > 400 }) ||
+                names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length || totals.Length != names.Length ||
+                chosen is null || chosen < -1 || chosen >= names.Length)
+                return Report(source, "invalid_quote_suppliers");
+
+            var entries = Items(row, "items");
+            var mapped = new List<(LineReference Target, JsonElement Item)>();
+            foreach (var item in entries)
+            {
+                var code = Text(item, "code", 160);
+                var tt = Text(item, "tt", 80);
+                var candidates = draft.Lines.Values.Where(line => line.Code == code && (tt == null || line.SourceNumber == tt)).ToArray();
+                if (code is null || candidates.Length != 1 || mapped.Any(pair => pair.Target.Line.Id == candidates[0].Line.Id) ||
+                    Items(item, "prices").Length != names.Length || Number(item, "qty") is not > 0)
+                    return Report(source, "ambiguous_quotation_lines");
+                mapped.Add((candidates[0], item));
+            }
+            if (mapped.Count == 0) return Report(source, "invalid_quotation_lines");
+            var evaluation = new Evaluation { Id = Id(source.Collection, source.Key), ProposalId = draft.Proposal.Id,
+                BusinessNumber = Text(row, "pdgCode", 160) };
+            var revision = new EvaluationRevision { Id = Id("quote-revision", source.Key), EvaluationId = evaluation.Id, Revision = 1,
+                ProposalId = draft.Proposal.Id, ProposalRevisionId = draft.Revision.Id, RecordedAt = Timestamp(row, "importedAt") };
+            db.AddRange(evaluation, revision);
+            evaluations.Add(source.Key, (revision.Id, draft.Proposal.ProjectId));
+            for (var i = 0; i < names.Length; i++)
+            {
+                var name = names[i]!;
+                var possible = suppliers.GetValueOrDefault(name);
+                var total = totals[i];
+                var quote = new SupplierQuote { Id = Id("supplier-quote", source.Key + "/" + i), EvaluationRevisionId = revision.Id,
+                    ProposalRevisionId = draft.Revision.Id, SupplierId = possible?.Count == 1 ? possible[0].Id : null,
+                    Position = i, Selected = chosen == i, Currency = "VND", SupplierSnapshot = name,
+                    Subtotal = Number(total, "sub"), Tax = Number(total, "vat"), Total = Number(total, "total") };
+                db.Add(quote);
+                if (quote.SupplierId is Guid supplier && supply.Add((draft.Proposal.ProjectId, supplier)))
+                    db.Add(new ProjectSupplier { ProjectId = draft.Proposal.ProjectId, SupplierId = supplier });
+                foreach (var (target, item) in mapped)
+                    db.Add(new QuoteLine { QuoteId = quote.Id, ProposalRevisionId = draft.Revision.Id, ProposalLineId = target.Line.Id,
+                        Quantity = Number(item, "qty"), UnitPrice = Amount(Items(item, "prices")[i]) });
+            }
+            return Report(source, "quotation_snapshot_without_approval", evaluation.Id);
+        }
+
+        private static bool? Urgent(string? value) => value is null ? null :
+            value.Contains("cao", StringComparison.OrdinalIgnoreCase) || value.Contains("khẩn", StringComparison.OrdinalIgnoreCase) ||
+            value.Contains("gấp", StringComparison.OrdinalIgnoreCase);
+
+        private sealed record Draft(Proposal Proposal, ProposalRevision Revision, Dictionary<int, LineReference> Lines);
+        private sealed record LineReference(ProposalLine Line, string? Code, string? SourceNumber);
+    }
+}

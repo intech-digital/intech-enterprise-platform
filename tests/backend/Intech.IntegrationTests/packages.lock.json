@@ -600,6 +600,7 @@
         "type": "Project",
         "dependencies": {
           "Intech.Notifications": "[0.1.0, )",
+          "Intech.Procurement": "[0.1.0, )",
           "Intech.Sales": "[0.1.0, )"
         }
       },

@@ -8,6 +8,12 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--procurement-migrate")
+            return ProcurementMigrationCli.Run(Console.In, Console.Out).GetAwaiter().GetResult();
+        if (args.Length == 3 && args[0] is "--procurement-legacy-preview" or "--procurement-legacy-apply")
+            return ProcurementLegacyCli.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
+        if ((args.Length == 3 && args[0] == "--procurement-legacy-backup") || (args.Length == 4 && args[0] == "--procurement-legacy-restore"))
+            return ProcurementLegacyCli.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--packaging") return PackagingCli.Run(args[1]).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--deploy-migrate") return DeploymentCli.Run(args[1]).GetAwaiter().GetResult();
         if (args.Length > 0 && args[0] == "--phase08") return Phase08Cli.Run(args).GetAwaiter().GetResult();

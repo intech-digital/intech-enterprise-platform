@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><ProjectReference Include="../Intech.Procurement/Intech.Procurement.csproj" /></ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Intech.Sales\Intech.Sales.csproj" />
   </ItemGroup>

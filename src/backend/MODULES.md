@@ -26,3 +26,9 @@ Module gọi application contract, không ghi trực tiếp bảng nghiệp vụ
 ## Hiện hành sau Phase09 QA
 
 Phase08.1 đã có generic Legacy importer và restricted approvedsubset vào dedicatedMigrationDB, contextmigration_application additive riêng; API/Worker vẫnkhôngthamchiếuDataMigration. Phase09 authorizedLocalQA đã kiểmprojectreferencegraph8projects khôngcycle, sửa verifiedvalidation/query/accessibility/docsdefects, khôngmicroservices/layer mới. NotificationSalesadapter dùngFoundationDbContext cho set-basedroles/grants, chỉđọcCoreauthority; khôngghiCoreidentityhoặcmigrateCoretables. ERP07DEFERRED; Phase10NOTSTARTED. Những đoạnWorkeridle/khôngPhase09/mapperincomplete ởbaseline lịch sử khôngphảnánhscope hiện tại.
+
+## Procurement — PROC-P02
+
+`Intech.Procurement` cung cấp domain và persistence PostgreSQL. API đăng ký `ProcurementDbContext`; Worker giữ vai trò hiện có. Context sở hữu schema `procurement` và bảng lịch sử `procurement.__ProcurementMigrationsHistory`. Company, BU, actor và asset tham chiếu UUID của Core. Kiểm quyền và tồn tại của tham chiếu Core thuộc application boundary, không có FK chéo schema trong migration đầu.
+
+Maintenance CLI có lệnh `--procurement-migrate` cho PostgreSQL synthetic cô lập. Lệnh yêu cầu target receipt qua stdin gồm `host`, `port`, `database`, `targetId` và `password`. Host phải là loopback, tên DB có prefix synthetic dành riêng cho Procurement và khớp marker trong PostgreSQL. Chỉ migration Procurement được áp dụng. CI có thể kiểm tra script bằng `dotnet ef migrations script --idempotent --context ProcurementDbContext --project src/backend/Intech.Procurement --startup-project src/backend/Intech.Api`. Luồng API nghiệp vụ, grant chi tiết, UI và importer dữ liệu thật thuộc các phase sau.
