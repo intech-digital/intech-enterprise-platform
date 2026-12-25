@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Checkbox, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
 import { permits, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, Participant, QuotationWorkbook } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
-import { CommandForm, ExportButton, Pending, Pick, Register, Section, Status, choice, date, money, number } from './shared';
+import { DecimalField, CommandForm, DetailDrawer, ExportButton, Pending, Pick, Register, Section, Status, choice, date, money, number } from './shared';
 import type { ProposalDetail, ProposalLine } from './Proposals';
 
 interface Evaluation { id: string; businessNumber: string | null; revisionId: string; revision: number; version: number }
@@ -11,11 +11,12 @@ interface QuoteCell { quoteId: string; proposalLineId: string; description: stri
 interface QuoteOption { id: string; supplierId: string; supplierSnapshot: string; selected: boolean; subtotal: number; tax: number; total: number;
   shipping: number | null; shippingTaxRate: number | null; termsSnapshot: string | null }
 interface Fee { id?: string; quoteId?: string; description: string; unit: string | null; quantity: number; unitPrice: number | null; taxRate: number; sourceRow: number | null }
+type FeeInput = Omit<Fee, 'quantity' | 'unitPrice' | 'taxRate'> & { quantity: string; unitPrice: string; taxRate: string };
 interface Comparison { quotes: QuoteOption[]; lines: QuoteCell[]; fees: Fee[]; state: string;
   rating: { quality: number; schedule: number; note: string | null } | null;
   rounds: { id: string; submittedAt: string; steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[] }
 interface FormOption { supplierId: string; shipping: string; vat: string; delivery: string; payment: string; warranty: string;
-  prices: Record<string, string>; rates: Record<string, string>; fees: Fee[] }
+  prices: Record<string, string>; rates: Record<string, string>; fees: FeeInput[] }
 interface TrackingEvent { id: string; action: string; recordedAt: string; orderedOn: string | null; promisedOn: string | null; deliveredOn: string | null }
 const blankOption = (): FormOption => ({ supplierId: '', shipping: '', vat: '8', delivery: '', payment: '', warranty: '', prices: {}, rates: {}, fees: [] });
 
@@ -30,7 +31,9 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
     const rates = Object.fromEntries(comparison.lines.filter(line => line.quoteId === quote.id)
       .map(line => [line.proposalLineId, String(line.taxRate ?? 8)]));
     return { supplierId: quote.supplierId, shipping: String(quote.shipping ?? ''), vat: String(quote.shippingTaxRate ?? 8), delivery, payment, warranty, prices, rates,
-      fees: comparison.fees.filter(row => row.quoteId === quote.id) };
+      fees: comparison.fees.filter(row => row.quoteId === quote.id).map(fee => ({
+        ...fee, quantity: String(fee.quantity), unitPrice: String(fee.unitPrice ?? ''), taxRate: String(fee.taxRate),
+      })) };
   }) : [blankOption()]);
   const [selected, choose] = useState(comparison?.quotes.find(quote => quote.selected)?.supplierId ?? '');
   const [lineIds, setLines] = useState(comparison ? [...new Set(comparison.lines.map(line => line.proposalLineId))] : detail.lines.map(line => line.id));
@@ -47,8 +50,8 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
       options: options.map(row => ({
         supplierId: row.supplierId, shipping: row.shipping ? Number(row.shipping) : null, shippingVat: Number(row.vat),
         deliveryTerms: row.delivery, paymentTerms: row.payment, warrantyTerms: row.warranty,
-        fees: row.fees.map(fee => ({ description: fee.description, unit: fee.unit, quantity: fee.quantity, unitPrice: fee.unitPrice,
-          vat: fee.taxRate, sourceRow: fee.sourceRow })),
+        fees: row.fees.map(fee => ({ description: fee.description, unit: fee.unit, quantity: Number(fee.quantity),
+          unitPrice: fee.unitPrice ? Number(fee.unitPrice) : null, vat: Number(fee.taxRate), sourceRow: fee.sourceRow })),
         lines: chosenLines.map(line => ({ proposalLineId: line.id, quantity: Number(quantities[line.id] ?? line.requestedQuantity),
           quantityChangeReason: reasons[line.id] || null, vat: Number(row.rates[line.id] ?? 8),
           unitPrice: row.prices[line.id] ? Number(row.prices[line.id]) : null })),
@@ -60,7 +63,7 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
   return <CommandForm label={existing ? 'Lưu bản sửa báo giá' : 'Lưu bảng so sánh'} request={request}
     disabled={!chosenLines.length || chosenLines.some(line => Number(quantities[line.id] ?? line.requestedQuantity) <= 0 ||
       (Number(quantities[line.id] ?? line.requestedQuantity) !== line.requestedQuantity && !reasons[line.id]?.trim()))
-      || options.some(row => !row.supplierId || row.fees.some(fee => !fee.description.trim() || fee.quantity <= 0))
+      || options.some(row => !row.supplierId || row.fees.some(fee => !fee.description.trim() || Number(fee.quantity) <= 0))
       || new Set(options.map(row => row.supplierId)).size !== options.length
       || Boolean(selected && !options.some(option => option.supplierId === selected))} onDone={done}>
     <Pending error={suppliers.error}/>
@@ -69,8 +72,8 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
       control={<Checkbox checked={lineIds.includes(line.id)} onChange={e => setLines(e.target.checked ? [...lineIds, line.id] : lineIds.filter(item => item !== line.id))}/>}
       label={line.description}/>)}</Stack>
     {chosenLines.map(line => <Stack key={line.id} gap={1} direction={{ xs: 'column', sm: 'row' }}>
-      <TextField size="small" type="number" label={'Lượng báo giá · ' + line.description} value={quantities[line.id] ?? line.requestedQuantity}
-        onChange={e => setQuantities({ ...quantities, [line.id]: e.target.value })} slotProps={{ htmlInput: { min: 0, step: 'any' } }}/>
+      <DecimalField size="small" label={'Lượng báo giá · ' + line.description} value={quantities[line.id] ?? line.requestedQuantity}
+        change={value => setQuantities({ ...quantities, [line.id]: value })} min={0}/>
       {Number(quantities[line.id] ?? line.requestedQuantity) !== line.requestedQuantity && <TextField size="small" required
         label={'Lý do đổi lượng · ' + line.description} value={reasons[line.id] ?? ''} onChange={e => setReasons({ ...reasons, [line.id]: e.target.value })}/>}
     </Stack>)}
@@ -81,18 +84,12 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
         change(i, { supplierId });
       }} choices={suppliers.data?.items ?? []}/>
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap">
-        <TextField size="small" label="Vận chuyển" value={option.shipping} type="number" onChange={e => change(i, { shipping: e.target.value })}/>
-        <TextField size="small" label="VAT % vận chuyển" value={option.vat} type="number" onChange={e => change(i, { vat: e.target.value })}/>
+        <DecimalField size="small" label="Vận chuyển" value={option.shipping} change={value => change(i, { shipping: value })}/>
+        <DecimalField size="small" label="VAT % vận chuyển" value={option.vat} change={value => change(i, { vat: value })}/>
         <TextField size="small" label="Điều kiện giao hàng" value={option.delivery} onChange={e => change(i, { delivery: e.target.value })}/>
         <TextField size="small" label="Điều kiện thanh toán" value={option.payment} onChange={e => change(i, { payment: e.target.value })}/>
         <TextField size="small" label="Bảo hành" value={option.warranty} onChange={e => change(i, { warranty: e.target.value })}/>
       </Stack>
-      {chosenLines.map(line => <Stack key={line.id} direction={{ xs: 'column', sm: 'row' }} gap={1}>
-        <TextField size="small" type="number" value={option.prices[line.id] ?? ''} label={'Đơn giá · ' + line.description}
-          onChange={e => change(i, { prices: { ...option.prices, [line.id]: e.target.value } })}/>
-        <TextField size="small" type="number" label={'VAT % · ' + line.description} value={option.rates[line.id] ?? '8'}
-          onChange={e => change(i, { rates: { ...option.rates, [line.id]: e.target.value } })} slotProps={{ htmlInput: { min: 0, max: 100, step: 'any' } }}/>
-      </Stack>)}
       <QuoteFees fees={option.fees} update={fees => change(i, { fees })}/>
       {options.length > 1 && <Button color="error" onClick={() => {
         if (option.supplierId === selected) choose('');
@@ -100,27 +97,41 @@ function QuoteEditor({ id, project, detail, existing, comparison, done }: {
       }} sx={{ alignSelf: 'flex-start' }}>Bỏ phương án</Button>}
     </Stack>)}
     {options.length < 3 && <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setOptions([...options, blankOption()])}>Thêm phương án</Button>}
+    <Register sticky title="Nhập đơn giá và VAT" rows={chosenLines} rowKey={line => line.id}
+      headings={['Vật tư', 'ĐVT', ...options.map((option, index) => {
+        const name = suppliers.data?.items.find(row => row.id === option.supplierId)?.name;
+        return (name ?? 'Phương án ' + (index + 1)) + (selected && option.supplierId === selected ? ' · Đã chọn' : '');
+      })]}
+      render={line => [line.description, line.unitSnapshot, ...options.map((option, index) => {
+        const label = line.description + (options.length > 1 ? ' · phương án ' + (index + 1) : '');
+        return <Stack gap={.75} sx={{ minWidth: 160, p: .5, bgcolor: selected && option.supplierId === selected ? 'action.selected' : undefined }}>
+          <DecimalField size="small" value={option.prices[line.id] ?? ''} label={'Đơn giá · ' + label}
+            change={value => change(index, { prices: { ...option.prices, [line.id]: value } })} min={0}/>
+          <DecimalField size="small" label={'VAT % · ' + label} value={option.rates[line.id] ?? '8'}
+            change={value => change(index, { rates: { ...option.rates, [line.id]: value } })} min={0} max={100}/>
+        </Stack>;
+      })]}/>
     <Pick label="Nhà cung cấp được chọn" value={selected} set={choose}
       choices={(suppliers.data?.items ?? []).filter(row => options.some(option => option.supplierId === row.id))} all="Chưa quyết định"/>
   </CommandForm>;
 }
 
-function QuoteFees({ fees, update }: { fees: Fee[]; update: (fees: Fee[]) => void }) {
-  function change(index: number, patch: Partial<Fee>) { update(fees.map((fee, i) => i === index ? { ...fee, ...patch } : fee)); }
+function QuoteFees({ fees, update }: { fees: FeeInput[]; update: (fees: FeeInput[]) => void }) {
+  function change(index: number, patch: Partial<FeeInput>) { update(fees.map((fee, i) => i === index ? { ...fee, ...patch } : fee)); }
   return <Stack gap={1}>
     {fees.map((fee, i) => <Stack key={fee.id ?? i} direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1}>
       <TextField size="small" label="Nội dung phí" value={fee.description} onChange={e => change(i, { description: e.target.value })}/>
       <TextField size="small" label="Đơn vị phí" value={fee.unit ?? ''} onChange={e => change(i, { unit: e.target.value })}/>
-      <TextField size="small" label="Số lượng phí" type="number" value={fee.quantity} onChange={e => change(i, { quantity: Number(e.target.value) })}
-        slotProps={{ htmlInput: { min: 0, step: 'any' } }}/>
-      <TextField size="small" label="Đơn giá phí" type="number" value={fee.unitPrice ?? ''}
-        onChange={e => change(i, { unitPrice: e.target.value ? Number(e.target.value) : null })} slotProps={{ htmlInput: { min: 0, step: 'any' } }}/>
-      <TextField size="small" label="VAT phí %" type="number" value={fee.taxRate} onChange={e => change(i, { taxRate: Number(e.target.value) })}
-        slotProps={{ htmlInput: { min: 0, max: 100, step: 'any' } }}/>
+      <DecimalField size="small" label="Số lượng phí" value={fee.quantity} change={quantity => change(i, { quantity })}
+        min={0}/>
+      <DecimalField size="small" label="Đơn giá phí" value={fee.unitPrice}
+        change={unitPrice => change(i, { unitPrice })} min={0}/>
+      <DecimalField size="small" label="VAT phí %" value={fee.taxRate} change={taxRate => change(i, { taxRate })}
+        min={0} max={100}/>
       <Button type="button" onClick={() => update(fees.filter((_, index) => index !== i))}>Bỏ dòng phí</Button>
     </Stack>)}
     {fees.length < 100 && <Button type="button" sx={{ alignSelf: 'flex-start' }}
-      onClick={() => update([...fees, { description: '', unit: null, quantity: 1, unitPrice: null, taxRate: 8, sourceRow: null }])}>Thêm chi phí đi kèm</Button>}
+      onClick={() => update([...fees, { description: '', unit: null, quantity: '1', unitPrice: '', taxRate: '8', sourceRow: null }])}>Thêm chi phí đi kèm</Button>}
   </Stack>;
 }
 
@@ -144,7 +155,10 @@ export function Quotations({ id, data, project, current }: { id: string; data: P
   const canEdit = canWrite && !historical && ['draft', 'rejected'].includes(compare.data?.state ?? '');
   return <Stack gap={2}>
     <Section title="Bảng so sánh nhà cung cấp">
-      <Pending error={register.error ?? compare.error}/>
+      <Pending error={register.error ?? compare.error} retry={() => {
+        if (register.error) void register.refetch();
+        else if (viewed) void compare.refetch();
+      }}/>
       <Pick label="Bảng so sánh" value={selected} set={value => { setSelected(value); setHistorical(''); show(''); }} choices={(register.data?.items ?? []).map((row, i) => choice(row.id, (row.businessNumber ?? 'Bảng ' + (i + 1)) + ' · phiên bản ' + row.revision))}/>
       {evaluation && Boolean(revisions.data?.some(row => row.id !== evaluation.revisionId)) && <Pick label="Lịch sử phiên bản bảng giá"
         value={historical} set={value => { setHistorical(value); show(''); }} all="Phiên bản hiện hành"
@@ -154,9 +168,7 @@ export function Quotations({ id, data, project, current }: { id: string; data: P
         <Register title="So sánh chi phí" rows={compare.data.quotes} rowKey={row => row.id}
           headings={['Nhà cung cấp', 'Vận chuyển', 'Trước thuế', 'VAT', 'Sau thuế', 'Lựa chọn', 'Điều khoản']}
           render={row => [row.supplierSnapshot, money(row.shipping), money(row.subtotal), money(row.tax), money(row.total), row.selected ? 'Được chọn' : '', row.termsSnapshot]}/>
-        <Register title="So sánh từng dòng" rows={compare.data.lines} rowKey={row => row.quoteId + row.proposalLineId}
-          headings={['Vật tư', 'NCC', 'Lượng', 'Đơn giá', 'VAT %']}
-          render={row => [row.description, compare.data?.quotes.find(quote => quote.id === row.quoteId)?.supplierSnapshot, number(row.quantity), money(row.unitPrice), number(row.taxRate)]}/>
+        <QuoteMatrix comparison={compare.data} lines={data.lines}/>
         {compare.data.fees.length > 0 && <Register title="Chi phí đi kèm" rows={compare.data.fees} rowKey={row => row.id!}
           headings={['Nội dung', 'NCC', 'Lượng', 'Đơn giá', 'VAT %', 'Dòng nguồn']}
           render={row => [row.description, compare.data?.quotes.find(quote => quote.id === row.quoteId)?.supplierSnapshot,
@@ -185,17 +197,31 @@ export function Quotations({ id, data, project, current }: { id: string; data: P
         <Participant project={project.id} kind="quotation" proposalId={id} label="Người duyệt báo giá" value={signer} set={sign}/>
       </CommandForm>}
     </Section>
-    {editor === 'import' && canWrite && canRead && <Section title="Nhập XLSX bảng giá">
-      <QuotationWorkbook path={'/proposals/' + id + '/revisions/' + data.revision.id + '/workbooks/quotation'}
-        done={result => { setSelected(result.id); show(''); }}/>
-    </Section>}
-    {editor && editor !== 'import' && canWrite && <Section title={editor === 'edit' ? 'Sửa bảng giá' : 'Lập bảng giá'}>
-      <QuoteEditor key={editor + (evaluation?.revisionId ?? '')} id={id} project={project} detail={data}
-        existing={editor === 'edit' ? evaluation : undefined} comparison={editor === 'edit' ? compare.data : undefined}
-        done={result => { setSelected(result.id); show(''); }}/>
-      <Alert severity="info">Bản đã ký giữ nguyên dữ liệu. Chọn bản nháp hoặc bản bị từ chối để chỉnh sửa.</Alert>
-    </Section>}
+    <DetailDrawer open={Boolean(canWrite && (editor === 'new' || editor === 'edit' && canEdit || editor === 'import' && canRead))}
+      close={() => show('')} wide title={editor === 'import' ? 'Nhập XLSX bảng giá' : editor === 'edit' ? 'Sửa bảng giá' : 'Lập bảng giá'}>
+      {editor === 'import' && canRead && <QuotationWorkbook path={'/proposals/' + id + '/revisions/' + data.revision.id + '/workbooks/quotation'}
+        done={result => { setSelected(result.id); show(''); }}/>}
+      {(editor === 'new' || editor === 'edit' && canEdit) && <QuoteEditor key={editor + (evaluation?.revisionId ?? '')}
+        id={id} project={project} detail={data} existing={editor === 'edit' ? evaluation : undefined}
+        comparison={editor === 'edit' ? compare.data : undefined} done={result => { setSelected(result.id); show(''); }}/>}
+    </DetailDrawer>
   </Stack>;
+}
+
+function QuoteMatrix({ comparison, lines }: { comparison: Comparison; lines: ProposalLine[] }) {
+  const prices = new Map(comparison.lines.map(row => [row.proposalLineId + ':' + row.quoteId, row]));
+  const included = new Set(comparison.lines.map(row => row.proposalLineId));
+  return <Register sticky title="So sánh từng dòng" rows={lines.filter(row => included.has(row.id))} rowKey={row => row.id}
+    headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lượng đề xuất', ...comparison.quotes.map(row => row.supplierSnapshot + (row.selected ? ' · Đã chọn' : ''))]}
+    render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), ...comparison.quotes.map(quote => {
+      const cell = prices.get(row.id + ':' + quote.id);
+      return cell && <Box sx={{ p: 1, borderRadius: 1, bgcolor: quote.selected ? 'success.light' : undefined,
+        color: quote.selected ? 'success.contrastText' : undefined, minWidth: 125 }}>
+        <Typography variant="body2" fontWeight={700}>{money(cell.unitPrice)}</Typography>
+        <Typography variant="caption">{number(cell.quantity)} · VAT {number(cell.taxRate)}%</Typography>
+        {cell.quantityChangeReason && <Typography variant="caption" display="block">{cell.quantityChangeReason}</Typography>}
+      </Box>;
+    })]}/>;
 }
 
 function SupplierRating({ evaluation, path }: { evaluation: Evaluation; path: string }) {

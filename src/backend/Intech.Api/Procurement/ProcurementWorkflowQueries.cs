@@ -113,6 +113,7 @@ internal static class ProcurementWorkflowQueries
                                where row.RevisionId == revisionId
                                orderby row.Position
                                select new { row.Id, row.MaterialId, row.Description, row.RequestedQuantity, row.UnitSnapshot,
+                                   Code = db.Set<Material>().Where(material => material.Id == row.MaterialId).Select(material => material.Code).FirstOrDefault(),
                                    row.NormQuantity, row.PriorQuantity, row.RequiredOn, row.VarianceReason,
                                    TrackingVersion = tracking == null ? (long?)null : tracking.Version,
                                    OrderedOn = tracking == null ? null : tracking.OrderedOn,

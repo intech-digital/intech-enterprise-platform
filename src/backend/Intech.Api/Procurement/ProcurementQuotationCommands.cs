@@ -10,13 +10,14 @@ internal static class ProcurementQuotationCommands
     internal static void MapQuotationCommands(this RouteGroupBuilder group)
     {
         group.MapPost("/projects/{projectId:guid}/suppliers", (Guid projectId, SupplierInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "supplier.register", projectId, input, c => c.ProjectPermission(projectId, ProcurementAction.SupplierWrite), c =>
+            commands.Run(http, "supplier.register", projectId, input, c => c.ProjectPermission(projectId, ProcurementAction.SupplierWrite), async c =>
             {
                 var supplier = new Supplier { Id = Guid.NewGuid(), Name = Text(input.Name, 400) };
                 SaveSupplier(supplier, input);
+                await ValidateSupplier(c, projectId, supplier);
                 c.Db.Add(supplier);
                 c.Db.Add(new ProjectSupplier { ProjectId = projectId, SupplierId = supplier.Id });
-                return Task.FromResult(new CommandOutcome(supplier.Id, Version: 0));
+                return new CommandOutcome(supplier.Id, Version: 0);
             }));
         group.MapPut("/projects/{projectId:guid}/suppliers/{id:guid}", (Guid projectId, Guid id, SupplierUpdateInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "supplier.update", id, new { projectId, input }, c => SupplierPermission(c, projectId, id, true), async c =>
@@ -25,6 +26,7 @@ internal static class ProcurementQuotationCommands
                 var version = c.Advance(supplier, input.ExpectedVersion);
                 var previous = supplier.Name;
                 SaveSupplier(supplier, input.Profile);
+                await ValidateSupplier(c, projectId, supplier);
                 if (previous != supplier.Name && !await c.Db.Set<SupplierAlias>().AnyAsync(row => row.SupplierId == id && row.Name == previous, c.Ct))
                     c.Db.Add(new SupplierAlias { SupplierId = id, Name = previous });
                 return new(id, Version: version);
@@ -57,13 +59,14 @@ internal static class ProcurementQuotationCommands
             if (!string.IsNullOrWhiteSpace(search))
             {
                 if (search.Length > 120) return Results.BadRequest();
-                query = query.Where(row => row.Name.Contains(search)
+                query = query.Where(row => row.Name.Contains(search) || row.FullName != null && row.FullName.Contains(search)
+                    || row.TaxCode != null && row.TaxCode.Contains(search)
                     || db.Set<SupplierAlias>().Any(alias => alias.SupplierId == row.Id && alias.Name.Contains(search)));
             }
             var count = await query.CountAsync(ct);
             var items = await query.OrderBy(row => row.Name).ThenBy(row => row.Id)
                 .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100))
-                .Select(row => new { row.Id, row.Name, row.FullName, row.Version }).ToArrayAsync(ct);
+                .Select(row => new { row.Id, row.Name, row.FullName, row.Version, row.TaxCode, row.Address }).ToArrayAsync(ct);
             return Results.Ok(new { count, items });
         });
         group.MapPost("/proposals/{id:guid}/evaluations", (Guid id, QuoteInput input, HttpContext http, ProcurementCommands commands) =>
@@ -109,6 +112,19 @@ internal static class ProcurementQuotationCommands
                     Quality = input.Quality, Schedule = input.Schedule, Note = OptionalText(input.Note, 1200) });
                 return new(revision.Id);
             }));
+    }
+
+    private static async Task ValidateSupplier(ProcurementCommandContext c, Guid projectId, Supplier supplier)
+    {
+        var name = supplier.Name.ToLowerInvariant();
+        var tax = supplier.TaxCode?.ToLowerInvariant();
+        var duplicate = await (from link in c.Db.Set<ProjectSupplier>()
+                               join row in c.Db.Set<Supplier>() on link.SupplierId equals row.Id
+                               where link.ProjectId == projectId && row.Id != supplier.Id
+                                   && (row.Name.ToLower() == name || tax != null && row.TaxCode != null && row.TaxCode.ToLower() == tax
+                                       || c.Db.Set<SupplierAlias>().Any(alias => alias.SupplierId == row.Id && alias.Name.ToLower() == name))
+                               select row.Id).AnyAsync(c.Ct);
+        Require(!duplicate, "duplicate_supplier", 409);
     }
 
     private static void SaveSupplier(Supplier supplier, SupplierInput input)

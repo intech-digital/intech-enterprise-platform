@@ -13,7 +13,7 @@ internal static class ProcurementSigningTimeline
         string? workflow, int? offset, HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core,
         TimeProvider clock, CancellationToken ct)
     {
-        if (view is not (null or "open" or "mine" or "done") || workflow?.Length > 40
+        if (view is not (null or "open" or "mine" or "done" or "submitted" or "processed") || workflow?.Length > 40
             || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
         var actor = ProcurementAccess.Subject(http.User)!.Value;
         var projects = await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct);
@@ -39,7 +39,7 @@ internal static class ProcurementSigningTimeline
                             select new { line.RevisionId, proposal.ProjectId };
         var query = rounds.Where(row => row.SubmittedAt.HasValue && row.SubmittedBy.HasValue && (workflow == null || row.Workflow == workflow)
             && !rounds.Any(next => next.PreviousRoundId == row.Id && next.Workflow == row.Workflow)
-            && (view == "done" ? row.ClosedAt >= recent : row.ClosedAt == null)
+            && (view == "submitted" || view == "processed" || (view == "done" ? row.ClosedAt >= recent : row.ClosedAt == null))
             && (row.ProposalRevisionId.HasValue && db.Set<ProposalRevision>().Any(rev => rev.Id == row.ProposalRevisionId && proposalAccess.Any(root => root.Id == rev.ProposalId))
                 || row.EvaluationRevisionId.HasValue && db.Set<EvaluationRevision>().Any(rev => rev.Id == row.EvaluationRevisionId && quoteAccess.Any(root => root.Id == rev.ProposalId))
                 || row.NormRevisionId.HasValue && db.Set<NormRevision>().Any(rev => rev.Id == row.NormRevisionId && shown.Contains(rev.ProjectId) && norms.Contains(rev.ProjectId))
@@ -54,6 +54,9 @@ internal static class ProcurementSigningTimeline
                 && !steps.Any(prior => prior.RoundId == round.Id && prior.Position < step.Position
                     && !decisions.Any(decision => decision.StepId == prior.Id && decision.Outcome == "approved" && decision.ActorId == prior.AssigneeId))));
 
+        if (view == "submitted") query = query.Where(round => round.SubmittedBy == actor);
+        if (view == "processed") query = query.Where(round => steps.Any(step => step.RoundId == round.Id
+            && decisions.Any(decision => decision.StepId == step.Id && decision.ActorId == actor)));
         var count = await query.CountAsync(ct);
         var active = await query.OrderBy(row => row.ClosedAt).ThenBy(row => row.SubmittedAt).ThenBy(row => row.Id)
             .Skip(Math.Max(0, offset ?? 0)).Take(25).ToArrayAsync(ct);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Stack, Tab, Tabs, Typography } from '@mui/material';
+import { Box, Stack, Step, StepLabel, Stepper, Tab, Tabs, Typography } from '@mui/material';
 import { query, useProcurement, type Page } from './api';
-import { choice, date, Pagination, Pending, Pick, procLink, Register, Section } from './shared';
+import { choice, date, Pagination, Pending, Pick, procLink, Register, Section, Status } from './shared';
 import { useProcurementContext } from './Workspace';
 
 const kinds = {
@@ -19,44 +19,49 @@ interface SigningRound {
   steps: { position: number; role: string | null; name: string | null; outcome: string | null; at: string | null; current: boolean }[];
 }
 
-export default function SigningTimeline() {
+export default function SigningTimeline({ history }: { history?: 'submitted' | 'processed' } = {}) {
   const { project, company, unit, projectType } = useProcurementContext();
   const [view, setView] = useState('open');
   const [workflow, setWorkflow] = useState('');
   const [offset, page] = useState(0);
-  const [open, openRound] = useState('');
   const rounds = useProcurement<Page<SigningRound>>('/reports/signing-timeline' + query({
-    view, workflow, offset, projectId: project?.id, companyId: company, unitId: unit, projectType,
+    view: history ?? view, workflow, offset, projectId: project?.id, companyId: company, unitId: unit, projectType,
   }));
-  const active = rounds.data?.items.find(row => row.id === open);
-  return <Section title="Timeline trình ký">
-    <Tabs value={view} onChange={(_, value: string) => { setView(value); setWorkflow(''); page(0); openRound(''); }}
+  return <Section title={history === 'processed' ? 'Hồ sơ tôi đã xử lý' : history === 'submitted' ? 'Hồ sơ tôi đã trình' : 'Timeline trình ký'}>
+    {!history && <Tabs value={view} onChange={(_, value: string) => { setView(value); setWorkflow(''); page(0); }}
       aria-label="Timeline trình ký" variant="scrollable" scrollButtons="auto">
       <Tab value="open" label="Đang trình ký"/><Tab value="mine" label="Chờ tôi ký"/><Tab value="done" label="Đã xong 7 ngày"/>
-    </Tabs>
-    <Pick label="Loại" value={workflow} set={value => { setWorkflow(value); page(0); openRound(''); }}
+    </Tabs>}
+    <Pick label="Loại" value={workflow} set={value => { setWorkflow(value); page(0); }}
       choices={Object.entries(kinds).map(([id, label]) => choice(id, label))} all="Tất cả"/>
     <Pending loading={rounds.isPending} error={rounds.error} retry={() => void rounds.refetch()}/>
     {rounds.data && <>
       <Register title="Timeline trình ký" rows={rounds.data.items} rowKey={row => row.id}
-        headings={['Loại', 'Người lập', 'Ngày trình', 'Người ký hiện tại', '']}
+        headings={['Loại', 'Người lập', 'Ngày trình', 'Các bước ký', '']}
         render={row => [
-          <button key="round" type="button" onClick={() => openRound(open === row.id ? '' : row.id)} aria-expanded={open === row.id}>
-            {kinds[row.workflow] ?? row.workflow}
-          </button>,
-          row.author ?? '—', date(row.submittedAt), row.steps.find(step => step.current)?.name ?? (row.closedAt ? 'Đã xong' : '—'),
+          kinds[row.workflow] ?? row.workflow,
+          row.author ?? '—', date(row.submittedAt), <SigningSteps round={row}/>,
           row.mine && !row.closedAt ? procLink('/procurement/approvals' + query({ round: row.id, project: project?.id }),
             'Xem bước ký') : null,
         ]}/>
       <Pagination count={rounds.data.count} offset={offset} change={page}/>
     </>}
-    {active && <Stack gap={1}>
-      <Typography variant="subtitle2">{kinds[active.workflow]} · Người lập {active.author ?? '—'}</Typography>
-      <Register title="Các bước trình ký" rows={active.steps} rowKey={row => String(row.position)}
-        headings={['Bước ký', 'Người ký', 'Trạng thái', 'Ngày ký']}
-        render={row => [row.role ?? `Người ký ${row.position + 1}`, row.name ?? '—',
-          row.outcome === 'approved' ? 'Đã duyệt' : row.outcome === 'rejected' ? 'Trả lại' : row.current ? 'Đang chờ' : 'Chờ',
-          date(row.at)]}/>
-    </Stack>}
   </Section>;
+}
+
+function SigningSteps({ round }: { round: SigningRound }) {
+  return <Box sx={{ minWidth: round.steps.length * 155 }}>
+    <Stepper alternativeLabel activeStep={round.steps.findIndex(step => step.current)} aria-label="Các bước trình ký">
+      {round.steps.map(step => <Step key={step.position} completed={step.outcome === 'approved'}>
+        <StepLabel error={step.outcome === 'rejected'}>
+          {step.role ?? `Người ký ${step.position + 1}`}
+          <Stack alignItems="center" gap={.5}>
+            <Typography variant="body2">{step.name ?? 'Chưa có người ký'}</Typography>
+            <Status value={step.outcome ?? (step.current ? 'Đến lượt ký' : round.closedAt ? 'Chưa ký' : 'Chờ đến lượt')}/>
+            {step.at && <Typography variant="caption">{new Date(step.at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</Typography>}
+          </Stack>
+        </StepLabel>
+      </Step>)}
+    </Stepper>
+  </Box>;
 }

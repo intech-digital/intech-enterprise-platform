@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Alert, Button, Stack, TextField } from '@mui/material';
+import { Alert, Button, Stack, Tabs, Tab, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Choice, type Page, type Project } from './api';
-import { CommandForm, PageHeader, Pagination, Pending, Pick, Register, Section, date, money, number } from './shared';
+import { DetailDrawer, DetailButton, CommandForm, PageHeader, Pagination, Pending, Pick, Register, Section, date, money, number } from './shared';
 import { useProcurementContext } from './Workspace';
 
 interface Supplier extends Choice { fullName: string | null; taxCode: string | null; address: string | null; bankAccount: string | null; bank: string | null; version: number }
@@ -30,6 +30,7 @@ export default function Suppliers() {
   const [offset, page] = useState(0);
   const [active, choose] = useState<{ projectId: string; supplier: string } | null>(null);
   const [create, adding] = useState(false);
+  const [tab, setTab] = useState('info');
   const canRead = permits(project, 'supplier.read', true);
   const canWrite = permits(project, 'supplier.write', true);
   const base = project ? '/projects/' + project.id + '/suppliers' : null;
@@ -44,29 +45,42 @@ export default function Suppliers() {
   </PageHeader>
     {!project && <Alert severity="info">Chọn công trình để xem nhà cung cấp đã liên kết.</Alert>}
     {project && canRead && <Section title="Danh sách nhà cung cấp">
-      <TextField label="Tìm tên hoặc tên cũ" size="small" value={search} onChange={e => { setSearch(e.target.value); page(0); }}/>
+      <TextField label="Tìm tên, tên cũ hoặc mã số thuế" size="small" value={search} onChange={e => { setSearch(e.target.value); page(0); }}/>
       <Pending loading={rows.isPending} error={rows.error}/>
       {rows.data && <><Register title="Nhà cung cấp" rows={rows.data.items} rowKey={row => row.id}
-        headings={['Tên giao dịch', 'Tên pháp lý', 'Thông tin']}
-        render={row => [row.name, row.fullName, <Button key="detail" onClick={() => { choose({ projectId: project.id, supplier: row.id }); adding(false); }}>Xem hồ sơ</Button>]}/>
+        headings={['Tên giao dịch', 'Tên pháp lý', 'Mã số thuế', 'Địa chỉ', 'Thông tin']}
+        render={row => [row.name, row.fullName, row.taxCode, row.address, <DetailButton key="detail" onClick={() => {
+          choose({ projectId: project.id, supplier: row.id }); adding(false); setTab('info');
+        }}>Xem hồ sơ</DetailButton>]}/>
         <Pagination offset={offset} count={rows.data.count} change={page}/></>}
     </Section>}
-    {project && create && canWrite && <Section title="Nhà cung cấp mới"><SupplierForm key={project.id} project={project}
-      after={id => { choose({ projectId: project.id, supplier: id }); adding(false); }}/></Section>}
-    {detail.error && <Pending error={detail.error}/>}
-    {project && detail.data && !create && <Section title={detail.data.supplier.name}>
-      <Register title="Hồ sơ nhà cung cấp" rows={[detail.data]} rowKey={row => row.supplier.id}
+    <DetailDrawer open={Boolean(project && create && canWrite)} close={() => adding(false)} title="Nhà cung cấp mới">
+      {project && create && <SupplierForm key={project.id} project={project}
+      after={id => { choose({ projectId: project.id, supplier: id }); adding(false); setTab('info'); }}/>}
+    </DetailDrawer>
+    <DetailDrawer open={Boolean(project && active?.projectId === project.id && !create)} close={() => choose(null)}
+      title={detail.data?.supplier.name ?? 'Hồ sơ nhà cung cấp'} subtitle={project?.name} wide>
+      <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
+    {project && detail.data && !create && <>
+      <Tabs value={tab} onChange={(_, value: string) => setTab(value)} variant="scrollable" aria-label="Hồ sơ nhà cung cấp">
+        <Tab label="Thông tin" value="info"/><Tab label="Đánh giá" value="ratings"/>
+        {['payment.read', 'price.read', 'report.read'].every(action => permits(project, action, true)) && <Tab label="Giao dịch và công nợ" value="history"/>}
+        {canWrite && <Tab label="Chỉnh sửa" value="edit"/>}
+      </Tabs>
+      {tab === 'info' && <Register title="Hồ sơ nhà cung cấp" rows={[detail.data]} rowKey={row => row.supplier.id}
         headings={['Tên pháp lý', 'Mã số thuế', 'Địa chỉ', 'Tên cũ', 'Ngân hàng']}
-        render={row => [row.supplier.fullName, row.supplier.taxCode, row.supplier.address, row.aliases.join(', '), row.supplier.bank]}/>
-      {canWrite && <SupplierForm key={detail.data.supplier.id + ':' + detail.data.supplier.version} project={project} existing={detail.data.supplier}/>}
-      {destinations.length > 0 && <LinkSupplier key={project.id + ':' + detail.data.supplier.id}
+        render={row => [row.supplier.fullName, row.supplier.taxCode, row.supplier.address, row.aliases.join(', '), row.supplier.bank]}/>}
+      {tab === 'edit' && canWrite && <SupplierForm key={detail.data.supplier.id + ':' + detail.data.supplier.version} project={project} existing={detail.data.supplier} after={() => setTab('info')}/>}
+      {tab === 'info' && destinations.length > 0 && <LinkSupplier key={project.id + ':' + detail.data.supplier.id}
         source={project.id} supplier={detail.data.supplier.id} destinations={destinations}/>}
-      {detail.data.ratings.length > 0 && <Register title="Đánh giá nhà cung cấp" rows={detail.data.ratings} rowKey={row => row.evaluationRevisionId}
+      {tab === 'ratings' && <Typography variant="body2">{detail.data.ratings.length} lượt đánh giá trong hồ sơ</Typography>}
+      {tab === 'ratings' && <Register title="Đánh giá nhà cung cấp" rows={detail.data.ratings} rowKey={row => row.evaluationRevisionId}
         headings={['Đề xuất', 'Ngày đánh giá', 'Chất lượng / 5', 'Tiến độ / 5', 'Nhận xét']}
         render={row => [row.businessNumber, date(row.ratedAt), row.quality, row.schedule, row.note]}/>}
-      {['payment.read', 'price.read', 'report.read'].every(action => permits(project, action, true)) &&
+      {tab === 'history' && ['payment.read', 'price.read', 'report.read'].every(action => permits(project, action, true)) &&
         <Purchases key={project.id + ':' + detail.data.supplier.id} project={project} supplier={detail.data.supplier.id}/>}
-    </Section>}
+    </>}
+    </DetailDrawer>
   </Stack>;
 }
 

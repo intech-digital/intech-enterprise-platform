@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Alert, Button, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import SigningTimeline from './SigningTimeline';
+import { permits } from './api';
 import { query, useProcurement, type Page } from './api';
 import { EvidenceField } from './forms';
-import { CommandForm, PageHeader, Pending, Register, Section, date, procLink } from './shared';
+import { CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 
 interface Task { roundId: string; stepId: string; revisionId: string; workflow: string; version: number; position: number; roleSnapshot: string;
@@ -47,27 +49,52 @@ function Sign({ task }: { task: Task }) {
 
 export default function Approvals() {
   const { project, projects, company, unit, projectType, workspace } = useProcurementContext();
-  const [params] = useSearchParams();
-  const [open, setOpen] = useState('');
+  const [params, setParams] = useSearchParams();
+  const [workflow, setWorkflow] = useState('');
+  const [tab, setTab] = useState<'pending' | 'submitted' | 'processed'>('pending');
+  const [search, setSearch] = useState('');
+  function setRound(round: string) {
+    const next = new URLSearchParams(params);
+    if (round) next.set('round', round); else next.delete('round');
+    setParams(next, { replace: true });
+  }
+  const [offset, setOffset] = useState(0);
+  const canReadHistory = (project ? [project] : projects).some(row => permits(row, 'report.read', true));
   const tasks = useProcurement<Page<Task>>('/approval-inbox' + query({ projectId: project?.id, companyId: company, unitId: unit, projectType }));
-  const active = tasks.data?.items.find(task => task.roundId === (open || params.get('round')));
-  const name = new Map(workspace.projects.map(row => [row.id, row.code]));
-  const queue = [
-    { title: 'Đề xuất vật tư cần tôi duyệt', matches: (task: Task) => task.workflow === 'proposal' },
-    { title: 'Phiếu so sánh NCC cần tôi duyệt', matches: (task: Task) => task.workflow === 'evaluation' },
-    { title: 'Hồ sơ khác chờ tôi ký', matches: (task: Task) => task.workflow !== 'proposal' && task.workflow !== 'evaluation' },
-  ];
-  return <Stack gap={2}><PageHeader title="Ký duyệt">Các bước đã đến lượt bạn.</PageHeader>
+  const active = tasks.data?.items.find(task => task.roundId === params.get('round'));
+  const name = new Map(workspace.projects.map(row => [row.id, row.code + ' · ' + row.name]));
+  const rows = (tasks.data?.items ?? []).filter(task => (!workflow || task.workflow === workflow) &&
+    [names[task.workflow], task.roleSnapshot, ...task.projectIds.map(id => name.get(id))].join(' ').toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
+  return <Stack gap={2}><PageHeader title="Ký duyệt">{tasks.data ? tasks.data.count + ' hồ sơ đã đến lượt bạn' : undefined}</PageHeader>
+    {canReadHistory && <Tabs value={tab} onChange={(_, value: typeof tab) => { setTab(value); setRound(''); }} aria-label="Hồ sơ ký duyệt" variant="scrollable">
+      <Tab value="pending" label="Cần tôi ký"/><Tab value="submitted" label="Tôi đã trình"/><Tab value="processed" label="Đã xử lý"/>
+    </Tabs>}
+    {canReadHistory && tab !== 'pending' ? <SigningTimeline key={tab} history={tab}/> : <>
     <Pending loading={tasks.isPending} error={tasks.error} retry={() => void tasks.refetch()}/>
-    {tasks.data && queue.map(item => <Section key={item.title} title={item.title}>
-      <Register title={item.title} rows={tasks.data.items.filter(item.matches)} rowKey={row => row.roundId}
-        headings={['Nghiệp vụ', 'Công trình', 'Vai trò', 'Ngày trình', 'Thao tác']}
-        render={row => [names[row.workflow] ?? row.workflow, row.projectIds.map(id => name.get(id) ?? id).join(', '),
-          row.roleSnapshot ?? 'Bước ' + (row.position + 1), date(row.submittedAt),
-          <Button key="open" onClick={() => setOpen(row.roundId)}>Xem bước ký</Button>]}/>
-    </Section>)}
+    {tasks.data && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', xl: 'minmax(0, 1.15fr) minmax(0, 1fr)' }, gap: 2, alignItems: 'start' }}>
+      <Section title="Cần tôi ký">
+        <TextField size="small" type="search" label="Tìm nghiệp vụ, dự án hoặc vai trò" value={search} onChange={event => { setSearch(event.target.value); setOffset(0); }}/>
+        <Pick label="Loại hồ sơ" value={workflow} set={value => { setWorkflow(value); setOffset(0); }} choices={Object.entries(names).map(([id, label]) => choice(id, label))} all="Tất cả"/>
+        <Register title="Hồ sơ cần tôi ký" rows={rows.slice(offset, offset + 25)} rowKey={row => row.roundId}
+          headings={['Nghiệp vụ', 'Dự án', 'Vai trò', 'Ngày trình']}
+          render={row => [<Button size="small" aria-label={'Xem bước ký · ' + (names[row.workflow] ?? row.workflow)}
+            aria-pressed={active?.roundId === row.roundId} onClick={() => setRound(row.roundId)}>
+            {names[row.workflow] ?? row.workflow}</Button>, row.projectIds.map(id => name.get(id)).filter(Boolean).join(', '),
+            row.roleSnapshot ?? 'Bước ' + (row.position + 1), date(row.submittedAt)]}/>
+        {rows.length > 25 && <Stack direction="row" gap={1}>
+          <Button disabled={offset === 0} onClick={() => { setRound(''); setOffset(Math.max(0, offset - 25)); }}>Trang trước</Button>
+          <Button disabled={offset + 25 >= rows.length} onClick={() => { setRound(''); setOffset(offset + 25); }}>Trang sau</Button>
+        </Stack>}
+      </Section>
+      <Section title={active ? names[active.workflow] ?? 'Xử lý bước ký' : 'Chi tiết hồ sơ'}>
+        {active ? <>
+          <Typography variant="body2" color="text.secondary">{active.roleSnapshot} · Trình ngày {date(active.submittedAt)}</Typography>
+          <Sign key={active.roundId + ':' + active.version} task={active}/>
+        </> : <Typography variant="body2" color="text.secondary">Chọn một hồ sơ để xem và ký duyệt.</Typography>}
+      </Section>
+    </Box>}
     {!projects.length && <Typography color="text.secondary">Tài khoản chưa có dự án được cấp quyền.</Typography>}
     {params.get('round') && tasks.isSuccess && !active && <Alert severity="info">Bước ký đã kết thúc hoặc không còn trong phạm vi hiện tại.</Alert>}
-    {active && <Section title={names[active.workflow] ?? 'Xử lý bước ký'}><Sign key={active.roundId + ':' + active.version} task={active}/></Section>}
+    </>}
   </Stack>;
 }
