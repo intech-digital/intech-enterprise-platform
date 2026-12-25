@@ -8,6 +8,16 @@ const icons = {
   inventory: 'M3 7h18v13H3zM5 3h14l2 4M9 11h6',
   finance: 'M3 6h18v13H3zM3 10h18M7 15h4',
   chart: 'M4 20h16M6 16v-5m6 5V8m6 8V4',
+  document: 'M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h6',
+  edit: 'm4 17 11-11 3 3L7 20H4v-3m11-11 2-2a2 2 0 0 1 3 3l-2 2M12 20h8',
+  timeline: 'M5 6h6m2 6h6M7 18h6M5 5v2m8 4v2m-6 4v2',
+  compare: 'M3 5h18v14H3zM12 5v14M6 9h3m6 0h3M6 14h3m6 0h3',
+  import: 'M12 16V4m-4 8 4 4 4-4M4 16v4h16v-4',
+  books: 'M4 4h4v16H4zm7 0h4v16h-4zm6 1 3-1 3 15-3 1z',
+  key: 'M15.5 14a4.5 4.5 0 1 0-4.3-6L4 15v5h5v-3h3v-3zM16 9h.01',
+  people: 'M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m14-6a4 4 0 0 1 4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0m4-4a4 4 0 0 1 0 8',
+  signature: 'M3 18c3 0 7-6 7-11 0-5-4-3-4 3 0 4 2 8 5 8 2 0 2-3 4-3 1 0 0 3 2 3h4M3 21h18',
+  settings: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
 };
 
 export interface ProcurementScreen {
@@ -34,13 +44,13 @@ const menu: { title: string; items: Entry[] }[] = [
       screen('de-xuat-dm', 'Đề xuất định mức', '/projects', icons.list, ['norm.read', 'norm.write', 'norm.price'], { view: 'norm-request' })),
   ] },
   { title: 'Mua hàng', items: [
-    screen('lap-de-xuat', 'Lập đề xuất', '/proposals', icons.list, ['proposal.write'], { view: 'mine' }),
+    screen('lap-de-xuat', 'Lập đề xuất', '/proposals', icons.edit, ['proposal.write'], { view: 'mine' }),
     group('Mua hàng', icons.list,
       screen('de-xuat', 'Kiểm soát đề xuất MH', '/proposals', icons.list, ['proposal.read'], { view: 'control' }),
-      screen('ncc', 'So sánh nhà cung cấp', '/proposals', icons.list, ['evaluation.read', 'evaluation.write'], { view: 'quotes' })),
+      screen('ncc', 'So sánh nhà cung cấp', '/proposals', icons.compare, ['evaluation.read', 'evaluation.write'], { view: 'quotes' })),
     screen('ky-duyet', 'Ký duyệt', '/approvals', icons.check, approvals),
-    screen('timeline', 'Timeline', '/timeline', icons.chart, ['report.read']),
-    screen('chung-tu', 'Chứng từ', '/documents', icons.list, ['attachment.read']),
+    screen('timeline', 'Timeline', '/timeline', icons.timeline, ['report.read']),
+    screen('chung-tu', 'Chứng từ', '/documents', icons.document, ['attachment.read']),
   ] },
   { title: 'Kho & công trình', items: [
     screen('cong-trinh', 'Vật tư công trình', '/inventory', icons.inventory, ['inventory.read', 'inventory.write']),
@@ -49,12 +59,12 @@ const menu: { title: string; items: Entry[] }[] = [
   { title: 'Tài chính & dữ liệu', items: [
     group('Thanh toán NCC', icons.finance,
       screen('thanh-toan', 'Đề xuất thanh toán', '/payments', icons.finance, ['payment.read', 'payment.write', 'payment.post', 'payment.approve']),
-      screen('nha-cung-cap', 'Thông tin NCC', '/suppliers', icons.project, ['supplier.read', 'supplier.write'])),
-    group('Mã vật tư', icons.inventory,
-      screen('thu-vien-ma', 'Thư viện mã hạng mục', '/projects', icons.inventory, ['catalog.read', 'catalog.maintain'], { view: 'catalog' }),
-      screen('tao-ma', 'Tạo mã mới', '/projects', icons.list, ['catalog.read', 'catalog.request'], { view: 'code-request' }),
-      screen('quy-uoc', 'Thư viện quy ước', '/projects', icons.list, ['catalog.read', 'business_config.write'], { view: 'conventions' }),
-      screen('nhap-file', 'Nhập file', '/projects', icons.inventory, ['norm.write', 'proposal.write', 'evaluation.write', 'catalog.request'], { view: 'import' }),
+      screen('nha-cung-cap', 'Thông tin NCC', '/suppliers', icons.people, ['supplier.read', 'supplier.write'])),
+    group('Mã vật tư', icons.books,
+      screen('thu-vien-ma', 'Thư viện mã hạng mục', '/projects', icons.books, ['catalog.read', 'catalog.maintain'], { view: 'catalog' }),
+      screen('tao-ma', 'Tạo mã mới', '/projects', icons.edit, ['catalog.read', 'catalog.request'], { view: 'code-request' }),
+      screen('quy-uoc', 'Thư viện quy ước', '/projects', icons.document, ['catalog.read', 'business_config.write'], { view: 'conventions' }),
+      screen('nhap-file', 'Nhập file', '/projects', icons.import, ['norm.write', 'proposal.write', 'evaluation.write', 'catalog.request'], { view: 'import' }),
       screen('lich-su-gia', 'Lịch sử giá', '/reports', icons.chart, ['price.read'], { view: 'prices' })),
   ] },
   { title: 'Phân tích', items: [
@@ -63,10 +73,10 @@ const menu: { title: string; items: Entry[] }[] = [
       screen('bao-cao-tc', 'Báo cáo thi công', '/construction-report', icons.chart, ['report.read'])),
   ] },
   { title: 'Hệ thống', items: [
-    group('Cài đặt', icons.check,
-      screen('cai-dat', 'Chữ ký của tôi', '/signatures', icons.check, ['signature.write']),
-      screen('nhan-vien', 'Tài khoản nhân viên', '/employees', icons.project, [], { coreAdmin: true }),
-      screen('mat-khau', 'Đổi mật khẩu', '/password', icons.check),
+    group('Cài đặt', icons.settings,
+      screen('cai-dat', 'Chữ ký của tôi', '/signatures', icons.signature, ['signature.write']),
+      screen('nhan-vien', 'Tài khoản nhân viên', '/employees', icons.people, [], { coreAdmin: true }),
+      screen('mat-khau', 'Đổi mật khẩu', '/password', icons.key),
       screen('ly-do', 'Lý do phát sinh', '/projects', icons.list, ['business_config.write'], { view: 'reasons' })),
   ] },
 ];

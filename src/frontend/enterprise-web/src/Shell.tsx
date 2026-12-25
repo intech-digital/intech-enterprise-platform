@@ -205,7 +205,7 @@ export function Layout() {
           '@media (prefers-reduced-motion: reduce)': { '&::after': { width: '100%', animation: 'none' } },
         }}/>}
       </Box>
-      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 }, pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: 1500, width: '100%', mx: 'auto', minWidth: 0 }}><Outlet/></Box>
+      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 }, pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: canUseProcurement ? 1920 : 1500, width: '100%', mx: 'auto', minWidth: 0 }}><Outlet/></Box>
     </Box>
     {assistantOpen && <Suspense fallback={<Box sx={{ position: 'fixed', top: 76, right: 16, zIndex: 12, px: 2, bgcolor: 'background.paper',
       border: '1px solid', borderColor: 'divider', borderRadius: 2, boxShadow: 3 }}><LoadingState compact label="Đang mở Trợ lý"/></Box>}>

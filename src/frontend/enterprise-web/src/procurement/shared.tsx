@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Alert, Box, Button, Chip, Divider, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Alert, Box, Button, Chip, Divider, Drawer, GlobalStyles, IconButton, Link, MenuItem, Paper, Stack, SvgIcon, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography, type TextFieldProps } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import LoadingState from '../LoadingState';
@@ -21,6 +21,48 @@ export function Section({ title, children }: { title: string; children: ReactNod
   </Paper>;
 }
 
+export function ProcurementIcon({ path }: { path: string }) {
+  return <SvgIcon fontSize="small"><path d={path} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></SvgIcon>;
+}
+
+export function DetailButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return <Button size="small" onClick={onClick} aria-haspopup="dialog" sx={{ textAlign: 'left', justifyContent: 'flex-start', px: 0, minWidth: 0 }}
+    endIcon={<ProcurementIcon path="m9 6 6 6-6 6"/>}>{children}</Button>;
+}
+
+export function DetailDrawer({ title, subtitle, open, close, wide, printable, footer, children }: {
+  title: string; subtitle?: string; open: boolean; close: () => void; wide?: boolean; printable?: boolean; footer?: ReactNode; children: ReactNode;
+}) {
+  const id = useId();
+  return <Drawer anchor="right" open={open} onClose={close} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(15, 23, 42, .34)' } },
+    root: { className: printable ? 'procurement-print-drawer' : undefined }, paper: {
+    role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, sx: { width: { xs: '100%', sm: wide ? 860 : 620 },
+      maxWidth: { sm: '92vw' }, bgcolor: 'background.default' },
+  } }}>
+    {printable && open && <GlobalStyles styles={{ '@media print': {
+      'body': { overflow: 'visible !important' },
+      'body > :not(.procurement-print-drawer)': { display: 'none !important' },
+      '.procurement-print-drawer, .procurement-print-drawer .MuiDrawer-paper': {
+        position: 'static', width: '100%', maxWidth: 'none', overflow: 'visible', boxShadow: 'none', background: 'white',
+      },
+      '.procurement-print-drawer .MuiBackdrop-root, .procurement-print-drawer .no-print, .procurement-print-drawer button': { display: 'none' },
+    } }}/>}
+    <Stack component="header" direction="row" gap={1} justifyContent="space-between" alignItems="flex-start"
+      sx={{ position: 'sticky', top: 0, zIndex: 1, px: { xs: 2, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
+      <Box>
+        <Typography component="h2" id={id} variant="h6" fontWeight={800}>{title}</Typography>
+        {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
+      </Box>
+      <IconButton aria-label="Đóng chi tiết" onClick={close}><ProcurementIcon path="M6 6l12 12M18 6 6 18"/></IconButton>
+    </Stack>
+    <Stack gap={2} sx={{ px: { xs: 2, md: 3 }, py: 2, minWidth: 0 }}>{children}</Stack>
+    {footer && <Stack component="footer" className="no-print" direction="row" gap={1} justifyContent="flex-end"
+      sx={{ position: 'sticky', bottom: 0, mt: 'auto', px: { xs: 2, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
+      {footer}
+    </Stack>}
+  </Drawer>;
+}
+
 export function Pending({ loading, error, retry }: { loading?: boolean; error?: Error | null; retry?: () => void }) {
   if (loading) return <LoadingState compact label="Đang tải dữ liệu mua hàng"/>;
   if (!error) return null;
@@ -29,15 +71,20 @@ export function Pending({ loading, error, retry }: { loading?: boolean; error?: 
     : retry && <Button color="inherit" onClick={retry}>Tải lại</Button>}>{error.message}</Alert>;
 }
 
-export function Register<T>({ title, rows, headings, render, rowKey }: {
-  title: string; rows: T[]; headings: string[]; render: (row: T) => ReactNode[]; rowKey: (row: T) => string;
+export function Register<T>({ title, rows, headings, render, rowKey, sticky }: {
+  title: string; rows: T[]; headings: string[]; render: (row: T) => ReactNode[]; rowKey: (row: T) => string; sticky?: boolean;
 }) {
   if (!rows.length) return <Alert severity="info" variant="outlined">Chưa có dữ liệu trong phạm vi này.</Alert>;
-  return <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5 }} tabIndex={0} role="region" aria-label={title}>
-    <Table size="small" aria-label={title}><TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
-      {headings.map(label => <TableCell key={label} sx={{ fontWeight: 750, whiteSpace: 'nowrap' }}>{label}</TableCell>)}
+  const firstColumn = sticky ? { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider' } : {};
+  return <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, maxHeight: sticky ? '65vh' : undefined,
+    '@media print': { maxHeight: 'none', overflow: 'visible', '& .MuiTableCell-stickyHeader, & th:first-of-type, & td:first-of-type': { position: 'static' } },
+  }} tabIndex={0} role="region" aria-label={title}>
+    <Table stickyHeader={sticky} size="small" aria-label={title}><TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
+      {headings.map((label, index) => <TableCell key={index} sx={{ fontWeight: 750, whiteSpace: 'nowrap', ...(index === 0 && sticky ? { ...firstColumn, zIndex: 3 } : {}) }}>{label}</TableCell>)}
     </TableRow></TableHead><TableBody>{rows.map(row => <TableRow hover key={rowKey(row)}>
-      {render(row).map((cell, index) => <TableCell key={headings[index]}>{cell ?? '—'}</TableCell>)}
+      {render(row).map((cell, index) => <TableCell key={index} sx={{ py: .9, verticalAlign: 'middle', ...(index === 0 ? firstColumn : {}) }}>
+        {typeof cell === 'number' ? number(cell) : cell ?? '—'}
+      </TableCell>)}
     </TableRow>)}</TableBody></Table>
   </TableContainer>;
 }
@@ -54,7 +101,7 @@ export function Pagination({ offset, count, change, size = 25 }: { offset: numbe
 export function Pick({ label, value, set, choices, all, disabled, required }: {
   label: string; value: string; set: (id: string) => void; choices: Choice[]; all?: string; disabled?: boolean; required?: boolean;
 }) {
-  return <TextField select size="small" margin="dense" label={label} value={value} onChange={e => set(e.target.value)}
+  return <TextField select size="small" label={label} value={value} onChange={e => set(e.target.value)}
     disabled={disabled} required={required} sx={{ minWidth: { xs: '100%', sm: 185 } }}>
     <MenuItem value="">{all ?? 'Chọn…'}</MenuItem>
     {choices.map(item => <MenuItem key={item.id} value={item.id}>{item.code && item.code !== item.name ? item.code + ' · ' : ''}{item.name}</MenuItem>)}
@@ -75,14 +122,84 @@ export function Status({ value }: { value?: string | null }) {
   return <Chip size="small" color={color} variant={color === 'default' ? 'outlined' : 'filled'} label={statusLabel(value)}/>;
 }
 
-export const number = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 8 }).format(value);
+const vietnameseNumber = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 8 });
+export const number = (value?: number | null) => value == null ? '—' : vietnameseNumber.format(value);
 export const money = (value?: number | null) => value == null ? '—' : number(value) + ' ₫';
 export const date = (value?: string | null) => !value ? '—' : value.slice(0, 10).split('-').reverse().join('/');
 export const procLink = (to: string, text: ReactNode) => <Link component={RouterLink} to={to} underline="hover">{text}</Link>;
 export const choice = (id: string, name: string): Choice => ({ id, name });
 
-export function CommandForm({ label, request, children, disabled, confirm, inline, onDone }: {
-  label: string; request: () => Request; children?: ReactNode; disabled?: boolean; confirm?: string; inline?: boolean; onDone?: (result: Outcome) => void;
+export function readDecimalInput(text: string): string | undefined {
+  if (!/^-?[\d. ]*(?:,\d*)?$/.test(text)) return undefined;
+  return text.replace(/[. ]/g, '').replace(',', '.');
+}
+
+export function showDecimalInput(value: string | number): string {
+  if (typeof value === 'number') return vietnameseNumber.format(value);
+  if (/^-?\d+(?:\.\d+)?e[+-]?\d+$/i.test(value))
+    return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 20 }).format(Number(value));
+  const [integer, fraction] = value.split('.');
+  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return fraction === undefined ? grouped : grouped + ',' + fraction;
+}
+
+type DecimalFieldProps = Omit<TextFieldProps, 'type' | 'value' | 'onChange' | 'slotProps'> & {
+  value: string | number; change: (value: string) => void; min?: number; max?: number; whole?: boolean;
+};
+
+export function DecimalField({ value, change, min, max, whole, ...props }: DecimalFieldProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const caret = useRef<number | null>(null);
+  const display = showDecimalInput(value);
+  const [edit, setEdit] = useState(0);
+  const numeric = Number(value);
+  const invalid = value !== '' && (!Number.isFinite(numeric) || min !== undefined && numeric < min
+    || max !== undefined && numeric > max || whole && !Number.isInteger(numeric));
+
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.setCustomValidity(invalid ? 'Kiểm tra lại giá trị số.' : '');
+    if (caret.current === null) return;
+    let position = 0;
+    let significant = 0;
+    while (position < display.length && significant < caret.current) {
+      if (display[position] !== '.') significant++;
+      position++;
+    }
+    field.setSelectionRange(position, position);
+    caret.current = null;
+  }, [display, edit, invalid]);
+
+  return <TextField {...props} inputRef={input} value={display} slotProps={{ htmlInput: { inputMode: whole ? 'numeric' : 'decimal' } }}
+    onPaste={event => {
+      const field = input.current;
+      if (!field) return;
+      const pasted = event.clipboardData.getData('text').trim();
+      if (/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?$/.test(pasted)) return;
+      event.preventDefault();
+      if (!/^-?\d+\.\d+$/.test(pasted)) return;
+      const start = field.selectionStart ?? display.length;
+      const end = field.selectionEnd ?? start;
+      const part = pasted.replace('.', ',');
+      const parsed = readDecimalInput(display.slice(0, start) + part + display.slice(end));
+      if (parsed === undefined) return;
+      caret.current = (display.slice(0, start) + part).replaceAll('.', '').length;
+      change(parsed);
+      setEdit(previous => previous + 1);
+    }}
+    onChange={event => {
+      const field = event.target as HTMLInputElement;
+      const parsed = readDecimalInput(field.value);
+      if (parsed === undefined) return;
+      caret.current = field.value.slice(0, field.selectionStart ?? field.value.length).replace(/[. ]/g, '').length;
+      change(parsed);
+      setEdit(previous => previous + 1);
+    }}/>;
+}
+
+export function CommandForm({ label, request, children, disabled, confirm, inline, onDone, formId }: {
+  label: string; request: () => Request; children?: ReactNode; disabled?: boolean; confirm?: string; inline?: boolean; onDone?: (result: Outcome) => void; formId?: string;
 }) {
   const cache = useQueryClient();
   const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
@@ -111,13 +228,13 @@ export function CommandForm({ label, request, children, disabled, confirm, inlin
     result.mutate(intent.current!);
   }
 
-  return <Box component="form" onSubmit={submit} aria-busy={saving} sx={{ minWidth: 0 }}>
+  return <Box component="form" id={formId} onSubmit={submit} aria-busy={saving} sx={{ minWidth: 0 }}>
     <Stack spacing={1}>
       {children && <Stack direction={inline ? { xs: 'column', sm: 'row' } : 'column'} flexWrap="wrap" gap={1} alignItems={inline ? { sm: 'center' } : undefined}>{children}</Stack>}
       {asked && <Alert severity="warning" action={<Button color="inherit" onClick={() => setAsked(false)}>Hủy</Button>}>{confirm}</Alert>}
-      <Button variant="contained" type="submit" disabled={disabled || saving} sx={{ alignSelf: 'flex-start' }}>
+      {!formId && <Button variant="contained" type="submit" disabled={disabled || saving} sx={{ alignSelf: 'flex-start' }}>
         {result.isPending ? 'Đang xử lý…' : asked ? 'Xác nhận ' + label.toLowerCase() : label}
-      </Button>
+      </Button>}
       <Pending error={result.error} retry={result.error instanceof ProcurementError && [409, 412].includes(result.error.status)
         ? () => { void cache.invalidateQueries({ queryKey: ['procurement'] }); result.reset(); } : undefined}/>
       {result.isSuccess && <Alert severity="success" role="status">Đã lưu{result.data.state ? ' · ' + statusLabel(result.data.state) : ''}.</Alert>}

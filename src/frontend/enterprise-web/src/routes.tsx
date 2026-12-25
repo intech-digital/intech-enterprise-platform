@@ -36,7 +36,10 @@ const router = createBrowserRouter([{ element: <Layout/>, hydrateFallbackElement
         const { UsersPage } = await import('./CorePages');
         return { Component: () => <UsersPage procurement/> };
       } },
-      { path: 'password', lazy: async () => ({ Component: (await import('./CorePages')).PasswordPage }) },
+      { path: 'password', lazy: async () => {
+        const { PasswordPage } = await import('./CorePages');
+        return { Component: () => <PasswordPage procurement/> };
+      } },
     ] },
     { path:'/notifications',lazy:async()=>({Component:(await import('./notifications/Inbox')).default}) },
     { path:'/notifications/settings',lazy:async()=>({Component:(await import('./notifications/Settings')).default}) },

@@ -1,4 +1,4 @@
-import { Alert, Stack, Typography } from '@mui/material';
+import { Alert, Stack } from '@mui/material';
 import { Outlet, useLocation, useOutletContext, useSearchParams } from 'react-router-dom';
 import { query, useWorkspace, type Project, type Workspace } from './api';
 import { ChoiceFilters, type WorkspaceScope } from './scope';
@@ -44,10 +44,9 @@ export default function ProcurementWorkspace() {
   return <Stack gap={2} sx={{ pb: 4, minWidth: 0 }}>
     {showScope && <Stack component="section" className="no-print" aria-label="Phạm vi mua hàng" direction={{ xs: 'column', lg: 'row' }} alignItems={{ lg: 'center' }} gap={1}
       sx={{ pl: { lg: 2 }, p: { xs: 1.25, lg: 1.5 }, border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
-      <Typography variant="subtitle2" fontWeight={750}>{project ? project.name : `Tất cả dự án (${projects.length})`}</Typography>
       <ChoiceFilters allProjects={workspace.data.projects} scope={scope} set={select}/>
     </Stack>}
-    <Outlet context={{ workspace: workspace.data, ...scope, project } satisfies WorkspaceContext}/>
+    <Outlet key={[company, unit, projectType, projectId].join('/')} context={{ workspace: workspace.data, ...scope, project } satisfies WorkspaceContext}/>
   </Stack>;
 }
 
