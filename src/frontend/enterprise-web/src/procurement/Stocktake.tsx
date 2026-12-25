@@ -1,0 +1,140 @@
+import { useState } from 'react';
+import { Alert, Box, Button, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { useSearchParams } from 'react-router-dom';
+import { permits, query, useProcurement, type Project } from './api';
+import { Documents } from './Documents';
+import { EvidenceField } from './forms';
+import { CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, number } from './shared';
+import { useProcurementContext } from './Workspace';
+
+const conditions = [choice('tot', 'Còn tốt, dùng được'), choice('cu', 'Đã qua sử dụng'), choice('hong', 'Hỏng / không dùng được')];
+const treatments = [choice('thu-hoi', 'Thu hồi về kho'), choice('thanh-ly', 'Thanh lý'),
+  choice('de-lai', 'Để lại công trình / bàn giao CĐT'), choice('tra-ncc', 'Trả lại NCC')];
+const labels = { draft: 'Đang kiểm kê', pending: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Bị từ chối, cần sửa' };
+interface Line { materialId: string; code: string; name: string; unit: string; balance: number; physical: number | null;
+  condition: string | null; treatment: string | null; note: string | null; photos: number }
+interface Sheet { version: number; state: keyof typeof labels; submittedByMe: boolean; reviewNote: string | null;
+  submittedAt: string | null; decidedAt: string | null; lines: Line[] }
+interface StocktakeProject { id: string; code: string; name: string; state: keyof typeof labels | null;
+  counted: number; recovery: number; disposal: number }
+
+export function StocktakeProjects() {
+  const { company, unit, projectType } = useProcurementContext();
+  const [, setParams] = useSearchParams();
+  const list = useProcurement<StocktakeProject[]>('/stocktake-register' + query({ companyId: company, unitId: unit, projectType }));
+  return <Stack gap={2}>
+    <PageHeader title="Kiểm kê kho"/>
+    <Section title="Kiểm kê kho cuối dự án · tất cả dự án">
+      <Pending loading={list.isPending} error={list.error} retry={() => { void list.refetch(); }}/>
+      {list.data && <Register title="Kiểm kê kho cuối dự án" rows={list.data} rowKey={row => row.id}
+        headings={['Dự án', 'Tình trạng', 'Số mã', 'Thu hồi', 'Thanh lý', '']}
+        render={row => [row.name + ' · ' + row.code, row.state ? labels[row.state] : 'Chưa kiểm kê', row.counted, row.recovery, row.disposal,
+          <Button key="open" onClick={() => setParams(current => {
+            const next = new URLSearchParams(current);
+            next.set('project', row.id);
+            return next;
+          })}>Xem dự án này</Button>]}/>}
+    </Section>
+  </Stack>;
+}
+
+export default function Stocktake({ project }: { project: Project }) {
+  const root = '/projects/' + project.id;
+  const inspection = useProcurement<Sheet>(root + '/stocktake');
+  const write = permits(project, 'inspection.write', true);
+  const approve = permits(project, 'inspection.approve', true);
+  const [view, setView] = useState('all');
+  const [search, setSearch] = useState('');
+  const [reason, setReason] = useState('');
+  const [signature, setSignature] = useState('');
+  const [selected, setSelected] = useState('');
+  const [photoTarget, setPhotoTarget] = useState('');
+  const sheet = inspection.data;
+  const lines = sheet?.lines ?? [];
+  const complete = lines.filter(row => row.physical != null);
+  const rows = lines.filter(row => (!search || (row.code + ' ' + row.name).toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi')))
+    && (view === 'all' || (view === 'todo' ? row.physical == null : row.physical != null && row.physical !== row.balance)));
+  const editing = sheet && write && (sheet.state === 'draft' || sheet.state === 'rejected');
+  const entry = lines.find(row => row.materialId === selected);
+  const photo = lines.find(row => row.materialId === photoTarget);
+  const canOpenPhotos = permits(project, 'attachment.read', true) || (editing && permits(project, 'attachment.write', true));
+  const request = (action: string, data: object = {}) => ({ path: root + '/stocktake/' + action, body: { expectedVersion: sheet?.version, ...data } });
+  const cells = (line: Line) => [line.code, line.name, line.unit, number(line.balance), number(line.physical),
+    conditions.find(item => item.id === line.condition)?.name, treatments.find(item => item.id === line.treatment)?.name, line.note];
+  const headings = ['Mã hàng', 'Nội dung', 'ĐVT', 'Hệ thống tính', 'SL thực tế', 'Tình trạng', 'Đề xuất xử lý', 'Ghi chú'];
+  const countTreatment = (...values: string[]) => complete.filter(row => (row.physical ?? 0) > 0 && row.treatment && values.includes(row.treatment)).length;
+  return <Stack gap={2}>
+    <PageHeader title="Kiểm kê kho">{project.name}</PageHeader>
+    <Pending loading={inspection.isPending} error={inspection.error} retry={() => { void inspection.refetch(); }}/>
+    {sheet && <Section title="Kiểm kê kho cuối dự án">
+      <Typography>{project.code} · {project.name} · {labels[sheet.state]}</Typography>
+      {sheet.submittedAt && <Typography variant="body2">Trình {date(sheet.submittedAt)}</Typography>}
+      {sheet.decidedAt && <Typography variant="body2">{labels[sheet.state]} {date(sheet.decidedAt)}</Typography>}
+      {sheet.reviewNote && <Alert severity="info">Lý do từ chối: {sheet.reviewNote}</Alert>}
+      <Stack direction="row" flexWrap="wrap" gap={2}>
+        <Typography>Đã kiểm {complete.length}/{lines.length}</Typography>
+        <Typography>Thu hồi về kho {countTreatment('thu-hoi')}</Typography>
+        <Typography>Đề xuất thanh lý {countTreatment('thanh-ly')}</Typography>
+        <Typography>Để lại / trả NCC {countTreatment('de-lai', 'tra-ncc')}</Typography>
+      </Stack>
+    </Section>}
+    {sheet && <Box className="no-print"><Section title="Danh sách kiểm kê">
+      <Tabs value={view} onChange={(_, value: string) => setView(value)} aria-label="Danh sách kiểm kê" variant="scrollable">
+        <Tab value="all" label="Tất cả"/><Tab value="todo" label="Chưa kiểm xong"/><Tab value="diff" label="Lệch so với hệ thống"/>
+      </Tabs>
+      <TextField size="small" type="search" label="Tìm mã, tên vật tư" value={search} onChange={event => setSearch(event.target.value)}/>
+      {lines.length ? <Register title="Danh sách kiểm kê" rows={rows} rowKey={row => row.materialId}
+        headings={[...headings, 'Ảnh', '']}
+        render={row => [...cells(row), canOpenPhotos ? <Button key="photos" onClick={() => setPhotoTarget(row.materialId)}>
+          {row.photos ? `Ảnh (${row.photos})` : 'Ảnh kiểm kê'}</Button> : row.photos,
+          editing ? <Button key="edit" onClick={() => setSelected(row.materialId)}>
+            {row.physical != null ? 'Sửa kiểm kê' : 'Nhập số thực tế'}</Button> : null]}/>
+        : <Alert severity="info">Chưa có vật tư nào tại công trình. Vật tư đã giao và vật tư ghi ở tab Vật tư công trình sẽ hiện ở đây.</Alert>}
+      {editing && entry && <Entry key={entry.materialId + ':' + sheet.version} root={root} line={entry}
+        version={sheet.version} close={() => setSelected('')}/>}
+      {photo && canOpenPhotos && <Section title={'Ảnh · ' + photo.code}>
+        <Documents key={photo.materialId} project={project.id} kind="stocktake" targetId={photo.materialId} readOnly={!editing}/>
+      </Section>}
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap" className="no-print">
+        {editing && <CommandForm label="Gửi duyệt kiểm kê" disabled={!lines.length || complete.length < lines.length
+          || lines.some(row => (row.physical ?? 0) > 0 && row.photos < 1)}
+          confirm="Gửi biên bản kiểm kê để duyệt." request={() => request('submit')}/>}
+        {editing && <Typography variant="body2">Cần đủ số lượng, tình trạng, đề xuất xử lý cho mọi mã và ít nhất 1 ảnh cho mã còn số lượng.</Typography>}
+        {sheet.state === 'pending' && sheet.submittedByMe && write && <CommandForm label="Rút lại để sửa" confirm="Chuyển biên bản về trạng thái đang kiểm kê."
+          request={() => request('return', { confirm: true })}/>}
+        {sheet.state === 'pending' && approve && !sheet.submittedByMe && <>
+          <CommandForm label="Duyệt và ký" disabled={!signature || !permits(project, 'signature.write', true)} confirm="Duyệt biên bản kiểm kê."
+            request={() => request('decision', { approve: true, signatureId: signature })}>
+            {permits(project, 'signature.write', true) &&
+              <EvidenceField project={project.id} kind="signature" label="Chữ ký của tôi" value={signature} set={setSignature}/>}
+          </CommandForm>
+          <CommandForm label="Từ chối" disabled={!reason.trim()} request={() => request('decision', { approve: false, reason })}>
+            <TextField size="small" label="Lý do từ chối" value={reason} onChange={event => setReason(event.target.value)}/>
+          </CommandForm>
+        </>}
+        {sheet.state === 'approved' && <Button onClick={() => window.print()}>Xem / in biên bản kiểm kê</Button>}
+        {sheet.state === 'approved' && approve && <CommandForm label="Mở lại để kiểm kê lại" confirm="Mở lại biên bản đã duyệt để kiểm kê lại."
+          request={() => request('return', { confirm: true })}/>}
+      </Stack>
+    </Section></Box>}
+    {sheet?.state === 'approved' && <Box sx={{ display: 'none', displayPrint: 'block' }}>
+      <Register title="Biên bản kiểm kê" rows={lines} rowKey={row => row.materialId} headings={headings} render={cells}/>
+    </Box>}
+  </Stack>;
+}
+
+function Entry({ root, line, version, close }: { root: string; line: Line; version: number; close: () => void }) {
+  const [quantity, setQuantity] = useState(line.physical?.toString() ?? '');
+  const [condition, setCondition] = useState(line.condition ?? '');
+  const [treatment, setTreatment] = useState(line.treatment ?? '');
+  const [note, setNote] = useState(line.note ?? '');
+  return <CommandForm label="Lưu kiểm kê" disabled={quantity === '' || Number(quantity) < 0 || !condition || !treatment}
+    request={() => ({ path: root + '/stocktake/lines/' + line.materialId, method: 'PUT',
+      body: { expectedVersion: version, physical: Number(quantity), condition, treatment, note } })} onDone={close}>
+    <TextField label="Số lượng thực tế" type="number" size="small" value={quantity} onChange={event => setQuantity(event.target.value)}
+      slotProps={{ htmlInput: { min: 0, step: 'any' } }}/>
+    <Pick label="Tình trạng" value={condition} set={setCondition} choices={conditions}/>
+    <Pick label="Đề xuất xử lý" value={treatment} set={setTreatment} choices={treatments}/>
+    <TextField label="Ghi chú" size="small" value={note} onChange={event => setNote(event.target.value)}/>
+  </CommandForm>;
+}

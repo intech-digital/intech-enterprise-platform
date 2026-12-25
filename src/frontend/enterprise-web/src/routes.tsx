@@ -14,6 +14,30 @@ const router = createBrowserRouter([{ element: <Layout/>, hydrateFallbackElement
   { path: '/login', lazy: async () => ({ Component: (await import('./CorePages')).LoginPage }) },
   { path: '/password', lazy: async () => ({ Component: (await import('./CorePages')).PasswordPage }) },
   { element: <CoreGuard/>, children: [
+    { path: '/procurement', lazy: async () => ({ Component: (await import('./procurement/Workspace')).default }), children: [
+      { index: true, lazy: async () => ({ Component: (await import('./procurement/Dashboard')).default }) },
+      { path: 'projects', lazy: async () => ({ Component: (await import('./procurement/Projects')).default }) },
+      { path: 'proposals', lazy: async () => ({ Component: (await import('./procurement/Proposals')).default }) },
+      { path: 'proposals/:id', lazy: async () => ({ Component: (await import('./procurement/Proposals')).ProposalPage }) },
+      { path: 'approvals', lazy: async () => ({ Component: (await import('./procurement/Approvals')).default }) },
+      { path: 'timeline', lazy: async () => ({ Component: (await import('./procurement/Timeline')).default }) },
+      { path: 'documents', lazy: async () => ({ Component: (await import('./procurement/OrderDocuments')).default }) },
+      { path: 'suppliers', lazy: async () => ({ Component: (await import('./procurement/Suppliers')).default }) },
+      { path: 'inventory', lazy: async () => ({ Component: (await import('./procurement/Inventory')).default }) },
+      { path: 'payments', lazy: async () => ({ Component: (await import('./procurement/Payments')).default }) },
+      { path: 'reports', lazy: async () => ({ Component: (await import('./procurement/Reports')).default }) },
+      { path: 'signatures', lazy: async () => ({ Component: (await import('./procurement/SignatureSettings')).default }) },
+      { path: 'construction-report', lazy: async () => ({ Component: (await import('./procurement/ConstructionReport')).default }) },
+      { path: 'companies', lazy: async () => {
+        const { OrganizationPage } = await import('./CorePages');
+        return { Component: () => <OrganizationPage procurement/> };
+      } },
+      { path: 'employees', lazy: async () => {
+        const { UsersPage } = await import('./CorePages');
+        return { Component: () => <UsersPage procurement/> };
+      } },
+      { path: 'password', lazy: async () => ({ Component: (await import('./CorePages')).PasswordPage }) },
+    ] },
     { path:'/notifications',lazy:async()=>({Component:(await import('./notifications/Inbox')).default}) },
     { path:'/notifications/settings',lazy:async()=>({Component:(await import('./notifications/Settings')).default}) },
     { path:'/notifications/:id',lazy:async()=>({Component:(await import('./notifications/Inbox')).NotificationDetail}) },

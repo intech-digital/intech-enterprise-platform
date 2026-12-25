@@ -1,0 +1,160 @@
+import { useState } from 'react';
+import { Alert, Button, Paper, Stack, TextField, Typography } from '@mui/material';
+import { useSearchParams } from 'react-router-dom';
+import { permits, query, useProcurement, type Page, type Project } from './api';
+import { Participant } from './forms';
+import { Documents, SignatureEvidence } from './Documents';
+import { CommandForm, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money } from './shared';
+import { useProcurementContext } from './Workspace';
+
+interface Order { revisionId: string; projectId: string; projectName: string; evaluationNumber: string | null; supplierId: string; supplier: string; outstanding?: number;
+  total: number; paid: number; remaining: number; due: string | null; status: string }
+interface PayControl extends Page<Order> { totals: { total: number; paid: number; remaining: number; overdueAmount: number } }
+interface PaymentRequest { id: string; revisionId: string; version: number; businessNumber: string; requestedOn: string; posted: boolean }
+interface PaymentDetail { id: string; version: number; businessNumber: string; latest: boolean; state: string;
+  lines: { id: string; projectId: string; evaluationRevisionId: string; amount: number | null; outstandingSnapshot: number | null }[];
+  steps: { roundId: string; position: number; roleSnapshot: string; outcome: string | null; reason: string | null }[] }
+interface Entry { id: string; amount: number; kind: string; paidOn: string; reversesEntryId: string | null }
+interface Ledger { total: number; totalPaid: number; outstanding: number; due: string | null; dueVersion: number; status: string; items: Entry[] }
+const kinds = [choice('tam-ung', 'Tạm ứng'), choice('thanh-toan', 'Thanh toán')];
+
+export default function Payments() {
+  const { project, projects, company, unit, projectType } = useProcurementContext();
+  const [params, update] = useSearchParams();
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('open');
+  const [offset, page] = useState(0);
+  const [create, showing] = useState(false);
+  const [ledger, chooseLedger] = useState<Order | null>(null);
+  const requestId = params.get('request');
+  const canReport = (project ? [project] : projects).some(item => ['payment.read', 'price.read', 'report.read'].every(action => permits(item, action, true)));
+  const canExport = (project ? [project] : projects).some(item => permits(item, 'report.export', true) && permits(item, 'payment.read', true));
+  const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
+  const report = useProcurement<PayControl>(canReport ? '/reports/payment-control' + query({ ...scope, status, search, offset }) : null);
+  const requests = useProcurement<Page<PaymentRequest>>('/payment-requests' + query(scope));
+  const byId = new Map(projects.map(item => [item.id, item]));
+  function open(id: string) { const next = new URLSearchParams(params); next.set('request', id); update(next); }
+  return <Stack gap={2}><PageHeader title="Đề xuất thanh toán"
+    actions={canReport && canExport && <ExportButton path={'/reports/payment-control/export' + query(scope)} name="Kiem soat thanh toan NCC.xlsx"/>}/>
+    {canReport && <Section title="Sổ công nợ nhà cung cấp">
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+        <TextField label="Tìm nhà cung cấp / công trình" size="small" value={search} onChange={e => { setSearch(e.target.value); page(0); }}/>
+        <Pick label="Trạng thái công nợ" value={status} set={value => { setStatus(value); page(0); }}
+          choices={[choice('open', 'Còn phải trả'), choice('overdue', 'Quá hạn'), choice('soon', 'Sắp đến hạn'), choice('paid', 'Đã trả đủ')]} all="Tất cả"/>
+      </Stack>
+      <Pending loading={report.isPending} error={report.error} retry={() => void report.refetch()}/>
+      {report.data && <>
+        <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} flexWrap="wrap">
+          {([['Giá trị đã duyệt', report.data.totals.total], ['Đã chi', report.data.totals.paid],
+            ['Còn phải trả', report.data.totals.remaining], ['Quá hạn', report.data.totals.overdueAmount]] as const).map(([label, amount]) =>
+            <Paper key={label} variant="outlined" sx={{ px: 1.5, py: 1, flex: '1 1 165px' }}><Typography variant="body2">{label}</Typography>
+              <Typography variant="h6" fontWeight={800}>{money(amount)}</Typography></Paper>)}
+        </Stack>
+        <Register title="Công nợ nhà cung cấp" rows={report.data.items} rowKey={row => row.revisionId}
+          headings={['NCC', 'Công trình', 'Tổng sau thuế', 'Đã chi', 'Còn lại', 'Hạn', 'Trạng thái', 'Sổ chi']}
+          render={row => [row.supplier, row.projectName, money(row.total), money(row.paid), money(row.remaining), date(row.due),
+            <Status key="status" value={row.status}/>, <Button key="ledger" onClick={() => chooseLedger(row)}>Xem sổ</Button>]}/>
+        <Pagination offset={offset} count={report.data.count} change={page}/>
+        {projects.some(item => permits(item, 'payment.write', true)) && <Button onClick={() => showing(!create)} sx={{ alignSelf: 'flex-start' }}>Lập đề nghị thanh toán</Button>}
+        {create && <PaymentForm key={project?.id ?? 'all'} orders={report.data.items.filter(row => permits(byId.get(row.projectId), 'payment.write', true))}
+          done={id => { showing(false); open(id); }}/>}
+      </>}
+    </Section>}
+    {!canReport && <Alert severity="info">Sổ công nợ cần phạm vi báo cáo, xem giá và xem thanh toán. Có thể mở phiếu được cấp quyền từ danh sách hoặc hàng đợi ký.</Alert>}
+    {ledger && <LedgerSection key={ledger.revisionId} target={ledger} project={byId.get(ledger.projectId)}/>}
+    <Section title="Đề nghị thanh toán">
+      <Pending loading={requests.isPending} error={requests.error}/>
+      {requests.data && <Register title="Đề nghị thanh toán" rows={requests.data.items} rowKey={row => row.id}
+        headings={['Số phiếu', 'Ngày', 'Ghi chi', 'Chi tiết']}
+        render={row => [row.businessNumber, date(row.requestedOn), row.posted ? 'Đã ghi chi' : 'Chưa ghi chi',
+          <Button key="request" onClick={() => open(row.revisionId)}>Xem phiếu</Button>]}/>}
+    </Section>
+    {requestId && <RequestDetail key={requestId} id={requestId}/>}
+  </Stack>;
+}
+
+function PaymentForm({ orders, done }: { orders: Order[]; done: (id: string) => void }) {
+  const [ids, setIds] = useState<string[]>(['']);
+  const [amounts, pay] = useState<Record<string, string>>({});
+  const [signer, sign] = useState('');
+  const [day, chooseDay] = useState('');
+  const [kind, chooseKind] = useState('thanh-toan');
+  const [note, setNote] = useState('');
+  const first = orders.find(row => row.revisionId === ids[0]);
+  return <CommandForm label="Trình ký đề nghị thanh toán" disabled={!signer || ids.some(id => !id) || new Set(ids).size !== ids.length}
+    request={() => ({ path: '/payment-requests', body: { kind, payDate: day || null, note, signers: [signer],
+      items: ids.map(evaluationRevisionId => ({ evaluationRevisionId, amount: amounts[evaluationRevisionId] ? Number(amounts[evaluationRevisionId]) : null })) } })}
+    onDone={result => { if (result.relatedId) done(result.relatedId); }}>
+    <Pick label="Loại đề nghị" value={kind} set={chooseKind} choices={kinds}/>
+    {ids.map((id, i) => <Stack key={i} direction={{ xs: 'column', md: 'row' }} gap={1} alignItems={{ md: 'center' }}>
+      <Pick label={'Khoản công nợ ' + (i + 1)} value={id} set={value => { if (!i) sign(''); setIds(ids.map((old, index) => i === index ? value : old)); }}
+        choices={orders.filter(row => i === 0 || first?.supplierId === row.supplierId).map(row => choice(row.revisionId, row.supplier + ' · ' + row.projectName + ' · ' + money(row.remaining)))}/>
+      <TextField size="small" type="number" label="Số tiền đề nghị" placeholder="Để trống nếu trả hết" value={amounts[id] ?? ''} onChange={event => pay({ ...amounts, [id]: event.target.value })}/>
+      {i > 0 && <Button onClick={() => setIds(ids.filter((_, index) => index !== i))}>Bỏ dòng</Button>}
+    </Stack>)}
+    <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setIds([...ids, ''])}>Thêm khoản cùng nhà cung cấp</Button>
+    <TextField size="small" type="date" label="Ngày thanh toán" value={day} onChange={e => chooseDay(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}/>
+    <TextField size="small" label="Ghi chú thanh toán" value={note} onChange={e => setNote(e.target.value)}/>
+    {first && <Participant project={first.projectId} kind="payment" label="Người duyệt đề nghị" value={signer} set={sign}/>}
+  </CommandForm>;
+}
+
+function LedgerSection({ target, project }: { target: Order; project: Project | undefined }) {
+  const path = '/evaluation-revisions/' + target.revisionId;
+  const ledger = useProcurement<Ledger>(path + '/ledger');
+  const [day, setDay] = useState(target.due ?? '');
+  const [amount, setAmount] = useState('');
+  const [kind, setKind] = useState('thanh-toan');
+  const [entry, setEntry] = useState('');
+  const [note, setNote] = useState('');
+  return <Section title={'Sổ chi · ' + target.supplier}>
+    <Pending loading={ledger.isPending} error={ledger.error}/>
+    {ledger.data && <>
+      <Typography>Tổng {money(ledger.data.total)} · Đã chi {money(ledger.data.totalPaid)} · Còn phải trả {money(ledger.data.outstanding)}</Typography>
+      <Register title="Sổ chi tiết" rows={ledger.data.items} rowKey={row => row.id} headings={['Ngày chi', 'Loại', 'Số tiền', 'Dấu vết']}
+        render={row => [date(row.paidOn), kinds.find(item => item.id === row.kind)?.name, money(row.amount), row.reversesEntryId ? 'Đối ứng' : '']}/>
+      {permits(project, 'payment.write', true) && <CommandForm label="Lưu hạn thanh toán" inline
+        request={() => ({ path: path + '/payment-due', method: 'PUT', body: { expectedVersion: ledger.data.dueVersion, dueOn: day || null } })}>
+        <TextField size="small" type="date" label="Hạn phần còn lại" value={day} onChange={e => setDay(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}/>
+      </CommandForm>}
+      {permits(project, 'payment.post', true) && <>
+        <CommandForm label="Ghi khoản chi trực tiếp" disabled={Number(amount) <= 0 || !kind} confirm="Xác nhận ghi khoản chi vào sổ Procurement."
+          request={() => ({ path: path + '/payment-entries', body: { kind, amount: Number(amount), note } })}>
+          <Pick label="Loại khoản chi" value={kind} set={setKind} choices={kinds}/>
+          <TextField size="small" type="number" label="Số tiền đã chi" value={amount} onChange={e => setAmount(e.target.value)}/>
+          <TextField size="small" label="Ghi chú khoản chi" value={note} onChange={e => setNote(e.target.value)}/>
+        </CommandForm>
+        <CommandForm label="Đảo khoản chi trực tiếp" disabled={!entry} confirm="Bút toán đảo sẽ được ghi riêng và giữ lại khoản chi gốc."
+          request={() => ({ path: path + '/payment-entries/' + entry + '/reverse', body: { confirm: true, reason: note } })}>
+          <Pick label="Khoản chi cần đảo" value={entry} set={setEntry} choices={ledger.data.items.filter(row => !row.reversesEntryId && row.amount > 0)
+            .map(row => choice(row.id, date(row.paidOn) + ' · ' + money(row.amount)))}/>
+        </CommandForm>
+      </>}
+    </>}
+  </Section>;
+}
+
+function RequestDetail({ id }: { id: string }) {
+  const { workspace } = useProcurementContext();
+  const data = useProcurement<PaymentDetail>('/payment-revisions/' + id);
+  const detail = data.data;
+  const project = new Map(workspace.projects.map(row => [row.id, row]));
+  const primary = detail?.lines[0]?.projectId;
+  const post = detail?.latest && detail.state === 'approved' && detail.lines.length > 0
+    && detail.lines.every(row => permits(project.get(row.projectId), 'payment.post', true));
+  return <Section title={detail?.businessNumber ?? 'Chi tiết đề nghị thanh toán'}>
+    <Pending loading={data.isPending} error={data.error}/>
+    {detail && <>
+      <Status value={detail.state}/>
+      <Register title="Các khoản đề nghị" rows={detail.lines} rowKey={row => row.id} headings={['Công trình', 'Còn lại tại thời điểm lập', 'Số tiền đề nghị']}
+        render={row => [project.get(row.projectId)?.name, money(row.outstandingSnapshot), money(row.amount)]}/>
+      <Register title="Lịch sử duyệt chi" rows={detail.steps} rowKey={row => row.roundId + row.position}
+        headings={['Bước', 'Kết quả', 'Ý kiến']} render={row => [row.roleSnapshot ?? row.position + 1, <Status key="state" value={row.outcome ?? 'pending'}/>, row.reason]}/>
+      {primary && [...new Set(detail.steps.map(step => step.roundId))].map(round => <SignatureEvidence key={round} project={primary} round={round}/>)}
+      {primary && <Documents project={primary} targetId={id} kind="payment"/>}
+      <Button variant="outlined" onClick={() => window.print()} sx={{ alignSelf: 'flex-start', '@media print': { display: 'none' } }}>In đề nghị thanh toán</Button>
+      {post && <CommandForm label="Ghi chi phiếu đã duyệt" confirm="Xác nhận ghi toàn bộ dòng phiếu vào sổ chi."
+        request={() => ({ path: '/payment-revisions/' + id + '/post', body: { expectedVersion: detail.version, confirm: true } })}/>}
+    </>}
+  </Section>;
+}

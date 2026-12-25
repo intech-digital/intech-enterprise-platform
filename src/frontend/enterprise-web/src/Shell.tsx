@@ -7,6 +7,8 @@ import NotificationEntry from './notifications/NotificationEntry';
 import { queryString, useSalesQuery } from './sales/api';
 import SalesScope, { salesScopeSearch, supportsSalesScope } from './sales/SalesScope';
 import { SessionLinks, useSession } from './session';
+import { query as procurementQuery, useProcurement, useWorkspace } from './procurement/api';
+import { procurementMenu, procurementPage, procurementTarget, type ProcurementScreen } from './procurement/navigation';
 
 const AssistantWidget = lazy(async () => ({ default: (await import('./sales/assistance/Assistant')).AssistantWidget }));
 const sections = [
@@ -47,6 +49,7 @@ function OutlineIcon({ path }: { path: string }) {
 
 export function Layout() {
   const session = useSession();
+  const procurement = useWorkspace();
   const location = useLocation();
   const navigation = useNavigation();
   const changingPage = navigation.state !== 'idle' && navigation.location?.pathname !== location.pathname;
@@ -59,7 +62,20 @@ export function Layout() {
   const publicHome = location.pathname === '/' && !user;
   const admin = user?.role === 'admin' || user?.role === 'director';
   const salesPage = location.pathname === '/sales' || location.pathname.startsWith('/sales/');
-  const canUseSales = !!user && !user.mustChangePassword && salesPage;
+  const canUseSales = !!user && !user.mustChangePassword && salesPage && !procurement.data?.procurementOnly;
+  const canUseProcurement = !!procurement.data && (location.pathname === '/procurement' || location.pathname.startsWith('/procurement/'));
+  const hasSidebar = canUseSales || canUseProcurement;
+  const procurementGroups = procurementMenu(procurement.data, admin);
+  const procurementParams = new URLSearchParams(location.search);
+  const procurementActive = procurementPage(location.pathname, procurementParams);
+  const [collapsedProcurementGroups, setCollapsedProcurementGroups] = useState<string[]>([]);
+  const approvalProject = procurementParams.get('project');
+  const approvalScopeReady = !approvalProject || procurement.data?.projects.some(project => project.id === approvalProject);
+  const showApprovalCount = canUseProcurement && approvalScopeReady &&
+    procurementGroups.some(group => group.items.some(item => 'id' in item && item.id === 'ky-duyet'));
+  const pendingApprovals = useProcurement<{ count: number }>(showApprovalCount
+    ? '/approval-inbox' + procurementQuery({ projectId: approvalProject, companyId: procurementParams.get('company'),
+      unitId: procurementParams.get('unit'), projectType: procurementParams.get('projectType') }) : null).data?.count ?? 0;
   const hasAssistant = canUseSales && location.pathname !== '/sales/assistant';
   const assistantOpen = hasAssistant && assistantOwner === user?.id;
   const closeAssistant = (restoreFocus = false) => {
@@ -82,7 +98,7 @@ export function Layout() {
   const scope = { companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') };
   const overdue = useSalesQuery<{ total: number }>(['dashboard-actions', 'over', scope], '/actions' + queryString({ ...scope, kind: 'over', size: 6 }), canUseSales);
 
-  const nav = <Stack minHeight="100%" sx={{ p: 1.25 }}>
+  const salesNav = <Stack minHeight="100%" sx={{ p: 1.25 }}>
     <Box textAlign="center" sx={{ py: 1.75, borderBottom: '1px solid #233139' }}>
       <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: 158, maxWidth: '100%', height: 'auto', mb: .75 }}/>
       <Typography fontSize={14} fontWeight={800} color="white">QUẢN LÝ KINH DOANH</Typography>
@@ -102,32 +118,84 @@ export function Layout() {
     <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
     <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Kinh doanh</Typography>
   </Stack>;
+  function procurementLink(item: ProcurementScreen, nested = false) {
+    const selected = item === procurementActive;
+    return <ListItemButton key={item.id} component={RouterLink} to={procurementTarget(item, procurementParams)}
+      onClick={() => setMobileOpen(false)} selected={selected} aria-current={selected ? 'page' : undefined}
+      sx={{ borderRadius: 1, px: 1.25, py: .3, gap: .75, minHeight: 34, ml: nested ? 2.2 : 0,
+        '&:hover': { bgcolor: '#192a32', color: 'white' },
+        '&.Mui-selected, &.Mui-selected:hover': { bgcolor: '#14312e', color: 'white', boxShadow: 'inset 3px 0 #2dd4bf', '& svg': { color: '#2dd4bf' } } }}>
+      <OutlineIcon path={item.icon}/><ListItemText primary={item.label} slotProps={{ primary: { fontSize: nested ? 12 : 13, fontWeight: 600 } }}/>
+      {item.id === 'ky-duyet' && pendingApprovals > 0 && <Chip size="small" color="error"
+        label={pendingApprovals} aria-label={pendingApprovals + ' hồ sơ đến lượt ký'} sx={{ height: 20 }}/>}
+    </ListItemButton>;
+  }
+  const marketNav = (surface: string) => <Stack minHeight="100%" sx={{ p: 1, color: '#d0dade' }}>
+    <Box textAlign="center" sx={{ py: 1.5, borderBottom: '1px solid #233139' }}>
+      <Box component={RouterLink} to="/procurement" onClick={() => setMobileOpen(false)} aria-label="Tổng quan">
+        <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: 158, maxWidth: '100%', height: 'auto', mb: .5 }}/>
+      </Box>
+      <Typography fontSize={13} fontWeight={800} color="white">QUẢN LÝ MUA HÀNG</Typography>
+      <Typography variant="caption" color="#a4b3ba">Định mức · Mua hàng · Thanh toán</Typography>
+    </Box>
+    <List component="div" sx={{ flex: 1 }}>
+      <ListItemButton component={RouterLink} to="/" onClick={() => setMobileOpen(false)} sx={{ borderRadius: 1, px: 1.25, py: .35, gap: .75 }}>
+        <OutlineIcon path="M3 10l9-7 9 7v10H3zM9 20v-6h6v6"/><ListItemText primary="Trang chủ ERP" slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
+      </ListItemButton>
+      {procurementGroups.map(section => <Box key={section.title}>
+        <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.07em', color: '#b6c5ce', px: 1.25, pt: 1.5, pb: .6, textTransform: 'uppercase' }}>
+          {section.title}
+        </Typography>
+        {section.items.map((item, index) => {
+          if ('id' in item) return procurementLink(item);
+          const key = section.title + '/' + item.label;
+          const open = !collapsedProcurementGroups.includes(key);
+          const menuId = 'proc-' + surface + '-' + item.children[0].id + '-' + index;
+          return <Box key={key}>
+            <ListItemButton component="button" type="button" aria-controls={menuId} aria-expanded={open}
+              onClick={() => setCollapsedProcurementGroups(current => open ? [...current, key] : current.filter(group => group !== key))}
+              sx={{ width: '100%', px: 1.25, py: .3, gap: .75, minHeight: 34, color: 'inherit', borderRadius: 1 }}>
+              <OutlineIcon path={item.icon}/><ListItemText primary={item.label} slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
+              <OutlineIcon path={open ? 'M7 14l5-5 5 5' : 'M7 10l5 5 5-5'}/>
+            </ListItemButton>
+            <Box id={menuId} hidden={!open} sx={{ ml: 1.2, borderLeft: '1px solid #264049' }}>
+              {item.children.map(child => procurementLink(child, true))}
+            </Box>
+          </Box>;
+        })}
+      </Box>)}
+    </List>
+    <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
+    <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Mua hàng</Typography>
+  </Stack>;
 
-  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: canUseSales ? '238px minmax(0,1fr)' : 'minmax(0,1fr)' } }}>
+  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: hasSidebar ? '238px minmax(0,1fr)' : 'minmax(0,1fr)' },
+    ...(canUseProcurement && { '@media print': { display: 'block', '& > nav, & .erp-header, & .no-print, & button': { display: 'none' },
+      '& main': { padding: 0 }, '& table': { fontSize: '10pt' }, '& thead': { display: 'table-header-group' }, '& img': { breakInside: 'avoid' } } }) }}>
     <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
-    {canUseSales && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{nav}</Box>}
-    {canUseSales && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{nav}</Drawer>}
+    {hasSidebar && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{canUseProcurement ? marketNav('desktop') : salesNav}</Box>}
+    {hasSidebar && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{canUseProcurement ? marketNav('mobile') : salesNav}</Drawer>}
     <Box sx={{ minWidth: 0 }}>
-      <Box component="header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
+      <Box component="header" className="erp-header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-          {canUseSales && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
-          {!canUseSales ? <Link component={RouterLink} to="/" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, textDecoration: 'none', color: 'text.primary' }}>
+          {hasSidebar && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
+          {!hasSidebar ? <Link component={RouterLink} to="/" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, textDecoration: 'none', color: 'text.primary' }}>
             <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: { xs: 105, sm: 136 }, height: 'auto' }}/>
             <Typography component="span" variant="body2" fontWeight={700}>ERP</Typography>
           </Link> : <Typography fontSize={14} color="text.secondary">
             <Link component={RouterLink} to="/" underline="hover" color="inherit" onClick={() => setMobileOpen(false)}>Trang chủ</Link> /{' '}
-            <Box component="strong" color="text.primary">{active?.[1] || 'Quản lý kinh doanh'}</Box>
+            <Box component="strong" color="text.primary">{canUseProcurement ? procurementActive?.label || 'Kiểm soát mua hàng' : active?.[1] || 'Quản lý kinh doanh'}</Box>
           </Typography>}
           {canUseSales && supportsSalesScope(location.pathname) && <SalesScope onlySales={location.pathname === '/sales/targets'}/>}
           <Stack direction="row" alignItems="center" justifyContent="flex-end" flexWrap="wrap" gap={.75} sx={{ ml: 'auto', minWidth: 0 }}>
-            {user && !user.mustChangePassword && <NotificationEntry/>}
+            {user && !user.mustChangePassword && (!procurement.data?.procurementOnly || procurement.data.notificationsEnabled) && <NotificationEntry/>}
             {profile && (!publicHome || demoProfiles.includes(profile)) && <Chip label={demoProfiles.includes(profile) ? profile.toUpperCase() + ' · Dữ liệu giả lập' : profile.toUpperCase()} size="small" variant="outlined"/>}
             {roleName && <Chip label={roleName} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.main', fontWeight: 600 }}/>}
             {hasAssistant && <Button variant="outlined" aria-expanded={assistantOpen} aria-controls={assistantOpen ? 'intech-assistant' : undefined}
               onClick={event => toggleAssistant(event.currentTarget)} sx={{ gap: .75 }}>
               <OutlineIcon path="M4 5h16v11H9l-5 4zM9 10h6"/>Trợ lý
             </Button>}
-            {!gate && <Box sx={{ display: { xs: canUseSales ? 'none' : 'flex', md: 'flex' } }}><SessionLinks/></Box>}
+            {!gate && <Box sx={{ display: { xs: hasSidebar ? 'none' : 'flex', md: 'flex' } }}><SessionLinks/></Box>}
           </Stack>
         </Stack>
         {changingPage && <Box role="progressbar" aria-label="Đang mở trang" sx={{

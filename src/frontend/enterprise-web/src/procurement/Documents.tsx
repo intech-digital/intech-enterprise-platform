@@ -1,0 +1,118 @@
+import { useRef, useState } from 'react';
+import { Button, Link, Stack, Typography } from '@mui/material';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useSession } from '../session';
+import { command, permits, ProcurementError, uploadDocument, useProcurement, useWorkspace } from './api';
+import { date, ExportButton, Pending, Register } from './shared';
+
+type Kind = 'proposal' | 'quotation' | 'receipt' | 'inspection' | 'payment' | 'signature' | 'stocktake';
+interface DocumentRow { id: string; name: string; contentType: string; bytes: number; state: string; version: number; archivedAt: string | null; own: boolean }
+interface UploadIntent { file: File; reserve: string; transfer: string; id?: string }
+const images = ['image/png', 'image/jpeg'];
+const allowed = [...images, 'application/pdf'];
+const prefix = '/api/procurement';
+
+export function Documents({ project, targetId, kind, selected, readOnly }: {
+  project: string; targetId?: string; kind: Kind; selected?: (id: string) => void; readOnly?: boolean;
+}) {
+  const actor = useSession().data?.user.id;
+  const workspace = useWorkspace();
+  const scope = workspace.data?.projects.find(row => row.id === project);
+  const target = kind === 'signature' ? actor : targetId;
+  const path = target ? '/projects/' + project + '/documents/' + kind + '/' + target : null;
+  const canWrite = !readOnly && (kind === 'signature' ? permits(scope, 'signature.write', true) :
+    permits(scope, 'attachment.write') && permits(scope, ({ proposal: 'proposal.write', quotation: 'evaluation.write',
+      receipt: 'receipt.confirm', inspection: 'inspection.write', payment: 'payment.write', stocktake: 'inspection.write' })[kind]));
+  const canRead = kind === 'signature' ? canWrite : permits(scope, 'attachment.read');
+  const list = useProcurement<DocumentRow[]>(path, canRead && !selected);
+  const cache = useQueryClient();
+  const intent = useRef<UploadIntent | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const imageOnly = kind === 'signature' || kind === 'stocktake';
+  const inputLabel = kind === 'signature' ? 'Ảnh chữ ký' : kind === 'stocktake' ? 'Ảnh kiểm kê' : 'Tệp chứng từ';
+  const save = useMutation({
+    mutationFn: async (source: File) => {
+      if (!path) throw new ProcurementError(404, '');
+      if (!(imageOnly ? images : allowed).includes(source.type) || source.size <= 0 || source.size > 3145728)
+        throw new ProcurementError(413, 'invalid_document_size');
+      if (intent.current?.file !== source) intent.current = { file: source, reserve: crypto.randomUUID(), transfer: crypto.randomUUID() };
+      const job = intent.current;
+      job.id ??= (await command({ path, body: { name: source.name, contentType: source.type, bytes: source.size } }, job.reserve)).id;
+      await uploadDocument(path + '/' + job.id + '/content', source, job.transfer);
+      return job.id;
+    },
+    onSuccess: async id => {
+      await cache.invalidateQueries({ queryKey: ['procurement'] });
+      selected?.(id);
+      setFile(null);
+      intent.current = null;
+    },
+  });
+  if (!path || (!canWrite && !canRead) || (selected && !canWrite)) return null;
+  return <Stack gap={1}>
+    {canWrite && <Stack gap={1}>
+      <Button component="label" variant="outlined" disabled={save.isPending} sx={{ alignSelf: 'flex-start' }}>
+        Chọn {inputLabel.toLocaleLowerCase('vi')}
+        <input type="file" hidden aria-label={inputLabel}
+          accept={(imageOnly ? images : allowed).join(',')} onChange={event => {
+            save.reset();
+            setFile(event.target.files?.[0] ?? null);
+            event.target.value = '';
+          }}/>
+      </Button>
+      {file && <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+        <Typography variant="body2">{file.name}</Typography>
+        <Button type="button" variant="contained" disabled={save.isPending} onClick={() => save.mutate(file)}>{save.isPending ? 'Đang kiểm tra tệp…' : 'Tải tệp lên'}</Button>
+      </Stack>}
+      <Pending error={save.error}/>
+      {save.isSuccess && <Typography role="status" variant="body2">Tệp đã sẵn sàng.</Typography>}
+    </Stack>}
+    {canRead && !selected && <>
+      <Pending loading={list.isPending} error={list.error}/>
+      {list.data && <Register title="Chứng từ" rows={list.data} rowKey={row => row.id} headings={['Tên tệp', 'Dung lượng', 'Trạng thái', 'Thao tác']}
+        render={row => [row.name, row.bytes.toLocaleString('vi-VN') + ' byte', row.archivedAt ? 'Lưu lịch sử' : row.state === 'Ready' ? 'Sẵn sàng' : 'Chờ tải',
+          <DocumentActions key={row.id} row={row} base={path} mutable={canWrite && row.own}
+            archive={['proposal','quotation','payment','stocktake'].includes(kind)}/>]}/>}
+    </>}
+  </Stack>;
+}
+
+function DocumentActions({ row, base, mutable, archive }: { row: DocumentRow; base: string; mutable: boolean; archive: boolean }) {
+  const [confirm, choose] = useState(false);
+  const cache = useQueryClient();
+  const path = base + '/' + row.id;
+  const remove = useMutation({
+    mutationFn: () => command({ path: path + (row.state === 'Pending' ? '/abandon' : '/archive'),
+      method: row.state === 'Pending' ? 'POST' : 'PUT', body: { expectedVersion: row.version, confirm: true } }, crypto.randomUUID()),
+    onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['procurement'] }); choose(false); },
+  });
+  const ready = row.state === 'Ready';
+  return <Stack gap={.5}>
+    {ready && images.includes(row.contentType) && <Link href={prefix + path + '/content?inline=true'} target="_blank" rel="noreferrer">Xem ảnh</Link>}
+    {ready && <ExportButton path={path + '/content'} name={row.name}>Tải về</ExportButton>}
+    {mutable && !row.archivedAt && (row.state === 'Pending' || ready && archive) && <Stack direction="row" gap={.5}>
+      <Button type="button" disabled={remove.isPending} onClick={() => confirm ? remove.mutate() : choose(true)}>
+        {confirm ? 'Xác nhận' : ready ? 'Lưu lịch sử' : 'Hủy tải tệp'}
+      </Button>
+      {confirm && <Button type="button" onClick={() => choose(false)}>Giữ tệp</Button>}
+    </Stack>}
+    <Pending error={remove.error}/>
+  </Stack>;
+}
+
+export function SignatureEvidence({ project, round }: { project: string; round: string }) {
+  const workspace = useWorkspace();
+  const scope = workspace.data?.projects.find(row => row.id === project);
+  const path = '/projects/' + project + '/approval-rounds/' + round + '/signatures';
+  const data = useProcurement<{ id: string; role: string | null; at: string; contentType: string; version: number }[]>(
+    path, permits(scope, 'signature.read', true));
+  if (!data.data?.length) return null;
+  return <Stack direction="row" flexWrap="wrap" gap={2} aria-label="Chữ ký đã ghi nhận">
+    {data.data.map(item => <Stack key={item.id + ':' + item.role} gap={.5}>
+      <Typography variant="caption">{item.role ?? 'Người duyệt'} · {date(item.at)}</Typography>
+      {images.includes(item.contentType) ? <img src={prefix + path + '/' + item.id} alt={'Chữ ký ' + (item.role ?? 'người duyệt')}
+        style={{ width: 110, height: 52, objectFit: 'contain' }}/> :
+        <Link href={prefix + path + '/' + item.id}>Tải chứng từ chữ ký</Link>}
+    </Stack>)}
+  </Stack>;
+}

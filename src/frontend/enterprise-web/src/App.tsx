@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { CoreError } from './core-api';
 import { useSession } from './session';
 import { WorkspaceIcon } from './WorkspaceIcon';
+import { useWorkspace } from './procurement/api';
 export { Layout } from './Shell';
 
 const modules = [
@@ -11,6 +12,11 @@ const modules = [
 
 export function Home() {
   const session = useSession();
+  const procurement = useWorkspace();
+  const availableModules = [
+    ...(!procurement.data?.procurementOnly ? modules : []),
+    ...(procurement.data ? [{ title: 'Kiểm soát mua hàng', description: 'Công trình, định mức, đề xuất, giao nhận và công nợ.', to: '/procurement', icon: 'data' as const }] : []),
+  ];
   const user = session.data?.user;
   const destination = user?.mustChangePassword ? '/password' : '/login';
   const sessionUnavailable = session.isError && !(session.error instanceof CoreError && session.error.status === 401);
@@ -43,7 +49,7 @@ export function Home() {
     <Box component="section" aria-labelledby="modules-title">
       <Typography id="modules-title" component="h2" variant="h5" mb={1.5}>Phân hệ nghiệp vụ</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(auto-fill, minmax(295px, 1fr))' }, gap: 2 }}>
-        {modules.map(module => <ButtonBase key={module.to} component={RouterLink} to={user?.mustChangePassword ? destination : module.to}
+        {availableModules.map(module => <ButtonBase key={module.to} component={RouterLink} to={user?.mustChangePassword ? destination : module.to}
           sx={{ display: 'block', textAlign: 'left', borderRadius: 2, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 3 },
             '&:hover .module-card': { borderColor: 'primary.main', bgcolor: '#f6fbf9' } }}>
           <Paper className="module-card" variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, height: '100%', borderRadius: 2 }}>

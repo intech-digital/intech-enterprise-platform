@@ -1,0 +1,102 @@
+import { useQuery } from '@tanstack/react-query';
+import { useSession } from '../session';
+import { clearCsrf, csrfToken } from '../core-api';
+
+export interface Page<T> { count: number; items: T[] }
+export interface Choice { id: string; name: string; code?: string }
+export interface Grant { key: string; reach: 'Project' | 'Assigned' | 'Owner' }
+export interface Project extends Choice {
+  companyId: string; businessUnitId: string | null; company: string | null; unit: string | null; projectType?: string | null; grants: Grant[];
+}
+export interface Creation { companyId: string; businessUnitId: string | null; company: string; unit: string | null }
+export interface Workspace { procurementOnly: boolean; notificationsEnabled: boolean; projects: Project[]; creation: Creation[] }
+export interface Outcome { id: string; relatedId: string | null; version: number | null; state: string | null }
+export type Method = 'POST' | 'PUT';
+export interface Request { path: string; method?: Method; body?: unknown }
+export const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+export class ProcurementError extends Error {
+  constructor(public readonly status: number, public readonly code: string) {
+    const messages: Record<number, string> = {
+      400: 'Dữ liệu chưa hợp lệ. Kiểm tra lại các trường và quy tắc nghiệp vụ.',
+      401: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.',
+      403: 'Bạn không có quyền thực hiện thao tác này.',
+      404: 'Không tìm thấy hồ sơ trong phạm vi được cấp quyền.',
+      409: 'Trạng thái hồ sơ hoặc dữ liệu đã thay đổi. Kiểm tra lại trước khi gửi.',
+      412: 'Phiên bản đã thay đổi. Tải dữ liệu mới trước khi tiếp tục.',
+      413: 'Tệp vượt quá giới hạn dung lượng.',
+      415: 'Chỉ nhận tệp Excel định dạng XLSX.',
+    };
+    const reasons: Record<string, string> = {
+      workbook_already_imported: 'Tệp này đã được nhập vào công trình.',
+      workbook_validation_failed: 'Tệp còn lỗi. Hãy xem trước và sửa từng dòng lỗi.',
+      norm_not_approved: 'Công trình chưa có định mức đã duyệt.',
+      confirm_over_norm: 'Khối lượng vượt định mức. Cần xác nhận và ghi lý do.',
+      supplier_bank_profile_required: 'Nhà cung cấp còn thiếu tài khoản hoặc ngân hàng.',
+      line_already_received: 'Vật tư này đã được xác nhận nhận hàng.',
+      approved_quote_unresolved: 'Dòng vật tư cần có đúng một báo giá đã duyệt.',
+      approved_quote_overlap: 'Dòng vật tư đã có bảng giá được duyệt hoặc cần đối soát. Kiểm tra bảng đang có hiệu lực.',
+      payment_not_approved_or_confirmed: 'Chỉ ghi chi phiếu đã duyệt và có xác nhận.',
+      report_period_or_scope_too_large: 'Hãy thu hẹp công trình hoặc khoảng thời gian báo cáo.',
+    };
+    super(reasons[code] ?? messages[status] ?? 'Không thể kết nối hoặc xử lý yêu cầu. Vui lòng thử lại.');
+  }
+}
+
+async function call(path: string, method: string, body?: unknown, key?: string, signal?: AbortSignal, contentType?: string) {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (method !== 'GET') headers['X-CSRF-TOKEN'] = await csrfToken(signal);
+  if (key) headers['Idempotency-Key'] = key;
+  if (body !== undefined) headers['Content-Type'] = contentType ?? (body instanceof File ? xlsx : 'application/json');
+  const response = await fetch('/api/procurement' + path, {
+    method, signal, cache: 'no-store', credentials: 'same-origin', headers,
+    body: body === undefined || body instanceof File ? body : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    if (response.status === 400 || response.status === 401) clearCsrf();
+    const error = await response.json().catch(() => ({})) as { code?: string };
+    throw new ProcurementError(response.status, error.code ?? '');
+  }
+  return response;
+}
+
+export function query(params: Record<string, string | number | boolean | null | undefined>) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  return search.size ? '?' + search : '';
+}
+
+export function useProcurement<T>(path: string | null, enabled = true) {
+  const session = useSession();
+  return useQuery({
+    queryKey: ['procurement', session.data?.user.id, path], enabled: enabled && Boolean(path && session.data && !session.data.user.mustChangePassword),
+    queryFn: async ({ signal }) => (await call(path!, 'GET', undefined, undefined, signal)).json() as Promise<T>,
+    retry: false,
+  });
+}
+
+export const useWorkspace = () => useProcurement<Workspace>('/workspace');
+export const permits = (project: Project | undefined, action: string, projectOnly = false) =>
+  Boolean(project?.grants.some(grant => grant.key === action && (!projectOnly || grant.reach === 'Project')));
+
+export async function command(request: Request, key: string): Promise<Outcome> {
+  return (await call(request.path, request.method ?? 'POST', request.body, key)).json() as Promise<Outcome>;
+}
+
+export async function previewFile<T>(path: string, file: File): Promise<T> {
+  return (await call(path, 'POST', file)).json() as Promise<T>;
+}
+
+export async function uploadDocument(path: string, file: File, key: string) {
+  await call(path, 'PUT', file, key, undefined, file.type);
+}
+
+export async function download(path: string, name: string) {
+  const response = await call(path, 'GET');
+  const href = URL.createObjectURL(await response.blob());
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = name;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
