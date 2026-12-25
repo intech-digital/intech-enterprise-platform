@@ -1,13 +1,23 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 import { useSession } from '../session';
-import { permits, query, useProcurement, type Page, type Project } from './api';
+import { permits, ProcurementError, query, useProcurement, type Page, type Project } from './api';
 import { ProgressReport } from './Dashboard';
-import { CommandForm, PageHeader, Pagination, Pending, Register, Section, date, money, number, procLink } from './shared';
+import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Register, Section, date, money, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
+import { ProposalReference } from './Proposals';
 
-interface Price { id: string; proposalLineId: string; projectId: string; supplierSnapshot: string; unitPrice: number; unit: string; recordedAt: string; selected: boolean }
+interface Price { id: string; proposalLineId: string; projectId: string; proposalId?: string; proposalRevisionId?: string; proposalNumber: string | null;
+  supplierSnapshot: string; unitPrice: number; unit: string | null; recordedAt: string | null; selected: boolean }
+interface MaterialPrice { code: string; unit: string | null; description: string; quotes: number; minimum: number;
+  minimumSupplier: string; minimumDate: string | null; latestSelected: number | null; latestSupplier: string | null;
+  latestDate: string | null; selectedAverage: number | null }
+interface MaterialPricePage extends Page<MaterialPrice> {
+  summary: { all: number; selected: number; aboveMinimum: number; evaluations: number };
+}
+const vietnamDate = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short' });
+const historyDate = (value: string | null) => value ? vietnamDate.format(new Date(value)) : '—';
 export default function Reports() {
   const { project } = useProcurementContext();
   const [params] = useSearchParams();
@@ -20,28 +30,85 @@ export default function Reports() {
 
 function PriceHistory() {
   const { project, projects, company, unit, projectType } = useProcurementContext();
-  const [material, setMaterial] = useState('');
   const [search, find] = useState('');
+  const [view, setView] = useState('all');
   const [selectedOnly, choose] = useState(false);
   const [offset, page] = useState(0);
-  const eligible = (project ? [project] : projects).some(row => permits(row, 'price.read') && permits(row, 'evaluation.read'))
-  const prices = useProcurement<Page<Price>>(eligible && search ? '/reports/price-history' + query({ projectId: project?.id,
-    companyId: company, unitId: unit, projectType, materialCode: search, selectedOnly, offset }) : null);
+  const [active, select] = useState<MaterialPrice>();
+  const [detailOffset, detailPage] = useState(0);
+  const [from, setFrom] = useState('');
+  const [through, setThrough] = useState('');
+  const [chronological, setChronological] = useState(true);
+  const eligible = (project ? [project] : projects).some(row => permits(row, 'price.read') && permits(row, 'evaluation.read'));
+  const exportable = (project ? [project] : projects).some(row => permits(row, 'price.read') && permits(row, 'evaluation.read') && permits(row, 'report.export'));
+  const validPeriod = !from || !through || from <= through;
+  const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
+  const filters = { ...scope, search, from, through, view: view === 'all' ? undefined : view };
+  const materials = useProcurement<MaterialPricePage>(eligible && validPeriod ? '/reports/price-history/materials' + query({ ...filters, offset }) : null);
+  const prices = useProcurement<Page<Price>>(eligible && validPeriod && active ? '/reports/price-history' + query({
+    ...scope, from, through, materialCode: active.code, unit: active.unit, matchUnit: true, selectedOnly, chronological, offset: detailOffset,
+  }) : null);
   const names = new Map(projects.map(row => [row.id, row.name]));
-  return <Stack gap={2}><PageHeader title="Lịch sử giá"/>
+  const summary = materials.data?.summary;
+  const chartRows = (prices.data?.items ?? []).filter(row => row.recordedAt).slice().sort((a, b) => Date.parse(a.recordedAt!) - Date.parse(b.recordedAt!));
+  const maximum = Math.max(1, ...chartRows.map(row => row.unitPrice));
+  return <Stack gap={2}><PageHeader title="Lịch sử giá" actions={exportable && materials.data &&
+    <ExportButton path={'/reports/price-history/materials/export' + query(filters)} name="Lich su gia.xlsx"/>}/>
     {!eligible && <Alert severity="info">Bạn chưa được cấp quyền xem lịch sử giá trong phạm vi này.</Alert>}
     {eligible && <Section title="Lịch sử giá vật tư">
-      <Stack component="form" onSubmit={e => { e.preventDefault(); find(material.trim()); page(0); }} direction={{ xs: 'column', sm: 'row' }} gap={1}>
-        <TextField label="Mã vật tư" size="small" value={material} onChange={e => setMaterial(e.target.value)} required/>
-        <FormControlLabel label="Chỉ phương án được chọn" control={<Checkbox checked={selectedOnly} onChange={e => { choose(e.target.checked); page(0); }}/>}/>
-        <Button type="submit" variant="outlined">Tra lịch sử giá</Button>
+      <Typography variant="body2" color="text.secondary">Đơn giá trước VAT, gồm cả báo giá của nhà cung cấp không được chọn.</Typography>
+      {summary && <Typography color="text.secondary" variant="body2">{number(summary.all)} mã theo đơn vị tính · {number(summary.evaluations)} bảng so sánh</Typography>}
+      <Tabs value={view} aria-label="Phương án báo giá" variant="scrollable" onChange={(_, value: string) => { setView(value); page(0); }}>
+        <Tab value="all" label={summary ? 'Tất cả (' + number(summary.all) + ')' : 'Tất cả'}/>
+        <Tab value="selected" label={summary ? 'Có phương án được chọn (' + number(summary.selected) + ')' : 'Có phương án được chọn'}/>
+        <Tab value="above-minimum" label={summary ? 'Giá chọn cao hơn giá thấp nhất (' + number(summary.aboveMinimum) + ')' : 'Giá chọn cao hơn giá thấp nhất'}/>
+      </Tabs>
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+        <TextField label="Tìm mã hoặc tên vật tư" type="search" size="small" value={search} slotProps={{ htmlInput: { maxLength: 160 } }}
+          onChange={event => { find(event.target.value); page(0); }}/>
+        <TextField label="Từ ngày báo giá" type="date" size="small" value={from} slotProps={{ inputLabel: { shrink: true } }}
+          onChange={event => { setFrom(event.target.value); page(0); select(undefined); }}/>
+        <TextField label="Đến ngày báo giá" type="date" size="small" value={through} slotProps={{ inputLabel: { shrink: true } }}
+          onChange={event => { setThrough(event.target.value); page(0); select(undefined); }}/>
       </Stack>
-      <Pending loading={Boolean(search) && prices.isPending} error={prices.error}/>
-      {prices.data && <><Register title="Lịch sử giá" rows={prices.data.items} rowKey={row => row.id + row.proposalLineId}
-        headings={['Công trình', 'Nhà cung cấp', 'ĐVT', 'Đơn giá trước VAT', 'Ngày', 'Lựa chọn']}
-        render={row => [names.get(row.projectId), row.supplierSnapshot, row.unit, money(row.unitPrice), date(row.recordedAt), row.selected ? 'Được chọn' : '']}/>
-        <Pagination count={prices.data.count} offset={offset} change={page}/></>}
+      {!validPeriod && <Alert severity="warning">Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.</Alert>}
+      {materials.error instanceof ProcurementError && materials.error.status === 404
+        ? <Alert severity="warning" action={<Button color="inherit" onClick={() => void materials.refetch()}>Tải lại</Button>}>
+          Không mở được bảng tổng hợp giá. Kiểm tra phạm vi dự án và phiên bản API đang chạy.
+        </Alert>
+        : <Pending loading={validPeriod && materials.isPending} error={materials.error} retry={() => void materials.refetch()}/>}
+      {materials.data && <>
+        <Register sticky title="Giá theo vật tư" rows={materials.data.items} rowKey={row => JSON.stringify([row.code, row.unit])}
+          headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lần báo giá', 'Giá thấp nhất', 'NCC / ngày giá thấp nhất', 'Giá chọn gần nhất', 'NCC / ngày chọn', 'Chênh lệch', 'Giá chọn TB']}
+          render={row => [
+            <DetailButton key="code" onClick={() => { select(row); detailPage(0); choose(false); }}>{row.code}</DetailButton>,
+            row.description, row.unit, number(row.quotes), money(row.minimum), row.minimumSupplier + ' · ' + historyDate(row.minimumDate),
+            money(row.latestSelected), row.latestSupplier ? row.latestSupplier + ' · ' + historyDate(row.latestDate) : '—',
+            row.latestSelected == null ? '—' : number((row.latestSelected - row.minimum) / row.minimum * 100) + '%', money(row.selectedAverage),
+          ]}/>
+        <Pagination count={materials.data.count} offset={offset} change={page}/>
+      </>}
     </Section>}
+    <DetailDrawer open={Boolean(eligible && active)} close={() => select(undefined)} title={active?.code ?? 'Lịch sử giá'} subtitle={active?.description} wide>
+      <FormControlLabel label="Chỉ phương án được chọn" control={<Checkbox checked={selectedOnly}
+        onChange={event => { choose(event.target.checked); detailPage(0); }}/>}/>
+      <FormControlLabel label="Sắp xếp mới nhất trước" control={<Checkbox checked={chronological}
+        onChange={event => { setChronological(event.target.checked); detailPage(0); }}/>}/>
+      {chartRows.length > 0 && <Section title="Đơn giá theo thời gian · trang hiện tại">
+        {chartRows.map(row => <Stack key={row.id + row.proposalLineId} gap={.25}>
+          <Typography variant="caption">{historyDate(row.recordedAt)} · {row.supplierSnapshot} · {money(row.unitPrice)}</Typography>
+          <Box aria-hidden sx={{ height: 5, width: (row.unitPrice / maximum * 100) + '%', bgcolor: row.selected ? 'primary.main' : 'action.selected', borderRadius: 1 }}/>
+        </Stack>)}
+      </Section>}
+      <Pending loading={Boolean(active) && prices.isPending} error={prices.error} retry={() => void prices.refetch()}/>
+      {prices.data && <><Register title="Lịch sử giá" rows={prices.data.items} rowKey={row => row.id + row.proposalLineId}
+        headings={['Dự án', 'Đề xuất', 'Nhà cung cấp', 'ĐVT', 'Đơn giá trước VAT', 'Ngày', 'Lựa chọn']}
+        render={row => [names.get(row.projectId),
+          row.proposalId && permits(projects.find(project => project.id === row.projectId), 'proposal.read') ?
+            procLink('/procurement/proposals/' + row.proposalId + query({ project: row.projectId, revision: row.proposalRevisionId, tab: 'quote' }), row.proposalNumber ?? 'Mở đề xuất')
+            : row.proposalNumber, row.supplierSnapshot, row.unit, money(row.unitPrice), historyDate(row.recordedAt), row.selected ? 'Được chọn' : '']}/>
+        <Pagination count={prices.data.count} offset={detailOffset} change={detailPage}/></>}
+    </DetailDrawer>
   </Stack>;
 }
 
@@ -101,7 +168,7 @@ function OrderBonus({ project }: { project: Project }) {
         render={row => [row.name, row.completed, row.pending, money(row.amount)]}/>
       <Register title="Chi tiết đơn tính thưởng" rows={data.items} rowKey={row => row.evaluation}
         headings={['Đề xuất', 'Nhà cung cấp', 'Ngày hoàn thành', 'Vật tư đã nhận']}
-        render={row => [procLink('/procurement/proposals/' + row.proposal + query({ project: project.id, tab: 'quote' }), row.businessNumber ?? 'Xem đề xuất'),
+        render={row => [<ProposalReference key="proposal" id={row.proposal} tab="quote" label={row.businessNumber ?? 'Xem đề xuất'}/>,
           row.supplier, date(row.completedOn), row.received + '/' + row.lines]}/>
       {configure && <Stack className="no-print"><BonusRate key={data.revision} root={root} report={data}/></Stack>}
     </>}
@@ -112,7 +179,7 @@ function BonusRate({ root, report }: { root: string; report: BonusReport }) {
   const [rate, setRate] = useState(String(report.rate));
   return <CommandForm label="Lưu đơn giá thưởng" inline disabled={rate === '' || Number(rate) < 0}
     request={() => ({ path: root + '/configuration/order-bonus', method: 'PUT', body: { rate: Number(rate), expectedRevision: report.revision } })}>
-    <TextField label="Đơn giá thưởng / đơn hàng (VND)" size="small" type="number" value={rate} onChange={e => setRate(e.target.value)}
-      slotProps={{ htmlInput: { min: 0, step: 'any' } }}/>
+    <DecimalField label="Đơn giá thưởng / đơn hàng (VND)" size="small" value={rate} change={value => setRate(value)}
+      min={0}/>
   </CommandForm>;
 }

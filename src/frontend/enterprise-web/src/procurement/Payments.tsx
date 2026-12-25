@@ -4,12 +4,12 @@ import { useSearchParams } from 'react-router-dom';
 import { permits, query, useProcurement, type Page, type Project } from './api';
 import { Participant } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
-import { CommandForm, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money } from './shared';
+import { DetailDrawer, DetailButton, DecimalField, CommandForm, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money } from './shared';
 import { useProcurementContext } from './Workspace';
 
 interface Order { revisionId: string; projectId: string; projectName: string; evaluationNumber: string | null; supplierId: string; supplier: string; outstanding?: number;
   total: number; paid: number; remaining: number; due: string | null; status: string }
-interface PayControl extends Page<Order> { totals: { total: number; paid: number; remaining: number; overdueAmount: number } }
+interface PayControl extends Page<Order> { totals: { total: number; paid: number; remaining: number; overdueAmount: number; suppliers: number; orders: number; overdueOrders: number } }
 interface PaymentRequest { id: string; revisionId: string; version: number; businessNumber: string; requestedOn: string; posted: boolean }
 interface PaymentDetail { id: string; version: number; businessNumber: string; latest: boolean; state: string;
   lines: { id: string; projectId: string; evaluationRevisionId: string; amount: number | null; outstandingSnapshot: number | null }[];
@@ -26,14 +26,20 @@ export default function Payments() {
   const [offset, page] = useState(0);
   const [create, showing] = useState(false);
   const [ledger, chooseLedger] = useState<Order | null>(null);
+  const [supplierId, setSupplier] = useState('');
+  const [grouped, setGrouped] = useState(false);
   const requestId = params.get('request');
   const canReport = (project ? [project] : projects).some(item => ['payment.read', 'price.read', 'report.read'].every(action => permits(item, action, true)));
   const canExport = (project ? [project] : projects).some(item => permits(item, 'report.export', true) && permits(item, 'payment.read', true));
   const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
-  const report = useProcurement<PayControl>(canReport ? '/reports/payment-control' + query({ ...scope, status, search, offset }) : null);
+  const report = useProcurement<PayControl>(canReport ? '/reports/payment-control' + query({ ...scope, status, search, offset, supplierId }) : null);
   const requests = useProcurement<Page<PaymentRequest>>('/payment-requests' + query(scope));
   const byId = new Map(projects.map(item => [item.id, item]));
-  function open(id: string) { const next = new URLSearchParams(params); next.set('request', id); update(next); }
+  function open(id: string) {
+    const next = new URLSearchParams(params);
+    if (id) next.set('request', id); else next.delete('request');
+    update(next, { replace: true });
+  }
   return <Stack gap={2}><PageHeader title="Đề xuất thanh toán"
     actions={canReport && canExport && <ExportButton path={'/reports/payment-control/export' + query(scope)} name="Kiem soat thanh toan NCC.xlsx"/>}/>
     {canReport && <Section title="Sổ công nợ nhà cung cấp">
@@ -50,26 +56,42 @@ export default function Payments() {
             <Paper key={label} variant="outlined" sx={{ px: 1.5, py: 1, flex: '1 1 165px' }}><Typography variant="body2">{label}</Typography>
               <Typography variant="h6" fontWeight={800}>{money(amount)}</Typography></Paper>)}
         </Stack>
-        <Register title="Công nợ nhà cung cấp" rows={report.data.items} rowKey={row => row.revisionId}
-          headings={['NCC', 'Công trình', 'Tổng sau thuế', 'Đã chi', 'Còn lại', 'Hạn', 'Trạng thái', 'Sổ chi']}
-          render={row => [row.supplier, row.projectName, money(row.total), money(row.paid), money(row.remaining), date(row.due),
-            <Status key="status" value={row.status}/>, <Button key="ledger" onClick={() => chooseLedger(row)}>Xem sổ</Button>]}/>
+        <Typography variant="body2">Toàn phạm vi · {report.data.totals.suppliers} nhà cung cấp · {report.data.totals.orders} đơn · {report.data.totals.overdueOrders} đơn quá hạn</Typography>
+        <Stack direction="row" gap={1} flexWrap="wrap">
+          <Button variant="outlined" onClick={() => { setGrouped(!grouped); setSupplier(''); page(0); }}>
+            {grouped ? 'Xem tất cả đơn' : 'Nhóm theo nhà cung cấp'}
+          </Button>
+          {supplierId && <Button onClick={() => { setSupplier(''); page(0); }}>Bỏ lọc nhà cung cấp</Button>}
+        </Stack>
+        {grouped && !supplierId ? <Register title="Nhà cung cấp trong trang" rows={[...new Map(report.data.items.map(row => [row.supplierId, row])).values()]}
+          rowKey={row => row.supplierId} headings={['Nhà cung cấp trong trang hiện tại', 'Chi tiết']}
+          render={row => [row.supplier, <Button onClick={() => { setSupplier(row.supplierId); page(0); }}>Xem các đơn của NCC</Button>]}/> :
+        <Register sticky title="Công nợ nhà cung cấp" rows={report.data.items} rowKey={row => row.revisionId}
+          headings={['NCC', 'Dự án', 'Phiếu duyệt giá', 'Tổng sau thuế', 'Đã chi', 'Còn lại', 'Hạn', 'Trạng thái', 'Sổ chi']}
+          render={row => [row.supplier, row.projectName, row.evaluationNumber, money(row.total), money(row.paid), money(row.remaining), date(row.due),
+            <Status key="status" value={row.status}/>, <DetailButton key="ledger" onClick={() => chooseLedger(row)}>Xem sổ</DetailButton>]}/>}
         <Pagination offset={offset} count={report.data.count} change={page}/>
         {projects.some(item => permits(item, 'payment.write', true)) && <Button onClick={() => showing(!create)} sx={{ alignSelf: 'flex-start' }}>Lập đề nghị thanh toán</Button>}
-        {create && <PaymentForm key={project?.id ?? 'all'} orders={report.data.items.filter(row => permits(byId.get(row.projectId), 'payment.write', true))}
+        <DetailDrawer open={create} close={() => showing(false)} title="Lập đề nghị thanh toán" wide>
+          {create && <PaymentForm key={project?.id ?? 'all'} orders={report.data.items.filter(row => permits(byId.get(row.projectId), 'payment.write', true))}
           done={id => { showing(false); open(id); }}/>}
+        </DetailDrawer>
       </>}
     </Section>}
     {!canReport && <Alert severity="info">Sổ công nợ cần phạm vi báo cáo, xem giá và xem thanh toán. Có thể mở phiếu được cấp quyền từ danh sách hoặc hàng đợi ký.</Alert>}
-    {ledger && <LedgerSection key={ledger.revisionId} target={ledger} project={byId.get(ledger.projectId)}/>}
+    <DetailDrawer open={Boolean(ledger && byId.has(ledger.projectId))} close={() => chooseLedger(null)} title={ledger?.supplier ?? 'Sổ chi'} subtitle={ledger?.projectName} wide>
+      {ledger && <LedgerSection key={ledger.revisionId} target={ledger} project={byId.get(ledger.projectId)}/>}
+    </DetailDrawer>
     <Section title="Đề nghị thanh toán">
       <Pending loading={requests.isPending} error={requests.error}/>
       {requests.data && <Register title="Đề nghị thanh toán" rows={requests.data.items} rowKey={row => row.id}
         headings={['Số phiếu', 'Ngày', 'Ghi chi', 'Chi tiết']}
         render={row => [row.businessNumber, date(row.requestedOn), row.posted ? 'Đã ghi chi' : 'Chưa ghi chi',
-          <Button key="request" onClick={() => open(row.revisionId)}>Xem phiếu</Button>]}/>}
+          <DetailButton key="request" onClick={() => open(row.revisionId)}>Xem phiếu</DetailButton>]}/>}
     </Section>
-    {requestId && <RequestDetail key={requestId} id={requestId}/>}
+    <DetailDrawer open={Boolean(requestId)} close={() => open('')} title="Chi tiết đề nghị thanh toán" wide printable>
+      {requestId && <RequestDetail key={requestId} id={requestId}/>}
+    </DetailDrawer>
   </Stack>;
 }
 
@@ -89,7 +111,7 @@ function PaymentForm({ orders, done }: { orders: Order[]; done: (id: string) => 
     {ids.map((id, i) => <Stack key={i} direction={{ xs: 'column', md: 'row' }} gap={1} alignItems={{ md: 'center' }}>
       <Pick label={'Khoản công nợ ' + (i + 1)} value={id} set={value => { if (!i) sign(''); setIds(ids.map((old, index) => i === index ? value : old)); }}
         choices={orders.filter(row => i === 0 || first?.supplierId === row.supplierId).map(row => choice(row.revisionId, row.supplier + ' · ' + row.projectName + ' · ' + money(row.remaining)))}/>
-      <TextField size="small" type="number" label="Số tiền đề nghị" placeholder="Để trống nếu trả hết" value={amounts[id] ?? ''} onChange={event => pay({ ...amounts, [id]: event.target.value })}/>
+      <DecimalField size="small" label="Số tiền đề nghị" placeholder="Để trống nếu trả hết" value={amounts[id] ?? ''} change={value => pay({ ...amounts, [id]: value })}/>
       {i > 0 && <Button onClick={() => setIds(ids.filter((_, index) => index !== i))}>Bỏ dòng</Button>}
     </Stack>)}
     <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setIds([...ids, ''])}>Thêm khoản cùng nhà cung cấp</Button>
@@ -121,7 +143,7 @@ function LedgerSection({ target, project }: { target: Order; project: Project | 
         <CommandForm label="Ghi khoản chi trực tiếp" disabled={Number(amount) <= 0 || !kind} confirm="Xác nhận ghi khoản chi vào sổ Procurement."
           request={() => ({ path: path + '/payment-entries', body: { kind, amount: Number(amount), note } })}>
           <Pick label="Loại khoản chi" value={kind} set={setKind} choices={kinds}/>
-          <TextField size="small" type="number" label="Số tiền đã chi" value={amount} onChange={e => setAmount(e.target.value)}/>
+          <DecimalField size="small" label="Số tiền đã chi" value={amount} change={value => setAmount(value)}/>
           <TextField size="small" label="Ghi chú khoản chi" value={note} onChange={e => setNote(e.target.value)}/>
         </CommandForm>
         <CommandForm label="Đảo khoản chi trực tiếp" disabled={!entry} confirm="Bút toán đảo sẽ được ghi riêng và giữ lại khoản chi gốc."

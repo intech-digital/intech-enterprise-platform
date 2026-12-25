@@ -8,7 +8,7 @@ namespace Intech.Api.Procurement;
 
 internal static partial class ProcurementOperationalReports
 {
-    private static async Task<object?> Summarize(ProcurementDbContext db, FoundationDbContext core,
+    private static async Task<ReportSummary?> Summarize(ProcurementDbContext db, FoundationDbContext core,
         Project[] projects, ProposalRow[] proposals, TrackingLine[] lines, ProposalRow[] timeline,
         ILookup<Guid, TrackingLine> timelineLines, ReportOrder[] orders, HashSet<Guid> priceIds,
         HashSet<Guid> documentIds, IQueryable<Proposal> quoteReadable, Dictionary<Guid, TimelineRowState> timelineStates,
@@ -42,6 +42,23 @@ internal static partial class ProcurementOperationalReports
         var lossJson = await db.Set<BusinessPolicy>().Where(policy => policy.ProjectId == null && policy.Key == "legacy.loss-reasons")
             .OrderByDescending(policy => policy.Revision).Select(policy => policy.Settings).FirstOrDefaultAsync(ct);
         var lossReasons = lossJson is null ? null : JsonSerializer.Deserialize<string[]>(lossJson)?.ToHashSet(StringComparer.Ordinal);
+        var classifications = await db.Set<BusinessPolicy>().Where(row => row.ProjectId.HasValue && priceIds.Contains(row.ProjectId.Value)
+                && row.Key == ProcurementCatalogCommands.ReasonClassificationKey)
+            .OrderByDescending(row => row.Revision).Take(5001).ToArrayAsync(ct);
+        if (classifications.Length > 5000) return null;
+        var byProjectPolicy = classifications.ToLookup(row => row.ProjectId);
+        var parsed = classifications.ToDictionary(row => row.Id,
+            row => JsonSerializer.Deserialize<Dictionary<string, bool>>(row.Settings) ?? []);
+        var byProposalPolicy = proposals.ToDictionary(row => row.Id, row =>
+        {
+            var policy = row.LegacyState == null
+                ? byProjectPolicy[row.ProjectId].FirstOrDefault(item => item.RecordedAt <= row.RecordedAt)
+                : null;
+            return policy == null ? null : parsed[policy.Id];
+        });
+        bool IsLoss(ProposalRow proposal, string reason) =>
+            byProposalPolicy[proposal.Id]?.GetValueOrDefault(reason) == true ||
+            byProposalPolicy[proposal.Id]?.ContainsKey(reason) != true && lossReasons?.Contains(reason) == true;
         var detail = lines.Select(line =>
         {
             var proposal = byRevision[line.RevisionId];
@@ -66,7 +83,7 @@ internal static partial class ProcurementOperationalReports
             var outside = project.HasNorm == true && bud.Length == 0 && (normQty is null or 0) && budgetByProject[project.Id].Any();
             var overQty = project.HasNorm == true && !outside && excess > 0;
             var financial = priceIds.Contains(project.Id);
-            var loss = line.VarianceReason != null && lossReasons?.Contains(line.VarianceReason) == true
+            var loss = line.VarianceReason != null && IsLoss(proposal, line.VarianceReason)
                 ? (outside ? requested : excess) * (knownPrice ?? normPrice ?? 0m) : 0m;
             return new DashboardLine(proposal.Id, project.Id, line.MaterialId, requested, knownPrice * requested,
                 candidates.Length == 0 ? normPrice * requested : knownPrice * requested, normPrice, delivered, line.OrderedOn.HasValue || delivered,
@@ -111,7 +128,7 @@ internal static partial class ProcurementOperationalReports
                 price ? group.Where(row => row.Committed.HasValue).Sum(row => row.Committed) : null,
                 price ? group.Where(row => row.Forecast.HasValue).Sum(row => row.Forecast) : null,
                 price ? overPrices.Where(row => row.Key.ProjectId == project.Id).Sum(row => row.Value) : null,
-                price && lossReasons is not null ? group.Sum(row => row.Loss) : null,
+                price && (lossReasons is not null || byProjectPolicy[project.Id].Any()) ? group.Sum(row => row.Loss) : null,
                 group.Count(row => row.Late && !row.Delivered), group.Count(row => row.OverQty),
                 group.Count(row => row.Outside), documentIds.Contains(project.Id) ? group.Count(row => row.Documents) : null);
         }).OrderBy(row => row.Code).ToArray();
@@ -136,7 +153,7 @@ internal static partial class ProcurementOperationalReports
             total = period.Length, urgent = period.Count(Urgent), normal = period.Count(row => !Urgent(row)),
             outside = period.Count(Outside), unconfirmed = period.Count(row => unconfirmed.Contains(row.Id))
         };
-        object? constructionReport = null;
+        ConstructionSummary? constructionReport = null;
         if (construction)
         {
             var authorIds = timeline.Select(row => row.Author).OfType<Guid>().Distinct().ToArray();
@@ -146,30 +163,29 @@ internal static partial class ProcurementOperationalReports
                 var need = timelineLines[row.RevisionId].Select(line => line.OriginalNeed).Min();
                 var lead = need.HasValue && row.BusinessDate.HasValue ? need.Value.DayNumber - row.BusinessDate.Value.DayNumber : (int?)null;
                 var name = row.Author.HasValue ? authors.GetValueOrDefault(row.Author.Value) : null;
-                var loss = lossReasons != null && priceIds.Contains(row.ProjectId) ? byProposal[row.Id].Sum(line => line.Loss) : null;
+                var loss = priceIds.Contains(row.ProjectId) && (lossReasons is not null || byProposalPolicy.GetValueOrDefault(row.Id) is not null)
+                    ? byProposal[row.Id].Sum(line => line.Loss) : null;
                 return new ConstructionLine(row.Id, row.ProjectId, row.ProjectName, row.Number, row.Author, name ?? "(không rõ)",
                     row.BusinessDate, need, lead, row.Urgent == true, row.Urgent == true || lead <= 3, Outside(row),
                     unconfirmed.Contains(row.Id), loss, timelineStates[row.Id].Stage.ToString());
             }).ToArray();
             decimal? Cost(ConstructionLine[] eligible) => eligible.Length > 0 && eligible.All(row => row.Loss.HasValue)
                 ? eligible.Sum(row => row.Loss) : null;
-            constructionReport = new
+            var groups = requests.GroupBy(row => (row.AuthorId, row.Author)).Select(group =>
             {
-                count = requests.Length, urgent = requests.Count(row => row.Urgent), averageLead = requests.Average(row => row.Lead),
-                awaitingReceipt = requests.Count(row => row.AwaitingReceipt), loss = Cost(requests),
-                groups = requests.GroupBy(row => (row.AuthorId, row.Author)).Select(group =>
-                {
-                    var items = group.ToArray();
-                    var urgent = items.Count(row => row.Urgent);
-                    var rate = (decimal)urgent / items.Length;
-                    return new { group.Key.AuthorId, group.Key.Author, projects = items.Select(row => row.Project).Distinct().Order().ToArray(),
-                        count = items.Length, urgent, rate, near = items.Count(row => row.Lead is >= 0 and <= 3),
-                        late = items.Count(row => row.Lead < 0), averageLead = items.Average(row => row.Lead),
-                        outside = items.Count(row => row.Outside), awaitingReceipt = items.Count(row => row.AwaitingReceipt), loss = Cost(items),
-                        grade = rate >= .5m && urgent >= 2 ? "Hay đặt gấp" : rate >= .25m && urgent > 0 ? "Cần chú ý" : "Tốt" };
-                }).OrderByDescending(row => row.rate).ThenByDescending(row => row.urgent).ThenByDescending(row => row.count).ToArray(),
-                orders = requests.Where(row => row.Urgent).OrderBy(row => row.Lead ?? int.MaxValue).ThenBy(row => row.Id).ToArray()
-            };
+                var items = group.ToArray();
+                var urgent = items.Count(row => row.Urgent);
+                var rate = (decimal)urgent / items.Length;
+                var grade = rate >= .5m && urgent >= 2 ? "Hay đặt gấp" : rate >= .25m && urgent > 0 ? "Cần chú ý" : "Tốt";
+                return new ConstructionRequester(group.Key.AuthorId, group.Key.Author, items.Select(row => row.Project).Distinct().Order().ToArray(),
+                    items.Length, urgent, rate, items.Count(row => row.Lead is >= 0 and <= 3), items.Count(row => row.Lead < 0),
+                    MeanLead(items), items.Count(row => row.Outside), items.Count(row => row.AwaitingReceipt), Cost(items), grade);
+            }).OrderByDescending(row => row.Rate).ThenByDescending(row => row.Urgent).ThenByDescending(row => row.Count).ToArray();
+            constructionReport = new ConstructionSummary(requests.Length, requests.Count(row => row.Urgent), MeanLead(requests),
+                requests.Count(row => row.AwaitingReceipt), Cost(requests), groups,
+                requests.Where(row => row.Urgent).OrderBy(row => row.Lead ?? int.MaxValue).ThenBy(row => row.Id).ToArray(),
+                requests.Where(row => row.Date.HasValue).GroupBy(row => new DateOnly(row.Date!.Value.Year, row.Date.Value.Month, 1))
+                    .OrderBy(group => group.Key).Select(group => new ConstructionMonth(group.Key, group.Count(), group.Count(row => row.Urgent))).ToArray());
         }
         var warnings = new[]
         {
@@ -182,7 +198,7 @@ internal static partial class ProcurementOperationalReports
             new { key = "documents", count = detail.Count(row => row.Documents) }
         };
         decimal? Total(Func<ProjectSummary, decimal?> select) => rows.Any(row => select(row).HasValue) ? rows.Sum(select) : null;
-        return new
+        return new ReportSummary(new
         {
             month = start, daily, previous = Distribution(previousMonth), distribution = Distribution(current), construction = constructionReport,
             incomplete = new { total = orders.Count(row => row.Lines > 0 && (row.Delivered < row.Lines || row.Unconfirmed > 0)),
@@ -195,8 +211,17 @@ internal static partial class ProcurementOperationalReports
                 overdue = rows.Sum(row => row.Overdue), lateDelivered = detail.Count(row => row.Late && row.Delivered),
                 risk = detail.Count(row => row.Risk), overQuantity = rows.Sum(row => row.OverQuantity),
                 outside = rows.Sum(row => row.Outside), missingDocuments = rows.Any(row => row.MissingDocuments.HasValue) ? rows.Sum(row => row.MissingDocuments) : null }
-        };
+        }, constructionReport);
     }
+
+    private static decimal? MeanLead(IEnumerable<ConstructionLine> requests) => requests.Average(row => (decimal?)row.Lead);
+
+    private sealed record ReportSummary(object Dashboard, ConstructionSummary? Construction);
+    private sealed record ConstructionSummary(int Count, int Urgent, decimal? AverageLead, int AwaitingReceipt, decimal? Loss,
+        ConstructionRequester[] Groups, ConstructionLine[] Orders, ConstructionMonth[] Months);
+    private sealed record ConstructionMonth(DateOnly Month, int Count, int Urgent);
+    private sealed record ConstructionRequester(Guid? AuthorId, string Author, string[] Projects, int Count, int Urgent, decimal Rate,
+        int Near, int Late, decimal? AverageLead, int Outside, int AwaitingReceipt, decimal? Loss, string Grade);
 
     private sealed record BudgetRow(Guid ProjectId, Guid? MaterialId, decimal? Quantity, decimal? Price, decimal? Snapshot)
     {

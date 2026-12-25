@@ -11,6 +11,8 @@ internal static class ProcurementQuotationRegisters
         group.MapGet("/evaluation-revisions/{id:guid}/comparison", Comparison);
         group.MapGet("/evaluation-revisions/{id:guid}/comparison/export", ExportComparison);
         group.MapGet("/reports/price-history", History);
+        group.MapGet("/reports/price-history/materials", HistoryMaterials);
+        group.MapGet("/reports/price-history/materials/export", ExportHistoryMaterials);
         group.MapGet("/projects/{projectId:guid}/suppliers/{supplierId:guid}/profile", SupplierProfile);
     }
 
@@ -95,33 +97,16 @@ internal static class ProcurementQuotationRegisters
         return new(target, quotes, linePrices, fees);
     }
 
-    private static async Task<IResult> History(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string materialCode, bool? selectedOnly, int? offset, int? limit,
+    private static async Task<IResult> History(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string materialCode, bool? selectedOnly,
+        string? unit, bool? matchUnit, DateOnly? from, DateOnly? through, bool? chronological, int? offset, int? limit,
         HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(materialCode) || materialCode.Length > 160
+        if (string.IsNullOrWhiteSpace(materialCode) || materialCode.Length > 160 || unit?.Length > 160 || InvalidPeriod(from, through)
             || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
-        var revisions = db.Set<EvaluationRevision>();
         var visible = await Visible(db, http, access, ct);
         var code = materialCode.Trim().ToUpperInvariant();
-        var query = from revision in visible
-                    join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
-                    join project in db.Set<Project>() on proposal.ProjectId equals project.Id
-                    join quote in db.Set<SupplierQuote>() on revision.Id equals quote.EvaluationRevisionId
-                    join price in db.Set<QuoteLine>() on quote.Id equals price.QuoteId
-                    join proposalLine in db.Set<ProposalLine>() on price.ProposalLineId equals proposalLine.Id
-                    join material in db.Set<Material>() on proposalLine.MaterialId equals material.Id
-                    where proposal.RevokedAt == null && proposal.ArchivedAt == null && (!projectId.HasValue || projectId == proposal.ProjectId)
-                        && (!companyId.HasValue || project.CompanyId == companyId) && (!unitId.HasValue || project.BusinessUnitId == unitId)
-                        && (projectType == null || project.ProjectType == projectType)
-                        && proposalLine.RevisionId == revision.ProposalRevisionId && material.Code.ToUpper() == code
-                        && price.UnitPrice > 0 && quote.Currency == "VND"
-                        && !revisions.Any(other => other.EvaluationId == revision.EvaluationId && other.Revision > revision.Revision)
-                    select new
-                    {
-                        quote.Id, ProposalLineId = proposalLine.Id, revision.RecordedAt, revision.EvaluationId,
-                        proposal.ProjectId, ProposalNumber = proposal.BusinessNumber, quote.SupplierSnapshot, quote.Selected,
-                        Unit = proposalLine.UnitSnapshot, UnitPrice = price.UnitPrice!.Value, quote.Currency
-                    };
+        var query = InPeriod(HistoryRows(db, visible, projectId, companyId, unitId, projectType), from, through).Where(row => row.Code.ToUpper() == code);
+        if (matchUnit == true) query = query.Where(row => row.Unit == unit);
         var summaries = await query.GroupBy(row => row.Unit).Select(rows => new
         {
             unit = rows.Key, quotes = rows.Count(), minimum = rows.Min(row => row.UnitPrice),
@@ -131,9 +116,148 @@ internal static class ProcurementQuotationRegisters
         }).ToArrayAsync(ct);
         if (selectedOnly == true) query = query.Where(row => row.Selected);
         var count = await query.CountAsync(ct);
-        var items = await query.OrderBy(row => row.UnitPrice).ThenByDescending(row => row.RecordedAt).ThenBy(row => row.Id).ThenBy(row => row.ProposalLineId)
+        var sorted = chronological == true ? query.OrderByDescending(row => row.RecordedAt) : query.OrderBy(row => row.UnitPrice).ThenByDescending(row => row.RecordedAt);
+        var items = await sorted.ThenBy(row => row.Id).ThenBy(row => row.ProposalLineId)
             .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
         return Results.Ok(new { count, items, summaries });
+    }
+
+    private static async Task<IResult> HistoryMaterials(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        string? search, string? view, DateOnly? from, DateOnly? through, int? offset, int? limit,
+        HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+        => await ReadHistoryMaterials(projectId, companyId, unitId, projectType, search, view, from, through, offset, limit, false, http, access, db, ct);
+
+    private static async Task<IResult> ExportHistoryMaterials(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        string? search, string? view, DateOnly? from, DateOnly? through, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+        => await ReadHistoryMaterials(projectId, companyId, unitId, projectType, search, view, from, through, null, null, true, http, access, db, ct);
+
+    private static async Task<IResult> ReadHistoryMaterials(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        string? search, string? view, DateOnly? from, DateOnly? through, int? offset, int? limit, bool export,
+        HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    {
+        if (search?.Length > 160 || view is not (null or "selected" or "above-minimum") || InvalidPeriod(from, through)
+            || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
+        var visible = await Visible(db, http, access, ct);
+        if (export)
+        {
+            var subject = ProcurementAccess.Subject(http.User)!.Value;
+            var allowed = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.ReportExport, ct));
+            visible = visible.Where(row => allowed.Any(proposal => proposal.Id == row.ProposalId));
+        }
+        var rows = InPeriod(HistoryRows(db, visible, projectId, companyId, unitId, projectType), from, through);
+        var term = search?.Trim().ToUpperInvariant();
+        if (!string.IsNullOrEmpty(term))
+        {
+            var matches = rows.Where(row => row.Code.ToUpper().Contains(term) || row.Description.ToUpper().Contains(term));
+            rows = rows.Where(row => matches.Any(match => match.Code == row.Code && match.Unit == row.Unit));
+        }
+        var summary = rows
+            .GroupBy(row => new { row.Code, row.Unit }).Select(group => new
+            {
+                group.Key.Code, group.Key.Unit, Description = group.Max(row => row.Description),
+                Quotes = group.Count(), Minimum = group.Min(row => row.UnitPrice),
+                MinimumSupplier = group.OrderBy(row => row.UnitPrice).ThenByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+                    .ThenBy(row => row.ProposalLineId).Select(row => row.SupplierSnapshot).FirstOrDefault(),
+                MinimumDate = group.OrderBy(row => row.UnitPrice).ThenByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+                    .ThenBy(row => row.ProposalLineId).Select(row => row.RecordedAt).FirstOrDefault(),
+                LatestSelected = group.Where(row => row.Selected).OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+                    .ThenBy(row => row.ProposalLineId).Select(row => (decimal?)row.UnitPrice).FirstOrDefault(),
+                LatestSupplier = group.Where(row => row.Selected).OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+                    .ThenBy(row => row.ProposalLineId).Select(row => row.SupplierSnapshot).FirstOrDefault(),
+                LatestDate = group.Where(row => row.Selected).OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+                    .ThenBy(row => row.ProposalLineId).Select(row => row.RecordedAt).FirstOrDefault(),
+                SelectedAverage = group.Where(row => row.Selected).Average(row => (decimal?)row.UnitPrice)
+            });
+        var filtered = view switch
+        {
+            "selected" => summary.Where(row => row.LatestSelected.HasValue),
+            "above-minimum" => summary.Where(row => row.LatestSelected > row.Minimum),
+            _ => summary
+        };
+        var ordered = filtered.OrderBy(row => row.Code).ThenBy(row => row.Unit);
+        if (export)
+        {
+            var exported = await ordered.Take(2001).ToArrayAsync(ct);
+            if (exported.Length > 2000) return Results.BadRequest(new { code = "export_limit_exceeded" });
+            List<object?[]> cells = [["Mã vật tư", "Nội dung", "ĐVT", "Lần báo giá", "Giá thấp nhất", "NCC giá thấp nhất", "Ngày giá thấp nhất",
+                "Giá chọn gần nhất", "NCC được chọn", "Ngày chọn", "Giá chọn trung bình"]];
+            cells.AddRange(exported.Select(row => new object?[] { row.Code, row.Description, row.Unit, row.Quotes, row.Minimum, row.MinimumSupplier,
+                row.MinimumDate?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy"), row.LatestSelected, row.LatestSupplier,
+                row.LatestDate?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy"), row.SelectedAverage }));
+            return Results.File(ProcurementWorkbook.Write([new("Lịch sử giá", cells)]), ProcurementWorkbook.ContentType, "Lich su gia.xlsx");
+        }
+        var all = await summary.CountAsync(ct);
+        var selected = await summary.CountAsync(row => row.LatestSelected.HasValue, ct);
+        var aboveMinimum = await summary.CountAsync(row => row.LatestSelected > row.Minimum, ct);
+        var evaluations = await rows.Select(row => row.EvaluationId).Distinct().CountAsync(ct);
+        var count = view == "selected" ? selected : view == "above-minimum" ? aboveMinimum : all;
+        var items = await ordered
+            .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
+        return Results.Ok(new { count, items, summary = new { all, selected, aboveMinimum, evaluations } });
+    }
+
+    private static bool InvalidPeriod(DateOnly? from, DateOnly? through) =>
+        from > through || from == DateOnly.MinValue || through == DateOnly.MaxValue;
+
+    private static IQueryable<HistoryRow> InPeriod(IQueryable<HistoryRow> rows, DateOnly? from, DateOnly? through)
+    {
+        if (from.HasValue)
+        {
+            var start = new DateTimeOffset(from.Value.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
+            rows = rows.Where(row => row.RecordedAt >= start);
+        }
+        if (through.HasValue)
+        {
+            var end = new DateTimeOffset(through.Value.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
+            rows = rows.Where(row => row.RecordedAt < end);
+        }
+        return rows;
+    }
+
+    private static IQueryable<HistoryRow> HistoryRows(ProcurementDbContext db, IQueryable<EvaluationRevision> visible,
+        Guid? projectId, Guid? companyId, Guid? unitId, string? projectType)
+    {
+        var revisions = db.Set<EvaluationRevision>();
+        return from revision in visible
+                    join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
+                    join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+                    join quote in db.Set<SupplierQuote>() on revision.Id equals quote.EvaluationRevisionId
+                    join price in db.Set<QuoteLine>() on quote.Id equals price.QuoteId
+                    join proposalLine in db.Set<ProposalLine>() on price.ProposalLineId equals proposalLine.Id
+                    join material in db.Set<Material>() on proposalLine.MaterialId equals material.Id
+                    where proposal.RevokedAt == null && proposal.ArchivedAt == null && (!projectId.HasValue || projectId == proposal.ProjectId)
+                        && (!companyId.HasValue || project.CompanyId == companyId) && (!unitId.HasValue || project.BusinessUnitId == unitId)
+                        && (projectType == null || project.ProjectType == projectType)
+                        && proposalLine.RevisionId == revision.ProposalRevisionId
+                        && price.UnitPrice > 0 && quote.Currency == "VND"
+                        && !revisions.Any(other => other.EvaluationId == revision.EvaluationId && other.Revision > revision.Revision)
+                    select new HistoryRow
+                    {
+                        Id = quote.Id, ProposalLineId = proposalLine.Id, RecordedAt = revision.RecordedAt, EvaluationId = revision.EvaluationId,
+                        ProjectId = proposal.ProjectId, ProposalId = proposal.Id, ProposalRevisionId = proposalLine.RevisionId,
+                        ProposalNumber = proposal.BusinessNumber, SupplierSnapshot = quote.SupplierSnapshot,
+                        Selected = quote.Selected, Unit = proposalLine.UnitSnapshot, UnitPrice = price.UnitPrice!.Value,
+                        Currency = quote.Currency, Code = material.Code, Description = proposalLine.Description
+                    };
+    }
+
+    private sealed class HistoryRow
+    {
+        public Guid Id { get; init; }
+        public Guid ProposalLineId { get; init; }
+        public DateTimeOffset? RecordedAt { get; init; }
+        public Guid EvaluationId { get; init; }
+        public Guid ProjectId { get; init; }
+        public Guid ProposalId { get; init; }
+        public Guid ProposalRevisionId { get; init; }
+        public string? ProposalNumber { get; init; }
+        public required string SupplierSnapshot { get; init; }
+        public bool Selected { get; init; }
+        public string? Unit { get; init; }
+        public decimal UnitPrice { get; init; }
+        public string? Currency { get; init; }
+        public required string Code { get; init; }
+        public required string Description { get; init; }
     }
 
     private static async Task<IResult> SupplierProfile(Guid projectId, Guid supplierId, HttpContext http,

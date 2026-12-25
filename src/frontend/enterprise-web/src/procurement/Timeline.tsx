@@ -1,30 +1,11 @@
 import { useState } from 'react';
 import { Alert, Button, Chip, Stack, Tab, Tabs, TextField } from '@mui/material';
 import { permits, query, useProcurement, type Page } from './api';
-import { choice, date, PageHeader, Pagination, Pending, Pick, procLink, Register } from './shared';
+import { choice, date, number, PageHeader, Pagination, Pending, Pick, Register } from './shared';
 import { useProcurementContext } from './Workspace';
 import SigningTimeline from './SigningTimeline';
-
-export const stages = {
-  SignProposal: 'Trình ký đề xuất',
-  Resubmit: 'Sửa và trình lại',
-  AssignBuyer: 'Phân công mua hàng',
-  CompareSuppliers: 'Hỏi giá, so sánh NCC',
-  ApprovePrices: 'Ký duyệt giá',
-  PlaceOrder: 'Đặt hàng',
-  AwaitDelivery: 'Chờ giao hàng',
-  ConfirmReceipt: 'Xác nhận nhận hàng',
-  Complete: 'Hoàn thành',
-};
-const statuses = {
-  OnTime: ['Đảm bảo tiến độ', 'success'],
-  Risk: ['Nguy cơ chậm', 'warning'],
-  Late: ['Chậm tiến độ', 'error'],
-} as const;
-interface TimelineItem {
-  id: string; projectId: string; projectName: string; number: string | null; revisionId: string;
-  businessDate: string | null; stage: keyof typeof stages; status: keyof typeof statuses; lineCount: number;
-}
+import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
+import { ProposalDeliveryLines, ProposalReference } from './Proposals';
 
 export default function Timeline() {
   const { project, projects, company, unit, projectType } = useProcurementContext();
@@ -33,11 +14,13 @@ export default function Timeline() {
   const [term, setTerm] = useState('');
   const [offset, paginate] = useState(0);
   const [timelineView, setView] = useState('open');
+  const [expanded, expand] = useState('');
   const canRead = (project ? [project] : projects).some(row => permits(row, 'report.read', true) && permits(row, 'proposal.read'));
   const result = useProcurement<Page<TimelineItem> & { asOf: string }>(canRead ? '/reports/dashboard' + query({
     timelineOnly: true, timelineStatus: status, projectId: project?.id, companyId: company, unitId: unit, projectType, timelineView, search: term, offset,
   }) : null);
 
+  const selected = result.data?.items.find(row => row.id === expanded);
   return <Stack gap={2}>
     <PageHeader title="Timeline">{result.data && 'Tiến độ tính đến ' + date(result.data.asOf)}</PageHeader>
     {canRead ? <>
@@ -57,20 +40,24 @@ export default function Timeline() {
         }} slotProps={{ htmlInput: { maxLength: 120 } }}/>
         <Button type="submit" variant="outlined">Tìm kiếm</Button>
         <Pick label="Tình trạng" value={status} set={value => { setStatus(value); paginate(0); }}
-          choices={Object.entries(statuses).map(([key, [label]]) => choice(key, label))} all="Tất cả tình trạng"/>
+          choices={Object.entries(timelineStatuses).map(([key, [label]]) => choice(key, label))} all="Tất cả tình trạng"/>
       </Stack>
       <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
       {result.data && <>
-        <Register title="Đề xuất theo công đoạn" rows={result.data.items} rowKey={row => row.id}
-          headings={['Đề xuất', 'Công trình', 'Ngày đề xuất', 'Công đoạn hiện tại', 'Tiến độ', 'Dòng vật tư']}
+        <Register sticky title="Đề xuất theo công đoạn" rows={result.data.items} rowKey={row => row.id}
+          headings={['Đề xuất', 'Dự án', 'Ngày đề xuất', 'Người lập', 'Mua hàng', 'Công đoạn hiện tại', 'Tiến độ', 'Đã giao / số dòng', 'Ngày cần gần nhất', 'Chi tiết']}
           render={row => {
-            const state = statuses[row.status];
+            const state = timelineStatuses[row.status];
             const tab = row.stage === 'CompareSuppliers' || row.stage === 'ApprovePrices' ? 'quote'
               : ['PlaceOrder', 'AwaitDelivery', 'ConfirmReceipt', 'Complete'].includes(row.stage) ? 'tracking' : undefined;
-            return [procLink('/procurement/proposals/' + row.id + query({ project: row.projectId, revision: row.revisionId, tab }),
-              row.number ?? 'Xem đề xuất'), row.projectName, date(row.businessDate), stages[row.stage],
-            <Chip key="status" size="small" label={state[0]} color={state[1]} variant="outlined"/>, row.lineCount];
+            return [<ProposalReference key="proposal" id={row.id} revision={row.revisionId} tab={tab} label={row.number ?? 'Xem đề xuất'}/>,
+              row.projectName, date(row.businessDate), row.author, row.buyers?.join(', ') || '—', stages[row.stage],
+              <Chip key="status" size="small" label={state[0]} color={state[1]} variant="outlined"/>, number(row.deliveredCount) + '/' + number(row.lineCount), date(row.neededOn),
+              <Button size="small" aria-expanded={expanded === row.id} onClick={() => expand(expanded === row.id ? '' : row.id)}>Dòng vật tư</Button>];
           }}/>
+        {selected && <Stack gap={1} aria-label={'Vật tư của ' + (selected.number ?? 'đề xuất')}>
+          <ProposalDeliveryLines key={selected.id} id={selected.id} revision={selected.revisionId}/>
+        </Stack>}
         <Pagination count={result.data.count} offset={offset} change={paginate}/>
       </>}
     </> : <Alert severity="info">Chưa có công trình được cấp quyền xem tiến độ.</Alert>}

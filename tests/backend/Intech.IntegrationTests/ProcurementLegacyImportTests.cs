@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Globalization;
+using Intech.Api.Procurement;
 using Intech.BuildingBlocks.Core;
 using Intech.DataMigration;
 using Intech.Procurement.Domain;
@@ -84,6 +86,22 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.Equal(1, summary.GetProperty("distribution").GetProperty("urgent").GetInt32());
         Assert.Equal(1, summary.GetProperty("daily")[0].GetProperty("late").GetInt32());
 
+        var exportPath = $"/api/procurement/reports/construction/export?projectId={project.Id}&fromDate=2025-03-01&toDate=2025-03-31";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(exportPath)).StatusCode);
+        await first.Grant(director, project, ProcurementAction.ReportExport);
+        var constructionResponse = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/procurement/reports/dashboard?construction=true&projectId={project.Id}&fromDate=2025-03-01&toDate=2025-03-31");
+        var construction = constructionResponse.GetProperty("summary").GetProperty("construction");
+        var workbook = ProcurementWorkbook.Read(await client.GetByteArrayAsync(exportPath));
+        Assert.Equal(new[] { "Tổng hợp", "Người đề xuất", "Đơn gấp", "Theo tháng" }, workbook.Select(sheet => sheet.Name).ToArray());
+        Assert.Equal(construction.GetProperty("count").GetInt32().ToString(CultureInfo.InvariantCulture), workbook[0].At(5, "A")?.Value);
+        Assert.Equal(75m, decimal.Parse(workbook[0].At(5, "D")!.Value, CultureInfo.InvariantCulture));
+        Assert.Equal("DX-DEMO-1", workbook[2].At(2, "A")?.Value);
+        Assert.Equal("1", workbook[3].At(2, "C")?.Value);
+        var filteredExport = ProcurementWorkbook.Read(await client.GetByteArrayAsync(exportPath + $"&urgentAuthorId={director.Id}"));
+        Assert.Null(filteredExport[2].At(2, "A"));
+        Assert.Equal(workbook[0].At(5, "A"), filteredExport[0].At(5, "A"));
+
         var proposal = await first.Db.Set<Proposal>().SingleAsync();
         var revision = await first.Db.Set<ProposalRevision>().SingleAsync();
         var timeline = await client.GetFromJsonAsync<JsonElement>("/api/procurement/reports/dashboard?timelineOnly=true&timelineStatus=Late&search=DX-DEMO-1");
@@ -111,6 +129,9 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.Equal(JsonValueKind.Null, publicMetrics.GetProperty("contract").ValueKind);
         Assert.Equal(JsonValueKind.Null, publicMetrics.GetProperty("committed").ValueKind);
         Assert.Equal(JsonValueKind.Null, publicMetrics.GetProperty("missingDocuments").ValueKind);
+        await first.Grant(reader, project, ProcurementAction.ReportExport);
+        var readerWorkbook = ProcurementWorkbook.Read(await readerClient.GetByteArrayAsync(exportPath));
+        Assert.True(string.IsNullOrEmpty(readerWorkbook[0].At(5, "D")?.Value));
         using var denied = await readerClient.GetAsync($"/api/procurement/reports/dashboard?projectId={Guid.NewGuid()}");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
     }

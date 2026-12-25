@@ -12,17 +12,36 @@ internal static partial class ProcurementOperationalReports
     {
         group.MapGet("/reports/dashboard", Read);
         group.MapGet("/reports/dashboard/proposals/export", Export);
+        group.MapGet("/reports/construction/export", ExportConstruction);
     }
 
-    private static async Task<IResult> Read(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, DateOnly? month, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId, string? progress,
+    private static Task<IResult> Read(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, DateOnly? month, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId, string? progress,
         int? offset, int? limit, bool? timelineOnly, string? timelineStatus, string? timelineView, bool? construction, bool? documentControl,
         string? search, HttpContext http, ProcurementAccess access,
+        ProcurementDbContext db, FoundationDbContext core, TimeProvider time, CancellationToken ct) =>
+        ReadDashboard(projectId, companyId, unitId, projectType, month, fromDate, toDate, buyerId, progress,
+            offset, limit, timelineOnly, timelineStatus, timelineView, construction, documentControl, search,
+            exportConstruction: false, urgentAuthorId: null, http, access, db, core, time, ct);
+
+    private static Task<IResult> ExportConstruction(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        DateOnly? fromDate, DateOnly? toDate, Guid? urgentAuthorId, HttpContext http, ProcurementAccess access,
+        ProcurementDbContext db, FoundationDbContext core, TimeProvider time, CancellationToken ct) =>
+        ReadDashboard(projectId, companyId, unitId, projectType, month: null, fromDate, toDate, buyerId: null, progress: null,
+            offset: null, limit: null, timelineOnly: null, timelineStatus: null, timelineView: null, construction: true, documentControl: null, search: null,
+            exportConstruction: true, urgentAuthorId, http, access, db, core, time, ct);
+
+    private static async Task<IResult> ReadDashboard(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        DateOnly? month, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId, string? progress,
+        int? offset, int? limit, bool? timelineOnly, string? timelineStatus, string? timelineView, bool? construction, bool? documentControl,
+        string? search, bool exportConstruction, Guid? urgentAuthorId, HttpContext http, ProcurementAccess access,
         ProcurementDbContext db, FoundationDbContext core, TimeProvider time, CancellationToken ct)
     {
         if (fromDate > toDate || progress is not (null or "empty" or "done" or "late" or "risk" or "open")) return Results.BadRequest();
-        if (timelineStatus is not (null or "OnTime" or "Risk" or "Late") || timelineView is not (null or "mine" or "open" or "receive" or "done" or "all")
+        if (timelineStatus is not (null or "OnTime" or "Risk" or "Late") || timelineView is not (null or "mine" or "open" or "open-mine" or "receive" or "done" or "all")
             || search?.Length > 120) return Results.BadRequest();
         var reportIds = await access.ProjectIds(http.User, documentControl == true ? ProcurementAction.AttachmentRead : ProcurementAction.ReportRead, ct);
+        if (exportConstruction)
+            reportIds = reportIds.Intersect(await access.ProjectIds(http.User, ProcurementAction.ReportExport, ct)).ToArray();
         if (reportIds.Length == 0) return Results.Forbid();
         if (projectId.HasValue && !reportIds.Contains(projectId.Value)) return Results.NotFound();
         if (projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
@@ -94,6 +113,7 @@ internal static partial class ProcurementOperationalReports
                 {
                     "mine" => timelineRows[row.Id].Mine,
                     "open" => timelineRows[row.Id].Stage != TimelineStage.Complete,
+                    "open-mine" => timelineRows[row.Id].Mine && timelineRows[row.Id].Stage != TimelineStage.Complete,
                     "receive" => byOrder[row.RevisionId].Any(line => line.DeliveredOn.HasValue && !line.Received),
                     "done" => timelineRows[row.Id].Stage == TimelineStage.Complete,
                     _ => true
@@ -101,12 +121,23 @@ internal static partial class ProcurementOperationalReports
                 .OrderByDescending(row => timelineRows[row.Id].Status)
                 .ThenBy(row => timelineRows[row.Id].Stage)
                 .ThenByDescending(row => row.BusinessDate).ThenBy(row => row.Id).ToArray();
+            var page = relevant.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArray();
+            var orderIds = page.Select(row => row.Id).ToArray();
+            var buyers = await db.Set<ProposalBuyer>().Where(row => orderIds.Contains(row.ProposalId)).OrderBy(row => row.Position).ToArrayAsync(ct);
+            var users = page.Select(row => row.Author).OfType<Guid>().Concat(buyers.Select(row => row.BuyerId)).Distinct().ToArray();
+            var names = await core.Users.Where(row => users.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
             return Results.Ok(new { asOf = today, count = relevant.Length,
-                items = relevant.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).Select(row => new
+                statusCounts = relevant.GroupBy(row => timelineRows[row.Id].Status).Select(group => new { status = group.Key.ToString(), count = group.Count() }),
+                items = page.Select(row => new
                 {
                     row.Id, row.ProjectId, row.ProjectName, row.RevisionId, row.Number, row.BusinessDate,
+                    author = row.Author.HasValue ? names.GetValueOrDefault(row.Author.Value) : null,
+                    buyers = buyers.Where(buyer => buyer.ProposalId == row.Id).Select(buyer => names.GetValueOrDefault(buyer.BuyerId)),
+                    workflow = states[row.RevisionId].Status,
                     Status = timelineRows[row.Id].Status.ToString(), Stage = timelineRows[row.Id].Stage.ToString(),
-                    LineCount = byOrder[row.RevisionId].Count()
+                    LineCount = byOrder[row.RevisionId].Count(),
+                    DeliveredCount = byOrder[row.RevisionId].Count(line => line.DeliveredOn.HasValue),
+                    NeededOn = byOrder[row.RevisionId].Where(line => !line.DeliveredOn.HasValue).Min(line => line.NeededOn)
                 }) });
         }
         var orders = approved.Select(proposal => Progress(proposal, byOrder[proposal.RevisionId], today,
@@ -124,7 +155,9 @@ internal static partial class ProcurementOperationalReports
         var summary = await Summarize(db, core, projects, approved, activeLines,
             timelineOrders, byOrder, orders, priceIds, documentIds, readableQuotes, timelineRows, construction == true, today, month ?? today, ct);
         if (summary is null) return Limit();
-        return Results.Ok(new { asOf = today, workflow, fulfillment, available, count = filtered.Length, items, summary });
+        if (exportConstruction && summary.Construction is { } report)
+            return ConstructionWorkbook(report, today, fromDate, toDate, urgentAuthorId);
+        return Results.Ok(new { asOf = today, workflow, fulfillment, available, count = filtered.Length, items, summary = summary.Dashboard });
     }
 
     private static ReportOrder Progress(ProposalRow order, IEnumerable<TrackingLine> source, DateOnly today,
@@ -144,6 +177,40 @@ internal static partial class ProcurementOperationalReports
         var status = lines.Length == 0 ? "empty" : delivered == lines.Length ? "done" : late > 0 ? "late" : risk > 0 ? "risk" : "open";
         return new ReportOrder(order.Id, order.ProjectId, order.RevisionId, order.Number, order.BusinessDate, lines.Length, delivered, late, risk, unconfirmed, stale, status);
     }
+
+    private static IResult ConstructionWorkbook(ConstructionSummary report, DateOnly today, DateOnly? fromDate, DateOnly? toDate, Guid? urgentAuthorId)
+    {
+        var urgent = report.Orders.Where(row => !urgentAuthorId.HasValue || row.AuthorId == urgentAuthorId).ToArray();
+        if (report.Groups.Length > 2000 || urgent.Length > 2000) return Limit();
+        List<object?[]> summary = [["BÁO CÁO THI CÔNG", today], ["Từ ngày", fromDate, "Đến ngày", toDate], [],
+            ["Đơn đề xuất", "Đơn gấp / sát ngày", "Đặt trước TB (ngày)", "Chi phí thất thoát (đ)", "Chưa xác nhận nhận hàng"],
+            [report.Count, report.Urgent, report.AverageLead, report.Loss, report.AwaitingReceipt]];
+        List<object?[]> people = [["Người đề xuất", "Dự án", "Số đơn", "Đơn gấp", "Tỷ lệ gấp (%)", "Sát ngày (0–3 ngày)",
+            "Đề xuất sau ngày cần", "Đặt trước TB (ngày)", "Vượt / ngoài ĐM", "Chi phí thất thoát (đ)", "Chưa xác nhận", "Đánh giá"]];
+        people.AddRange(report.Groups.Select(row => new object?[] { row.Author, string.Join(", ", row.Projects), row.Count,
+            row.Urgent, row.Rate * 100, row.Near, row.Late, row.AverageLead, row.Outside, row.Loss, row.AwaitingReceipt, row.Grade }));
+        List<object?[]> orders = [["Đề xuất", "Dự án", "Người đề xuất", "Ngày đề xuất", "Ngày cần", "Đặt trước (ngày)", "Ưu tiên", "Đang ở khâu"]];
+        orders.AddRange(urgent.Select(row => new object?[] { row.Number, row.Project, row.Author, row.Date, row.NeededOn, row.Lead,
+            row.ExplicitlyUrgent ? "Cao" : "Thường", ConstructionStage(row.Stage) }));
+        List<object?[]> months = [["Tháng", "Đơn đề xuất", "Đơn gấp / sát ngày"]];
+        months.AddRange(report.Months.Select(row => new object?[] { row.Month, row.Count, row.Urgent }));
+        return Results.File(ProcurementWorkbook.Write([new("Tổng hợp", summary), new("Người đề xuất", people), new("Đơn gấp", orders), new("Theo tháng", months)]),
+            ProcurementWorkbook.ContentType, "Bao cao thi cong.xlsx");
+    }
+
+    private static string ConstructionStage(string value) => value switch
+    {
+        nameof(TimelineStage.SignProposal) => "Trình ký đề xuất",
+        nameof(TimelineStage.Resubmit) => "Sửa và trình lại",
+        nameof(TimelineStage.AssignBuyer) => "Phân công mua hàng",
+        nameof(TimelineStage.CompareSuppliers) => "Hỏi giá, so sánh NCC",
+        nameof(TimelineStage.ApprovePrices) => "Ký duyệt giá",
+        nameof(TimelineStage.PlaceOrder) => "Đặt hàng",
+        nameof(TimelineStage.AwaitDelivery) => "Chờ giao hàng",
+        nameof(TimelineStage.ConfirmReceipt) => "Xác nhận nhận hàng",
+        nameof(TimelineStage.Complete) => "Hoàn thành",
+        _ => value
+    };
 
     private static async Task<IResult> Export(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId,
         HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
@@ -170,7 +237,7 @@ internal static partial class ProcurementOperationalReports
         return Results.File(ProcurementWorkbook.Write([new("Đề xuất", cells)]), ProcurementWorkbook.ContentType, "Danh sach de xuat.xlsx");
     }
 
-    private static IQueryable<ProposalRow> VisibleProposals(ProcurementDbContext db, IQueryable<Proposal> scoped, Guid[] reportIds,
+    internal static IQueryable<ProposalRow> VisibleProposals(ProcurementDbContext db, IQueryable<Proposal> scoped, Guid[] reportIds,
         Guid? projectId, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId)
     {
         var revisions = db.Set<ProposalRevision>();

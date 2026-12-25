@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Alert, Checkbox, Chip, FormControlLabel, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Checkbox, Chip, FormControlLabel, LinearProgress, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useSession } from '../session';
 import { permits, query, useProcurement } from './api';
-import { ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, procLink } from './shared';
+import { ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number } from './shared';
 import { useProcurementContext } from './Workspace';
 import { DashboardOverview, type Overview } from './DashboardOverview';
+import { ProposalDeliveryLines, ProposalReference } from './Proposals';
 
 interface ProgressRow { id: string; revisionId: string; projectId: string; number: string | null; businessDate: string; lines: number; delivered: number; overdue: number; risk: number; unconfirmed: number; stale: number | null; status: string }
 interface DashboardPayload { asOf: string; workflow: { status: string; count: number }[]; fulfillment: { status: string; count: number; overdue: number; risk: number; unconfirmed: number; stale: number | null }[]; available: number | null; count: number; items: ProgressRow[]; summary: Overview }
@@ -17,11 +18,13 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
   const [dates, setDates] = useState({ fromDate: '', toDate: '' });
   const [progress, setProgress] = useState('');
   const [offset, setOffset] = useState(0);
+  const [expanded, expand] = useState('');
   const visibleProjects = projects.filter(row => permits(row, 'report.read', true) && permits(row, 'proposal.read'));
   const canQuery = project ? permits(project, 'report.read', true) : visibleProjects.length > 0;
   const filters = { projectId: project?.id, companyId: company, unitId: unit, projectType, buyerId: mine ? user?.id : buyer, ...dates };
   const report = useProcurement<DashboardPayload>(canQuery ? '/reports/dashboard' + query({ ...filters, progress, offset, month: month ? month + '-01' : '' }) : null);
   const data = report.data;
+  const order = data?.items.find(row => row.id === expanded);
   const names = new Map(projects.map(p => [p.id, p.name]));
   const canExport = (project ? [project] : visibleProjects).some(row => permits(row, 'report.export', true));
 
@@ -35,14 +38,19 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
     {!overview && <Register title="Tổng hợp tiến độ" rows={data.fulfillment} rowKey={row => row.status}
       headings={['Trạng thái', 'Số đơn', 'Dòng quá hạn', 'Dòng rủi ro', 'Chờ xác nhận', 'Chậm cập nhật']}
       render={row => [<Status key="status" value={row.status}/>, row.count, row.overdue, row.risk, row.unconfirmed, row.stale]}/>}
-    <Register title="Tiến độ đơn mua" rows={data.items} rowKey={row => row.id} headings={['Đề xuất', 'Dự án', 'Ngày đề xuất', 'Tiến độ', 'Đã giao', 'Chậm cập nhật', 'Chưa xác nhận']}
-      render={row => [procLink('/procurement/proposals/' + row.id + query({ revision: row.revisionId, project: row.projectId, view: 'control' }), row.number ?? 'Xem hồ sơ'),
+    <Register title="Tiến độ đơn mua" rows={data.items} rowKey={row => row.id} headings={['Đề xuất', 'Dự án', 'Ngày đề xuất', 'Tiến độ', 'Đã giao', 'Chậm cập nhật', 'Chưa xác nhận', 'Chi tiết']}
+      render={row => [<ProposalReference key="proposal" id={row.id} revision={row.revisionId} tab="tracking" label={row.number ?? 'Xem hồ sơ'}/>,
         names.get(row.projectId), date(row.businessDate), <Status key="status" value={row.status}/>,
-        row.delivered + '/' + row.lines, row.stale, row.unconfirmed]}/>
+        number(row.delivered) + '/' + number(row.lines), row.stale, row.unconfirmed,
+        <Button size="small" aria-expanded={expanded === row.id} onClick={() => expand(expanded === row.id ? '' : row.id)}>Dòng vật tư</Button>]}/>
+    {order && <ProposalDeliveryLines key={order.id} id={order.id} revision={order.revisionId}/>}
     <Pagination count={data.count} offset={offset} change={setOffset}/>
   </Section>;
   return <Stack gap={2}>
-    <PageHeader title={title} actions={canQuery && canExport && <ExportButton name="Danh sach de xuat.xlsx" path={'/reports/dashboard/proposals/export' + query(filters)}/>}>
+    <PageHeader title={title} actions={<>
+      {data && !overview && <Button variant="outlined" onClick={() => window.print()}>In báo cáo</Button>}
+      {canQuery && canExport && <ExportButton name="Danh sach de xuat.xlsx" path={'/reports/dashboard/proposals/export' + query(filters)}/>}
+    </>}>
       {data ? 'Tiến độ tính đến ' + date(data.asOf) : undefined}
     </PageHeader>
     {!canQuery && <Alert severity="info">Chưa có công trình được cấp quyền xem báo cáo.</Alert>}
@@ -67,6 +75,16 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
           <Typography variant="body2" color="text.secondary">Mã vật tư có sẵn</Typography><Typography variant="h4" fontWeight={800} mt={.75}>{data.available}</Typography>
         </Paper>}
       </Stack>
+      <Section title="Tiến độ theo người mua">
+        <Register sticky title="Người mua phụ trách" rows={data.summary.buyers} rowKey={row => row.id}
+          headings={['Người mua', 'Đề xuất', 'Dòng vật tư', 'Đã đặt', 'Đã giao', 'Trễ', 'Vượt giá ĐM', 'Thiếu chứng từ']}
+          render={row => [<Button size="small" onClick={() => { setMine(false); setBuyer(row.id); setOffset(0); }}>{row.name}</Button>,
+            row.proposals, row.lines, row.ordered,
+            <Stack gap={.5} sx={{ minWidth: 90 }}>
+              <Typography variant="caption">{row.delivered}/{row.lines}</Typography>
+              <LinearProgress variant="determinate" aria-label={'Đã giao của ' + row.name} value={row.lines ? 100 * row.delivered / row.lines : 0}/>
+            </Stack>, row.late, row.overPrice, row.missingDocuments]}/>
+      </Section>
       {progressSection}
     </>}
   </Stack>;
