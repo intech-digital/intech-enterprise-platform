@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 const apiPort = process.env.INTECH_API_PORT || '5180';
 const webPort = process.env.INTECH_WEB_PORT || '5181';
-if (!['5180','5182','5184'].includes(apiPort) || !['5181','5183','5185'].includes(webPort)) throw new Error('Unapproved Local frontend port');
+if (!['5180','5182','5184','5196'].includes(apiPort) || !['5181','5183','5185','5197'].includes(webPort)) throw new Error('Unapproved Local frontend port');
 
 export default defineConfig({
   plugins: [react()],

@@ -1,0 +1,151 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Intech.BuildingBlocks.Core;
+using Intech.DataMigration;
+using Intech.Procurement.Domain;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace Intech.IntegrationTests;
+
+[Trait("Category", "Docker")]
+public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
+{
+    private const string Source = """
+        {"app":"kiem-soat-mua-hang","version":1,"exportedAt":"2026-12-24T08:00:00Z","docs":{
+          "auth/demo":{"hash":"synthetic-marker-not-a-verifier"},
+          "projects/p1":{"code":"ISV.DEMO","name":"Synthetic project","co":"ISV","ptype":"xay-lap","hasDM":true,"contractVat":2500,
+             "items":[{"code":"M1","desc":"Synthetic item","unit":"m","qty":10,"price":60,"amount":600}]},
+          "proposals/r1":{"projectId":"p1","number":"DX-DEMO-1","date":"2025-03-01","priority":"Cao","sign":{"status":"approved",
+             "submittedAt":"2025-03-01T08:00:00Z","steps":[{"key":"synthetic-actor","status":"approved","at":"2025-03-01T09:00:00Z","label":"Giám sát"}]},
+             "items":[{"idx":0,"tt":"1","code":"M1","desc":"Synthetic item","unit":"m","qty":2,"qtyDM":10,"qtyPrior":9,"reqDate":"2025-03-02","reason":"demo-wastage"}]},
+          "track/r1~0":{"poDate":"2025-03-01","reqDate":"2025-03-02","quoteStamped":false},
+          "evals/q1":{"proposalKey":"r1","projectId":"p1","pdgCode":"PG-DEMO","suppliers":["Synthetic supplier"],"chosen":0,
+             "items":[{"tt":"1","code":"M1","qty":2,"prices":[75]}],"totals":[{"sub":150,"vat":15,"total":165}]},
+          "suppliers/ncc":{"name":"Synthetic supplier"},
+          "stock/p1":{"pid":"p1","items":{"C:M1":{"avail":true,"orderBy":"2025-03-02"}}},
+          "cfg/org":{"reasons":[{"id":"demo-wastage","name":"Synthetic wastage","loss":true}]},
+          "files/f1":{"data":"data:application/pdf;base64,JVBERi0xLjQK"},
+          "payments/q1":{"entries":[]}
+        }}
+        """;
+
+    [Fact]
+    public async Task Import_reconciles_replay_preserves_history_and_enforces_dashboard_scope()
+    {
+        var bytes = Encoding.UTF8.GetBytes(Source);
+        var preview = ProcurementLegacyImport.Preview(bytes);
+        Assert.True(preview.Preview);
+        Assert.Contains(preview.Records, row => row.Collection == "files" && row.Bytes == 9 && row.FileSha256?.Length == 64);
+        Assert.Contains(preview.Records, row => row.Collection == "payments" && row.Status == "mapping_required");
+        Assert.Contains(preview.Records, row => row.Collection == "auth" && row.Status == "excluded_credential");
+
+        await using var first = await ProcurementAccessTests.Scenario.Create(fixture, seedProjects: false);
+        var company = await AddCompany(first);
+        var connection = first.Db.Database.GetConnectionString()!;
+        var imported = await ProcurementLegacyImport.Apply(bytes, preview.SourceSha256, connection);
+        var replay = await ProcurementLegacyImport.Apply(bytes, preview.SourceSha256, connection);
+        Assert.False(imported.Replay);
+        Assert.True(replay.Replay);
+        Assert.Equal(imported.Records, replay.Records);
+        Assert.Equal(9, await first.Db.Set<SourceRecord>().CountAsync());
+        Assert.True((await first.Db.Set<ProjectMaterial>().SingleAsync()).IsAvailableFromStock);
+        Assert.Empty(await first.Core.Users.ToArrayAsync());
+        Assert.Equal("approved", (await first.Db.Set<ProposalRevision>().SingleAsync()).LegacyState);
+        Assert.Null((await first.Db.Set<ApprovalDecision>().SingleAsync()).ActorId);
+
+        var changed = Encoding.UTF8.GetBytes(Source + "\n");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProcurementLegacyImport.Apply(changed, ProcurementLegacyImport.Preview(changed).SourceSha256, connection));
+
+        var director = await first.AddUser(role: "director");
+        first.Core.Memberships.Add(new Membership { UserId = director.Id, CompanyId = company });
+        await first.Core.SaveChangesAsync();
+        var project = await first.Db.Set<Project>().SingleAsync();
+        await first.Grant(director, project, ProcurementAction.ReportRead, ProcurementAction.ProposalRead, ProcurementAction.ProposalWrite,
+            ProcurementAction.EvaluationRead, ProcurementAction.PriceRead, ProcurementAction.AttachmentRead);
+        using var client = await first.Login(director);
+        using var response = await client.GetAsync($"/api/procurement/reports/dashboard?month=2025-03-01&companyId={company}&projectType=xay-lap");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var summary = body.GetProperty("summary");
+        var metrics = summary.GetProperty("totals");
+        Assert.Equal(2500, metrics.GetProperty("contract").GetDecimal());
+        Assert.Equal(600, metrics.GetProperty("budget").GetDecimal());
+        Assert.Equal(150, metrics.GetProperty("committed").GetDecimal());
+        Assert.Equal(150, metrics.GetProperty("forecast").GetDecimal());
+        Assert.Equal(30, metrics.GetProperty("overPrice").GetDecimal());
+        Assert.Equal(75, metrics.GetProperty("loss").GetDecimal());
+        Assert.Equal(1, metrics.GetProperty("overQuantity").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("overdue").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("missingDocuments").GetInt32());
+        Assert.Equal(1, summary.GetProperty("distribution").GetProperty("urgent").GetInt32());
+        Assert.Equal(1, summary.GetProperty("daily")[0].GetProperty("late").GetInt32());
+
+        var proposal = await first.Db.Set<Proposal>().SingleAsync();
+        var revision = await first.Db.Set<ProposalRevision>().SingleAsync();
+        var timeline = await client.GetFromJsonAsync<JsonElement>("/api/procurement/reports/dashboard?timelineOnly=true&timelineStatus=Late&search=DX-DEMO-1");
+        var late = Assert.Single(timeline.GetProperty("items").EnumerateArray());
+        Assert.Equal(proposal.Id, late.GetProperty("id").GetGuid());
+        Assert.Equal("AwaitDelivery", late.GetProperty("stage").GetString());
+        Assert.False(timeline.TryGetProperty("summary", out _));
+        using var update = new HttpRequestMessage(HttpMethod.Put, $"/api/procurement/proposals/{proposal.Id}/draft")
+        {
+            Content = JsonContent.Create(new { revisionId = revision.Id, expectedVersion = 0, draft = new { lines = Array.Empty<object>() } })
+        };
+        update.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        await CoreFixture.Csrf(client);
+        using var write = await client.SendAsync(update);
+        Assert.Equal(HttpStatusCode.Conflict, write.StatusCode);
+
+        var reader = await first.AddUser();
+        first.Core.Memberships.Add(new Membership { UserId = reader.Id, CompanyId = company });
+        await first.Core.SaveChangesAsync();
+        await first.Grant(reader, project, ProcurementAction.ReportRead, ProcurementAction.ProposalRead);
+        using var readerClient = await first.Login(reader);
+        using var readerResponse = await readerClient.GetAsync("/api/procurement/reports/dashboard");
+        var readerData = await readerResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var publicMetrics = readerData.GetProperty("summary").GetProperty("totals");
+        Assert.Equal(JsonValueKind.Null, publicMetrics.GetProperty("contract").ValueKind);
+        Assert.Equal(JsonValueKind.Null, publicMetrics.GetProperty("committed").ValueKind);
+        Assert.Equal(JsonValueKind.Null, publicMetrics.GetProperty("missingDocuments").ValueKind);
+        using var denied = await readerClient.GetAsync($"/api/procurement/reports/dashboard?projectId={Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task Restore_verifies_encrypted_source_without_credentials_into_another_database()
+    {
+        var bytes = Encoding.UTF8.GetBytes(Source);
+        var vault = new ProtectedWorkspace(Path.Combine(Path.GetTempPath(), "intech-procurement-test-vault", Guid.NewGuid().ToString("N")));
+        try
+        {
+            var receipt = ProcurementLegacyBackup.Create(vault, bytes);
+            Assert.Equal(1, receipt.ExcludedCredentials);
+            Assert.Throws<InvalidDataException>(() => ProcurementLegacyBackup.Read(vault, receipt.SnapshotId, receipt.OriginalSha256));
+            var restored = ProcurementLegacyBackup.Read(vault, receipt.SnapshotId, receipt.RestoreSha256);
+            Assert.DoesNotContain("synthetic-marker-not-a-verifier", Encoding.UTF8.GetString(restored));
+            await using var target = await ProcurementAccessTests.Scenario.Create(fixture, seedProjects: false);
+            await AddCompany(target);
+            var result = await ProcurementLegacyImport.Apply(restored, receipt.RestoreSha256, target.Db.Database.GetConnectionString()!);
+            Assert.Equal(9, result.Records.Length);
+            Assert.Equal(2500, (await target.Db.Set<Project>().SingleAsync()).ContractAfterVat);
+            Assert.Equal(75, (await target.Db.Set<QuoteLine>().SingleAsync()).UnitPrice);
+        }
+        finally
+        {
+            Directory.Delete(vault.Root, recursive: true);
+        }
+    }
+
+    private static async Task<Guid> AddCompany(ProcurementAccessTests.Scenario scenario)
+    {
+        var id = CoreBootstrap.CompanyId("ISV");
+        scenario.Core.Companies.Add(new Company { Id = id, Code = "ISV", Name = "Synthetic ISV" });
+        await scenario.Core.SaveChangesAsync();
+        return id;
+    }
+
+}
