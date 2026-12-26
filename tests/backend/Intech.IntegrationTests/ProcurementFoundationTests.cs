@@ -118,7 +118,9 @@ public sealed class ProcurementFoundationTests(ProcurementFixture fixture) : ICl
             id => Assert.EndsWith("_ProcurementParityDashboard", id),
             id => Assert.EndsWith("_ProcurementStocktake", id),
             id => Assert.EndsWith("_ProcurementProjectDetails", id),
-            id => Assert.EndsWith("_ProcurementProjectInitialAccess", id));
+            id => Assert.EndsWith("_ProcurementProjectInitialAccess", id),
+            id => Assert.EndsWith("_ProcurementProposalDeliveryContact", id),
+            id => Assert.EndsWith("_ProcurementLegacyNormDetails", id));
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         await using var connection = new NpgsqlConnection(target.ConnectionString);
         await connection.OpenAsync();
@@ -130,7 +132,7 @@ public sealed class ProcurementFoundationTests(ProcurementFixture fixture) : ICl
         await using var history = new NpgsqlCommand("""
             SELECT count(*) FROM procurement."__ProcurementMigrationsHistory"
             """, connection);
-        Assert.Equal(9L, await history.ExecuteScalarAsync());
+        Assert.Equal((long)applied.Length, await history.ExecuteScalarAsync());
     }
 
     [Fact]

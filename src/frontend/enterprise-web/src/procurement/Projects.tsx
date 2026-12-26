@@ -21,13 +21,14 @@ interface Norm { id: string; revision: number; previousRevisionId: string | null
 interface NormPricingLine { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice?: number | null }
 interface NormDetail {
   revision: { recordedAt: string | null };
-  lines: (NormPricingLine & { materialId: string | null })[];
+  lines: (NormPricingLine & { materialId: string | null; descriptionSnapshot?: string | null; amountSnapshot?: number | null })[];
   signedRounds?: string[];
   signedBy?: string[];
 }
 interface CodeRequest { id: string; proposedCode: string; description: string; batchAnchorRevisionId: string | null }
 
 const taxCodePattern = /^[0-9]{10}(?:-[0-9]{3})?$/;
+const normQuantity = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 16 });
 const taxCodeHelp = '10 chữ số, hoặc 10 chữ số và hậu tố chi nhánh -XXX.';
 const creationKey = (row: Creation) => row.companyId + '/' + (row.businessUnitId ?? '');
 
@@ -667,7 +668,9 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
     ...(mode === 'new' && { referencePrice: canPrice && row.price ? Number(row.price) : null }) }));
   const signers = [signer, second, third].filter(Boolean);
   const normLines = detail.data?.lines ?? [];
-  const matches = normLines.filter(row => row.materialCode.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
+  const normSearch = search.trim().toLocaleLowerCase('vi');
+  const matches = normLines.filter(row => row.materialCode.toLocaleLowerCase('vi').includes(normSearch)
+    || row.descriptionSnapshot?.toLocaleLowerCase('vi').includes(normSearch));
   const flow = pricingFlow || (pricingDraft.data?.revisionId || !canRead ? 'first' : 'approved');
   const pricingLines = flow === 'first' ? pricingDraft.data?.lines ?? [] : normLines;
   const pricingRevision = flow === 'first' ? pricingDraft.data?.revisionId : revision;
@@ -720,12 +723,13 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
       </Stack>}
     </Section>}
     {tab === 'materials' && canRead && <Section title="Vật tư định mức">
-      <TextField type="search" size="small" label="Tìm mã vật tư trong định mức" value={search} onChange={event => setSearch(event.target.value)}/>
+      <TextField type="search" size="small" label="Tìm mã hoặc tên vật tư trong định mức" value={search} onChange={event => setSearch(event.target.value)}/>
       <Pending loading={Boolean(revision) && detail.isPending} error={detail.error}/>
       {detail.data && <Register sticky title="Dòng định mức" rows={matches} rowKey={row => row.id}
-        headings={['Mã hàng', 'ĐVT', 'Định mức', ...(canSeePrice ? ['Đơn giá'] : [])]}
+        headings={['Mã hàng', 'Nội dung', 'ĐVT', 'Định mức', ...(canSeePrice ? ['Đơn giá', 'Thành tiền'] : [])]}
         render={row => [row.materialId ? row.materialCode : (row.materialCode || '—') + ' · Chưa liên kết danh mục',
-          row.unitSnapshot, number(row.quantity), ...(canSeePrice ? [money(row.referencePrice)] : [])]}/>}
+          row.descriptionSnapshot, row.unitSnapshot, row.quantity == null ? '—' : normQuantity.format(row.quantity),
+          ...(canSeePrice ? [money(row.referencePrice), money(row.amountSnapshot)] : [])]}/>}
     </Section>}
     {tab === 'history' && register.data && <Section title="Lịch sử định mức">
       <Register sticky title="Lịch sử định mức" rows={register.data.items} rowKey={row => row.id}

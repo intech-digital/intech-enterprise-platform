@@ -55,6 +55,12 @@ internal static class ProcurementUatImportCli
             await connection.OpenAsync();
             var instance = Guid.ParseExact(config["Deployment:Instance"]!, "N");
             var integrated = config.GetValue<bool>("Procurement:IntegratedStaging");
+            if (args[0] == "--procurement-uat-recover-norms")
+            {
+                if (!integrated) throw new InvalidDataException();
+                Console.WriteLine(JsonSerializer.Serialize(await ProcurementLegacyImport.RecoverUatNorms(snapshot, args[1], connection, instance)));
+                return 0;
+            }
             if (identityImport)
             {
                 var package = JsonSerializer.Deserialize<ProcurementUatIdentity.Package>(snapshot) ?? throw new InvalidDataException();

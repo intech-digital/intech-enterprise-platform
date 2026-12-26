@@ -18,6 +18,7 @@ public sealed class NormLine
     public Guid? MaterialId { get; init; }
     public int Position { get; init; }
     public required string MaterialCode { get; init; }
+    public string? DescriptionSnapshot { get; init; }
     public string? UnitSnapshot { get; init; }
     public decimal? Quantity { get; init; }
     public decimal? ReferencePrice { get; init; }

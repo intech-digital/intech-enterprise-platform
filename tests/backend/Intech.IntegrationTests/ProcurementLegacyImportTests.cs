@@ -153,6 +153,54 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
     }
 
     [Fact]
+    public async Task Norm_snapshot_preserves_missing_unit_exact_numbers_and_price_visibility()
+    {
+        const string snapshot = """
+            {"app":"kiem-soat-mua-hang","version":1,"exportedAt":"2026-12-24T08:00:00Z","docs":{
+              "projects/p1":{"code":"ISV.NORM","name":"Synthetic norm","co":"ISV","hasDM":true,
+                "items":[{"code":"M1","desc":"Original material name","unit":"","qty":1.23456789123456,"price":15,"amount":18.5185183685184},
+                         {"code":"M2","desc":"Linked material","unit":"m","qty":2,"price":15,"amount":30},
+                         {"code":"","desc":"Legacy line without code","unit":"m","qty":1}]},
+              "projects/p2":{"code":"ISV.PENDING","name":"Synthetic pending norm","co":"ISV","hasDM":true,"dmSign":{"status":"pending"},
+                "items":[{"code":"M3","unit":"m","qty":1}]},
+              "projects/p3":{"code":"ISV.INVALID","name":"Synthetic invalid norm","co":"ISV","hasDM":true,
+                "items":[{"code":"M4","unit":"m","qty":1,"amount":"invalid"}]}
+            }}
+            """;
+        var bytes = Encoding.UTF8.GetBytes(snapshot);
+        await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture, seedProjects: false);
+        await AddCompany(scenario);
+        var imported = await ProcurementLegacyImport.Apply(bytes, ProcurementLegacyImport.Preview(bytes).SourceSha256,
+            scenario.Db.Database.GetConnectionString()!);
+        Assert.Single(imported.Records, row => row.Status == "project_norm_snapshot");
+        Assert.Single(imported.Records, row => row.Status == "project_norm_history_unresolved");
+        Assert.Single(imported.Records, row => row.Status == "project_norm_requires_review");
+        var project = await scenario.Db.Set<Project>().SingleAsync(row => row.Code == "ISV.NORM");
+        var revision = await scenario.Db.Set<NormRevision>().SingleAsync(row => row.ProjectId == project.Id);
+        var path = $"/api/procurement/projects/{project.Id}/norms/{revision.Id}";
+        var reader = await scenario.AddUser();
+        scenario.Core.Memberships.Add(new Membership { UserId = reader.Id, CompanyId = project.CompanyId });
+        await scenario.Core.SaveChangesAsync();
+        await scenario.Grant(reader, project, ProcurementAction.NormRead);
+        using var client = await scenario.Login(reader);
+        var readOnly = await client.GetFromJsonAsync<JsonElement>(path);
+        var firstLine = readOnly.GetProperty("lines")[0];
+        Assert.Equal("Original material name", firstLine.GetProperty("descriptionSnapshot").GetString());
+        Assert.Equal(1.23456789123456m, firstLine.GetProperty("quantity").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, firstLine.GetProperty("unitSnapshot").ValueKind);
+        Assert.Equal(JsonValueKind.Null, firstLine.GetProperty("materialId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, firstLine.GetProperty("referencePrice").ValueKind);
+        Assert.Equal(JsonValueKind.Null, firstLine.GetProperty("amountSnapshot").ValueKind);
+        Assert.Equal(JsonValueKind.String, readOnly.GetProperty("lines")[1].GetProperty("materialId").ValueKind);
+        Assert.Equal("", readOnly.GetProperty("lines")[2].GetProperty("materialCode").GetString());
+        Assert.Equal(JsonValueKind.Null, readOnly.GetProperty("lines")[2].GetProperty("materialId").ValueKind);
+        await scenario.Grant(reader, project, ProcurementAction.PriceRead);
+        var withPrice = (await client.GetFromJsonAsync<JsonElement>(path)).GetProperty("lines")[0];
+        Assert.Equal(15m, withPrice.GetProperty("referencePrice").GetDecimal());
+        Assert.Equal(18.5185183685184m, withPrice.GetProperty("amountSnapshot").GetDecimal());
+    }
+
+    [Fact]
     public async Task Legacy_password_signs_in_through_core_and_is_upgraded_without_granting_access()
     {
         await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);

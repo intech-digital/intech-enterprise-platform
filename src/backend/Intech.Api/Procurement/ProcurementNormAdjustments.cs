@@ -228,7 +228,8 @@ internal static class ProcurementNormAdjustments
     private static NormLine Copy(NormLine row, Guid revision, int position, decimal? price = null, Guid? pricer = null) => new()
     {
         Id = Guid.NewGuid(), RevisionId = revision, MaterialId = row.MaterialId, Position = position, MaterialCode = row.MaterialCode,
-        UnitSnapshot = row.UnitSnapshot, Quantity = row.Quantity, ReferencePrice = price ?? row.ReferencePrice,
+        DescriptionSnapshot = row.DescriptionSnapshot, UnitSnapshot = row.UnitSnapshot, Quantity = row.Quantity,
+        ReferencePrice = price ?? row.ReferencePrice, AmountSnapshot = price.HasValue ? null : row.AmountSnapshot,
         PricingActorId = pricer ?? row.PricingActorId
     };
 

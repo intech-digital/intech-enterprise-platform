@@ -94,7 +94,11 @@ internal static partial class ProcurementModel
 
         var normLine = Table<NormLine>(model, "norm_lines");
         normLine.Property(x => x.MaterialCode).HasMaxLength(160);
+        normLine.Property(x => x.DescriptionSnapshot).HasMaxLength(600);
         normLine.Property(x => x.UnitSnapshot).HasMaxLength(160);
+        normLine.Property(x => x.Quantity).HasPrecision(36, 16);
+        normLine.Property(x => x.ReferencePrice).HasPrecision(36, 16);
+        normLine.Property(x => x.AmountSnapshot).HasPrecision(36, 16);
         normLine.HasIndex(x => new { x.RevisionId, x.Position }).IsUnique();
         normLine.HasOne<NormRevision>().WithMany().HasForeignKey(x => x.RevisionId).OnDelete(DeleteBehavior.Restrict);
         normLine.HasOne<Material>().WithMany().HasForeignKey(x => x.MaterialId).OnDelete(DeleteBehavior.Restrict);

@@ -14,12 +14,14 @@ public static class ProcurementLegacyImport
 {
     private const string Dataset = "legacy-demo";
     private const string UatDataset = "legacy-procurement-uat";
+    private const string UatNormRecoveryDataset = "legacy-procurement-uat-norm-recovery";
     private const string Source = "legacy-procurement-json";
     private static readonly string[] Companies = ["ISV", "INSTI", "LAB"];
 
     public sealed record Disposition(string Collection, string Reference, string Status, Guid? TargetId,
         string? MediaType, int? Bytes, string? FileSha256);
     public sealed record Result(string MappingVersion, string SourceSha256, bool Preview, bool Replay, Disposition[] Records);
+    internal sealed record NormRepairResult(int AlreadyPresent, int RecoveredProjects, int RecoveredLines, int StillRequiresReview);
 
     public static Result PreviewUat(byte[] input)
     {
@@ -89,6 +91,80 @@ public static class ProcurementLegacyImport
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return new Result(MappingVersion, snapshot.Sha256, false, false, snapshot.Entries.Select(row => projected[row]).ToArray());
+    }
+
+    internal static async Task<NormRepairResult> RecoverUatNorms(byte[] input, string reviewedSha256, NpgsqlConnection connection,
+        Guid instance, CancellationToken ct = default)
+    {
+        var snapshot = Read(input);
+        if (snapshot.Entries.Any(row => row.Collection == "auth") || snapshot.Sha256 != reviewedSha256 ||
+            !await ProcurementUatTarget.HasReceipt(connection, instance.ToString("N"), ct, integrated: true))
+            throw new InvalidDataException();
+        var options = new DbContextOptionsBuilder<ProcurementDbContext>().UseNpgsql(connection,
+            pg => pg.MigrationsHistoryTable(ProcurementDbContext.HistoryTable, ProcurementDbContext.Schema));
+        await using var db = new ProcurementDbContext(options.Options);
+        if (!(await db.Database.GetAppliedMigrationsAsync(ct)).SequenceEqual(db.Database.GetMigrations(), StringComparer.Ordinal))
+            throw new InvalidDataException();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(904073)", ct);
+        var sources = await db.Set<SourceRecord>().Where(row => row.SourceSystem == Source && row.SourceDataset == UatDataset).ToArrayAsync(ct);
+        var incoming = snapshot.Entries.ToDictionary(Reference, StringComparer.Ordinal);
+        if (sources.Length != incoming.Count || sources.Any(row => row.Generation != snapshot.Sha256 || !incoming.ContainsKey(row.ExternalId)))
+            throw new MigrationFault("procurement_snapshot_conflict");
+        var candidates = await (from source in db.Set<SourceRecord>()
+                                join link in db.Set<SourceLink>() on source.Id equals link.SourceRecordId
+                                join project in db.Set<Project>() on link.TargetId equals project.Id
+                                where source.SourceSystem == Source && source.SourceDataset == UatDataset && source.Collection == "projects"
+                                    && source.Disposition == "project_norm_requires_review" && link.TargetKind == "projects"
+                                select new { Source = source, Project = project }).ToArrayAsync(ct);
+        if (candidates.Length != sources.Count(source => source.Collection == "projects" && source.Disposition == "project_norm_requires_review"))
+            throw new MigrationFault("procurement_norm_project_link_missing");
+
+        var priorRepairs = await (from source in db.Set<SourceRecord>()
+                                  join link in db.Set<SourceLink>() on source.Id equals link.SourceRecordId
+                                  where source.SourceSystem == Source && source.SourceDataset == UatNormRecoveryDataset
+                                  select new { source.ExternalId, source.Generation, link.TargetId, link.TargetKind })
+            .ToDictionaryAsync(source => source.ExternalId, ct);
+        var alreadyPresent = sources.Count(source => source.Collection == "projects" && source.Disposition is
+            "project_norm_snapshot" or "project_norm_history_unresolved");
+
+        var recovered = 0;
+        var recoveredLines = 0;
+        var stillRequiresReview = 0;
+        foreach (var candidate in candidates)
+        {
+            var row = incoming[candidate.Source.ExternalId];
+            var project = candidate.Project;
+            if (priorRepairs.TryGetValue(candidate.Source.ExternalId, out var prior))
+            {
+                if (prior.Generation != snapshot.Sha256 || prior.TargetKind != "projects" || prior.TargetId != project.Id ||
+                    !await db.Set<NormRevision>().AnyAsync(revision => revision.ProjectId == project.Id && revision.Id == Id("norm", row.Key), ct))
+                    throw new MigrationFault("procurement_norm_repair_conflict");
+                alreadyPresent++;
+                continue;
+            }
+            if (project.ArchivedAt is not null || project.Id != Id("projects", row.Key) ||
+                project.Code != Text(row.Body, "code", 120) ||
+                await db.Set<NormRevision>().AnyAsync(revision => revision.ProjectId == project.Id, ct))
+                throw new MigrationFault("procurement_norm_project_conflict");
+            if (!TryReadNorm(row, out var lines))
+            {
+                stillRequiresReview++;
+                continue;
+            }
+
+            WriteNorm(db, row, project, lines, _ => null);
+            var repairId = Id("uat-norm-recovery", candidate.Source.ExternalId);
+            db.Add(new SourceRecord { Id = repairId, SourceSystem = Source, SourceDataset = UatNormRecoveryDataset,
+                Generation = snapshot.Sha256, Collection = "projects", ExternalId = candidate.Source.ExternalId,
+                SourceVersion = MappingVersion, Disposition = NormDisposition(row, project), ObservedAt = snapshot.ExportedAt });
+            db.Add(new SourceLink { SourceRecordId = repairId, TargetId = project.Id, TargetKind = "projects" });
+            recovered++;
+            recoveredLines += lines.Length;
+        }
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new(alreadyPresent, recovered, recoveredLines, stillRequiresReview);
     }
 
     private static Guid CompanyId(string code) => code is "ISV" or "INSTI" ? CoreBootstrap.CompanyId(code) : Id("uat-company", code);
@@ -180,6 +256,69 @@ public static class ProcurementLegacyImport
     private static Disposition Report(Entry row, string status, Guid? id = null) =>
         new(row.Collection, Reference(row), status, id, row.Attachment?.ContentType, row.Attachment?.Length, row.Attachment?.Sha256);
 
+    private sealed record HistoricalNormLine(string Code, string? Description, string? Unit, decimal Quantity,
+        decimal? Price, decimal? Amount);
+
+    private static bool TryReadNorm(Entry source, out HistoricalNormLine[] lines)
+    {
+        lines = [];
+        var items = Items(source.Body, "items");
+        if (items.Length is 0 or > 2000) return false;
+        var normalized = new List<HistoricalNormLine>(items.Length);
+        foreach (var item in items)
+        {
+            var code = Text(item, "code", 160);
+            var description = Text(item, "desc", 600);
+            var unit = Text(item, "unit", 160);
+            if (code is null && !IsBlank(Field(item, "code")) || unit is null && !IsBlank(Field(item, "unit")) ||
+                description is null && !IsBlank(Field(item, "desc")) ||
+                !TryNormAmount(item, "qty", out var quantity) || quantity is null ||
+                !TryNormAmount(item, "price", out var price) || !TryNormAmount(item, "amount", out var amount))
+                return false;
+            normalized.Add(new(code ?? "", description, unit, quantity.Value, price, amount));
+        }
+        lines = normalized.ToArray();
+        return true;
+    }
+
+    private static bool IsBlank(JsonElement field) => field.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ||
+        field.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(field.GetString());
+
+    private static bool TryNormAmount(JsonElement item, string key, out decimal? amount)
+    {
+        amount = null;
+        var field = Field(item, key);
+        if (field.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return true;
+        if (field.ValueKind != JsonValueKind.Number || !field.TryGetDecimal(out var value) ||
+            value is < 0 or > 9999999999999999m || decimal.Round(value, 16) != value ||
+            !JsonElement.DeepEquals(field, JsonSerializer.SerializeToElement(value)))
+            return false;
+        amount = value;
+        return true;
+    }
+
+    private static string NormDisposition(Entry source, Project project)
+    {
+        var sign = Field(source.Body, "dmSign");
+        var approved = sign.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null || Text(sign, "status", 16) == "approved";
+        return project.HasNorm != false && approved ? "project_norm_snapshot" : "project_norm_history_unresolved";
+    }
+
+    private static void WriteNorm(ProcurementDbContext db, Entry source, Project project, HistoricalNormLine[] lines,
+        Func<HistoricalNormLine, Guid?> linkedMaterial)
+    {
+        var revision = new NormRevision { Id = Id("norm", source.Key), ProjectId = project.Id, Revision = 1,
+            RecordedAt = Timestamp(source.Body, "importedAt") ?? Timestamp(source.Body, "createdAt") };
+        db.Add(revision);
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var line = lines[index];
+            db.Add(new NormLine { Id = Id("norm-line", source.Key + "/" + index), RevisionId = revision.Id, Position = index + 1,
+                MaterialId = linkedMaterial(line), MaterialCode = line.Code, DescriptionSnapshot = line.Description,
+                UnitSnapshot = line.Unit, Quantity = line.Quantity, ReferencePrice = line.Price, AmountSnapshot = line.Amount });
+        }
+    }
+
     private sealed class Projection(ProcurementDbContext db, Dictionary<string, Guid> companies, bool legacyCompanies = false)
     {
         private readonly Dictionary<string, Project> projects = new(StringComparer.Ordinal);
@@ -247,22 +386,17 @@ public static class ProcurementLegacyImport
             db.Add(project);
             var items = Items(row, "items");
             if (items.Length == 0) return Report(source, "project_mapped", project.Id);
-            if (items.Length > 2000 || items.Any(item => Text(item, "code", 160) is null || Text(item, "unit", 160) is null ||
-                Number(item, "qty") is not >= 0 || Number(item, "price") is < 0 || Number(item, "amount") is < 0))
+            if (!TryReadNorm(source, out var lines))
                 return Report(source, "project_norm_requires_review", project.Id);
-            var revision = new NormRevision { Id = Id("norm", source.Key), ProjectId = project.Id, Revision = 1,
-                RecordedAt = Timestamp(row, "importedAt") ?? Timestamp(row, "createdAt") };
-            db.Add(revision);
-            for (var i = 0; i < items.Length; i++)
+            WriteNorm(db, source, project, lines, line =>
             {
-                var item = items[i];
-                var material = GetMaterial(Text(item, "code", 160)!, Text(item, "desc", 400), Text(item, "unit", 160)!);
+                // Legacy norms contain codes that are not registered in the material catalog.
+                if (legacyCompanies || line.Code.Length == 0 || line.Unit is not { } unit) return null;
+                var material = GetMaterial(line.Code, line.Description is { Length: <= 400 } ? line.Description : null, unit);
                 LinkMaterial(project.Id, material);
-                db.Add(new NormLine { Id = Id("norm-line", source.Key + "/" + i), RevisionId = revision.Id, Position = i + 1,
-                    MaterialId = material?.Id, MaterialCode = Text(item, "code", 160)!, UnitSnapshot = Text(item, "unit", 160),
-                    Quantity = Number(item, "qty"), ReferencePrice = Number(item, "price"), AmountSnapshot = Number(item, "amount") });
-            }
-            return Report(source, "project_norm_snapshot", project.Id);
+                return material?.Id;
+            });
+            return Report(source, NormDisposition(source, project), project.Id);
         }
 
         private Material? GetMaterial(string code, string? description, string unitName)

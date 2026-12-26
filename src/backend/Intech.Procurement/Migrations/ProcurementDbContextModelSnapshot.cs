@@ -532,8 +532,12 @@ namespace Intech.Procurement.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<decimal?>("AmountSnapshot")
-                        .HasPrecision(28, 8)
-                        .HasColumnType("numeric(28,8)");
+                        .HasPrecision(36, 16)
+                        .HasColumnType("numeric(36,16)");
+
+                    b.Property<string>("DescriptionSnapshot")
+                        .HasMaxLength(600)
+                        .HasColumnType("character varying(600)");
 
                     b.Property<string>("MaterialCode")
                         .IsRequired()
@@ -550,12 +554,12 @@ namespace Intech.Procurement.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<decimal?>("Quantity")
-                        .HasPrecision(28, 8)
-                        .HasColumnType("numeric(28,8)");
+                        .HasPrecision(36, 16)
+                        .HasColumnType("numeric(36,16)");
 
                     b.Property<decimal?>("ReferencePrice")
-                        .HasPrecision(28, 8)
-                        .HasColumnType("numeric(28,8)");
+                        .HasPrecision(36, 16)
+                        .HasColumnType("numeric(36,16)");
 
                     b.Property<Guid>("RevisionId")
                         .HasColumnType("uuid");

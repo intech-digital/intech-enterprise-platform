@@ -54,8 +54,9 @@ internal static class ProcurementNormCommands
             if (revision is null) return Results.NotFound();
             var prices = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
             var lines = await db.Set<NormLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
-                .Select(row => new { row.Id, row.MaterialId, row.MaterialCode, row.UnitSnapshot, row.Quantity,
-                    ReferencePrice = prices ? row.ReferencePrice : null }).ToArrayAsync(ct);
+                .Select(row => new { row.Id, row.MaterialId, row.MaterialCode, row.DescriptionSnapshot, row.UnitSnapshot, row.Quantity,
+                    ReferencePrice = prices ? row.ReferencePrice : null,
+                    AmountSnapshot = prices ? row.AmountSnapshot ?? row.Quantity * row.ReferencePrice : null }).ToArrayAsync(ct);
             var canReadSignatures = (await access.ProjectIds(http.User, ProcurementAction.SignatureRead, ct)).Contains(id);
             var signedRounds = canReadSignatures ? await db.Set<ApprovalRound>().Where(round => round.NormRevisionId == revisionId
                 && db.Set<ApprovalStep>().Any(step => step.RoundId == round.Id && db.Set<ApprovalDecision>().Any(decision =>
@@ -104,7 +105,7 @@ internal static class ProcurementNormCommands
         var ids = page.Select(row => row.Id).ToArray();
         var lines = await db.Set<NormLine>().Where(row => ids.Contains(row.RevisionId)).GroupBy(row => row.RevisionId)
             .Select(group => new { Id = group.Key, Count = group.Count(), Priced = group.Count(row => row.ReferencePrice != null && row.Quantity != null),
-                Amount = group.Sum(row => row.Quantity * row.ReferencePrice) }).ToDictionaryAsync(row => row.Id, ct);
+                Amount = group.Sum(row => row.AmountSnapshot ?? row.Quantity * row.ReferencePrice) }).ToDictionaryAsync(row => row.Id, ct);
         var people = page.Select(row => row.RecordedBy).OfType<Guid>().Distinct().ToArray();
         var names = await core.Users.Where(row => people.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
         return Results.Ok(new { count = filtered.Length, summary = revisions.GroupBy(row => Status(row.Id)).Select(group => new { state = group.Key, count = group.Count() }),
