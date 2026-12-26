@@ -1,6 +1,7 @@
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
 using Intech.Notifications;
+using Intech.Procurement.Persistence;
 using Intech.Sales.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -19,8 +20,9 @@ public static class DeploymentCli
         try
         {
             var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
-            if (command is not ("migrate" or "seed" or "status" or "storage-smoke" or "storage-fingerprint" or "key-proof-write" or "key-proof-read") || environment is not ("Staging" or "Production")) throw new ArgumentException();
+            if (command is not ("migrate" or "procurement-migrate" or "seed" or "status" or "storage-smoke" or "storage-fingerprint" or "key-proof-write" or "key-proof-read") || environment is not ("Staging" or "Production")) throw new ArgumentException();
             var config = new ConfigurationManager(); PackagingSafety.Load(config, environment); DeploymentSafety.Validate(config, environment);
+            if (command == "procurement-migrate") return await MigrateProcurementUat(config, environment);
             var productionLoopback = DeploymentSafety.IsProductionLoopback(config, environment);
             if (command != "migrate" && !DeploymentSafety.IsSynthetic(config, environment) && !productionLoopback) throw new ArgumentException();
             if (command == "seed" && !DeploymentSafety.IsSynthetic(config, environment)) throw new ArgumentException();
@@ -74,5 +76,24 @@ public static class DeploymentCli
             Console.WriteLine(JsonSerializer.Serialize(new { status = "PASS", command, coreMigrations = (await core.Database.GetAppliedMigrationsAsync()).Count(), salesMigrations = (await sales.Database.GetAppliedMigrationsAsync()).Count(), notificationMigrations = (await notifications.Database.GetAppliedMigrationsAsync()).Count(), customers = await sales.Customers.CountAsync(), opportunities = await sales.Opportunities.CountAsync(), users = await core.Users.CountAsync(), storage })); return 0;
         }
         catch { Console.Error.WriteLine("Deployment migration refused or failed; private details suppressed."); return 2; }
+    }
+
+    private static async Task<int> MigrateProcurementUat(IConfiguration config, string environment)
+    {
+        if (!ProcurementUatTarget.Matches(config, environment, migration: true)) throw new ArgumentException();
+        await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres"));
+        await connection.OpenAsync();
+        if (!await ProcurementUatTarget.HasReceipt(connection, config["Deployment:Instance"])) throw new ArgumentException();
+        await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
+        if (!(await core.Database.GetAppliedMigrationsAsync()).SequenceEqual(core.Database.GetMigrations(), StringComparer.Ordinal))
+            throw new ArgumentException();
+        var options = new DbContextOptionsBuilder<ProcurementDbContext>().UseNpgsql(connection,
+            postgres => postgres.MigrationsHistoryTable(ProcurementDbContext.HistoryTable, ProcurementDbContext.Schema));
+        await using var db = new ProcurementDbContext(options.Options);
+        var known = db.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
+        if ((await db.Database.GetAppliedMigrationsAsync()).Any(migration => !known.Contains(migration))) throw new ArgumentException();
+        await db.Database.MigrateAsync();
+        Console.WriteLine(JsonSerializer.Serialize(new { status = "PASS", procurementMigrations = (await db.Database.GetAppliedMigrationsAsync()).Count() }));
+        return 0;
     }
 }

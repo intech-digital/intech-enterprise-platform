@@ -1,11 +1,33 @@
 using System.Security.Claims;
 using Intech.BuildingBlocks;
+using Intech.Procurement.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Intech.Api.Procurement;
 
 internal static class ProcurementSyntheticHost
 {
     internal static bool IsSyntheticTarget(string? connectionString) => ProcurementSyntheticTarget.Matches(connectionString);
+
+    internal static async Task<bool> HasUatSchema(IServiceProvider services, string? instance)
+    {
+        try
+        {
+            await using var scope = services.CreateAsyncScope();
+            var database = scope.ServiceProvider.GetRequiredService<ProcurementDbContext>().Database;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await database.OpenConnectionAsync(deadline.Token);
+            if (!await ProcurementUatTarget.HasReceipt((NpgsqlConnection)database.GetDbConnection(), instance, deadline.Token))
+                return false;
+            var applied = await database.GetAppliedMigrationsAsync(deadline.Token);
+            return applied.SequenceEqual(database.GetMigrations(), StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
 
     internal static void UseProcurementIsolation(this WebApplication app)
     {

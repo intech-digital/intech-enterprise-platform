@@ -21,6 +21,12 @@ Dùng `Intech.DataMigration --procurement-source-reconcile <kho-private> <snapsh
 
 Mật khẩu cũ ở định dạng PBKDF2-SHA256 có thể biểu diễn dưới định dạng Identity V3 để ERP Core xác minh mật khẩu người dùng cung cấp và nâng cấp hash sau lần đăng nhập đúng. Kiểm tra này không xác nhận các tài khoản thật đã được ghép. Nếu mật khẩu cũ không đạt chính sách ERP, luồng Core hiện hành có thể yêu cầu đổi mật khẩu sau khi đăng nhập.
 
+## Profile PostgreSQL riêng cho UAT Mua hàng
+
+Backend chỉ bật module ở Staging khi `Procurement:AccessEnabled=true`, origin đã duyệt là `https://intech-erp-staging.pages.dev/`, và PostgreSQL đích là `intech_procurement_uat_<Deployment:Instance>` có TLS xác thực và receipt `intech-deployment:<Deployment:Instance>`. Vai trò chạy API là `intech_app`. API kiểm tra toàn bộ migration Mua hàng trước khi đăng ký endpoint, đồng thời giữ các kiểm tra phiên đăng nhập và phân quyền hiện có. Delivery thông báo Mua hàng được tắt trong profile này.
+
+Trên đích UAT đã được provision và xác minh, maintenance dùng vai trò `intech_migration` và lệnh `--deploy-migrate procurement-migrate` để áp dụng các migration Mua hàng có sẵn. Cấu hình không trỏ tới database Staging hiện hành, Production hoặc Legacy. Khi dùng kho chứng từ, bucket riêng là `intech-procurement-uat-<Deployment:Instance>` trên dịch vụ nội bộ của stack UAT. Cần tích hợp operator phát hành, bootstrap Core và quy trình backup riêng trước khi mở UAT. Profile này chưa bật import dữ liệu thực tế, chuyển verifier hoặc cấp quyền tài khoản.
+
 ## Gate chuyển Production
 
 - Chốt mapping danh tính, tổ chức, dữ liệu nghiệp vụ và từng ngoại lệ. Dữ liệu có lịch sử duyệt, tệp, chữ ký hoặc khoản thanh toán cần kết quả theo bản ghi, không chỉ đối chiếu tổng.

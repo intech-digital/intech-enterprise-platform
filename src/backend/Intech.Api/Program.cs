@@ -125,11 +125,13 @@ var procurementEnabled = app.Configuration.GetValue<bool>("Procurement:AccessEna
 var procurementTest = app.Environment.IsEnvironment("Test") && procurementTarget;
 var procurementDemo = procurementEnabled && app.Environment.IsEnvironment("Demo") &&
     await ProcurementSyntheticTarget.HasDemoReceipt(procurementConnection);
+var procurementUat = procurementEnabled && ProcurementUatTarget.Matches(app.Configuration, app.Environment.EnvironmentName) &&
+    await ProcurementSyntheticHost.HasUatSchema(app.Services, app.Configuration["Deployment:Instance"]);
 if (app.Configuration.GetValue<bool>("Procurement:NotificationsEnabled") && (!procurementEnabled || !procurementTest && !procurementDemo))
     throw new InvalidOperationException("Procurement notifications require a verified synthetic Test or Demo target.");
-if (procurementEnabled && !procurementTest && !procurementDemo)
-    throw new InvalidOperationException("Procurement access requires an isolated synthetic Test target or a verified local Demo target.");
-if (procurementTarget || procurementDemo)
+if (procurementEnabled && !procurementTest && !procurementDemo && !procurementUat)
+    throw new InvalidOperationException("Procurement access requires a verified target with the applicable deployment profile.");
+if (procurementTarget || procurementDemo || procurementUat)
     app.UseProcurementIsolation();
 if (procurementEnabled)
     app.MapProcurement();

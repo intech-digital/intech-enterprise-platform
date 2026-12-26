@@ -86,4 +86,70 @@ public sealed class StagingSafetyTests
         var values=Lan();values["Deployment:LanAddress"]=host;values["Deployment:PublicOrigin"]="https://"+host+":18081";values["AllowedHosts"]=host+";localhost";
         Assert.Throws<InvalidOperationException>(()=>DeploymentSafety.Validate(Config(values),"Staging"));
     }
+
+    private static Dictionary<string, string?> ProcurementUat()
+    {
+        var values = Valid();
+        const string host = "intech-erp-staging.pages.dev";
+        var database = "intech_procurement_uat_" + values["Deployment:Instance"];
+        values.Remove("Deployment:AccessMode");
+        values["Deployment:PublicOrigin"] = "https://" + host + "/";
+        values["AllowedHosts"] = host;
+        values["Deployment:Database"] = database;
+        values["Deployment:Synthetic"] = "false";
+        values["Procurement:AccessEnabled"] = "true";
+        values["Reporting:WorkerEnabled"] = "false";
+        values["Notifications:WorkerEnabled"] = "false";
+        values["Reporting:Transport"] = "Disabled";
+        values["Notifications:Transport"] = "Disabled";
+        values["Storage:Bucket"] = "intech-procurement-uat-" + values["Deployment:Instance"];
+        values["ConnectionStrings:Postgres"] = $"Host=intech-postgres;Database={database};Username=intech_app;Password=synthetic-test-only;SSL Mode=VerifyFull;Root Certificate=/run/secrets/project-ca.crt";
+        return values;
+    }
+
+    [Fact]
+    public void Procurement_uat_separates_runtime_and_migration_roles_and_rejects_other_environments()
+    {
+        var values = ProcurementUat();
+        var runtime = Config(values);
+        Assert.True(ProcurementUatTarget.Matches(runtime, "Staging"));
+        Assert.False(ProcurementUatTarget.Matches(runtime, "Production"));
+        Assert.False(ProcurementUatTarget.Matches(runtime, "Test"));
+        Assert.False(ProcurementUatTarget.Matches(runtime, "Staging", migration: true));
+        values["ConnectionStrings:Postgres"] = values["ConnectionStrings:Postgres"]!.Replace("Username=intech_app", "Username=intech_migration", StringComparison.Ordinal);
+        var maintenance = Config(values);
+        Assert.True(ProcurementUatTarget.Matches(maintenance, "Staging", migration: true));
+        Assert.False(ProcurementUatTarget.Matches(maintenance, "Staging"));
+    }
+
+    [Theory]
+    [InlineData("Deployment:Approved", "false")]
+    [InlineData("Deployment:Synthetic", "true")]
+    [InlineData("Deployment:Synthetic", "")]
+    [InlineData("Deployment:PublicOrigin", "https://unapproved.invalid/")]
+    [InlineData("Procurement:AccessEnabled", "false")]
+    [InlineData("Procurement:NotificationsEnabled", "true")]
+    [InlineData("Notifications:WorkerEnabled", "true")]
+    [InlineData("External:Smtp:Enabled", "true")]
+    [InlineData("Storage:Bucket", "other-environment-storage")]
+    [InlineData("Redis:Port", "6380")]
+    public void Procurement_uat_rejects_unapproved_target_or_delivery(string key, string value)
+    {
+        var values = ProcurementUat();
+        values[key] = value;
+        Assert.False(ProcurementUatTarget.Matches(Config(values), "Staging"));
+    }
+
+    [Theory]
+    [InlineData("intech_procurement_uat_", "intech_staging_")]
+    [InlineData("intech_procurement_uat_", "intech_production_")]
+    [InlineData("VerifyFull", "Require")]
+    [InlineData("/run/secrets/project-ca.crt", "/run/secrets/unreviewed.crt")]
+    public void Procurement_uat_rejects_other_databases_and_unverified_tls(string original, string replacement)
+    {
+        var values = ProcurementUat();
+        values["Deployment:Database"] = values["Deployment:Database"]!.Replace(original, replacement, StringComparison.Ordinal);
+        values["ConnectionStrings:Postgres"] = values["ConnectionStrings:Postgres"]!.Replace(original, replacement, StringComparison.Ordinal);
+        Assert.False(ProcurementUatTarget.Matches(Config(values), "Staging"));
+    }
 }
