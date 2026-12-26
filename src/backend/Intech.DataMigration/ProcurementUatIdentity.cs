@@ -15,7 +15,7 @@ internal static class ProcurementUatIdentity
     internal sealed record Result(int Source, int Staged, int WithProjectAccess, int NotActivated, int ProjectGrants, bool Replay);
     private const string Source = "legacy-procurement-json";
     private const string Dataset = "legacy-procurement-uat";
-    private static readonly Guid Operator = SnapshotValidator.StableId("procurement-uat/identity-import");
+    private static readonly Guid Operator = ProcurementEnrollment.LegacyImportIssuer;
 
     internal static async Task<Result> Apply(Package package, NpgsqlConnection connection, string instance, bool integrated, CancellationToken ct = default)
     {
@@ -87,7 +87,8 @@ internal static class ProcurementUatIdentity
             foreach (var row in candidates)
             {
                 core.Users.Add(new CoreUser { Id = row.Id, LegacyKey = row.Key, Username = row.Username, NormalizedUsername = row.Username.ToUpperInvariant(),
-                    DisplayName = row.Name, Role = "viewer", Active = row.Active, MustChangePassword = row.Hash is null || row.Hash.MustChangePassword });
+                    DisplayName = row.Name, Role = "viewer", Active = row.Active,
+                    MustChangePassword = row.Hash is null || !integrated && row.Hash.MustChangePassword });
                 if (row.Hash is not null) core.Credentials.Add(new Credential { UserId = row.Id, Hash = row.Hash.Hash });
                 if (!row.Active) continue;
                 core.Memberships.AddRange(row.Access.Select(project => project.Project.CompanyId).Distinct()

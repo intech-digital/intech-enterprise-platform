@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
+using Intech.Procurement.Domain;
+using Intech.Procurement.Persistence;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -17,9 +19,11 @@ public static class CoreAuthEndpoints
     private static readonly string DummyHash = Passwords.Hash(Dummy, Guid.NewGuid().ToString("N"));
     public static void MapCoreAuth(this WebApplication app)
     {
+        var retainImportedPasswords = ProcurementUatTarget.Matches(app.Configuration, app.Environment.EnvironmentName) &&
+            app.Configuration.GetValue<bool>("Procurement:IntegratedStaging");
         var auth = app.MapGroup("/api/auth");
         auth.MapGet("/csrf", (HttpContext ctx, IAntiforgery antiforgery) => Results.Ok(new { token = antiforgery.GetAndStoreTokens(ctx).RequestToken })).AllowAnonymous();
-        auth.MapPost("/login", async (LoginRequest request, FoundationDbContext db, HttpContext ctx) => {
+        auth.MapPost("/login", async (LoginRequest request, FoundationDbContext db, ProcurementDbContext procurement, HttpContext ctx) => {
             if (request.Username is null || request.Password is null || request.Username.Length > 80 || request.Password.Length > 512) return Results.Problem(statusCode: 400, title: "Thông tin đăng nhập không hợp lệ");
             var normalized = request.Username.Trim().ToUpperInvariant();
             await using var transaction = await db.Database.BeginTransactionAsync();
@@ -36,7 +40,13 @@ public static class CoreAuthEndpoints
                 return Results.Problem(statusCode: 401, title: "Không thể đăng nhập bằng thông tin này");
             }
             user.FailedAttempts = 0; user.LockedUntil = null;
-            if (rehash) { credential.Hash = Passwords.Hash(user, request.Password); if (!Passwords.ValidNew(request.Password)) user.MustChangePassword = true; }
+            if (rehash)
+            {
+                credential.Hash = Passwords.Hash(user, request.Password);
+                if (!Passwords.ValidNew(request.Password) &&
+                    !await CanRetainImportedPassword(retainImportedPasswords, user, procurement, ctx.RequestAborted))
+                    user.MustChangePassword = true;
+            }
             var session = new CoreSession { UserId = user.Id, ExpiresAt = DateTimeOffset.UtcNow.AddHours(8) };
             db.Sessions.Add(session); Audit(db, ctx, "login", "user", user.Id, actor: user.Id); await db.SaveChangesAsync(); await transaction.CommitAsync();
             var claims = new[] { new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()), new Claim(ClaimTypes.Role, user.Role), new Claim("sid", session.Id.ToString()), new Claim("ver", user.SessionVersion.ToString()), new Claim("mustChange", user.MustChangePassword ? "true" : "false") };
@@ -60,6 +70,12 @@ public static class CoreAuthEndpoints
             Audit(db, ctx, "password_changed", "user", user.Id); await db.SaveChangesAsync(); await ctx.SignOutAsync(); return Results.NoContent();
         }).RequireAuthorization().RequireRateLimiting("login");
     }
+    internal static Task<bool> CanRetainImportedPassword(bool enabled, CoreUser user, ProcurementDbContext procurement, CancellationToken ct) =>
+        enabled && user is { Active: true, Role: "viewer", LegacyKey.Length: > 0 }
+            ? procurement.Set<ProcurementEnrollment>().AnyAsync(row => row.UserId == user.Id && row.ProcurementOnly &&
+                row.GrantedBy == ProcurementEnrollment.LegacyImportIssuer && row.RevokedAt == null, ct)
+            : Task.FromResult(false);
+
     public static object UserView(CoreUser u) => new { u.Id, u.Username, u.DisplayName, u.Role, u.Active, u.MustChangePassword, u.Version, u.UpdatedAt };
     public static Task<CoreUser> Current(FoundationDbContext db, HttpContext ctx) => db.Users.SingleAsync(u => u.Id == Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!));
     public static void Audit(FoundationDbContext db, HttpContext ctx, string action, string resource, Guid? id, string outcome = "success", Guid? company = null, Guid? actor = null) =>

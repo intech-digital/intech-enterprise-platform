@@ -2,6 +2,9 @@ namespace Intech.Procurement.Domain;
 
 public sealed class ProcurementEnrollment : IVersionedProcurementRecord
 {
+    // Stable issuer of the reviewed Legacy identity import, shared by the importer and Staging login.
+    public static readonly Guid LegacyImportIssuer = new("ae459353-5129-51d9-8a36-d599db238eab");
+
     public Guid UserId { get; init; }
     public bool ProcurementOnly { get; init; }
     public Guid GrantedBy { get; init; }

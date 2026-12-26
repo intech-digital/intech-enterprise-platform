@@ -408,6 +408,58 @@ def rollback(project, release_id):
     return {'restoredPreviousApplication': True, 'importedAccountsDisabled': True, 'databaseRestoredInPlace': False}
 
 
+def legacy_password_hotfix(project, release_id, revision):
+    proof(project, project.database)
+    directory = RUN / ('release-' + release_id)
+    require(directory.resolve() == directory and directory.stat().st_uid == 0)
+    receipt = directory / 'release.json'
+    overlay = directory / 'compose.procurement.json'
+    old_receipt, old_overlay = receipt.read_bytes(), overlay.read_bytes()
+    release, spec = json.loads(old_receipt), json.loads(old_overlay)
+    active = {row['service']: row['image'] for row in project.containers()}
+    current = image_id('api', release['api'])
+    candidate = image_id('api', revision)
+    require(active['intech-api'] == current and active['intech-web'] == image_id('web', release['web']))
+    require(json.loads((project.private / 'config.json').read_bytes())['Procurement']['IntegratedStaging'] is True)
+    source = f'''FROM procurement.module_access AS a JOIN identity.credentials AS c ON c."UserId"=a."UserId"
+        WHERE a."UserId"=u."Id" AND a."ProcurementOnly" AND a."RevokedAt" IS NULL
+          AND a."GrantedBy"='{importer_id()}'::uuid AND u."Active" AND u."Role"='viewer'
+          AND u."LegacyKey" IS NOT NULL AND u."MustChangePassword"
+          AND NOT EXISTS (SELECT FROM audit.events e WHERE e."Action"='password_reset' AND e."ResourceId"=u."Id"
+                         AND e."At">=a."GrantedAt")'''
+    result = {'api': revision}
+    try:
+        spec['services']['intech-api']['image'] = 'intech-procurement-preview-api:uat-local-' + revision[:12]
+        atomic(overlay, json.dumps(spec).encode())
+        project.compose_args += ['-f', str(overlay)]
+        try:
+            project.compose('up','-d','--no-deps','--pull','never','--force-recreate','--wait','--wait-timeout','160','intech-api')
+            project.health()
+            result['public'] = public_smoke()
+            rows = project.containers()
+            require(len(rows) == 7 and all(row['health'] == 'healthy' for row in rows))
+            require(next(row['image'] for row in rows if row['service'] == 'intech-api') == candidate)
+            release['api'] = revision
+            atomic(receipt, json.dumps(release).encode())
+            result['legacyPasswordFlagsCleared'] = int(psql(project, project.database, f'''
+                WITH cleared AS (UPDATE identity.users AS u SET "MustChangePassword"=false {source} RETURNING 1)
+                SELECT count(*) FROM cleared
+            '''))
+        finally:
+            project.compose_args = project.compose_args[:-2]
+    except Exception:
+        atomic(receipt, old_receipt)
+        atomic(overlay, old_overlay)
+        project.compose_args += ['-f', str(overlay)]
+        try:
+            project.compose('up','-d','--no-deps','--pull','never','--force-recreate','--wait','--wait-timeout','160','intech-api')
+            project.health()
+        finally:
+            project.compose_args = project.compose_args[:-2]
+        raise
+    return result
+
+
 def cutover(project, image, api, web, rehearsal_id, parameters):
     checked = json.loads((RUN / rehearsal_id / 'rehearsal.json').read_bytes())
     require(checked['stagingInstance'] == project.instance and checked['release'] == image and checked['packages'] == parameters)
@@ -505,6 +557,8 @@ def main():
                 result = cutover(project, *args[:4], args[4:])
             elif action == 'rollback' and len(args) == 1 and re.fullmatch('[0-9a-f]{32}', args[0]):
                 result = rollback(project, args[0])
+            elif action == 'legacy-password-hotfix' and len(args) == 2 and re.fullmatch('[0-9a-f]{32}', args[0]) and re.fullmatch('[0-9a-f]{40}', args[1]):
+                result = legacy_password_hotfix(project, *args)
             else:
                 raise ValueError('unsupported_operation')
             require(baseline == outside(project))

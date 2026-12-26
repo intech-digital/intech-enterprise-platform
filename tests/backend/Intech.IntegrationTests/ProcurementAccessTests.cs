@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using Intech.Api.Procurement;
+using Intech.Api.Core;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
 using Intech.Procurement.Domain;
@@ -24,6 +25,26 @@ namespace Intech.IntegrationTests;
 [Trait("Category", "Docker")]
 public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
 {
+    [Fact]
+    public async Task Imported_password_retention_is_limited_to_staging_scope_and_the_reviewed_enrollment()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var imported = await scenario.AddUser(role: "viewer");
+        imported.LegacyKey = "synthetic-import";
+        await scenario.Core.SaveChangesAsync();
+        var ordinary = await scenario.AddUser(role: "viewer");
+        var enrollment = new ProcurementEnrollment { UserId = imported.Id, ProcurementOnly = true,
+            GrantedBy = ProcurementEnrollment.LegacyImportIssuer, GrantedAt = DateTimeOffset.UtcNow };
+        scenario.Db.Add(enrollment);
+        await scenario.Db.SaveChangesAsync();
+        Assert.True(await CoreAuthEndpoints.CanRetainImportedPassword(true, imported, scenario.Db, default));
+        Assert.False(await CoreAuthEndpoints.CanRetainImportedPassword(false, imported, scenario.Db, default));
+        Assert.False(await CoreAuthEndpoints.CanRetainImportedPassword(true, ordinary, scenario.Db, default));
+        enrollment.Revoke(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        await scenario.Db.SaveChangesAsync();
+        Assert.False(await CoreAuthEndpoints.CanRetainImportedPassword(true, imported, scenario.Db, default));
+    }
+
     [Fact]
     public async Task Cookie_module_session_and_password_requirements_are_enforced()
     {
