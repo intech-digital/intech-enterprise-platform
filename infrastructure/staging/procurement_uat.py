@@ -63,8 +63,8 @@ def project_state(rows):
     require(state['dockerEngineId'] == docker('info', '--format', '{{.ID}}').decode().strip())
     existing = [row for row in rows if row['project'] == 'intech-staging']
     require(len(existing) == 7 and all(row['instance'] == state['instance'] and row['health'] == 'healthy' for row in existing))
-    require(sum(row['limits']['nanoCpus'] for row in existing) + 250_000_000 <= BUDGET['cpu'] * 10**9)
-    require(sum(row['limits']['memory'] for row in existing) + 768 * 1024**2 <= BUDGET['memoryGiB'] * 1024**3)
+    require(sum(row['limits']['nanoCpus'] for row in existing) + 300_000_000 <= BUDGET['cpu'] * 10**9)
+    require(sum(row['limits']['memory'] for row in existing) + 832 * 1024**2 <= BUDGET['memoryGiB'] * 1024**3)
     available = int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:')))
     disk = os.statvfs(STAGING)
     require(available >= 4 * 1024**2 and disk.f_bavail * disk.f_frsize >= 8 * 1024**3)
@@ -280,21 +280,25 @@ def transfer_certificate():
     return {'publicCertificate': base64.b64encode(certificate).decode('ascii')}
 
 
-def import_snapshot(revision, checksum, source_sha256):
+def import_snapshot(revision, checksum, source_sha256, identity_import=False):
     verify()
     require(re.fullmatch('[a-f0-9]{64}', source_sha256))
-    filename = 'procurement-snapshot-' + source_sha256[:16] + '.cms'
+    filename = ('procurement-identity-' if identity_import else 'procurement-snapshot-') + source_sha256[:16] + '.cms'
     bound = UAT / 'private' / filename
     if not bound.exists():
-        bound = receive(filename, checksum, 17 * 1024**2)
+        bound = receive(filename, checksum, (25 if identity_import else 17) * 1024**2)
     require(bound.resolve() == bound)
     with bound.open('rb') as stream:
         require(hashlib.file_digest(stream, 'sha256').hexdigest() == checksum)
     content = openssl('cms', '-decrypt', '-binary', '-inform', 'DER', '-in', bound, '-recip',
                       UAT / 'private' / 'transfer.crt', '-inkey', UAT / 'private' / 'transfer.key')
-    require(0 < len(content) <= 16 * 1024**2 and hashlib.sha256(content).hexdigest() == source_sha256)
-    result = maintenance(revision, '--procurement-uat-import', source_sha256, str(len(content)), data=content)
-    require(result['SourceSha256'] == source_sha256 and not result['Preview'])
+    require(0 < len(content) <= (24 if identity_import else 16) * 1024**2 and hashlib.sha256(content).hexdigest() == source_sha256)
+    command = '--procurement-uat-identity-import' if identity_import else '--procurement-uat-import'
+    result = maintenance(revision, command, source_sha256, str(len(content)), data=content)
+    if identity_import:
+        require(result['Source'] == result['Staged'] and result['WithProjectAccess'] + result['NotActivated'] == result['Source'])
+    else:
+        require(result['SourceSha256'] == source_sha256 and not result['Preview'])
     return result
 
 
@@ -330,6 +334,65 @@ def backup_restore():
     return {'encryptedBackupBytes': len(ciphertext), 'restoredMigrationHistories': len(HISTORY), 'comparedTables': len(tables)}
 
 
+def api_smoke(revision):
+    verify()
+    instance, database = identity()
+    web = image_id('web', revision)
+    api = image_id('api', revision)
+    labels = ('--label', 'com.docker.compose.project=' + PROJECT, '--label', 'com.intech.instance=' + instance)
+    bounds = ('--network', NETWORK, *labels, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
+              '--pids-limit', '64', '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,size=32m,mode=1777')
+    probe_name = PROJECT + '-probe'
+    probe = docker('run', '--rm', '-d', '--name', probe_name, *bounds, '--cpus', '0.05', '--memory', '64m',
+                   '--entrypoint', '/bin/sh', web, '-c', 'sleep 240').decode().strip()
+    api_id = None
+    try:
+        proxy = docker('inspect', '--format', '{{(index .NetworkSettings.Networks "' + NETWORK + '").IPAddress}}', probe).decode().strip()
+        password = secrets.token_urlsafe(32)
+        psql(database, f"ALTER ROLE intech_app PASSWORD '{password}';")
+        config = json.loads((UAT / 'private' / 'migration-config.json').read_bytes())
+        config['Deployment']['TrustedProxy'] = proxy
+        pg = config['ConnectionStrings']['Postgres'].split(';')
+        require('Username=intech_migration' in pg and sum(value.startswith('Password=') for value in pg) == 1)
+        config['ConnectionStrings']['Postgres'] = ';'.join('Username=intech_app' if value == 'Username=intech_migration'
+                                                         else 'Password=' + password if value.startswith('Password=') else value for value in pg)
+        config_name = 'api-smoke-' + secrets.token_hex(8) + '.json'
+        write(UAT / 'private' / config_name, json.dumps(config), 0o400, 1654)
+        api_id = docker('run', '--rm', '-d', '--name', PROJECT + '-api-proof', '--network-alias', 'intech-uat-api',
+                        *bounds, '--cpus', '0.15', '--memory', '384m', '--tmpfs', '/var/intech/keys:rw,noexec,nosuid,size=16m,uid=1654,gid=1654,mode=0700',
+                        '--env', 'DOTNET_ENVIRONMENT=Staging', '--env', 'ASPNETCORE_ENVIRONMENT=Staging',
+                        '--env', 'INTECH_HEALTH_HOST=intech-erp-staging.pages.dev',
+                        *bind(config_name, '/run/secrets/config.json'), *bind('ca.crt', '/run/secrets/project-ca.crt'),
+                        *bind('protection.pfx', '/run/secrets/protection.pfx'), api).decode().strip()
+        header = '--header=Host: intech-erp-staging.pages.dev'
+        https = '--header=X-Forwarded-Proto: https'
+        for _ in range(25):
+            try:
+                response = subprocess.run(['docker', 'exec', probe, 'wget', '-q', '-T', '3', '-O', '/dev/null', header, https,
+                                           'http://intech-uat-api:8080/health/ready'], capture_output=True, timeout=8)
+            except subprocess.TimeoutExpired:
+                response = None
+            if response is not None and response.returncode == 0:
+                break
+            running = docker('inspect', '--format', '{{.State.Running}}', api_id).decode().strip()
+            if running != 'true':
+                raise RuntimeError('uat_api_stopped_during_startup')
+            time.sleep(2)
+        else:
+            raise RuntimeError('uat_api_not_ready')
+        response = subprocess.run(['docker', 'exec', probe, 'wget', '-S', '-T', '4', '-O', '/dev/null', header, https,
+                                   'http://intech-uat-api:8080/api/procurement/workspace'], capture_output=True, timeout=25)
+        require(re.search(rb'HTTP/1\.[01] 401(?:\s|$)', response.stderr))
+        return {'localReadiness': 200, 'procurementWithoutSession': 401, 'publishedPorts': 0}
+    finally:
+        for container in (api_id, probe):
+            if container is not None:
+                labels = docker('ps', '--no-trunc', '--filter', 'label=com.docker.compose.project=' + PROJECT,
+                                '--filter', 'label=com.intech.instance=' + instance, '--format', '{{.ID}}').decode().splitlines()
+                if container in labels:
+                    docker('stop', '--time', '3', container)
+
+
 def main():
     os.umask(0o077)
     action = sys.argv[1]
@@ -345,15 +408,17 @@ def main():
         result = verify()
     elif action == 'certificate':
         result = transfer_certificate()
-    elif action in ('load-images', 'load-maintenance', 'migrate', 'import'):
+    elif action in ('load-images', 'load-maintenance', 'migrate', 'import', 'import-identity', 'api-smoke'):
         revision = sys.argv[2]
         require(re.fullmatch('[a-f0-9]{40}', revision))
         if action in ('load-images', 'load-maintenance'):
             result = load_images(revision, sys.argv[3], maintenance_only=action == 'load-maintenance')
         elif action == 'migrate':
             result = migrate(revision)
+        elif action == 'api-smoke':
+            result = api_smoke(revision)
         else:
-            result = import_snapshot(revision, sys.argv[3], sys.argv[4])
+            result = import_snapshot(revision, sys.argv[3], sys.argv[4], identity_import=action == 'import-identity')
     elif action == 'backup-restore':
         result = backup_restore()
     else:

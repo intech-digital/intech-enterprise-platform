@@ -13,7 +13,7 @@ public static class ProcurementSourceSnapshot
     private const int BatchSize = 8;
     private const string Payload = "procurement-capture.protected";
     private const string Manifest = "procurement-capture-receipt.protected";
-    private const string Verifiers = "procurement-identity-verifiers.protected";
+    internal const string Verifiers = "procurement-identity-verifiers.protected";
     private static readonly JsonSerializerOptions PipeJson = new() { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
     public sealed record Receipt(string SnapshotId, string SourceSha256, string CipherSha256, long Revision, long Epoch,
@@ -23,8 +23,8 @@ public static class ProcurementSourceSnapshot
     public sealed record Group(string Collection, string Status, int Count);
     public sealed record Coverage(Receipt Receipt, Group[] Records);
     public sealed record IdentityCapture(int Expected, int Compatible, int RequiresReset);
-    private sealed record ProtectedVerifier(string StaffKey, string Username, string Hash, bool MustChangePassword);
-    private sealed record ProtectedIdentity(string SourceSha256, long Revision, long Epoch, ProtectedVerifier[] Verifiers);
+    internal sealed record ProtectedVerifier(string StaffKey, string Username, string Hash, bool MustChangePassword);
+    internal sealed record ProtectedIdentity(string SourceSha256, long Revision, long Epoch, ProtectedVerifier[] Verifiers);
     private sealed record Head(long Revision, long Epoch, int Documents, int Changes);
 
     internal static async Task<int> Run(string[] args, TextReader input, TextWriter output)

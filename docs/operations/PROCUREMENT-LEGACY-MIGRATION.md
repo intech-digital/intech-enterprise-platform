@@ -31,7 +31,9 @@ Trên đích UAT đã được provision và xác minh, maintenance dùng vai tr
 
 Operator `infrastructure/staging/procurement_uat.py` kiểm tra receipt máy chủ, ngân sách và trạng thái các container có sẵn. PostgreSQL UAT chạy trong network và volume riêng. Operator có thể rehearsal phục hồi vào database mới trong chính cluster này. Quy trình dùng chứng thư riêng để mã hóa gói chuyển và bản sao lưu. Không có cổng PostgreSQL UAT được publish.
 
-`--procurement-uat-preview` đọc snapshot đã đối soát và xuất thống kê phép chiếu theo quy tắc công ty Legacy. `--procurement-uat-package` mã hóa payload bằng chứng thư chuyển của UAT. Sau khi đối chiếu checksum, operator chạy `--procurement-uat-import` qua stdin trong maintenance có TLS và receipt khớp. Import hiện áp dụng phần nghiệp vụ có phép chiếu, ghi trạng thái đối soát cho từng bản ghi và từ chối ghi đè đích đã có dữ liệu khác. Kết quả có hồ sơ chưa ánh xạ cần được xử lý trước khi mở UAT. Tài khoản, quyền, verifier và nội dung tệp được xử lý bằng các bước riêng.
+`--procurement-uat-preview` đọc snapshot đã đối soát và xuất thống kê phép chiếu theo quy tắc công ty Legacy. `--procurement-uat-package` mã hóa payload bằng chứng thư chuyển của UAT. Sau khi đối chiếu checksum, operator chạy `--procurement-uat-import` qua stdin trong maintenance có TLS và receipt khớp. Import hiện áp dụng phần nghiệp vụ có phép chiếu, ghi trạng thái đối soát cho từng bản ghi và từ chối ghi đè đích đã có dữ liệu khác. Kết quả có hồ sơ chưa ánh xạ cần được xử lý trước khi mở UAT.
+
+Luồng `--procurement-uat-identity-package` và `--procurement-uat-identity-import` chuyển verifier bằng gói mã hóa riêng, gắn với bản chụp nghiệp vụ đã nhập. Trình nhập dùng danh tính tập trung ERP và giới hạn quyền đã có căn cứ ở mức xem dự án, định mức, danh mục và đề xuất. Quyền ký, quyền xem giá và quyền nghiệp vụ ghi cần đối soát thêm. Các tài khoản thuộc riêng module Mua hàng. Trình nhập dừng khi đích đã có người dùng ngoài lô này, không ghi đè mật khẩu hoặc bổ sung vai trò quản trị. Người dùng chưa có verifier tương thích hoặc chưa xác định được dự án truy cập sẽ được giữ inactive.
 
 ## Gate chuyển Production
 

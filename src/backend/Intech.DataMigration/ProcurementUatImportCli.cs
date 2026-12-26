@@ -14,11 +14,25 @@ internal static class ProcurementUatImportCli
         byte[]? snapshot = null;
         try
         {
-            if (args[0] is "--procurement-uat-preview" or "--procurement-uat-package")
+            if (args[0] is "--procurement-uat-preview" or "--procurement-uat-package" or "--procurement-uat-identity-package")
             {
                 var vault = new ProtectedWorkspace(args[1]);
                 var receipt = ProcurementSourceSnapshot.Reconcile(vault, args[2]).Receipt;
                 snapshot = vault.Read(args[2], "procurement-capture.protected");
+                if (args[0] == "--procurement-uat-identity-package")
+                {
+                    var identity = vault.ReadJson<ProcurementSourceSnapshot.ProtectedIdentity>(args[2], ProcurementSourceSnapshot.Verifiers);
+                    if (identity.SourceSha256 != receipt.SourceSha256 || identity.Revision != receipt.Revision || identity.Epoch != receipt.Epoch)
+                        throw new InvalidDataException();
+                    var bytes = JsonSerializer.SerializeToUtf8Bytes(new ProcurementUatIdentity.Package(receipt.SourceSha256, identity, snapshot));
+                    try
+                    {
+                        await Package(bytes, args[3], args[4], args[5]);
+                        Console.WriteLine(JsonSerializer.Serialize(new { ContentSha256 = SnapshotHash.Bytes(bytes), Accounts = identity.Verifiers.Length }));
+                    }
+                    finally { CryptographicOperations.ZeroMemory(bytes); }
+                    return 0;
+                }
                 if (args[0] == "--procurement-uat-package") await Package(snapshot, args[3], args[4], args[5]);
                 WriteSummary(ProcurementLegacyImport.PreviewUat(snapshot), receipt.SourceSha256);
                 return 0;
@@ -30,7 +44,8 @@ internal static class ProcurementUatImportCli
             PackagingSafety.Load(config, "Staging");
             if (!ProcurementUatTarget.Matches(config, "Staging", migration: true)) throw new InvalidDataException();
             var size = int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
-            if (size is < 1 or > ProcurementLegacyFormat.MaxBytes) throw new InvalidDataException();
+            var identityImport = args[0] == "--procurement-uat-identity-import";
+            if (size < 1 || size > (identityImport ? 24 * 1024 * 1024 : ProcurementLegacyFormat.MaxBytes)) throw new InvalidDataException();
             snapshot = new byte[size];
             using var pipe = Console.OpenStandardInput();
             await pipe.ReadExactlyAsync(snapshot);
@@ -39,6 +54,16 @@ internal static class ProcurementUatImportCli
             await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres"));
             await connection.OpenAsync();
             var instance = Guid.ParseExact(config["Deployment:Instance"]!, "N");
+            if (identityImport)
+            {
+                var package = JsonSerializer.Deserialize<ProcurementUatIdentity.Package>(snapshot) ?? throw new InvalidDataException();
+                try
+                {
+                    Console.WriteLine(JsonSerializer.Serialize(await ProcurementUatIdentity.Apply(package, connection, instance.ToString("N"))));
+                }
+                finally { CryptographicOperations.ZeroMemory(package.Snapshot); }
+                return 0;
+            }
             var result = await ProcurementLegacyImport.ApplyUat(snapshot, args[1], connection, instance);
             WriteSummary(result, args[1]);
             return 0;
