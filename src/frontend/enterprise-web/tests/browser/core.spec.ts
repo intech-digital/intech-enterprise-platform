@@ -36,7 +36,7 @@ test('Core login, forced password, user/org administration, denied route and log
   await drawer.getByLabel('Họ tên hiển thị').fill('Synthetic Created User');
   await selectSection('Công ty và tổ chức');
   await drawer.getByLabel('Công ty cấp quyền').fill('ISV');
-  await drawer.getByRole('option', { name: /^ISV · / }).first().click();
+  await page.getByRole('option', { name: /^ISV · / }).first().click();
   await drawer.getByRole('button', { name: 'Thêm phạm vi' }).click();
   await selectSection('Bảo mật');
   await drawer.getByLabel('Mật khẩu ban đầu').fill(fixture.changedPassword);
