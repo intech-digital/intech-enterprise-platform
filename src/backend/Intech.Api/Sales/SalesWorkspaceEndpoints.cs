@@ -21,14 +21,23 @@ public static class SalesWorkspaceEndpoints
             var visibleUnits = await db.BusinessUnits.AsNoTracking().Where(b => b.Active && db.Companies.Any(c => c.Id == b.CompanyId && c.Active) && (director || wide.Contains(b.CompanyId) || units.Contains(b.Id))).OrderBy(b => b.Code).Select(b => new { b.Id, b.CompanyId, b.Code, b.Name, b.Line, b.Location }).Take(1001).ToArrayAsync();
             var scopedPeople = from m in db.Memberships
                 join u in db.Users on m.UserId equals u.Id
-                where u.Active && u.Role != "director" && visibleCompanies.Any(c => c.Id == m.CompanyId)
+                where u.Active && u.Role != "director" && !db.SalesAccess.Any(row => row.UserId == u.Id)
+                    && visibleCompanies.Any(c => c.Id == m.CompanyId)
                     && (m.BusinessUnitId == null || db.BusinessUnits.Any(b => b.Id == m.BusinessUnitId && b.Active)
                         && (director || wide.Contains(m.CompanyId) || units.Contains(m.BusinessUnitId.Value)))
                 select new { u.Id, u.DisplayName, u.Role, m.CompanyId, m.BusinessUnitId };
+            var explicitlyScopedPeople = from m in db.SalesScopes
+                join u in db.Users on m.UserId equals u.Id
+                join access in db.SalesAccess on u.Id equals access.UserId
+                where u.Active && !u.MustChangePassword && access.Enabled && visibleCompanies.Any(c => c.Id == m.CompanyId)
+                    && (m.BusinessUnitId == null
+                        || db.BusinessUnits.Any(unit => unit.Id == m.BusinessUnitId && unit.Active)
+                        && (director || wide.Contains(m.CompanyId) || units.Contains(m.BusinessUnitId.Value)))
+                select new { u.Id, u.DisplayName, access.Role, m.CompanyId, m.BusinessUnitId };
             var directors = from c in visibleCompanies from u in db.Users
-                where u.Active && u.Role == "director"
+                where u.Active && u.Role == "director" && !db.SalesAccess.Any(row => row.UserId == u.Id)
                 select new { u.Id, u.DisplayName, u.Role, CompanyId = c.Id, BusinessUnitId = (Guid?)null };
-            var people = await scopedPeople.Concat(directors).OrderBy(p => p.DisplayName).ThenBy(p => p.Id)
+            var people = await scopedPeople.Concat(explicitlyScopedPeople).Concat(directors).OrderBy(p => p.DisplayName).ThenBy(p => p.Id)
                 .ThenBy(p => p.CompanyId).ThenBy(p => p.BusinessUnitId).Take(1001).ToArrayAsync();
             var owners = sales.Customers(a).Where(row => row.OwnerId.HasValue)
                 .Select(row => new { Id = row.OwnerId!.Value, row.CompanyId })

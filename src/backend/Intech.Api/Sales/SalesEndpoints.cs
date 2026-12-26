@@ -1,6 +1,7 @@
 using Intech.Api.Core;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
+using Intech.Procurement;
 using Intech.Sales.Application;
 using Intech.Sales.Automation;
 using Intech.Sales.Domain;
@@ -12,8 +13,36 @@ namespace Intech.Api.Sales;
 public sealed record TargetUpdate(TargetInput Target, long[] Versions);
 public static class SalesEndpoints
 {
+    public static void UseSalesIdentity(this WebApplication app, bool enforceProcurementIsolation)
+    {
+        app.Use(async (ctx, next) =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api/sales") && ctx.User.Identity?.IsAuthenticated == true)
+            {
+                var db = ctx.RequestServices.GetRequiredService<FoundationDbContext>();
+                var user = await CoreAuthEndpoints.Current(db, ctx);
+                var procurement = ctx.RequestServices.GetRequiredService<ProcurementAccess>();
+                var access = await SalesIdentity.Resolve(db, user, ctx.TraceIdentifier,
+                    !enforceProcurementIsolation || !await procurement.IsProcurementOnly(user.Id, ctx.RequestAborted), ctx.RequestAborted);
+                if (access is null)
+                {
+                    await Results.Forbid().ExecuteAsync(ctx);
+                    return;
+                }
+                ctx.Items[typeof(SalesActor)] = access;
+            }
+            await next(ctx);
+        });
+    }
+
     public static async Task<SalesActor> Actor(HttpContext ctx)
-    { var db = ctx.RequestServices.GetRequiredService<FoundationDbContext>(); var u = await CoreAuthEndpoints.Current(db, ctx); return new(u, await CoreAdminEndpoints.Grants(db, u.Id), ctx.TraceIdentifier); }
+    {
+        if (ctx.Items.TryGetValue(typeof(SalesActor), out var access) && access is SalesActor actor) return actor;
+        var db = ctx.RequestServices.GetRequiredService<FoundationDbContext>();
+        var user = await CoreAuthEndpoints.Current(db, ctx);
+        return await SalesIdentity.Resolve(db, user, ctx.TraceIdentifier, inheritedAccess: true, ctx.RequestAborted)
+            ?? throw new SalesFault(403, "sales_module_denied", "Tài khoản chưa được cấp quyền Kinh doanh");
+    }
     public static long Version(HttpContext ctx)
     { if (!long.TryParse(ctx.Request.Headers.IfMatch.ToString().Trim('"'), out var v) || v < 1) throw new SalesFault(428, "if_match_required", "Cần If-Match là phiên bản hiện tại"); return v; }
     public static IResult View(HttpContext ctx, Versioned d) { ctx.Response.Headers.ETag = "\"" + d.Version + "\""; return Results.Ok(d); }

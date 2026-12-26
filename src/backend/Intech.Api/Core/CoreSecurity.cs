@@ -58,7 +58,9 @@ public sealed class CoreCookieEvents(FoundationDbContext db) : CookieAuthenticat
         var session = await db.Sessions.AsNoTracking().SingleOrDefaultAsync(s => s.Id == sid && s.UserId == uid);
         if (user is null || !user.Active || user.SessionVersion.ToString() != principal.FindFirstValue("ver") || session is null || session.Revoked || session.ExpiresAt <= DateTimeOffset.UtcNow)
         { context.RejectPrincipal(); await context.HttpContext.SignOutAsync(); return; }
-        if (user.Role != "director" && (await CoreAdminEndpoints.Grants(db, user.Id)).Length == 0) { context.RejectPrincipal(); await context.HttpContext.SignOutAsync(); return; }
+        if (user.Role != "director" && (await CoreAdminEndpoints.Grants(db, user.Id)).Length == 0
+            && !await Intech.Sales.Application.SalesIdentity.HasExplicitScope(db, user.Id, context.HttpContext.RequestAborted))
+        { context.RejectPrincipal(); await context.HttpContext.SignOutAsync(); return; }
         // Claims always reflect authoritative user state, never company/display-name labels.
         context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity(new[] {
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()), new Claim(ClaimTypes.Role, user.Role),

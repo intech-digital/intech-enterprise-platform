@@ -134,6 +134,119 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
     }
 
     [Fact]
+    public async Task Merged_account_uses_scoped_sales_role_in_one_session_and_retires_legacy_password()
+    {
+        await using var scenario = await Scenario.Create(fixture, sales: true);
+        var employee = await scenario.AddUser();
+        await scenario.Enroll(employee, procurementOnly: true);
+        await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalRead);
+        using var purchase = await scenario.Login(employee);
+        Assert.Equal(HttpStatusCode.Forbidden, (await purchase.GetAsync("/api/sales/storage-status")).StatusCode);
+        var alias = "legacy-" + Guid.NewGuid().ToString("N");
+        const string legacy = "synthetic-legacy-secret";
+        const string replacement = "synthetic-replacement-secret";
+        scenario.Core.SalesAccess.Add(new SalesModuleAccess { UserId = employee.Id, Role = "sale", Enabled = true });
+        scenario.Core.SalesScopes.Add(new SalesModuleScope { UserId = employee.Id, CompanyId = scenario.Unit.CompanyId, BusinessUnitId = scenario.Unit.Id });
+        scenario.Core.LegacyLogins.Add(new LegacyLogin { UserId = employee.Id, NormalizedUsername = alias.ToUpperInvariant(), Source = "sales",
+            Verifier = Passwords.Hash(employee, legacy), ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) });
+        await scenario.Core.SaveChangesAsync();
+        var login = await purchase.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.True(login.GetProperty("moduleAccess").GetProperty("sales").GetBoolean());
+        Assert.True(login.GetProperty("moduleAccess").GetProperty("procurement").GetBoolean());
+        Assert.Equal("viewer", login.GetProperty("user").GetProperty("role").GetString());
+        Assert.Equal("sale", login.GetProperty("salesRole").GetString());
+        Assert.Equal(scenario.Unit.Id, Assert.Single(login.GetProperty("salesMemberships").EnumerateArray()).GetProperty("businessUnitId").GetGuid());
+        var lookups = await purchase.GetFromJsonAsync<JsonElement>("/api/sales/lookups");
+        Assert.Equal(scenario.Unit.CompanyId, Assert.Single(lookups.GetProperty("companies").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Empty(lookups.GetProperty("currentUser").GetProperty("companyWideIds").EnumerateArray());
+        Assert.Equal(HttpStatusCode.Forbidden, (await purchase.GetAsync("/api/core/account-directory")).StatusCode);
+        using var bridge = scenario.Host.CreateClient();
+        await CoreFixture.Csrf(bridge);
+        Assert.Equal(HttpStatusCode.OK, (await bridge.PostAsJsonAsync("/api/auth/login", new { username = alias, password = legacy })).StatusCode);
+        using var canonical = await scenario.Login(employee);
+        Assert.Equal(HttpStatusCode.OK, (await canonical.GetAsync("/api/procurement/workspace")).StatusCode);
+        await CoreFixture.Csrf(bridge);
+        Assert.Equal(HttpStatusCode.NoContent, (await bridge.PostAsJsonAsync("/api/auth/password",
+            new { oldPassword = legacy, password = replacement })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await canonical.GetAsync("/api/auth/me")).StatusCode);
+        await CoreFixture.Csrf(bridge);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await bridge.PostAsJsonAsync("/api/auth/login", new { username = alias, password = legacy })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await bridge.PostAsJsonAsync("/api/auth/login", new { username = alias, password = replacement })).StatusCode);
+        Assert.False(await scenario.Core.LegacyLogins.AnyAsync(row => row.UserId == employee.Id && row.Verifier != null));
+    }
+
+    [Fact]
+    public async Task Sales_grant_is_scoped_and_revocation_blocks_module_without_removing_procurement()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var director = await scenario.AddUser(role: "director");
+        var employee = await scenario.AddUser();
+        var admin = await scenario.AddUser(role: "admin");
+        await scenario.Enroll(employee, procurementOnly: true);
+        await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalRead);
+        using var directorSession = await scenario.Login(director);
+        using var employeeSession = await scenario.Login(employee);
+        using var adminSession = await scenario.Login(admin);
+        async Task<HttpStatusCode> Change(HttpClient client, Guid id, long version, bool enabled)
+        {
+            await CoreFixture.Csrf(client);
+            using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/core/users/{id}/sales-access")
+            { Content = JsonContent.Create(new { enabled, role = "manager", scopes = new[] { new { companyId = scenario.Unit.CompanyId, businessUnitId = scenario.Unit.Id } } }) };
+            request.Headers.TryAddWithoutValidation("If-Match", $"\"{version}\"");
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+        await scenario.Core.Entry(director).ReloadAsync();
+        await scenario.Core.Entry(employee).ReloadAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, await Change(adminSession, employee.Id, employee.Version, true));
+        Assert.Equal(HttpStatusCode.Forbidden, await Change(directorSession, director.Id, director.Version, true));
+        Assert.Equal(HttpStatusCode.NoContent, await Change(directorSession, employee.Id, employee.Version, true));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await employeeSession.GetAsync("/api/auth/me")).StatusCode);
+        using var saved = await scenario.Login(employee);
+        Assert.Equal(HttpStatusCode.OK, (await saved.GetAsync("/api/sales/storage-status")).StatusCode);
+        await scenario.Core.Entry(employee).ReloadAsync();
+        Assert.Equal(HttpStatusCode.NoContent, await Change(directorSession, employee.Id, employee.Version, false));
+        using var revoked = await scenario.Login(employee);
+        Assert.Equal(HttpStatusCode.Forbidden, (await revoked.GetAsync("/api/sales/storage-status")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await revoked.GetAsync("/api/procurement/workspace")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Legacy_sales_activation_honors_lock_and_requires_a_new_password()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var employee = await scenario.AddUser();
+        scenario.Core.Credentials.Remove(await scenario.Core.Credentials.SingleAsync(row => row.UserId == employee.Id));
+        scenario.Core.Memberships.RemoveRange(await scenario.Core.Memberships.Where(row => row.UserId == employee.Id).ToArrayAsync());
+        scenario.Core.SalesAccess.Add(new SalesModuleAccess { UserId = employee.Id, Enabled = true, Role = "viewer" });
+        scenario.Core.SalesScopes.Add(new SalesModuleScope { UserId = employee.Id, CompanyId = scenario.Unit.CompanyId, BusinessUnitId = scenario.Unit.Id });
+        const string previous = "synthetic-initial-bridge";
+        scenario.Core.LegacyLogins.Add(new LegacyLogin { UserId = employee.Id, NormalizedUsername = employee.NormalizedUsername,
+            Source = "sales", Verifier = Passwords.Hash(employee, previous), ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) });
+        employee.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(3);
+        await scenario.Core.SaveChangesAsync();
+        using var client = scenario.Host.CreateClient();
+        await CoreFixture.Csrf(client);
+        var credentials = new { username = employee.Username, password = previous };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/auth/login", credentials)).StatusCode);
+        employee.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(-3);
+        await scenario.Core.SaveChangesAsync();
+        var activation = await client.PostAsJsonAsync("/api/auth/login", credentials);
+        Assert.Equal(HttpStatusCode.OK, activation.StatusCode);
+        Assert.True((await activation.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("mustChangePassword").GetBoolean());
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/sales/storage-status")).StatusCode);
+        await CoreFixture.Csrf(client);
+        const string next = "synthetic-erp-only-password";
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync("/api/auth/password",
+            new { oldPassword = previous, password = next })).StatusCode);
+        await CoreFixture.Csrf(client);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/auth/login", new { username = employee.Username, password = next })).StatusCode);
+        var account = await client.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.True(account.GetProperty("moduleAccess").GetProperty("sales").GetBoolean());
+        Assert.False(account.GetProperty("moduleAccess").GetProperty("procurement").GetBoolean());
+    }
+
+    [Fact]
     public async Task Imported_password_retention_is_limited_to_staging_scope_and_the_reviewed_enrollment()
     {
         await using var scenario = await Scenario.Create(fixture);

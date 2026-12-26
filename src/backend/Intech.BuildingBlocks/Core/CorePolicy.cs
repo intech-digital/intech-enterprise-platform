@@ -9,5 +9,6 @@ public static class CorePolicy
         company != Guid.Empty && u.Active && (u.Role == "director" || grants.Any(m => m.UserId == u.Id && m.CompanyId == company && (m.BusinessUnitId == null || m.BusinessUnitId == bu)));
     public static bool CanResource(CoreUser u, IEnumerable<Membership> grants, Guid company, Guid? bu, Guid? owner, bool write) =>
         InScope(u, grants, company, bu) && (!write || (u.Role != "viewer" && (u.Role != "sale" || owner == u.Id)));
-    public static bool CanManage(CoreUser actor, CoreUser target) => Administrator(actor) && actor.Id != target.Id && (target.Role != "director" || actor.Role == "director");
+    public static bool CanManage(CoreUser actor, CoreUser target) => Administrator(actor) && actor.Id != target.Id
+        && (actor.Role == "director" || target.Role is not ("director" or "admin"));
 }

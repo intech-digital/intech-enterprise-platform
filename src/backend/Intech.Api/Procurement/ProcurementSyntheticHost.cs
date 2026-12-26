@@ -55,7 +55,7 @@ internal static class ProcurementSyntheticHost
         app.Use(async (http, next) =>
         {
             var path = http.Request.Path;
-            if ((path.StartsWithSegments("/api/sales") || path.StartsWithSegments("/api/notifications") && !(shareInbox && OwnInbox(http)))
+            if (path.StartsWithSegments("/api/notifications") && !(shareInbox && OwnInbox(http))
                 && http.User.Identity?.IsAuthenticated == true
                 && Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)
                 && await http.RequestServices.GetRequiredService<ProcurementAccess>().IsProcurementOnly(userId, http.RequestAborted))

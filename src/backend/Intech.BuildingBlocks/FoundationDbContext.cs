@@ -12,6 +12,10 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
     public DbSet<BusinessUnit> BusinessUnits => Set<BusinessUnit>();
     public DbSet<Membership> Memberships => Set<Membership>();
     public DbSet<CoreSession> Sessions => Set<CoreSession>();
+    public DbSet<SalesModuleAccess> SalesAccess => Set<SalesModuleAccess>();
+    public DbSet<SalesModuleScope> SalesScopes => Set<SalesModuleScope>();
+    public DbSet<LegacyLogin> LegacyLogins => Set<LegacyLogin>();
+    public DbSet<EmployeeProfile> EmployeeProfiles => Set<EmployeeProfile>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<StoredFile> Files => Set<StoredFile>();
     public DbSet<FilePolicySetting> FilePolicies => Set<FilePolicySetting>();
@@ -26,6 +30,34 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
         });
         b.Entity<CoreRole>(e => { e.ToTable("roles", "identity"); e.HasKey(x => x.Name); e.HasData(CorePolicy.Roles.Select(r => new CoreRole { Name = r })); });
         b.Entity<Credential>(e => { e.ToTable("credentials", "identity"); e.HasKey(x => x.UserId); e.HasOne<CoreUser>().WithOne().HasForeignKey<Credential>(x => x.UserId).OnDelete(DeleteBehavior.Restrict); });
+        b.Entity<SalesModuleAccess>(e => {
+            e.ToTable("sales_access", "identity", table => table.HasCheckConstraint("ck_sales_access_role",
+                "\"Role\" IN ('viewer','sale','manager','admin')"));
+            e.HasKey(x => x.UserId); e.Property(x => x.Role).HasMaxLength(20);
+            e.HasOne<CoreUser>().WithOne().HasForeignKey<SalesModuleAccess>(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<SalesModuleScope>(e => {
+            e.ToTable("sales_scopes", "identity"); e.HasKey(x => x.Id);
+            e.HasOne<SalesModuleAccess>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<BusinessUnit>().WithMany().HasForeignKey(x => new { x.BusinessUnitId, x.CompanyId })
+                .HasPrincipalKey(x => new { x.Id, x.CompanyId }).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.UserId, x.CompanyId, x.BusinessUnitId }).IsUnique().AreNullsDistinct(false);
+        });
+        b.Entity<LegacyLogin>(e => {
+            e.ToTable("legacy_logins", "identity", table => table.HasCheckConstraint("ck_legacy_login_expiry",
+                "(\"Verifier\" IS NULL AND \"ExpiresAt\" IS NULL) OR (\"Verifier\" IS NOT NULL AND \"ExpiresAt\" IS NOT NULL)"));
+            e.HasKey(x => new { x.NormalizedUsername, x.Source });
+            e.Property(x => x.NormalizedUsername).HasMaxLength(80); e.Property(x => x.Source).HasMaxLength(20);
+            e.Property(x => x.Verifier).HasMaxLength(512); e.HasIndex(x => x.UserId);
+            e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<EmployeeProfile>(e => {
+            e.ToTable("employee_profiles", "identity"); e.HasKey(x => x.UserId);
+            e.Property(x => x.EmployeeCode).HasMaxLength(64); e.Property(x => x.Email).HasMaxLength(254);
+            e.Property(x => x.Phone).HasMaxLength(40); e.Property(x => x.Position).HasMaxLength(120);
+            e.HasOne<CoreUser>().WithOne().HasForeignKey<EmployeeProfile>(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<Company>(e => { e.ToTable("companies", "organization"); e.HasKey(x => x.Id); e.Property(x => x.Code).HasMaxLength(32); e.Property(x => x.Name).HasMaxLength(120); e.HasIndex(x => x.Code).IsUnique(); });
         b.Entity<BusinessUnit>(e => { e.ToTable("business_units", "organization"); e.HasKey(x => x.Id); e.HasAlternateKey(x => new { x.Id, x.CompanyId }); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); e.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique(); });
         b.Entity<Membership>(e => {

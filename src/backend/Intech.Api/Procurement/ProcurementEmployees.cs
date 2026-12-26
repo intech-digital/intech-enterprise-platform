@@ -22,6 +22,13 @@ internal static class ProcurementEmployees
         return details is null ? null : ReadRoleLabel(details);
     }
 
+    internal static async Task<Dictionary<Guid, string?>> RoleLabels(FoundationDbContext core, Guid[] ids, CancellationToken ct)
+    {
+        var rows = await Profiles(core).Where(row => ids.Contains(row.ResourceId!.Value))
+            .Select(row => new { Id = row.ResourceId!.Value, row.Details }).ToArrayAsync(ct);
+        return rows.DistinctBy(row => row.Id).ToDictionary(row => row.Id, row => ReadRoleLabel(row.Details));
+    }
+
     private static IOrderedQueryable<AuditEvent> Profiles(FoundationDbContext core) => core.AuditEvents.Where(row => row.Action == LegacyProfile
         && row.ResourceType == "user" && row.Outcome == "success" && row.ResourceId != null)
         .OrderByDescending(row => row.At).ThenByDescending(row => row.Id);
@@ -63,6 +70,7 @@ internal static class ProcurementEmployees
             .Select(user => new
             {
                 user.Id, user.Username, user.DisplayName, CoreRole = user.Role, ProcurementRole = roles.GetValueOrDefault(user.Id),
+                CanEdit = actor.Id != user.Id && (actor.Role == "director" || user.Role is not ("admin" or "director")),
                 user.Active, Locked = user.LockedUntil > now, Enrolled = enrolled.Contains(user.Id), user.HasCredential,
                 MustChangePassword = user.HasCredential && user.MustChangePassword,
                 ProjectCount = user.Active && !user.MustChangePassword && enrolled.Contains(user.Id)

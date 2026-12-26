@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
+using Intech.Sales.Application;
 
 namespace Intech.Api.Core;
 
@@ -28,20 +29,41 @@ public static class CoreAuthEndpoints
             if (request.Username is null || request.Password is null || request.Username.Length > 80 || request.Password.Length > 512) return Results.Problem(statusCode: 400, title: "Thông tin đăng nhập không hợp lệ");
             var normalized = request.Username.Trim().ToUpperInvariant();
             await using var transaction = await db.Database.BeginTransactionAsync();
-            // Serialize account attempts across instances without logging username or credentials.
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({normalized}, 7860202))");
-            var user = await db.Users.SingleOrDefaultAsync(u => u.NormalizedUsername == normalized);
+            var direct = await db.Users.Where(u => u.NormalizedUsername == normalized).Select(u => (Guid?)u.Id).SingleOrDefaultAsync();
+            var aliases = await db.LegacyLogins.AsNoTracking().Where(row => row.NormalizedUsername == normalized)
+                .Select(row => row.UserId).Distinct().Take(2).ToArrayAsync();
+            var id = direct ?? (aliases.Length == 1 ? (Guid?)aliases[0] : null);
+            // Canonical names and aliases share the same attempt counter and transaction lock.
+            if (id.HasValue)
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({id.Value.ToString("N")}, 7860202))");
+            var user = id.HasValue ? await db.Users.SingleOrDefaultAsync(u => u.Id == id
+                && (u.NormalizedUsername == normalized || db.LegacyLogins.Any(a => a.UserId == u.Id && a.NormalizedUsername == normalized))) : null;
             var credential = user is null ? null : await db.Credentials.SingleOrDefaultAsync(c => c.UserId == user.Id);
             var valid = Passwords.Verify(user ?? Dummy, request.Password, credential?.Hash ?? DummyHash, out var rehash);
-            var hasScope = user is not null && (user.Role == "director" || (await CoreAdminEndpoints.Grants(db, user.Id)).Length > 0);
-            if (user is null || !user.Active || !hasScope || credential is null || user.LockedUntil > DateTimeOffset.UtcNow || !valid)
+            var migratedSignIn = false;
+            if (!valid && user is { Active: true, MustChangePassword: false }
+                && !(user.LockedUntil > DateTimeOffset.UtcNow) && aliases.Length == 1 && aliases[0] == user.Id)
+                valid = migratedSignIn = await VerifyLegacy(db, user, normalized, request.Password, ctx.RequestAborted);
+            var hasScope = user is not null && (user.Role == "director" || (await CoreAdminEndpoints.Grants(db, user.Id)).Length > 0
+                || await SalesIdentity.HasExplicitScope(db, user.Id, ctx.RequestAborted));
+            if (user is null || !user.Active || !hasScope || credential is null && !migratedSignIn || user.LockedUntil > DateTimeOffset.UtcNow || !valid)
             {
-                if (user is not null) { user.FailedAttempts++; if (user.FailedAttempts >= 5) user.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(5); }
+                if (user is { Active: true } && !(user.LockedUntil > DateTimeOffset.UtcNow))
+                {
+                    user.FailedAttempts = Math.Min(user.FailedAttempts + 1, 5);
+                    if (user.FailedAttempts >= 5) user.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(5);
+                }
                 Audit(db, ctx, "login", "user", null, "denied"); await db.SaveChangesAsync(); await transaction.CommitAsync();
                 return Results.Problem(statusCode: 401, title: "Không thể đăng nhập bằng thông tin này");
             }
             user.FailedAttempts = 0; user.LockedUntil = null;
-            if (rehash)
+            if (credential is null)
+            {
+                db.Credentials.Add(new Credential { UserId = user.Id, Hash = Passwords.Hash(user, request.Password) });
+                user.MustChangePassword = true;
+                await RetireLegacyVerifiers(db, user.Id, ctx.RequestAborted);
+            }
+            else if (rehash)
             {
                 credential.Hash = Passwords.Hash(user, request.Password);
                 if (!Passwords.ValidNew(request.Password) &&
@@ -57,12 +79,15 @@ public static class CoreAuthEndpoints
         auth.MapGet("/me", async (FoundationDbContext db, ProcurementAccess procurement, HttpContext ctx, CancellationToken ct) => {
             var u = await Current(db, ctx); var grants = await db.Memberships.Where(m => m.UserId == u.Id).ToArrayAsync();
             var ready = u.Active && !u.MustChangePassword;
+            var sales = await SalesIdentity.Resolve(db, u, ctx.TraceIdentifier,
+                !enforceProcurementIsolation || !await procurement.IsProcurementOnly(u.Id, ct), ct);
             var moduleAccess = new
             {
-                Sales = ready && (!enforceProcurementIsolation || !await procurement.IsProcurementOnly(u.Id, ct)),
+                Sales = sales is not null,
                 Procurement = ready && procurementEnabled && await procurement.HasModule(ctx.User, ct)
             };
-            return Results.Ok(new { user = UserView(u), memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }), moduleAccess });
+            return Results.Ok(new { user = UserView(u), memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }), moduleAccess,
+                salesRole = sales?.User.Role, salesMemberships = sales?.Grants.Select(m => new { m.CompanyId, m.BusinessUnitId }) });
         }).RequireAuthorization();
         auth.MapPost("/logout", async (FoundationDbContext db, Intech.Notifications.NotificationDevices devices, HttpContext ctx) => {
             var sid = Guid.Parse(ctx.User.FindFirstValue("sid")!); var s = await db.Sessions.SingleAsync(s => s.Id == sid);
@@ -70,12 +95,35 @@ public static class CoreAuthEndpoints
         }).RequireAuthorization();
         auth.MapPost("/password", async (PasswordRequest request, FoundationDbContext db, HttpContext ctx) => {
             var user = await Current(db, ctx); var credential = await db.Credentials.SingleAsync(c => c.UserId == user.Id);
-            if (!Passwords.ValidNew(request.Password) || !Passwords.Verify(user, request.OldPassword, credential.Hash, out _)) return Results.Problem(statusCode: 400, title: "Mật khẩu hiện tại sai hoặc mật khẩu mới chưa đủ 12–128 ký tự");
+            if (!Passwords.ValidNew(request.Password) || !(Passwords.Verify(user, request.OldPassword, credential.Hash, out _)
+                || !user.MustChangePassword && await VerifyLegacy(db, user, null, request.OldPassword, ctx.RequestAborted)))
+                return Results.Problem(statusCode: 400, title: "Mật khẩu hiện tại sai hoặc mật khẩu mới chưa đủ 12–128 ký tự");
             if (user.MustChangePassword && string.Equals(request.Password, request.OldPassword, StringComparison.Ordinal))
                 return Results.Problem(statusCode: 400, title: "Mật khẩu mới phải khác mật khẩu tạm");
             credential.Hash = Passwords.Hash(user, request.Password); user.MustChangePassword = false; user.SessionVersion++;
+            await RetireLegacyVerifiers(db, user.Id, ctx.RequestAborted);
             Audit(db, ctx, "password_changed", "user", user.Id); await db.SaveChangesAsync(); await ctx.SignOutAsync(); return Results.NoContent();
         }).RequireAuthorization().RequireRateLimiting("login");
+    }
+    private static async Task<bool> VerifyLegacy(FoundationDbContext db, CoreUser user, string? normalized, string password,
+        CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!await SalesIdentity.HasExplicitScope(db, user.Id, ct)) return false;
+        var verifiers = await db.LegacyLogins.Where(row => row.UserId == user.Id && row.Verifier != null && row.ExpiresAt > now
+            && (normalized == null || row.NormalizedUsername == normalized) && row.Source == "sales")
+            .OrderBy(row => row.NormalizedUsername).Select(row => row.Verifier!).Take(2).ToArrayAsync(ct);
+        return verifiers.Length == 1 && Passwords.Verify(user, password, verifiers[0], out _);
+    }
+
+    internal static async Task RetireLegacyVerifiers(FoundationDbContext db, Guid userId, CancellationToken ct)
+    {
+        var aliases = await db.LegacyLogins.Where(row => row.UserId == userId && row.Verifier != null).ToArrayAsync(ct);
+        foreach (var alias in aliases)
+        {
+            alias.Verifier = null;
+            alias.ExpiresAt = null;
+        }
     }
     internal static Task<bool> CanRetainImportedPassword(bool enabled, CoreUser user, ProcurementDbContext procurement, CancellationToken ct) =>
         enabled && user is { Active: true, Role: "viewer", LegacyKey.Length: > 0 }

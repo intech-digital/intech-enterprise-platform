@@ -7,7 +7,9 @@ namespace Intech.Api.Core;
 
 public sealed class CoreFault(int status, string message) : Exception(message) { public int Status { get; } = status; }
 public sealed record GrantInput(Guid CompanyId, Guid? BusinessUnitId);
-public sealed record UserInput(string Username, string DisplayName, string Role, bool Active, GrantInput[] Memberships, string? InitialPassword);
+public sealed record UserInput(string Username, string DisplayName, string Role, bool Active, GrantInput[] Memberships, string? InitialPassword,
+    EmployeeProfileInput? Profile = null);
+public sealed record EmployeeProfileInput(string? EmployeeCode, string? Email, string? Phone, string? Position);
 public sealed record CompanyInput(string Code, string Name, bool Active);
 public sealed record UnitInput(Guid CompanyId, string Code, string Name, string Line, string Location, bool Active);
 public sealed record ResetInput(string Password);
@@ -19,6 +21,7 @@ public static class CoreAdminEndpoints
     public static void MapCoreAdmin(this WebApplication app)
     {
         var core = app.MapGroup("/api/core").RequireAuthorization();
+        core.MapAccountAdministration();
         core.MapGet("/companies", async (FoundationDbContext db, HttpContext ctx) => {
             var actor = await Current(db, ctx); var grants = await Grants(db, actor.Id);
             return Results.Ok((await db.Companies.OrderBy(c => c.Code).ToArrayAsync()).Where(c => actor.Role == "director" || grants.Any(g => g.CompanyId == c.Id)));
@@ -73,14 +76,22 @@ public static class CoreAdminEndpoints
             if (input.InitialPassword is null || !Passwords.ValidNew(input.InitialPassword)) throw new CoreFault(400, "Mật khẩu ban đầu phải có 12–128 ký tự");
             var u = new CoreUser { Username = input.Username.Trim(), NormalizedUsername = input.Username.Trim().ToUpperInvariant(), DisplayName = input.DisplayName.Trim(), Role = input.Role, Active = input.Active };
             db.Users.Add(u); db.Credentials.Add(new Credential { UserId = u.Id, Hash = Passwords.Hash(u, input.InitialPassword) });
+            db.SalesAccess.Add(new SalesModuleAccess { UserId = u.Id });
+            await SaveProfile(db, u.Id, input.Profile);
             db.Memberships.AddRange(input.Memberships.Select(m => new Membership { UserId = u.Id, CompanyId = m.CompanyId, BusinessUnitId = m.BusinessUnitId }));
             Audit(db, ctx, "user_created", "user", u.Id, company: input.Memberships.FirstOrDefault()?.CompanyId); await db.SaveChangesAsync(); return Results.Ok(UserView(u));
         }).RequireAuthorization("Admin");
         core.MapPut("/users/{id:guid}", async (Guid id, UserInput input, FoundationDbContext db, HttpContext ctx) => {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(71523219)");
             var a = await Current(db, ctx); var u = await DirectoryAccount(db, id);
             Demand(CorePolicy.CanManage(a, u)); var old = await db.Memberships.Where(m => m.UserId == id).ToArrayAsync(); Demand(VisibleUser(a, u, await Grants(db, a.Id), old)); Match(ctx, u.Version);
-            await ValidateUser(db, a, input); if (input.InitialPassword is not null) throw new CoreFault(400, "Dùng quy trình đặt lại mật khẩu riêng");
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await ValidateUser(db, a, input, id); if (input.InitialPassword is not null) throw new CoreFault(400, "Dùng quy trình đặt lại mật khẩu riêng");
+            if (u.Active && u.Role == "director" && (!input.Active || input.Role != "director")
+                && !await Directory(db).AnyAsync(row => row.Id != id && row.Active && row.Role == "director"
+                    && db.Credentials.Any(c => c.UserId == row.Id)))
+                throw new CoreFault(409, "Cần giữ ít nhất một Giám đốc ERP có thể đăng nhập");
+            await SaveProfile(db, id, input.Profile);
             u.Username = input.Username.Trim(); u.NormalizedUsername = u.Username.ToUpperInvariant(); u.DisplayName = input.DisplayName.Trim(); u.Role = input.Role; u.Active = input.Active; u.SessionVersion++;
             db.Memberships.RemoveRange(old); await db.SaveChangesAsync();
             db.Memberships.AddRange(input.Memberships.Select(m => new Membership { UserId = id, CompanyId = m.CompanyId, BusinessUnitId = m.BusinessUnitId }));
@@ -97,6 +108,7 @@ public static class CoreAdminEndpoints
                 db.Credentials.Add(credential);
             }
             credential.Hash = Passwords.Hash(u, input.Password);
+            await RetireLegacyVerifiers(db, id, ctx.RequestAborted);
             u.SessionVersion++;
             u.MustChangePassword = true;
             u.FailedAttempts = 0;
@@ -113,7 +125,7 @@ public static class CoreAdminEndpoints
         !db.AuditEvents.Any(entry => entry.ResourceId == user.Id && entry.ResourceType == "user" &&
             entry.Action == ArchivedAccount && entry.Outcome == "success"));
 
-    private static async Task<CoreUser> DirectoryAccount(FoundationDbContext db, Guid id) =>
+    internal static async Task<CoreUser> DirectoryAccount(FoundationDbContext db, Guid id) =>
         await Directory(db).SingleOrDefaultAsync(user => user.Id == id) ?? throw new CoreFault(404, "Không tìm thấy tài khoản");
 
     public static void Demand(bool allowed) { if (!allowed) throw new CoreFault(403, "Không có quyền thực hiện thao tác này"); }
@@ -124,17 +136,20 @@ public static class CoreAdminEndpoints
         if (expected != version) throw new CoreFault(412, "Bản ghi đã thay đổi; hãy tải lại");
     }
     public static Task<Membership[]> Grants(FoundationDbContext db, Guid id) => db.Memberships.Where(m => m.UserId == id && db.Companies.Any(c => c.Id == m.CompanyId && c.Active) && (m.BusinessUnitId == null || db.BusinessUnits.Any(u => u.Id == m.BusinessUnitId && u.Active))).ToArrayAsync();
-    private static bool VisibleUser(CoreUser a, CoreUser u, IEnumerable<Membership> actorGrants, IEnumerable<Membership> targetGrants) => a.Role == "director" || (u.Role != "director" && targetGrants.Any() && targetGrants.All(m => CorePolicy.InScope(a, actorGrants, m.CompanyId, m.BusinessUnitId)));
+    internal static bool VisibleUser(CoreUser a, CoreUser u, IEnumerable<Membership> actorGrants, IEnumerable<Membership> targetGrants) => a.Role == "director" || (u.Role != "director" && targetGrants.Any() && targetGrants.All(m => CorePolicy.InScope(a, actorGrants, m.CompanyId, m.BusinessUnitId)));
     private static void ValidateCompany(CompanyInput input) { if (string.IsNullOrWhiteSpace(input.Code) || string.IsNullOrWhiteSpace(input.Name) || !System.Text.RegularExpressions.Regex.IsMatch(input.Code.Trim(), "^[a-zA-Z0-9_-]{2,32}$") || input.Name.Trim().Length is < 1 or > 120) throw new CoreFault(400, "Tên hoặc mã công ty không hợp lệ"); }
     private static async Task ValidateUnit(FoundationDbContext db, UnitInput input)
     {
         ValidateCompany(new CompanyInput(input.Code, input.Name, input.Active));
         if (input.Line is null || input.Location is null || input.Line.Length > 80 || input.Location.Length > 80 || !await db.Companies.AnyAsync(c => c.Id == input.CompanyId && c.Active)) throw new CoreFault(400, "Công ty hoặc ngành hàng/địa điểm không hợp lệ");
     }
-    private static async Task ValidateUser(FoundationDbContext db, CoreUser actor, UserInput input)
+    private static async Task ValidateUser(FoundationDbContext db, CoreUser actor, UserInput input, Guid? id = null)
     {
         if (string.IsNullOrWhiteSpace(input.Username) || string.IsNullOrWhiteSpace(input.DisplayName) || input.Memberships is null || !System.Text.RegularExpressions.Regex.IsMatch(input.Username.Trim(), "^[a-zA-Z0-9_.-]{3,80}$") || input.DisplayName.Trim().Length is < 1 or > 120 || !CorePolicy.Roles.Contains(input.Role)) throw new CoreFault(400, "Thông tin tài khoản không hợp lệ");
-        Demand(input.Role != "director" || actor.Role == "director");
+        Demand(input.Role is not ("director" or "admin") || actor.Role == "director");
+        var username = input.Username.Trim().ToUpperInvariant();
+        if (await db.LegacyLogins.AnyAsync(row => row.NormalizedUsername == username && row.UserId != id))
+            throw new CoreFault(409, "Tên đăng nhập đang liên kết với tài khoản khác");
         if (input.Memberships.Length > 50 || input.Memberships.Any(m => m is null) || input.Memberships.Distinct().Count() != input.Memberships.Length || (input.Role != "director" && input.Memberships.Length == 0)) throw new CoreFault(400, "Cần phạm vi tổ chức hợp lệ, không trùng");
         var grants = await Grants(db, actor.Id);
         foreach (var m in input.Memberships)
@@ -142,6 +157,31 @@ public static class CoreAdminEndpoints
             Demand(CorePolicy.InScope(actor, grants, m.CompanyId, m.BusinessUnitId));
             if (!await db.Companies.AnyAsync(c => c.Id == m.CompanyId && c.Active) || (m.BusinessUnitId != null && !await db.BusinessUnits.AnyAsync(u => u.Id == m.BusinessUnitId && u.CompanyId == m.CompanyId && u.Active))) throw new CoreFault(400, "Đơn vị không thuộc công ty hoặc không hoạt động");
         }
+    }
+    private static async Task SaveProfile(FoundationDbContext db, Guid id, EmployeeProfileInput? input)
+    {
+        if (input is null) return;
+        static string? Clean(string? text, int max)
+        {
+            var value = text?.Trim();
+            if (value?.Length > max || value?.Any(char.IsControl) == true)
+                throw new CoreFault(400, "Thông tin hồ sơ không hợp lệ");
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+        var code = Clean(input.EmployeeCode, 64);
+        var email = Clean(input.Email, 254);
+        var phone = Clean(input.Phone, 40);
+        var position = Clean(input.Position, 120);
+        if (email is not null && (!System.Net.Mail.MailAddress.TryCreate(email, out var address) || address.Address != email))
+            throw new CoreFault(400, "Địa chỉ email không hợp lệ");
+        var profile = await db.EmployeeProfiles.SingleOrDefaultAsync(row => row.UserId == id);
+        if (profile is null)
+        {
+            if (code is null && email is null && phone is null && position is null) return;
+            profile = new EmployeeProfile { UserId = id };
+            db.EmployeeProfiles.Add(profile);
+        }
+        profile.EmployeeCode = code; profile.Email = email; profile.Phone = phone; profile.Position = position;
     }
     private static async Task RevokeCompany(FoundationDbContext db, Guid id)
     { foreach (var user in await db.Users.Where(u => db.Memberships.Any(m => m.UserId == u.Id && m.CompanyId == id)).ToArrayAsync()) user.SessionVersion++; }

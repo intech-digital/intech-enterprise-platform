@@ -134,6 +134,7 @@ if (app.Configuration.GetValue<bool>("Procurement:NotificationsEnabled") && (!pr
 if (procurementEnabled && !procurementTest && !procurementDemo && !procurementUat)
     throw new InvalidOperationException("Procurement access requires a verified target with the applicable deployment profile.");
 var enforceProcurementIsolation = procurementTarget || procurementDemo || procurementUat;
+app.UseSalesIdentity(enforceProcurementIsolation);
 if (enforceProcurementIsolation)
     app.UseProcurementIsolation();
 if (procurementEnabled)

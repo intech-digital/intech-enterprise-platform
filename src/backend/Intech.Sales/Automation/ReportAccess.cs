@@ -15,7 +15,12 @@ public sealed class ReportAccess(FoundationDbContext core,SalesDbContext db)
     public static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public static ReportDefinition Definition(ReportConfiguration c)=>JsonSerializer.Deserialize<ReportDefinition>(c.Definition,Json)!;
     public static ReportDefinition Definition(ReportRun r)=>JsonSerializer.Deserialize<ReportDefinition>(r.Definition,Json)!;
-    public async Task<SalesActor> Actor(Guid id,string correlation){var u=await core.Users.AsNoTracking().SingleOrDefaultAsync(u=>u.Id==id&&u.Active)??throw new SalesFault(403,"report_actor_inactive","Tài khoản không còn hiệu lực");var grants=await core.Memberships.AsNoTracking().Where(g=>g.UserId==id&&core.Companies.Any(c=>c.Id==g.CompanyId&&c.Active)&&(g.BusinessUnitId==null||core.BusinessUnits.Any(b=>b.Id==g.BusinessUnitId&&b.Active))).ToArrayAsync();return new(u,grants,correlation);}
+    public async Task<SalesActor> Actor(Guid id, string correlation)
+    {
+        var user = await core.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id && u.Active);
+        var actor = user is null ? null : await SalesIdentity.Resolve(core, user, correlation, inheritedAccess: true);
+        return actor ?? throw new SalesFault(403, "report_actor_inactive", "Tài khoản không còn hiệu lực");
+    }
     public static void Manage(SalesActor a,Guid company,Guid? unit)=>SalesService.Demand((a.User.Role is "director" or "admin" or "manager")&&CorePolicy.InScope(a.User,a.Grants,company,unit));
     public IQueryable<ReportConfiguration> Configurations(SalesActor a)
     {

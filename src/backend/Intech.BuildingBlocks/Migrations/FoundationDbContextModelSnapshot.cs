@@ -280,6 +280,32 @@ namespace Intech.BuildingBlocks.Migrations
                     b.ToTable("credentials", "identity");
                 });
 
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.EmployeeProfile", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<string>("EmployeeCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Position")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("employee_profiles", "identity");
+                });
+
             modelBuilder.Entity("Intech.BuildingBlocks.Core.FilePolicySetting", b =>
                 {
                     b.Property<Guid>("Id")
@@ -313,6 +339,36 @@ namespace Intech.BuildingBlocks.Migrations
                     b.ToTable("file_policy", "storage");
                 });
 
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.LegacyLogin", b =>
+                {
+                    b.Property<string>("NormalizedUsername")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Verifier")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.HasKey("NormalizedUsername", "Source");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("legacy_logins", "identity", t =>
+                        {
+                            t.HasCheckConstraint("ck_legacy_login_expiry", "(\"Verifier\" IS NULL AND \"ExpiresAt\" IS NULL) OR (\"Verifier\" IS NOT NULL AND \"ExpiresAt\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Intech.BuildingBlocks.Core.Membership", b =>
                 {
                     b.Property<Guid>("Id")
@@ -340,6 +396,56 @@ namespace Intech.BuildingBlocks.Migrations
                     NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("UserId", "CompanyId", "BusinessUnitId"), false);
 
                     b.ToTable("memberships", "identity");
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.SalesModuleAccess", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("sales_access", "identity", t =>
+                        {
+                            t.HasCheckConstraint("ck_sales_access_role", "\"Role\" IN ('viewer','sale','manager','admin')");
+                        });
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.SalesModuleScope", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BusinessUnitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId");
+
+                    b.HasIndex("BusinessUnitId", "CompanyId");
+
+                    b.HasIndex("UserId", "CompanyId", "BusinessUnitId")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("UserId", "CompanyId", "BusinessUnitId"), false);
+
+                    b.ToTable("sales_scopes", "identity");
                 });
 
             modelBuilder.Entity("Intech.BuildingBlocks.Core.StoredFile", b =>
@@ -462,12 +568,30 @@ namespace Intech.BuildingBlocks.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.EmployeeProfile", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithOne()
+                        .HasForeignKey("Intech.BuildingBlocks.Core.EmployeeProfile", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Intech.BuildingBlocks.Core.FilePolicySetting", b =>
                 {
                     b.HasOne("Intech.BuildingBlocks.Core.Company", null)
                         .WithMany()
                         .HasForeignKey("CompanyId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.LegacyLogin", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Intech.BuildingBlocks.Core.Membership", b =>
@@ -479,6 +603,36 @@ namespace Intech.BuildingBlocks.Migrations
                         .IsRequired();
 
                     b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.BuildingBlocks.Core.BusinessUnit", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessUnitId", "CompanyId")
+                        .HasPrincipalKey("Id", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.SalesModuleAccess", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithOne()
+                        .HasForeignKey("Intech.BuildingBlocks.Core.SalesModuleAccess", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.SalesModuleScope", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.BuildingBlocks.Core.SalesModuleAccess", null)
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)

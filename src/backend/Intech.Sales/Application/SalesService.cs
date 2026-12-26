@@ -35,10 +35,13 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     { var d = await Opportunities(a).SingleOrDefaultAsync(c => c.Id == id) ?? throw new SalesFault(404, "opportunity_not_found", "Không tìm thấy cơ hội"); if (write) Write(a, d); return d; }
     private async Task Owner(Guid owner, Guid company, Guid? bu)
     {
-        var u = await core.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == owner && u.Active && u.Role != "viewer");
-        if (u is null || !await core.Companies.AnyAsync(c => c.Id == company && c.Active) || (bu != null && !await core.BusinessUnits.AnyAsync(b => b.Id == bu && b.CompanyId == company && b.Active))) throw new SalesFault(400, "invalid_owner_scope", "Người phụ trách hoặc đơn vị không hợp lệ");
-        var grants = await core.Memberships.Where(m => m.UserId == owner).ToArrayAsync();
-        if (!CorePolicy.InScope(u, grants, company, bu)) throw new SalesFault(400, "invalid_owner_scope", "Người phụ trách không thuộc phạm vi");
+        var user = await core.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == owner && u.Active);
+        var target = user is null ? null : await SalesIdentity.Resolve(core, user, "owner-validation", inheritedAccess: true);
+        if (target is null || target.User.Role == "viewer" || !await core.Companies.AnyAsync(c => c.Id == company && c.Active)
+            || (bu != null && !await core.BusinessUnits.AnyAsync(b => b.Id == bu && b.CompanyId == company && b.Active)))
+            throw new SalesFault(400, "invalid_owner_scope", "Người phụ trách hoặc đơn vị không hợp lệ");
+        if (!CorePolicy.InScope(target.User, target.Grants, company, bu))
+            throw new SalesFault(400, "invalid_owner_scope", "Người phụ trách không thuộc phạm vi");
     }
     private static void SameScope(SalesRecord d, Guid company, Guid? bu, Guid? owner)
     { if (d.CompanyId != company || d.BusinessUnitId != bu || d.OwnerId != owner) throw new SalesFault(400, "immutable_scope_owner", "Dùng thao tác phân công; không đổi công ty hoặc đơn vị qua cập nhật"); }

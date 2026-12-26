@@ -43,7 +43,7 @@ export default function SalesSettings() {
   const session = useSession();
   const caps = useCapabilities();
   const [search, setSearch] = useState('');
-  const admin = ['director', 'admin'].includes(session.data?.user.role ?? '');
+  const admin = ['director', 'admin'].includes(session.data?.salesRole ?? session.data?.user.role ?? '');
   const automation: Destination[] = [['/sales/catalogs', 'Danh mục kinh doanh', 'Tra cứu loại dịch vụ, lĩnh vực và nguồn cơ hội.']];
   if (caps.data?.canManageTargets) automation.unshift(
     ['/sales/settings/alerts', 'Ngưỡng cảnh báo', 'Chọn thời gian sắp đến hạn, chậm cập nhật và đứng giai đoạn.'],
@@ -135,8 +135,8 @@ export function AlertSettings() {
   const [unit, setUnit] = useState('');
   const companies = lookup.data?.companies ?? [];
   const company = selection ?? (companies.length === 1 ? companies[0].id : '');
-  const grants = session.data?.memberships ?? [];
-  const wide = session.data?.user.role === 'director' || grants.some(grant => grant.companyId === company && grant.businessUnitId === null);
+  const grants = session.data?.salesMemberships ?? session.data?.memberships ?? [];
+  const wide = (session.data?.salesRole ?? session.data?.user.role) === 'director' || grants.some(grant => grant.companyId === company && grant.businessUnitId === null);
   const units = lookup.data?.units.filter(row => row.companyId === company && (wide || grants.some(grant => grant.businessUnitId === row.id)));
   const rules = useSalesQuery<{ version: number; rules: Thresholds }>(['alert-rules', company, unit],
     '/alerts/rules' + queryString({ companyId: company, businessUnitId: unit }), !!caps.data?.canManageTargets && !!company && (wide || !!unit));

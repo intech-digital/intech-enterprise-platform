@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link as RouterLink, Navigate, useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tabs, Tab, TextField, Typography, Chip } from '@mui/material';
-import { coreApi, clearCsrf, CoreError, type Session, type User, type Company, type Unit, type Grant, type Audit } from './core-api';
+import { Link as RouterLink, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tabs, Tab, TextField, Typography, Chip } from '@mui/material';
+import { coreApi, clearCsrf, CoreError, type User, type Company, type Unit, type Grant, type Audit } from './core-api';
 import { openRecordDetails, recordDetailsStyle } from './recordDetails';
 import { normalizeVietnamese } from './sales/liveFilters';
 import LoadingState from './LoadingState';
@@ -12,7 +12,24 @@ import { useProcurementContext } from './procurement/Workspace';
 export { CoreGuard, SessionLinks, useSession } from './session';
 import { useSession } from './session';
 const errorText = (e: Error | null) => e instanceof CoreError ? e.message : 'Không thể xử lý yêu cầu. Vui lòng thử lại.';
-const roleLabels: Record<string, string> = { viewer: 'Chỉ xem', sale: 'Nhân viên kinh doanh', manager: 'Quản lý', admin: 'Quản trị', director: 'Giám đốc' };
+const roleLabels: Record<string, string> = { viewer: 'Người dùng ERP', sale: 'Nhân viên kinh doanh', manager: 'Quản lý', admin: 'Quản trị', director: 'Giám đốc' };
+const salesRoleLabels: Record<string, string> = { ...roleLabels, viewer: 'Chỉ đọc Kinh doanh' };
+type Profile = { employeeCode: string | null; email: string | null; phone: string | null; position: string | null };
+type SalesGrant = { enabled: boolean; role: string; scopes: Grant[] };
+type DirectoryUser = User & { locked: boolean; hasCredential: boolean; canEdit: boolean; position: string | null;
+  sales: boolean; procurement: boolean; salesRole: string | null; procurementRole: string | null;
+  linkedSales: boolean; linkedProcurement: boolean; memberships: (Grant & { company: string | null; unit: string | null })[] };
+type AccountDetails = { user: User; memberships: Grant[]; profile: Profile | null; sales: SalesGrant | null;
+  canEdit: boolean; canManageSales: boolean; procurementRole: string | null; links: { normalizedUsername: string; source: string }[];
+  events: { action: string; at: string; actor: string | null; details: string | null }[] };
+const emptyProfile: Profile = { employeeCode: null, email: null, phone: null, position: null };
+const emptySales: SalesGrant = { enabled: false, role: 'viewer', scopes: [] };
+const moduleKey = (user: DirectoryUser) => user.sales ? (user.procurement ? 'both' : 'sales') : (user.procurement ? 'procurement' : 'none');
+const moduleLabels: Record<string, string> = { both: 'Cả hai phân hệ', sales: 'Kinh doanh', procurement: 'Mua hàng', none: 'Chưa cấp phân hệ' };
+const loginState = (user: DirectoryUser) => !user.active ? 'inactive' : user.locked ? 'locked'
+  : !user.hasCredential ? 'unprovisioned' : user.mustChangePassword ? 'reset' : 'active';
+const stateLabels: Record<string, string> = { inactive: 'Ngừng hoạt động', locked: 'Tạm khóa', unprovisioned: 'Chưa có mật khẩu ERP',
+  reset: 'Cần đổi mật khẩu', active: 'Hoạt động' };
 export function LoginPage() {
   const [username, setUsername] = useState(''); const [password, setPassword] = useState(''); const cache = useQueryClient(); const navigate = useNavigate();
   const login = useMutation({ mutationFn: () => coreApi<User>('/api/auth/login', 'POST', { username, password }), onSuccess: async u => { setPassword(''); clearCsrf(); await cache.cancelQueries(); cache.clear(); await cache.fetchQuery({ queryKey: ['session'], queryFn: () => coreApi('/api/auth/me') }); navigate(u.mustChangePassword ? '/password' : '/', { replace: true }); } });
@@ -49,46 +66,231 @@ export function PasswordPage({ procurement = false }: { procurement?: boolean } 
 }
 
 export function UsersPage() {
-  const cache = useQueryClient(); const session = useSession();
-  const users = useQuery({ queryKey: ['users'], queryFn: () => coreApi<User[]>('/api/core/users') });
-  const companies = useQuery({ queryKey: ['companies'], queryFn: () => coreApi<Company[]>('/api/core/companies') });
-  const units = useQuery({ queryKey: ['units'], queryFn: () => coreApi<Unit[]>('/api/core/units') });
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('');
-  const [stateFilter, setStateFilter] = useState('');
-  const term = normalizeVietnamese(search);
-  const visibleUsers = users.data?.filter(u => normalizeVietnamese(u.username + ' ' + u.displayName).includes(term) &&
-    (!roleFilter || u.role === roleFilter) && (!stateFilter || u.active === (stateFilter === 'active')));
-  const [editing, setEditing] = useState<User | 'new' | null>(null); const [username, setUsername] = useState(''); const [displayName, setName] = useState(''); const [role, setRole] = useState('viewer'); const [active, setActive] = useState(true); const [grants, setGrants] = useState<Grant[]>([]); const [companyId, setCompany] = useState(''); const [bu, setBu] = useState(''); const [initialPassword, setPassword] = useState(''); const [detailError, setDetailError] = useState('');
-  const open = async (u: User | 'new') => {
-    setDetailError(''); save.reset(); reset.reset(); setUsername(u === 'new' ? '' : u.username); setName(u === 'new' ? '' : u.displayName); setRole(u === 'new' ? 'viewer' : u.role); setActive(u === 'new' ? true : u.active); setPassword(''); setCompany(''); setBu('');
-    try { setGrants(u === 'new' ? [] : (await coreApi<Session>('/api/core/users/' + u.id)).memberships); setEditing(u); } catch (e) { setDetailError(errorText(e as Error)); }
-  };
-  const save = useMutation({ mutationFn: () => coreApi('/api/core/users' + (editing !== null && editing !== 'new' ? '/' + editing.id : ''), editing === 'new' ? 'POST' : 'PUT', { username, displayName, role, active, memberships: grants, initialPassword: editing === 'new' ? initialPassword : null }, editing !== null && editing !== 'new' ? editing.version : undefined), onSuccess: async () => { setEditing(null); setPassword(''); await cache.invalidateQueries({ queryKey: ['users'] }); } });
-  const reset = useMutation({ mutationFn: () => coreApi('/api/core/users/' + (editing !== null && editing !== 'new' ? editing.id : '') + '/reset-password', 'POST', { password: initialPassword }, editing !== null && editing !== 'new' ? editing.version : undefined), onSuccess: async () => { setEditing(null); setPassword(''); await cache.invalidateQueries({ queryKey: ['users'] }); } });
-  return <Stack spacing={3}><Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography component="h1" variant="h4">Quản lý tài khoản</Typography><Button variant="contained" onClick={() => { void open('new'); }}>Tạo tài khoản</Button></Box>{users.isPending && <LoadingState label="Đang tải tài khoản"/>}{(users.isError || detailError) && <Alert severity="error">{detailError || errorText(users.error)}</Alert>}
-    <Paper variant="outlined" sx={{ p: 2, overflowX: 'auto' }}>
+  const cache = useQueryClient();
+  const session = useSession();
+  const [params] = useSearchParams();
+  const actorId = session.data?.user.id;
+  const director = session.data?.user.role === 'director';
+  const users = useQuery({ queryKey: ['account-directory', actorId], queryFn: () => coreApi<DirectoryUser[]>('/api/core/account-directory') });
+  const companies = useQuery({ queryKey: ['account-companies', actorId], queryFn: () => coreApi<Company[]>('/api/core/companies') });
+  const units = useQuery({ queryKey: ['account-units', actorId], queryFn: () => coreApi<Unit[]>('/api/core/units') });
+  const [search, setSearch] = useState(params.get('username') ?? '');
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<AccountDetails | 'new' | null>(null);
+  const [tab, setTab] = useState('profile');
+  const [username, setUsername] = useState('');
+  const [displayName, setName] = useState('');
+  const [profile, setProfile] = useState<Profile>(emptyProfile);
+  const [role, setRole] = useState('viewer');
+  const [active, setActive] = useState(true);
+  const [grants, setGrants] = useState<Grant[]>([]);
+  const [sales, setSales] = useState<SalesGrant>(emptySales);
+  const [initialPassword, setPassword] = useState('');
+  const [detailError, setDetailError] = useState('');
+  const [result, setResult] = useState('');
+  const [loading, setLoading] = useState('');
+  const account = editing && editing !== 'new' ? editing : null;
+  const readOnly = editing !== 'new' && !account?.canEdit;
+  const option = (values: Record<string, string>) => Object.entries(values).map(([id, label]) => ({ id, label }));
+  const procurementRoles = [...new Set(users.data?.map(user => user.procurementRole).filter((value): value is string => Boolean(value)))];
+  const directory = users.data ?? [];
+  const visibleUsers = directory.filter(user =>
+    normalizeVietnamese([user.username, user.displayName, user.position, user.procurementRole, user.salesRole].join(' ')).includes(normalizeVietnamese(search.trim()))
+    && (!filters.company || user.memberships.some(grant => grant.companyId === filters.company && (!filters.unit || grant.businessUnitId === filters.unit)))
+    && (!filters.company && filters.unit ? user.memberships.some(grant => grant.businessUnitId === filters.unit) : true)
+    && (!filters.position || user.position === filters.position)
+    && (!filters.role || user.role === filters.role) && (!filters.state || loginState(user) === filters.state)
+    && (!filters.modules || moduleKey(user) === filters.modules)
+    && (!filters.sales || user.salesRole === filters.sales)
+    && (!filters.procurement || user.procurementRole === filters.procurement)
+    && (!filters.legacy || (user.linkedSales && user.linkedProcurement ? 'both' : user.linkedSales || user.linkedProcurement ? 'one' : 'none') === filters.legacy));
+  const filterChoices = [
+    { key: 'company', label: 'Công ty', values: companies.data?.map(row => ({ id: row.id, label: row.name })) ?? [] },
+    { key: 'unit', label: 'Đơn vị', values: (units.data ?? []).filter(row => !filters.company || row.companyId === filters.company).map(row => ({ id: row.id, label: row.name })) },
+    { key: 'position', label: 'Chức vụ', values: [...new Set(directory.map(row => row.position).filter(Boolean))].map(value => ({ id: value!, label: value! })) },
+    { key: 'role', label: 'Vai trò ERP', values: option(roleLabels) },
+    { key: 'modules', label: 'Phân hệ', values: option(moduleLabels) },
+    { key: 'sales', label: 'Vai trò Kinh doanh', values: option(salesRoleLabels) },
+    { key: 'procurement', label: 'Vai trò Mua hàng', values: procurementRoles.map(value => ({ id: value, label: value })) },
+    { key: 'state', label: 'Trạng thái đăng nhập', values: option(stateLabels) },
+    { key: 'legacy', label: 'Liên kết Legacy', values: option({ both: 'Hai nguồn', one: 'Một nguồn', none: 'Chưa ghi nhận liên kết' }) },
+  ];
+  function apply(detail: AccountDetails | 'new') {
+    setEditing(detail);
+    setUsername(detail === 'new' ? '' : detail.user.username);
+    setName(detail === 'new' ? '' : detail.user.displayName);
+    setRole(detail === 'new' ? 'viewer' : detail.user.role);
+    setActive(detail === 'new' || detail.user.active);
+    setProfile(detail === 'new' ? emptyProfile : detail.profile ?? emptyProfile);
+    setGrants(detail === 'new' ? [] : detail.memberships);
+    setSales(detail === 'new' ? emptySales : detail.sales ?? emptySales);
+  }
+  async function open(user: DirectoryUser | 'new') {
+    setDetailError(''); setResult(''); setTab('profile'); setPassword(''); save.reset();
+    if (user === 'new') { apply('new'); return; }
+    setLoading(user.id);
+    try { apply(await coreApi<AccountDetails>('/api/core/users/' + user.id + '/account-details')); }
+    catch (error) { setDetailError(errorText(error as Error)); }
+    finally { setLoading(''); }
+  }
+  const save = useMutation({
+    mutationFn: (action: 'account' | 'sales' | 'password' | 'sessions') => {
+      const root = '/api/core/users' + (account ? '/' + account.user.id : '');
+      if (action === 'sales') return coreApi(root + '/sales-access', 'PUT', sales, account?.user.version);
+      if (action === 'password') return coreApi(root + '/reset-password', 'POST', { password: initialPassword }, account?.user.version);
+      if (action === 'sessions') return coreApi(root + '/revoke-sessions', 'POST', undefined, account?.user.version);
+      return coreApi(root, account ? 'PUT' : 'POST', { username, displayName, role, active, memberships: grants,
+        profile, initialPassword: account ? null : initialPassword }, account?.user.version);
+    },
+    onSuccess: async (_, action) => {
+      setPassword('');
+      await cache.invalidateQueries({ queryKey: ['account-directory', actorId] });
+      await cache.invalidateQueries({ queryKey: ['procurement'] });
+      if (!account) { setEditing(null); setResult('Đã tạo tài khoản.'); return; }
+      try {
+        apply(await coreApi<AccountDetails>('/api/core/users/' + account.user.id + '/account-details'));
+        setResult(action === 'sessions' || action === 'password' ? 'Đã thu hồi các phiên hiện tại của tài khoản.' : 'Đã lưu thay đổi.');
+      } catch (error) {
+        setEditing(null); setDetailError(errorText(error as Error));
+      }
+    },
+  });
+  const close = () => { if (!save.isPending) { setEditing(null); setPassword(''); } };
+  const changeProfile = (key: keyof Profile, value: string) => setProfile(previous => ({ ...previous, [key]: value }));
+  return <Stack spacing={2}>
+    <PageHeader title="Quản lý tài khoản" actions={<Button variant="contained" disabled={Boolean(loading)}
+      onClick={() => void open('new')}>Tạo tài khoản</Button>}/>
+    {users.isPending && <LoadingState label="Đang tải tài khoản"/>}
+    {(users.isError || detailError) && <Alert severity="error">{detailError || errorText(users.error)}</Alert>}
+    {result && !editing && <Alert severity="success">{result}</Alert>}
+    {users.data && <Stack direction="row" flexWrap="wrap" gap={1}>
+      {Object.entries(moduleLabels).map(([key, label]) => <Chip key={key} size="small" variant="outlined"
+        label={label + ' · ' + directory.filter(user => moduleKey(user) === key).length}/>)}
+      <Chip size="small" variant="outlined" label={'Đăng nhập được · ' + directory.filter(user => loginState(user) === 'active').length}/>
+    </Stack>}
+    <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1} mb={2}>
-        <TextField label="Tìm tài khoản" placeholder="Họ tên hoặc tên đăng nhập" type="search" value={search}
-          onChange={e => setSearch(e.target.value)} sx={{ width: { sm: 270 } }}/>
-        <TextField select label="Lọc vai trò" value={roleFilter} onChange={e => setRoleFilter(e.target.value)} sx={{ minWidth: 160 }}>
-          <MenuItem value="">Tất cả vai trò</MenuItem>{Object.entries(roleLabels).map(([id, label]) => <MenuItem key={id} value={id}>{label}</MenuItem>)}
-        </TextField>
-        <TextField select label="Lọc trạng thái" value={stateFilter} onChange={e => setStateFilter(e.target.value)} sx={{ minWidth: 150 }}>
-          <MenuItem value="">Tất cả trạng thái</MenuItem><MenuItem value="active">Hoạt động</MenuItem><MenuItem value="locked">Đã khóa</MenuItem>
-        </TextField>
+        <TextField label="Tìm tài khoản" type="search" value={search} onChange={event => setSearch(event.target.value)} sx={{ width: { sm: 265 } }}/>
+        {filterChoices.map(filter => <TextField key={filter.key} select label={filter.label} value={filters[filter.key] ?? ''} sx={{ minWidth: 150 }}
+          onChange={event => setFilters(previous => ({ ...previous, [filter.key]: event.target.value, ...(filter.key === 'company' ? { unit: '' } : {}) }))}>
+          <MenuItem value="">Tất cả</MenuItem>{filter.values.map(value => <MenuItem key={value.id} value={value.id}>{value.label}</MenuItem>)}
+        </TextField>)}
       </Stack>
-      {visibleUsers?.length === 0 ? <Typography color="text.secondary" py={2}>Không có tài khoản phù hợp.</Typography> :
-        <Table aria-label="Danh sách tài khoản"><TableHead><TableRow>{['Tài khoản', 'Họ tên', 'Vai trò', 'Trạng thái', 'Thao tác'].map(x => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{visibleUsers?.map(u => <TableRow key={u.id} onClick={openRecordDetails} sx={recordDetailsStyle}><TableCell>{u.username}</TableCell><TableCell>{u.displayName}</TableCell><TableCell>{roleLabels[u.role] ?? u.role}</TableCell><TableCell><Chip size="small" label={u.active ? 'Hoạt động' : 'Đã khóa'} color={u.active ? 'success' : 'default'} variant="outlined"/>{u.mustChangePassword && <Typography variant="caption" display="block">Cần đổi mật khẩu</Typography>}</TableCell><TableCell><Button data-record-detail disabled={u.id === session.data?.user.id} onClick={() => { void open(u); }} aria-label={'Sửa ' + u.username}>Sửa</Button></TableCell></TableRow>)}</TableBody></Table>}
+      {users.data && <Register sticky title="Danh sách tài khoản" rows={visibleUsers} rowKey={user => user.id}
+        headings={['Họ tên / tài khoản', 'Công ty và đơn vị', 'Chức vụ', 'Vai trò ERP', 'Phân hệ', 'Vai trò Kinh doanh', 'Vai trò Mua hàng', 'Đăng nhập', 'Legacy', 'Thao tác']}
+        render={user => [<Stack key="user"><Typography fontWeight={650}>{user.displayName}</Typography>
+          <Typography variant="caption" color="text.secondary">{user.username}</Typography></Stack>,
+          <Stack key="scope">{user.memberships.map(item => <Typography variant="body2" key={item.companyId + (item.businessUnitId ?? '')}>
+            {[item.company, item.unit].filter(Boolean).join(' · ')}</Typography>)}</Stack>,
+          user.position, roleLabels[user.role] ?? user.role, moduleLabels[moduleKey(user)],
+          user.sales && user.salesRole ? salesRoleLabels[user.salesRole] ?? user.salesRole : '—',
+          user.procurementRole ?? (user.procurement ? 'Theo quyền dự án' : '—'), stateLabels[loginState(user)],
+          [user.linkedSales ? 'Kinh doanh' : null, user.linkedProcurement ? 'Mua hàng' : null].filter(Boolean).join(' · ') || '—',
+          <Button key="actions" disabled={Boolean(loading)} onClick={() => void open(user)}
+            aria-label={(user.canEdit ? 'Sửa ' : 'Xem ') + user.username}>{user.canEdit ? 'Sửa' : 'Xem'}</Button>]}/>}
     </Paper>
-    <Dialog open={editing !== null} onClose={() => setEditing(null)} fullWidth maxWidth="sm"><DialogTitle>{editing === 'new' ? 'Tạo tài khoản' : 'Chỉnh sửa tài khoản'}</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-      <TextField label="Tên đăng nhập" value={username} onChange={e => setUsername(e.target.value)} required/><TextField label="Họ tên hiển thị" value={displayName} onChange={e => setName(e.target.value)} required/>
-      <TextField select label="Vai trò" value={role} onChange={e => setRole(e.target.value)}>{['viewer', 'sale', 'manager', 'admin', ...(session.data?.user.role === 'director' ? ['director'] : [])].map(r => <MenuItem key={r} value={r}>{roleLabels[r]}</MenuItem>)}</TextField><FormControlLabel label="Tài khoản hoạt động" control={<Checkbox checked={active} onChange={e => setActive(e.target.checked)}/>}/>
-      <Box><Typography variant="subtitle2">Phạm vi truy cập</Typography><Typography color="text.secondary" variant="body2">Chọn công ty và đơn vị mà tài khoản được phép làm việc.</Typography></Box>{grants.map((g, i) => <Stack key={g.companyId + g.businessUnitId} direction="row" alignItems="center"><Typography sx={{ flex: 1 }}>{companies.data?.find(c => c.id === g.companyId)?.name} · {g.businessUnitId ? units.data?.find(u => u.id === g.businessUnitId)?.name : 'Toàn công ty'}</Typography><Button onClick={() => setGrants(grants.filter((_, j) => j !== i))}>Gỡ</Button></Stack>)}
-      <TextField select label="Công ty cấp quyền" value={companyId} onChange={e => { setCompany(e.target.value); setBu(''); }}><MenuItem value="">Chọn công ty</MenuItem>{companies.data?.filter(c => c.active).map(c => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}</TextField>
-      <TextField select label="Phạm vi đơn vị" value={bu} onChange={e => setBu(e.target.value)}><MenuItem value="">Toàn công ty</MenuItem>{units.data?.filter(u => u.companyId === companyId && u.active).map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}</TextField><Button disabled={!companyId} onClick={() => { const g = { companyId, businessUnitId: bu || null }; if (!grants.some(x => x.companyId === g.companyId && x.businessUnitId === g.businessUnitId)) setGrants([...grants, g]); }}>Thêm phạm vi</Button>
-      <TextField label={editing === 'new' ? 'Mật khẩu ban đầu' : 'Mật khẩu đặt lại'} helperText="Ít nhất 12 ký tự. Người nhận sẽ đổi mật khẩu ở lần đăng nhập tiếp theo." type="password" autoComplete="new-password" value={initialPassword} onChange={e => setPassword(e.target.value)}/>{(save.isError || reset.isError) && <Alert severity="error">{errorText(save.error || reset.error)}</Alert>}
-    </Stack></DialogContent><DialogActions><Button onClick={() => { setEditing(null); setPassword(''); }}>Hủy</Button>{editing !== 'new' && <Button disabled={initialPassword.length < 12 || reset.isPending} onClick={() => reset.mutate()}>Đặt lại mật khẩu</Button>}<Button variant="contained" disabled={save.isPending || !username || !displayName || (editing === 'new' && initialPassword.length < 12)} onClick={() => save.mutate()}>Lưu tài khoản</Button></DialogActions></Dialog>
+    <Dialog open={editing !== null} onClose={close} fullWidth maxWidth="md">
+      <DialogTitle>{editing === 'new' ? 'Tạo tài khoản' : account?.user.displayName ?? 'Tài khoản ERP'}</DialogTitle>
+      <DialogContent dividers>
+        <Tabs value={tab} onChange={(_, value: string) => { setTab(value); setPassword(''); save.reset(); setResult(''); }}
+          variant="scrollable" scrollButtons="auto" aria-label="Quản trị tài khoản">
+          <Tab value="profile" label="Thông tin chung"/><Tab value="core" label="Quyền ERP"/>
+          {account && <Tab value="sales" label="Kinh doanh"/>}{account && <Tab value="procurement" label="Mua hàng"/>}
+          {account && <Tab value="links" label="Liên kết Legacy"/>}{account && <Tab value="history" label="Lịch sử"/>}
+        </Tabs>
+        <Stack gap={2} pt={2}>
+          {result && <Alert severity="success">{result}</Alert>}
+          {save.isError && <Alert severity="error">{errorText(save.error)}</Alert>}
+          {tab === 'profile' && <FormGrid>
+            <TextField label="Tên đăng nhập" value={username} disabled={readOnly} onChange={event => setUsername(event.target.value)} required/>
+            <TextField label="Họ tên hiển thị" value={displayName} disabled={readOnly} onChange={event => setName(event.target.value)} required/>
+            {([{ key: 'employeeCode', label: 'Mã nhân viên' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Số điện thoại' },
+              { key: 'position', label: 'Chức vụ' }] as const).map(field => <TextField key={field.key} label={field.label} disabled={readOnly}
+              value={profile[field.key] ?? ''} onChange={event => changeProfile(field.key, event.target.value)}/>)}
+          </FormGrid>}
+          {tab === 'core' && <>
+            <FormGrid>
+              <TextField select label="Vai trò ERP" value={role} disabled={readOnly} onChange={event => setRole(event.target.value)}>
+                {['viewer', 'sale', 'manager', ...(director || readOnly ? ['admin', 'director'] : [])].map(value => <MenuItem key={value} value={value}>{roleLabels[value]}</MenuItem>)}
+              </TextField>
+              <FormControlLabel label="Tài khoản hoạt động" control={<Checkbox checked={active} disabled={readOnly}
+                onChange={event => setActive(event.target.checked)}/>}/>
+            </FormGrid>
+            <AccountScopeEditor key="core" title="Phạm vi tổ chức ERP" grants={grants} set={setGrants}
+              companies={companies.data ?? []} units={units.data ?? []} disabled={readOnly}/>
+            {!readOnly && <TextField label={editing === 'new' ? 'Mật khẩu ban đầu' : 'Mật khẩu đặt lại'}
+              type="password" autoComplete="new-password" value={initialPassword} onChange={event => setPassword(event.target.value)}
+              helperText="Ít nhất 12 ký tự. Người dùng sẽ đổi mật khẩu khi đăng nhập."/>}
+            {account?.canEdit && <Stack direction="row" flexWrap="wrap" gap={1}>
+              <Button disabled={save.isPending || initialPassword.length < 12} onClick={() => save.mutate('password')}>Đặt lại mật khẩu</Button>
+              <Button color="warning" disabled={save.isPending} onClick={() => save.mutate('sessions')}>Thu hồi phiên đăng nhập</Button>
+            </Stack>}
+          </>}
+          {tab === 'sales' && account && <>
+            {!account.sales && <Alert severity="info">Tài khoản chưa có cấu hình quyền Kinh doanh riêng.</Alert>}
+            <FormGrid>
+              <FormControlLabel label="Cho phép truy cập Kinh doanh" control={<Checkbox checked={sales.enabled} disabled={!account.canManageSales}
+                onChange={event => setSales({ ...sales, enabled: event.target.checked })}/>}/>
+              <TextField select label="Vai trò nghiệp vụ Kinh doanh" value={sales.role} disabled={!account.canManageSales}
+                onChange={event => setSales({ ...sales, role: event.target.value })}>
+                {['viewer', 'sale', 'manager', 'admin'].map(value => <MenuItem key={value} value={value}>{salesRoleLabels[value]}</MenuItem>)}
+              </TextField>
+            </FormGrid>
+            <AccountScopeEditor key="sales" title="Phạm vi khách hàng và cơ hội" grants={sales.scopes} set={scopes => setSales({ ...sales, scopes })}
+              companies={companies.data ?? []} units={units.data ?? []} disabled={!account.canManageSales}/>
+          </>}
+          {tab === 'procurement' && account && <>
+            <RecordFacts fields={[[ 'Vai trò Mua hàng', account.procurementRole ?? 'Theo quyền dự án đã cấp' ]]}/>
+            <Button component={RouterLink} to="/procurement/projects?view=access" sx={{ alignSelf: 'flex-start' }}>Mở phân quyền dự án</Button>
+          </>}
+          {tab === 'links' && account && <Register title="Liên kết tên đăng nhập Legacy" rows={account.links}
+            rowKey={row => row.source + row.normalizedUsername} headings={['Nguồn', 'Tên đăng nhập liên kết']}
+            render={row => [row.source === 'sales' ? 'Kinh doanh' : 'Mua hàng', row.normalizedUsername]}/>}
+          {tab === 'history' && account && <Register title="Lịch sử quản trị" rows={account.events} rowKey={row => row.at + row.action}
+            headings={['Thời gian', 'Người thực hiện', 'Thay đổi']}
+            render={row => [new Date(row.at).toLocaleString('vi-VN'), row.actor, ({
+              user_created: 'Tạo tài khoản', user_updated: 'Cập nhật tài khoản', password_reset: 'Đặt lại mật khẩu',
+              password_changed: 'Đổi mật khẩu', sessions_revoked: 'Thu hồi phiên', 'identity.sales_access_updated': 'Đổi quyền Kinh doanh',
+            } as Record<string, string>)[row.action] ?? row.action]}/>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={close} disabled={save.isPending}>Đóng</Button>
+        {tab === 'sales' && account?.canManageSales &&
+          <Button variant="contained" disabled={save.isPending || sales.enabled && !sales.scopes.length} onClick={() => save.mutate('sales')}>Lưu quyền Kinh doanh</Button>}
+        {!readOnly && ['profile', 'core'].includes(tab) &&
+          <Button variant="contained" disabled={save.isPending || !username.trim() || !displayName.trim()
+            || (editing === 'new' && initialPassword.length < 12)}
+            onClick={() => save.mutate('account')}>Lưu tài khoản</Button>}
+      </DialogActions>
+    </Dialog>
+  </Stack>;
+}
+
+function AccountScopeEditor({ title, grants, set, companies, units, disabled }: {
+  title: string; grants: Grant[]; set: (value: Grant[]) => void; companies: Company[]; units: Unit[]; disabled: boolean;
+}) {
+  const [company, select] = useState('');
+  const [unit, setUnit] = useState('');
+  const pending = { companyId: company, businessUnitId: unit || null };
+  return <Stack gap={1}>
+    <Typography variant="subtitle2">{title}</Typography>
+    {grants.map(grant => <Stack key={grant.companyId + (grant.businessUnitId ?? '')} direction="row" alignItems="center" gap={1}>
+      <Typography sx={{ flex: 1 }}>{companies.find(row => row.id === grant.companyId)?.name ?? 'Công ty ngoài phạm vi'}
+        {' · '}{grant.businessUnitId ? units.find(row => row.id === grant.businessUnitId)?.name ?? 'Đơn vị ngoài phạm vi' : 'Toàn công ty'}</Typography>
+      {!disabled && <Button onClick={() => set(grants.filter(row => row !== grant))}>Gỡ</Button>}
+    </Stack>)}
+    {!disabled && <FormGrid>
+      <TextField select label="Công ty cấp quyền" value={company} onChange={event => { select(event.target.value); setUnit(''); }}>
+        <MenuItem value="">Chọn công ty</MenuItem>{companies.filter(row => row.active).map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
+      </TextField>
+      <TextField select label="Phạm vi đơn vị" value={unit} disabled={!company} onChange={event => setUnit(event.target.value)}>
+        <MenuItem value="">Toàn công ty</MenuItem>{units.filter(row => row.active && row.companyId === company)
+          .map(row => <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>)}
+      </TextField>
+      <Button disabled={!company || grants.some(row => row.companyId === company && row.businessUnitId === pending.businessUnitId)}
+        onClick={() => set([...grants, pending])}>Thêm phạm vi</Button>
+    </FormGrid>}
   </Stack>;
 }
 

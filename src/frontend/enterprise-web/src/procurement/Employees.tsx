@@ -9,10 +9,11 @@ import { normalizeVietnamese } from '../sales/liveFilters';
 type Employee = {
   id: string; username: string; displayName: string; coreRole: string; procurementRole: string | null;
   active: boolean; locked: boolean; enrolled: boolean; hasCredential: boolean; mustChangePassword: boolean; projectCount: number;
+  canEdit: boolean;
   scopes: { company: string; unit: string | null }[];
 };
 
-const roles: Record<string, string> = { director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Kinh doanh', viewer: 'Chỉ xem' };
+const roles: Record<string, string> = { director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Kinh doanh', viewer: 'Người dùng ERP' };
 
 function status(employee: Employee) {
   if (!employee.active) return 'Chưa kích hoạt';
@@ -41,7 +42,7 @@ export default function Employees() {
           onChange={event => changeSearch(event.target.value)} sx={{ mb: 2, width: { xs: '100%', sm: 340 } }}/>
         {filtered.length === 0 ? <Typography color="text.secondary" py={2}>Không có tài khoản phù hợp.</Typography> :
           <Table aria-label="Tài khoản Mua hàng"><TableHead><TableRow>
-            {['Tài khoản', 'Vai trò Mua hàng', 'Vai trò ERP', 'Công ty và đơn vị', 'Trạng thái đăng nhập'].map(label => <TableCell key={label}>{label}</TableCell>)}
+            {['Tài khoản', 'Vai trò Mua hàng', 'Vai trò ERP', 'Công ty và đơn vị', 'Trạng thái đăng nhập', 'Thao tác'].map(label => <TableCell key={label}>{label}</TableCell>)}
           </TableRow></TableHead><TableBody>{filtered.map(employee => <TableRow key={employee.id}>
             <TableCell>{employee.displayName}<Typography variant="caption" display="block">{employee.username}</Typography></TableCell>
             <TableCell>{employee.procurementRole ?? (employee.enrolled ? 'Theo quyền dự án' : 'Chưa cấp')}</TableCell>
@@ -54,6 +55,8 @@ export default function Employees() {
               {employee.mustChangePassword && <Typography variant="caption" display="block">Cần đổi mật khẩu</Typography>}
               {!employee.enrolled && <Typography variant="caption" display="block">Chưa cấp quyền vào Mua hàng</Typography>}
             </TableCell>
+            <TableCell><Button component={Link} to={'/users?' + new URLSearchParams({ username: employee.username })}>
+              {employee.canEdit ? 'Quản trị tài khoản' : 'Xem tài khoản'}</Button></TableCell>
           </TableRow>)}</TableBody></Table>}
       </Paper>
     </>}
