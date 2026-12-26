@@ -21,11 +21,17 @@ Dùng `Intech.DataMigration --procurement-source-reconcile <kho-private> <snapsh
 
 Mật khẩu cũ ở định dạng PBKDF2-SHA256 có thể biểu diễn dưới định dạng Identity V3 để ERP Core xác minh mật khẩu người dùng cung cấp và nâng cấp hash sau lần đăng nhập đúng. Kiểm tra này không xác nhận các tài khoản thật đã được ghép. Nếu mật khẩu cũ không đạt chính sách ERP, luồng Core hiện hành có thể yêu cầu đổi mật khẩu sau khi đăng nhập.
 
+`--procurement-identity-capture <kho-private> <SHA256-cua-HTTPS-origin> <snapshot-id>` là thao tác riêng cho UAT đã được duyệt. Lệnh vẫn dùng credential chỉ đọc qua stdin. Khóa tài khoản lấy từ snapshot đã đối soát, giới hạn truy vấn tới các khóa đó và từ chối nếu revision hoặc epoch nguồn thay đổi. Kết quả tương thích được ghi trong artifact mã hóa của snapshot. Đầu ra chỉ gồm số tài khoản tương thích và số cần đặt lại mật khẩu. Bước này chưa ghi vào bảng danh tính ERP.
+
 ## Profile PostgreSQL riêng cho UAT Mua hàng
 
 Backend chỉ bật module ở Staging khi `Procurement:AccessEnabled=true`, origin đã duyệt là `https://intech-erp-staging.pages.dev/`, và PostgreSQL đích là `intech_procurement_uat_<Deployment:Instance>` có TLS xác thực và receipt `intech-deployment:<Deployment:Instance>`. Vai trò chạy API là `intech_app`. API kiểm tra toàn bộ migration Mua hàng trước khi đăng ký endpoint, đồng thời giữ các kiểm tra phiên đăng nhập và phân quyền hiện có. Delivery thông báo Mua hàng được tắt trong profile này.
 
-Trên đích UAT đã được provision và xác minh, maintenance dùng vai trò `intech_migration` và lệnh `--deploy-migrate procurement-migrate` để áp dụng các migration Mua hàng có sẵn. Cấu hình không trỏ tới database Staging hiện hành, Production hoặc Legacy. Khi dùng kho chứng từ, bucket riêng là `intech-procurement-uat-<Deployment:Instance>` trên dịch vụ nội bộ của stack UAT. Cần tích hợp operator phát hành, bootstrap Core và quy trình backup riêng trước khi mở UAT. Profile này chưa bật import dữ liệu thực tế, chuyển verifier hoặc cấp quyền tài khoản.
+Trên đích UAT đã được provision và xác minh, maintenance dùng vai trò `intech_migration` và lệnh `--deploy-migrate procurement-migrate` để áp dụng các migration Mua hàng có sẵn sau Core. Cấu hình trỏ tới PostgreSQL riêng của UAT trên mạng Docker nội bộ. Khi dùng kho chứng từ, bucket riêng là `intech-procurement-uat-<Deployment:Instance>` trên dịch vụ nội bộ của stack UAT.
+
+Operator `infrastructure/staging/procurement_uat.py` kiểm tra receipt máy chủ, ngân sách và trạng thái các container có sẵn. PostgreSQL UAT chạy trong network và volume riêng. Operator có thể rehearsal phục hồi vào database mới trong chính cluster này. Quy trình dùng chứng thư riêng để mã hóa gói chuyển và bản sao lưu. Không có cổng PostgreSQL UAT được publish.
+
+`--procurement-uat-preview` đọc snapshot đã đối soát và xuất thống kê phép chiếu theo quy tắc công ty Legacy. `--procurement-uat-package` mã hóa payload bằng chứng thư chuyển của UAT. Sau khi đối chiếu checksum, operator chạy `--procurement-uat-import` qua stdin trong maintenance có TLS và receipt khớp. Import hiện áp dụng phần nghiệp vụ có phép chiếu, ghi trạng thái đối soát cho từng bản ghi và từ chối ghi đè đích đã có dữ liệu khác. Kết quả có hồ sơ chưa ánh xạ cần được xử lý trước khi mở UAT. Tài khoản, quyền, verifier và nội dung tệp được xử lý bằng các bước riêng.
 
 ## Gate chuyển Production
 

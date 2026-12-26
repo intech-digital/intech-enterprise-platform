@@ -347,7 +347,7 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
     };
 
     internal sealed class Scenario(FoundationDbContext core, ProcurementDbContext db,
-        WebApplicationFactory<Program> host) : IAsyncDisposable
+        WebApplicationFactory<Program> host, string? browserConnectionString) : IAsyncDisposable
     {
         public FoundationDbContext Core { get; } = core;
         public ProcurementDbContext Db { get; } = db;
@@ -365,6 +365,10 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         {
             var target = await fixture.CreateDatabase();
             Assert.Equal(0, await target.Migrate());
+            // Match the deployed API's bounded pool. Direct fixture queries still use unpooled connections.
+            var browserConnection = browserPort.HasValue
+                ? new NpgsqlConnectionStringBuilder(target.ConnectionString) { Pooling = true, MaxPoolSize = 12 }.ConnectionString
+                : null;
             var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>()
                 .UseNpgsql(target.ConnectionString).Options);
             await core.Database.MigrateAsync();
@@ -387,7 +391,7 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
                 {
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
-                        ["ConnectionStrings:Postgres"] = target.ConnectionString,
+                        ["ConnectionStrings:Postgres"] = browserConnection ?? target.ConnectionString,
                         ["Redis:Enabled"] = "false",
                         ["Procurement:AccessEnabled"] = "true"
                     });
@@ -395,7 +399,7 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
                 });
             });
             if (browserPort.HasValue) host.UseKestrel(browserPort.Value);
-            var scenario = new Scenario(core, target.Context(), host);
+            var scenario = new Scenario(core, target.Context(), host, browserConnection);
             var company = new Company { Code = "P3-A", Name = "Synthetic A" };
             var otherCompany = new Company { Code = "P3-B", Name = "Synthetic B" };
             scenario.Unit = new BusinessUnit { CompanyId = company.Id, Code = "MAIN", Name = "Synthetic unit" };
@@ -483,6 +487,11 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         public async ValueTask DisposeAsync()
         {
             await Host.DisposeAsync();
+            if (browserConnectionString is not null)
+            {
+                await using var connection = new NpgsqlConnection(browserConnectionString);
+                NpgsqlConnection.ClearPool(connection);
+            }
             await Db.DisposeAsync();
             await Core.DisposeAsync();
         }

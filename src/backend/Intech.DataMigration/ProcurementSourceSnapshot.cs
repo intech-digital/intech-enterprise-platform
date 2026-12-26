@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -12,6 +13,7 @@ public static class ProcurementSourceSnapshot
     private const int BatchSize = 8;
     private const string Payload = "procurement-capture.protected";
     private const string Manifest = "procurement-capture-receipt.protected";
+    private const string Verifiers = "procurement-identity-verifiers.protected";
     private static readonly JsonSerializerOptions PipeJson = new() { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
     public sealed record Receipt(string SnapshotId, string SourceSha256, string CipherSha256, long Revision, long Epoch,
@@ -20,13 +22,16 @@ public static class ProcurementSourceSnapshot
         int OrphanVerifiers, int MissingExplicitUsernames, int CollidingExplicitUsernames, int InvalidOrDuplicateStaffKeys);
     public sealed record Group(string Collection, string Status, int Count);
     public sealed record Coverage(Receipt Receipt, Group[] Records);
+    public sealed record IdentityCapture(int Expected, int Compatible, int RequiresReset);
+    private sealed record ProtectedVerifier(string StaffKey, string Username, string Hash, bool MustChangePassword);
+    private sealed record ProtectedIdentity(string SourceSha256, long Revision, long Epoch, ProtectedVerifier[] Verifiers);
     private sealed record Head(long Revision, long Epoch, int Documents, int Changes);
 
     internal static async Task<int> Run(string[] args, TextReader input, TextWriter output)
     {
         try
         {
-            if (args[0] == "--procurement-source-capture")
+            if (args[0] is "--procurement-source-capture" or "--procurement-identity-capture")
             {
                 if (ReferenceEquals(input, Console.In) && !Console.IsInputRedirected)
                     throw new MigrationFault("source_pipe_required");
@@ -34,9 +39,17 @@ public static class ProcurementSourceSnapshot
                 var credentials = line is { Length: > 0 and <= 4096 } ? JsonSerializer.Deserialize<SourceCredentials>(line, PipeJson) : null;
                 if (credentials is null) throw new MigrationFault("source_configuration_denied");
                 var approval = new SourceApproval(args[2], Prefix, true, true, false, true, "procurement-owner-request");
-                using var source = new RedisSource(credentials, approval, DemandCommand);
-                var receipt = await Capture(source, new ProtectedWorkspace(args[1]));
-                await output.WriteLineAsync(JsonSerializer.Serialize(receipt));
+                var vault = new ProtectedWorkspace(args[1]);
+                if (args[0] == "--procurement-identity-capture")
+                {
+                    var captured = await CaptureIdentity(vault, args[3], demand => new RedisSource(credentials, approval, demand));
+                    await output.WriteLineAsync(JsonSerializer.Serialize(captured));
+                }
+                else
+                {
+                    using var source = new RedisSource(credentials, approval, DemandCommand);
+                    await output.WriteLineAsync(JsonSerializer.Serialize(await Capture(source, vault)));
+                }
             }
             else
             {
@@ -48,6 +61,67 @@ public static class ProcurementSourceSnapshot
         catch (MigrationFault fault) { await output.WriteLineAsync(fault.Code); }
         catch { await output.WriteLineAsync("procurement_source_operation_rejected"); }
         return 1;
+    }
+
+    internal static async Task<IdentityCapture> CaptureIdentity(ProtectedWorkspace vault, string id,
+        Func<Action<string[], string>, RedisSource> openSource, CancellationToken ct = default)
+    {
+        var receipt = Reconcile(vault, id).Receipt;
+        if (receipt.Identity is not { Staff: > 0 and <= 1000, StaffWithVerifier: > 0, StaffWithoutVerifier: 0,
+            OrphanVerifiers: 0, MissingExplicitUsernames: 0, CollidingExplicitUsernames: 0, InvalidOrDuplicateStaffKeys: 0 })
+            throw new MigrationFault("procurement_identity_inventory_invalid");
+        if (File.Exists(Path.Combine(vault.Root, id, Verifiers))) throw new MigrationFault("procurement_identity_already_captured");
+
+        var snapshot = ProcurementLegacyFormat.Read(vault.Read(id, Payload));
+        var document = snapshot.Entries.Single(row => row.Collection == "cfg" && row.Key == "staff");
+        var staff = ProcurementLegacyFormat.Items(document.Body, "members").ToDictionary(
+            row => "auth/" + ProcurementLegacyFormat.Text(row, "key", 400),
+            row => ProcurementLegacyFormat.Text(row, "username", 120)!, StringComparer.Ordinal);
+        if (staff.Count != receipt.ExcludedVerifiers || staff.Keys.Any(field => !IsDocumentPath(field)))
+            throw new MigrationFault("procurement_identity_inventory_invalid");
+
+        using var source = openSource((command, prefix) => DemandIdentityCommand(command, prefix, staff.Keys));
+        var expected = new Head(receipt.Revision, receipt.Epoch, receipt.ActiveDocuments, receipt.ChangeIndexEntries);
+        if (await ReadHead(source, ct) != expected) throw new MigrationFault("procurement_source_changed");
+        var compatible = new List<ProtectedVerifier>(staff.Count);
+        foreach (var batch in staff.Keys.Order(StringComparer.Ordinal).Chunk(BatchSize))
+        {
+            var values = (await source.Read(["HMGET", Docs, .. batch], ct)).EnumerateArray().ToArray();
+            if (values.Length != batch.Length) throw Invalid();
+            for (var index = 0; index < batch.Length; index++)
+            {
+                if (values[index].ValueKind != JsonValueKind.String || values[index].GetString() is not { Length: > 0 and <= 4096 } json)
+                    throw new MigrationFault("procurement_source_changed");
+                using var verifier = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
+                var root = verifier.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().GroupBy(field => field.Name, StringComparer.Ordinal).Any(group => group.Count() > 1))
+                    continue;
+                if (ProcurementLegacyCredential.ConvertVerifier(root) is { } converted)
+                {
+                    var field = batch[index];
+                    compatible.Add(new ProtectedVerifier(field[5..], staff[field], converted.Hash, converted.MustChangePassword));
+                }
+            }
+        }
+        if (await ReadHead(source, ct) != expected) throw new MigrationFault("procurement_source_changed");
+
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new ProtectedIdentity(receipt.SourceSha256, receipt.Revision, receipt.Epoch, compatible.ToArray()));
+        try { vault.Write(id, Verifiers, bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+        return new IdentityCapture(staff.Count, compatible.Count, staff.Count - compatible.Count);
+    }
+
+    public static void DemandIdentityCommand(string[] command, string prefix, IReadOnlyCollection<string> allowedFields)
+    {
+        if (prefix == Prefix && command.Length is >= 3 and <= BatchSize + 2 && command[0] == "HMGET" && command[1] == Docs &&
+            command.Skip(2).All(field => IsVerifier(field) && allowedFields.Contains(field, StringComparer.Ordinal))) return;
+        if (command.Length == 2 && (command[0] == "GET" && command[1] is Prefix + "rev" or Prefix + "epoch" ||
+            command[0] == "HLEN" && command[1] == Docs || command[0] == "ZCARD" && command[1] == Prefix + "chg"))
+        {
+            DemandCommand(command, prefix);
+            return;
+        }
+        throw new MigrationFault("redis_command_denied");
     }
 
     public static async Task<Receipt> Capture(IReadOnlyRedis source, ProtectedWorkspace vault, CancellationToken ct = default)

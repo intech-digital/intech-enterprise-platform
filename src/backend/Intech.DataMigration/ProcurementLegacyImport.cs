@@ -4,6 +4,7 @@ using Intech.BuildingBlocks.Core;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using static Intech.DataMigration.ProcurementLegacyFormat;
 
@@ -12,12 +13,99 @@ namespace Intech.DataMigration;
 public static class ProcurementLegacyImport
 {
     private const string Dataset = "legacy-demo";
+    private const string UatDataset = "legacy-procurement-uat";
     private const string Source = "legacy-procurement-json";
     private static readonly string[] Companies = ["ISV", "INSTI", "LAB"];
 
     public sealed record Disposition(string Collection, string Reference, string Status, Guid? TargetId,
         string? MediaType, int? Bytes, string? FileSha256);
     public sealed record Result(string MappingVersion, string SourceSha256, bool Preview, bool Replay, Disposition[] Records);
+
+    public static Result PreviewUat(byte[] input)
+    {
+        var snapshot = Read(input);
+        using var db = new ProcurementDbContext(new DbContextOptionsBuilder<ProcurementDbContext>().UseNpgsql().Options);
+        var companies = LegacyCompanies(snapshot).Keys.ToDictionary(code => code, CompanyId, StringComparer.Ordinal);
+        var result = new Projection(db, companies, legacyCompanies: true).Map(snapshot.Entries);
+        return new(MappingVersion, snapshot.Sha256, true, false, snapshot.Entries.Select(row => result[row]).ToArray());
+    }
+
+    internal static async Task<Result> ApplyUat(byte[] input, string reviewedSha256, NpgsqlConnection connection,
+        Guid instance, CancellationToken ct = default)
+    {
+        var snapshot = Read(input);
+        if (snapshot.Entries.Any(row => row.Collection == "auth") || snapshot.Sha256 != reviewedSha256 ||
+            !await ProcurementUatTarget.HasReceipt(connection, instance.ToString("N"), ct)) throw new InvalidDataException();
+        var options = new DbContextOptionsBuilder<ProcurementDbContext>().UseNpgsql(connection,
+            pg => pg.MigrationsHistoryTable(ProcurementDbContext.HistoryTable, ProcurementDbContext.Schema));
+        await using var db = new ProcurementDbContext(options.Options);
+        if (!(await db.Database.GetAppliedMigrationsAsync(ct)).SequenceEqual(db.Database.GetMigrations(), StringComparer.Ordinal))
+            throw new InvalidDataException();
+        await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await core.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(904073)", ct);
+        var previous = await db.Set<SourceRecord>().Where(row => row.SourceDataset == UatDataset && row.SourceSystem == Source).ToArrayAsync(ct);
+        if (previous.Length != 0)
+        {
+            if (previous.Length != snapshot.Entries.Length || previous.Any(row => row.Generation != snapshot.Sha256))
+                throw new MigrationFault("procurement_snapshot_conflict");
+            var byReference = previous.ToDictionary(row => row.ExternalId, StringComparer.Ordinal);
+            var ids = previous.Select(row => row.Id).ToArray();
+            var links = (await db.Set<SourceLink>().Where(row => ids.Contains(row.SourceRecordId)).ToArrayAsync(ct))
+                .ToDictionary(row => row.SourceRecordId);
+            return new Result(MappingVersion, snapshot.Sha256, false, true, snapshot.Entries.Select(row =>
+            {
+                var source = byReference[Reference(row)];
+                return Report(row, source.Disposition, links.GetValueOrDefault(source.Id)?.TargetId);
+            }).ToArray());
+        }
+        if (await db.Set<SourceRecord>().AnyAsync(ct) || await db.Set<Project>().AnyAsync(ct) ||
+            await db.Set<Supplier>().AnyAsync(ct) || await db.Set<Material>().AnyAsync(ct))
+            throw new MigrationFault("procurement_target_not_empty");
+
+        var companies = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var existing = (await core.Companies.ToArrayAsync(ct)).ToDictionary(row => row.Code, StringComparer.OrdinalIgnoreCase);
+        foreach (var (code, name) in LegacyCompanies(snapshot))
+        {
+            if (!existing.TryGetValue(code, out var company))
+            {
+                company = new Company { Id = CompanyId(code), Code = code, Name = name };
+                core.Companies.Add(company);
+            }
+            else if (!company.Active || company.Code != code) throw new MigrationFault("procurement_company_mapping_conflict");
+            companies.Add(code, company.Id);
+        }
+        var projected = new Projection(db, companies, legacyCompanies: true).Map(snapshot.Entries);
+        foreach (var (entry, report) in projected)
+        {
+            var id = Id("uat-source", report.Reference);
+            db.Add(new SourceRecord { Id = id, SourceSystem = Source, SourceDataset = UatDataset, Generation = snapshot.Sha256,
+                Collection = report.Collection, ExternalId = report.Reference, SourceVersion = MappingVersion,
+                Disposition = report.Status, ObservedAt = snapshot.ExportedAt });
+            if (report.TargetId is Guid target) db.Add(new SourceLink { SourceRecordId = id, TargetId = target, TargetKind = entry.Collection });
+        }
+        await core.SaveChangesAsync(ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new Result(MappingVersion, snapshot.Sha256, false, false, snapshot.Entries.Select(row => projected[row]).ToArray());
+    }
+
+    private static Guid CompanyId(string code) => code is "ISV" or "INSTI" ? CoreBootstrap.CompanyId(code) : Id("uat-company", code);
+
+    private static Dictionary<string, string> LegacyCompanies(Snapshot snapshot)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal) { ["ISV"] = "ISV", ["INSTI"] = "INSTI" };
+        var settings = snapshot.Entries.SingleOrDefault(row => row.Collection == "cfg" && row.Key == "org");
+        if (settings is null || Field(settings.Body, "companies") is not { ValueKind: JsonValueKind.Object } companies) return result;
+        foreach (var company in companies.EnumerateObject())
+        {
+            if (company.Name is "BGD" || company.Name.Length is 0 or > 32 || company.Name.Any(char.IsControl) ||
+                Text(company.Value, "label", 160) is not { } label) continue;
+            result[company.Name] = label;
+        }
+        return result;
+    }
 
     public static Result Preview(byte[] input)
     {
@@ -92,7 +180,7 @@ public static class ProcurementLegacyImport
     private static Disposition Report(Entry row, string status, Guid? id = null) =>
         new(row.Collection, Reference(row), status, id, row.Attachment?.ContentType, row.Attachment?.Length, row.Attachment?.Sha256);
 
-    private sealed class Projection(ProcurementDbContext db, Dictionary<string, Guid> companies)
+    private sealed class Projection(ProcurementDbContext db, Dictionary<string, Guid> companies, bool legacyCompanies = false)
     {
         private readonly Dictionary<string, Project> projects = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Draft> proposals = new(StringComparer.Ordinal);
@@ -134,8 +222,17 @@ public static class ProcurementLegacyImport
             var name = Text(row, "name", 400);
             var company = Text(row, "co", 20);
             if (code is null || name is null) return Report(source, "invalid_project");
-            company ??= code.StartsWith("IST.", StringComparison.OrdinalIgnoreCase) ? "INSTI" :
-                Companies.FirstOrDefault(candidate => code.StartsWith(candidate + ".", StringComparison.OrdinalIgnoreCase));
+            if (legacyCompanies)
+            {
+                if (company is null || !companies.ContainsKey(company))
+                    company = companies.Keys.Where(candidate => candidate is not ("ISV" or "INSTI"))
+                        .FirstOrDefault(candidate => code.StartsWith(candidate + ".", StringComparison.OrdinalIgnoreCase))
+                        ?? (code.StartsWith("IST.", StringComparison.OrdinalIgnoreCase) ? "INSTI" :
+                            code.StartsWith("ISV.", StringComparison.OrdinalIgnoreCase) ? "ISV" : null);
+            }
+            else
+                company ??= code.StartsWith("IST.", StringComparison.OrdinalIgnoreCase) ? "INSTI" :
+                    Companies.FirstOrDefault(candidate => code.StartsWith(candidate + ".", StringComparison.OrdinalIgnoreCase));
             if (company is null || !companies.TryGetValue(company, out var companyId))
                 return Report(source, "organization_mapping_required");
             if (projects.Values.Any(item => item.CompanyId == companyId && item.Code.Equals(code, StringComparison.OrdinalIgnoreCase)))

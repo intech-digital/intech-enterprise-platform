@@ -12,6 +12,11 @@ public static class Program
             return ProcurementMigrationCli.Run(Console.In, Console.Out).GetAwaiter().GetResult();
         if (args.Length == 3 && args[0] is "--procurement-source-capture" or "--procurement-source-reconcile")
             return ProcurementSourceSnapshot.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
+        if (args.Length == 4 && args[0] == "--procurement-identity-capture")
+            return ProcurementSourceSnapshot.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
+        if ((args.Length == 3 && args[0] is "--procurement-uat-preview" or "--procurement-uat-import") ||
+            (args.Length == 6 && args[0] == "--procurement-uat-package"))
+            return ProcurementUatImportCli.Run(args).GetAwaiter().GetResult();
         if (args.Length == 3 && args[0] is "--procurement-legacy-preview" or "--procurement-legacy-apply")
             return ProcurementLegacyCli.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
         if ((args.Length == 3 && args[0] == "--procurement-legacy-backup") || (args.Length == 4 && args[0] == "--procurement-legacy-restore"))

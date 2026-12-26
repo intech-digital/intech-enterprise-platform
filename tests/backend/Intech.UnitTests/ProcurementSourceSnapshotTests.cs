@@ -57,6 +57,36 @@ public sealed class ProcurementSourceSnapshotTests
     }
 
     [Fact]
+    public void IdentityCaptureAllowsOnlyApprovedVerifiersAndRevisionChecks()
+    {
+        string[] allowed = ["auth/member"];
+        ProcurementSourceSnapshot.DemandIdentityCommand(["HMGET", "kmh:docs", "auth/member"], "kmh:", allowed);
+        ProcurementSourceSnapshot.DemandIdentityCommand(["GET", "kmh:rev"], "kmh:", allowed);
+        Assert.Throws<MigrationFault>(() => ProcurementSourceSnapshot.DemandIdentityCommand(["HKEYS", "kmh:docs"], "kmh:", allowed));
+        Assert.Throws<MigrationFault>(() => ProcurementSourceSnapshot.DemandIdentityCommand(["HMGET", "kmh:docs", "auth/member", "auth/other"], "kmh:", allowed));
+        Assert.Throws<MigrationFault>(() => ProcurementSourceSnapshot.DemandIdentityCommand(["HMGET", "kmh:docs", "projects/test"], "kmh:", allowed));
+        Assert.Throws<MigrationFault>(() => ProcurementSourceSnapshot.DemandIdentityCommand(["HSET", "kmh:docs", "auth/member"], "kmh:", allowed));
+        Assert.Throws<MigrationFault>(() => ProcurementSourceSnapshot.DemandIdentityCommand(["HMGET", "qlkd:docs", "auth/member"], "qlkd:", allowed));
+    }
+
+    [Fact]
+    public void UatPreviewUsesConfiguredLegacyCompanyAndProjectPrefixes()
+    {
+        var snapshot = """
+            {"app":"kiem-soat-mua-hang","version":1,"exportedAt":"2026-12-26T02:35:00Z","docs":{
+              "cfg/org":{"companies":{"LAB2":{"label":"Lab Synthetic"}}},
+              "projects/assigned":{"code":"P1","name":"Assigned","co":"LAB2"},
+              "projects/prefix":{"code":"LAB2.P2","name":"Prefix"},
+              "projects/orphan":{"code":"P3","name":"Unassigned"}
+            }}
+            """u8.ToArray();
+        var result = ProcurementLegacyImport.PreviewUat(snapshot);
+        Assert.True(result.Preview);
+        Assert.Equal(2, result.Records.Count(row => row is { Collection: "projects", Status: "project_mapped", TargetId: not null }));
+        Assert.Single(result.Records, row => row is { Collection: "projects", Status: "organization_mapping_required", TargetId: null });
+    }
+
+    [Fact]
     public void LegacyVerifierWorksWithExistingCoreHasherAndRequestsUpgrade()
     {
         const string password = "Kiểm thử tổng hợp 9!";
