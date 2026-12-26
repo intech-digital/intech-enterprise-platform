@@ -2,19 +2,23 @@
 
 import fcntl
 import hashlib
+import http.cookiejar
+import io
 import json
 import os
 import re
 import secrets
 import stat
+import subprocess
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.request
 
 from configure import openssl, require, write
 from manage import Project, exclusive, preservation_value
-from procurement_uat import ROOT, STAGING, UAT, docker, image_id, inventory, load_images, project_state
+from procurement_uat import DATABASE_CONTAINER, NETWORK, ROOT, STAGING, UAT, docker, image_id, inventory, load_images, project_state, verify
 from recovery import configuration_archive
 
 
@@ -22,6 +26,8 @@ APPS = ('intech-api', 'intech-worker', 'intech-web')
 RUN = STAGING / 'integrated-procurement'
 BASE = ('public', 'identity', 'organization', 'audit', 'storage', 'sales', 'notifications', 'reporting')
 MIGRATIONS = 'procurement."__ProcurementMigrationsHistory"'
+CORE_HISTORY = 'public."__EFMigrationsHistory"'
+SIGNATURE_SCHEMA = '20261225064322_ProcurementAccountSignatures'
 PRESERVATION_FIELDS = ('name','project','state','health','restartCount','startedAt','image','networks','mounts','ports','limits')
 
 
@@ -78,7 +84,7 @@ def backup(project, directory):
     size = int(psql(project, project.database, 'SELECT pg_database_size(current_database())'))
     require(size <= 128 * 1024**2)
     dump = project.compose('exec', '-T', 'intech-postgres', 'pg_dump', '-U', 'intech_owner', '-d', project.database,
-                           '-Fc', '--no-owner', '--no-acl', timeout=150)
+                           '-Fc', '--no-acl', timeout=150)
     require(dump.startswith(b'PGDMP'))
     payloads = {'database': dump, 'configuration': configuration_archive(project)}
     for name, payload in payloads.items():
@@ -96,7 +102,9 @@ def prereq(project, database, rehearsal):
     proof(project, database)
     add = ['CREATE SCHEMA IF NOT EXISTS procurement AUTHORIZATION intech_migration;']
     if rehearsal:
-        add += [f'REVOKE ALL ON DATABASE {database} FROM PUBLIC;', f'GRANT CONNECT ON DATABASE {database} TO intech_migration,intech_app;']
+        add += [f'REVOKE ALL ON DATABASE {database} FROM PUBLIC;',
+                f'GRANT CONNECT,CREATE,TEMP ON DATABASE {database} TO intech_migration;',
+                f'GRANT CONNECT ON DATABASE {database} TO intech_app;']
         for schema in BASE:
             add += [f'GRANT USAGE ON SCHEMA {schema} TO intech_migration,intech_app;',
                     f'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA {schema} TO intech_migration,intech_app;']
@@ -121,6 +129,9 @@ def config(project, database, migration):
         value['Deployment'].update(Instance=target_id, Database=database)
         value['Storage']['Enabled'] = False
         value['Redis']['Enabled'] = False
+        candidate = json.loads((UAT / 'private' / 'migration-config.json').read_bytes())
+        source = candidate['ConnectionStrings']['Postgres']
+        value['DataProtection']['CertificatePassword'] = candidate['DataProtection']['CertificatePassword']
         value['ConnectionStrings']['Postgres'] = re.sub(r'(?i)(^|;)Database=[^;]+', r'\1Database=' + database, source)
     return json.dumps(value).encode()
 
@@ -141,17 +152,39 @@ def package(kind, checksum, payload_hash):
 def maintenance(project, directory, database, revision, parameters):
     private = directory / 'maintenance.json'
     write(private, config(project, database, True), 0o400, 1654)
+    rehearsal = database != project.database
+    assets = UAT / 'private' if rehearsal else project.private
+    network = NETWORK if rehearsal else project.name + '_data'
     args = ['--label', 'com.intech.instance=' + project.instance, '--label', 'com.docker.compose.project=intech-staging',
-            '--network', project.name + '_data', '--cpus', '0.2', '--memory', '512m', '--pids-limit', '96',
+            '--network', network, '--cpus', '0.2', '--memory', '512m', '--pids-limit', '96',
             '--security-opt', 'no-new-privileges:true', '--cap-drop', 'ALL', '--read-only', '--tmpfs', '/tmp:size=32m',
-            '--env', 'DOTNET_ENVIRONMENT=Staging', '--env', 'DOTNET_gcServer=0']
-    for source, destination in ((private, 'config.json'), (project.private / 'ca.crt', 'project-ca.crt'), (project.private / 'protection.pfx', 'protection.pfx')):
+            '--env', 'DOTNET_ENVIRONMENT=Staging', '--env', 'DOTNET_gcServer=0', '--env', 'SSL_CERT_FILE=/run/secrets/project-ca.crt']
+    for source, destination in ((private, 'config.json'), (assets / 'ca.crt', 'project-ca.crt'), (assets / 'protection.pfx', 'protection.pfx')):
         require(source.resolve() == source and source.is_file())
         args += ['--mount', f'type=bind,src={source},dst=/run/secrets/{destination},readonly']
     img = image_id('maintenance', revision)
     def invoke(*command, data=None):
-        result = docker('run', '--rm', '-i', *args, '--entrypoint', 'dotnet', img, 'Intech.DataMigration.dll', *command, data=data, timeout=240)
-        return json.loads(result.decode().splitlines()[-1])
+        result = subprocess.run(['docker', 'run', '--rm', '-i', *args, '--entrypoint', 'dotnet', img,
+                                 'Intech.DataMigration.dll', *command], input=data, capture_output=True, timeout=240)
+        if result.returncode:
+            safe = re.search(rb'(?m)^(procurement_[a-z_]+(?: [0-9A-Z]{5})?|Deployment migration refused or failed; private details suppressed\.(?: Phase=[a-z_]+ Type=[A-Za-z0-9_]+(?: SqlState=[0-9A-Z]{5})?)?)\s*$', result.stderr)
+            status = {'command': command[0] if command[0] != '--deploy-migrate' else command[1], 'exit': result.returncode}
+            if safe:
+                status['failure'] = safe.group(1).decode()
+            print(json.dumps(status), flush=True)
+            raise RuntimeError('maintenance_operation_failed')
+        return json.loads(result.stdout.decode().splitlines()[-1])
+    def history(table):
+        return psql(project, database, f'SELECT "MigrationId" FROM {table} ORDER BY "MigrationId"').splitlines()
+    sales_table = 'sales."__SalesMigrationsHistory"'
+    notification_table = 'notifications."__NotificationMigrationsHistory"'
+    core, sales, notifications = history(CORE_HISTORY), history(sales_table), history(notification_table)
+    require(len(sales) == 9 and len(notifications) == 1 and (len(core) == 6 or len(core) == 7 and core[-1] == SIGNATURE_SCHEMA))
+    platform = invoke('--deploy-migrate', 'migrate')
+    expected = core if len(core) == 7 else core + [SIGNATURE_SCHEMA]
+    require(platform['status'] == 'PASS' and history(CORE_HISTORY) == expected and
+            history(sales_table) == sales and history(notification_table) == notifications)
+    psql(project, database, f'REVOKE INSERT,UPDATE,DELETE ON {CORE_HISTORY},{sales_table},{notification_table} FROM intech_app;')
     migrated = invoke('--deploy-migrate', 'procurement-migrate')
     require(migrated['status'] == 'PASS' and migrated['procurementMigrations'] > 0)
     psql(project, database, f'REVOKE INSERT,UPDATE,DELETE ON {MIGRATIONS} FROM intech_app;')
@@ -162,7 +195,8 @@ def maintenance(project, directory, database, revision, parameters):
     require(imported['Records'] == 701 and imported['Linked'] == 260 and users['Staged'] == 24)
     repeated = invoke('--procurement-uat-identity-import', parameters[3], str(len(payload)), data=payload)
     require(repeated['Replay'] and repeated['Staged'] == users['Staged'])
-    return {'migrations': migrated['procurementMigrations'], 'records': imported['Records'], 'linked': imported['Linked'],
+    return {'migrations': migrated['procurementMigrations'], 'coreMigrationsAdded': len(expected) - len(core),
+            'records': imported['Records'], 'linked': imported['Linked'],
             'accounts': users['Staged'], 'activeAccounts': users['WithProjectAccess'], 'identityReplay': True}
 
 
@@ -172,6 +206,7 @@ def outside(project):
 
 
 def unchanged_postgres_data(project, database, before, keys):
+    before.pop('public.__EFMigrationsHistory')
     after = fingerprint(project, database, before, keys)
     require(before == after)
     return len(before)
@@ -184,16 +219,23 @@ def rehearsal(project, image, parameters):
     directory.mkdir(mode=0o700)
     dump = backup(project, directory)
     database = 'intech_staging_' + token
-    psql(project, 'postgres', f'CREATE DATABASE {database} TEMPLATE template0')
-    psql(project, 'postgres', f"COMMENT ON DATABASE {database} IS 'intech-deployment:{token}'; REVOKE CONNECT ON DATABASE {database} FROM PUBLIC;")
-    from manage import execute
-    execute([*project.compose_args, 'exec', '-T', 'intech-postgres', 'pg_restore', '-U', 'intech_owner',
-             '-d', database, '--exit-on-error', '--no-owner', '--no-acl'], project.env, input=dump, timeout=160)
-    before = fingerprint(project, database)
-    keys = existing_keys(project, database)
-    prereq(project, database, True)
-    result = maintenance(project, directory, database, image, parameters)
-    result['erpTablesPreserved'] = unchanged_postgres_data(project, database, before, keys)
+    verify()
+    original_compose = project.compose
+    def rehearsal_compose(*args, **kwargs):
+        require(args[:3] == ('exec', '-T', 'intech-postgres'))
+        return docker('exec', DATABASE_CONTAINER, *args[3:], **kwargs)
+    project.compose = rehearsal_compose
+    try:
+        psql(project, 'postgres', f'CREATE DATABASE {database} TEMPLATE template0')
+        psql(project, 'postgres', f"COMMENT ON DATABASE {database} IS 'intech-deployment:{token}'; REVOKE CONNECT ON DATABASE {database} FROM PUBLIC;")
+        docker('exec', '-i', DATABASE_CONTAINER, 'pg_restore', '-U', 'intech_owner', '-d', database, '--exit-on-error', '--no-acl', data=dump, timeout=160)
+        before = fingerprint(project, database)
+        keys = existing_keys(project, database)
+        prereq(project, database, True)
+        result = maintenance(project, directory, database, image, parameters)
+        result['erpTablesPreserved'] = unchanged_postgres_data(project, database, before, keys)
+    finally:
+        project.compose = original_compose
     result['stagingInstance'] = project.instance
     result['release'] = image
     result['packages'] = parameters
@@ -228,6 +270,54 @@ def public_smoke():
     return results
 
 
+def sales_session_smoke(project):
+    proof(project, project.database)
+    seed_file = project.private / 'seed.json'
+    require(seed_file.is_file() and seed_file.resolve() == seed_file)
+    seeds = json.loads(seed_file.read_bytes())
+    require(isinstance(seeds, list))
+    persona = next((value for value in seeds if value['username'] == 'manager-isv-demo'), None)
+    if persona is None:
+        return {'login': 'NOT RUN', 'reason': 'existing_sales_test_persona_unavailable'}
+    eligible = psql(project, project.database, '''
+        SELECT "Active" AND coalesce("LockedUntil" <= now(),true) AND "FailedAttempts"=0
+        FROM identity.users WHERE "Username"='manager-isv-demo' AND "Role"='manager'
+    ''')
+    if eligible != 't':
+        return {'login': 'NOT RUN', 'reason': 'existing_sales_test_persona_ineligible'}
+    must_change = psql(project, project.database, '''SELECT "MustChangePassword" FROM identity.users WHERE "Username"='manager-isv-demo' ''')
+    password = persona.get('password' if must_change == 't' else 'changedPassword')
+    if not isinstance(password, str) or len(password) < 12:
+        return {'login': 'NOT RUN', 'reason': 'existing_sales_test_password_unavailable'}
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def call(route, body=None, token=None):
+        headers = {'Accept': 'application/json'}
+        if token:
+            headers['X-CSRF-TOKEN'] = token
+            headers['Content-Type'] = 'application/json'
+        request = urllib.request.Request('https://intech-erp-staging.pages.dev' + route, headers=headers,
+                                         data=json.dumps(body).encode() if body is not None else None)
+        try:
+            with client.open(request, timeout=20) as reply:
+                return reply.status, reply.read(1024 * 1024)
+        except urllib.error.HTTPError as error:
+            return error.code, b''
+    status, csrf = call('/api/auth/csrf')
+    require(status == 200)
+    status, _ = call('/api/auth/login', {'username': persona['username'], 'password': password}, json.loads(csrf)['token'])
+    if status != 200:
+        return {'login': status, 'reason': 'existing_sales_test_login_rejected'}
+    try:
+        auth, _ = call('/api/auth/me')
+        sales, _ = call('/api/sales/customers')
+        procurement, _ = call('/api/procurement/workspace')
+        return {'login': status, 'session': auth, 'salesRead': sales, 'procurementWithoutGrant': procurement}
+    finally:
+        status, csrf = call('/api/auth/csrf')
+        if status == 200:
+            call('/api/auth/logout', {}, json.loads(csrf)['token'])
+
+
 def disable_imported_users(project):
     if not psql(project, project.database, "SELECT to_regclass('procurement.module_access')"):
         return
@@ -240,6 +330,34 @@ def disable_imported_users(project):
         FROM procurement.module_access AS a
         WHERE u."Id"=a."UserId" AND a."ProcurementOnly" AND a."GrantedBy"='{operator}'::uuid AND u."Active";
     ''')
+
+
+def rollback(project, release_id):
+    directory = RUN / ('release-' + release_id)
+    require(directory.resolve() == directory and directory.stat().st_uid == 0)
+    release = json.loads((directory / 'release.json').read_bytes())
+    active = {row['service']: row['image'] for row in project.containers()}
+    require(active['intech-api'] == image_id('api', release['api']) and active['intech-web'] == image_id('web', release['web']))
+    cert = UAT / 'private' / 'backup.crt'
+    saved = openssl('cms', '-decrypt', '-binary', '-inform', 'DER', '-in', directory / 'configuration.cms', '-recip', cert,
+                   '-inkey', UAT / 'private' / 'backup.key')
+    with tarfile.open(fileobj=io.BytesIO(saved), mode='r:') as archive:
+        member = archive.getmember('secrets/config.json')
+        require(member.isfile() and member.size < 128 * 1024)
+        old_config = archive.extractfile(member).read()
+    config = json.loads(old_config)
+    require(config['Deployment']['Instance'] == project.instance and not config.get('Procurement', {}).get('AccessEnabled'))
+    project.compose('stop', '--timeout', '20', 'intech-api', 'intech-worker')
+    disable_imported_users(project)
+    atomic(project.private / 'config.json', old_config)
+    project.compose('up', '-d', '--no-deps', '--pull', 'never', '--force-recreate', '--wait', '--wait-timeout', '160', *APPS)
+    project.health()
+    delivery = ROOT / 'delivery' / 'config.json'
+    options = json.loads(delivery.read_bytes())
+    if release['stagingTimerWasEnabled'] and 'staging' not in options['enabledTargets']:
+        options['enabledTargets'].append('staging')
+        atomic(delivery, json.dumps(options).encode())
+    return {'restoredPreviousApplication': True, 'importedAccountsDisabled': True, 'databaseRestoredInPlace': False}
 
 
 def cutover(project, image, api, web, rehearsal_id, parameters):
@@ -300,7 +418,14 @@ def main():
     RUN.mkdir(mode=0o700, exist_ok=True)
     require(RUN.resolve() == RUN and RUN.stat().st_uid == 0)
     with (ROOT / 'delivery' / 'poll.lock').open('a') as timer:
-        fcntl.flock(timer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for attempt in range(20):
+            try:
+                fcntl.flock(timer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if attempt == 19:
+                    raise
+                time.sleep(2)
         project = Project(STAGING)
         if not hasattr(project, 'database'):
             project.database = 'intech_staging_' + project.instance
@@ -312,7 +437,10 @@ def main():
                 proof(project, project.database)
                 settings = json.loads((project.private / 'config.json').read_bytes())
                 result = {'ownedDatabase': True, 'accessMode': settings['Deployment'].get('AccessMode'), 'erpTables': len(fingerprint(project, project.database)),
-                          'runningServices': len(project.containers())}
+                          'runningServices': len(project.containers()),
+                          'coreMigrations': int(psql(project, project.database, 'SELECT count(*) FROM public."__EFMigrationsHistory"'))}
+            elif action == 'sales-smoke' and not args:
+                result = sales_session_smoke(project)
             elif action in ('load-api', 'load-maintenance') and len(args) == 2:
                 result = load_images(args[0], args[1], action.removeprefix('load-'))
             elif action == 'rehearsal' and len(args) == 5:
@@ -321,6 +449,8 @@ def main():
                     result.pop(key)
             elif action == 'cutover' and len(args) == 8:
                 result = cutover(project, *args[:4], args[4:])
+            elif action == 'rollback' and len(args) == 1 and re.fullmatch('[0-9a-f]{32}', args[0]):
+                result = rollback(project, args[0])
             else:
                 raise ValueError('unsupported_operation')
             require(baseline == outside(project))

@@ -239,11 +239,22 @@ def receive(name, checksum, max_size):
 def load_images(revision, checksum, component=None):
     require(component in (None, 'maintenance', 'api'))
     bundle = component or 'images'
-    target = receive(f'procurement-uat-{bundle}-{revision[:12]}.tar', checksum, 2 * 1024**3)
+    filename = f'procurement-uat-{bundle}-{revision[:12]}.tar'
+    target = UAT / 'private' / filename
+    if target.exists():
+        require(target.is_file() and target.resolve() == target and target.stat().st_uid == 0)
+        with target.open('rb') as stream:
+            require(hashlib.file_digest(stream, 'sha256').hexdigest() == checksum)
+    else:
+        target = receive(filename, checksum, 2 * 1024**3)
     docker('load', '--input', str(target), timeout=180)
     components = (component,) if component else COMPONENTS
     ids = {component: image_id(component, revision) for component in components}
-    write(UAT / 'evidence' / ('images-' + revision[:12] + '.json'), json.dumps(ids))
+    receipt = UAT / 'evidence' / (bundle + '-' + revision[:12] + '-verified.json')
+    if receipt.exists():
+        require(json.loads(receipt.read_bytes()) == ids)
+    else:
+        write(receipt, json.dumps(ids))
     return {'imagesLoadedAndVerified': len(ids)}
 
 

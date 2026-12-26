@@ -17,6 +17,7 @@ public static class DeploymentCli
 {
     public static async Task<int> Run(string command)
     {
+        var phase = "configuration";
         try
         {
             var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
@@ -27,9 +28,11 @@ public static class DeploymentCli
             if (command != "migrate" && !DeploymentSafety.IsSynthetic(config, environment) && !productionLoopback) throw new ArgumentException();
             if (command == "seed" && (!DeploymentSafety.IsSynthetic(config, environment) || config.GetValue<bool>("Procurement:IntegratedStaging"))) throw new ArgumentException();
             if (productionLoopback && new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres")).Username != "intech_migration") throw new ArgumentException();
+            phase = "database_connection";
             await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres")); await connection.OpenAsync();
             // A DBA must provision this receipt separately during Phase 10.2. Never adopt an arbitrary database.
             await using var receipt = new NpgsqlCommand("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()", connection);
+            phase = "database_receipt";
             if (await receipt.ExecuteScalarAsync() as string != "intech-deployment:" + config["Deployment:Instance"]) throw new ArgumentException();
             if (command.StartsWith("key-proof-", StringComparison.Ordinal))
             {
@@ -52,7 +55,16 @@ public static class DeploymentCli
             await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
             await using var sales = new SalesDbContext(new DbContextOptionsBuilder<SalesDbContext>().UseNpgsql(connection,n=>n.MigrationsHistoryTable("__SalesMigrationsHistory","sales")).Options);
             await using var notifications = new NotificationDbContext(new DbContextOptionsBuilder<NotificationDbContext>().UseNpgsql(connection,n=>n.MigrationsHistoryTable("__NotificationMigrationsHistory","notifications")).Options);
-            if (command == "migrate") { await core.Database.MigrateAsync(); await sales.Database.MigrateAsync(); await notifications.Database.MigrateAsync(); }
+            if (command == "migrate")
+            {
+                phase = "core_migration";
+                await core.Database.MigrateAsync();
+                phase = "sales_migration";
+                await sales.Database.MigrateAsync();
+                phase = "notification_migration";
+                await notifications.Database.MigrateAsync();
+            }
+            phase = "maintenance_operation";
             if (command == "seed")
             {
                 var imported = await SalesImport.ImportStagingSynthetic(await File.ReadAllBytesAsync("/app/fixtures/sales.synthetic.json"), config);
@@ -75,7 +87,12 @@ public static class DeploymentCli
             var storage = command.StartsWith("storage-", StringComparison.Ordinal) ? await DeploymentStorageProof.Run(config, command, productionLoopback) : null;
             Console.WriteLine(JsonSerializer.Serialize(new { status = "PASS", command, coreMigrations = (await core.Database.GetAppliedMigrationsAsync()).Count(), salesMigrations = (await sales.Database.GetAppliedMigrationsAsync()).Count(), notificationMigrations = (await notifications.Database.GetAppliedMigrationsAsync()).Count(), customers = await sales.Customers.CountAsync(), opportunities = await sales.Opportunities.CountAsync(), users = await core.Users.CountAsync(), storage })); return 0;
         }
-        catch { Console.Error.WriteLine("Deployment migration refused or failed; private details suppressed."); return 2; }
+        catch (Exception error)
+        {
+            var postgres = error as PostgresException ?? error.InnerException as PostgresException;
+            Console.Error.WriteLine($"Deployment migration refused or failed; private details suppressed. Phase={phase} Type={error.GetType().Name}{(postgres is null ? "" : " SqlState=" + postgres.SqlState)}");
+            return 2;
+        }
     }
 
     private static async Task<int> MigrateProcurementUat(IConfiguration config, string environment)
