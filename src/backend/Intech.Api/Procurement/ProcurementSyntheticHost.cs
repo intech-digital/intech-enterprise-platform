@@ -1,7 +1,9 @@
+using System.Reflection;
 using System.Security.Claims;
 using Intech.BuildingBlocks;
 using Intech.Procurement.Persistence;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 
 namespace Intech.Api.Procurement;
@@ -10,18 +12,30 @@ internal static class ProcurementSyntheticHost
 {
     internal static bool IsSyntheticTarget(string? connectionString) => ProcurementSyntheticTarget.Matches(connectionString);
 
-    internal static async Task<bool> HasUatSchema(IServiceProvider services, string? instance)
+    internal static async Task<bool> HasUatSchema(string? connectionString, string? instance)
     {
         try
         {
-            await using var scope = services.CreateAsyncScope();
-            var database = scope.ServiceProvider.GetRequiredService<ProcurementDbContext>().Database;
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await database.OpenConnectionAsync(deadline.Token);
-            if (!await ProcurementUatTarget.HasReceipt((NpgsqlConnection)database.GetDbConnection(), instance, deadline.Token))
-                return false;
-            var applied = await database.GetAppliedMigrationsAsync(deadline.Token);
-            return applied.SequenceEqual(database.GetMigrations(), StringComparer.Ordinal);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync(deadline.Token);
+            if (!await ProcurementUatTarget.HasReceipt(connection, instance, deadline.Token)) return false;
+            var expected = typeof(ProcurementDbContext).Assembly.GetTypes()
+                .Where(type => type.GetCustomAttribute<DbContextAttribute>()?.ContextType == typeof(ProcurementDbContext))
+                .Select(type => type.GetCustomAttribute<MigrationAttribute>()?.Id).OfType<string>()
+                .Order(StringComparer.Ordinal).ToArray();
+            if (expected.Length == 0) return false;
+
+            const string history = $"SELECT \"MigrationId\" FROM {ProcurementDbContext.Schema}.\"{ProcurementDbContext.HistoryTable}\"";
+            await using var command = new NpgsqlCommand(history, connection) { CommandTimeout = 5 };
+            await using var reader = await command.ExecuteReaderAsync(deadline.Token);
+            var applied = new List<string>(expected.Length);
+            while (await reader.ReadAsync(deadline.Token))
+            {
+                if (applied.Count == expected.Length) return false;
+                applied.Add(reader.GetString(0));
+            }
+            return applied.Order(StringComparer.Ordinal).SequenceEqual(expected, StringComparer.Ordinal);
         }
         catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or OperationCanceledException)
         {

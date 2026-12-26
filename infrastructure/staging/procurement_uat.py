@@ -1,6 +1,7 @@
 """Provision and verify the isolated PostgreSQL slot for Procurement Staging UAT."""
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ import time
 import traceback
 
 from configure import certificate_authority, machine_hash, openssl, require, tls, write
-from manage import inspect
+from manage import inspect, preservation_value
 
 
 ROOT = Path('/opt/intech-enterprise-platform')
@@ -46,8 +47,8 @@ def inventory():
 
 
 def preserved(rows):
-    return {row['id']: {key: row[key] for key in ('project', 'image', 'state', 'health', 'restartCount',
-                                                  'startedAt', 'ports', 'networks', 'limits')}
+    return {row['id']: {key: preservation_value(key, row[key]) for key in ('project', 'image', 'state', 'health', 'restartCount',
+                                                                          'startedAt', 'ports', 'networks', 'limits', 'mounts')}
             for row in rows if row['project'] != PROJECT}
 
 
@@ -235,11 +236,12 @@ def receive(name, checksum, max_size):
     return target
 
 
-def load_images(revision, checksum, maintenance_only=False):
-    bundle = 'maintenance' if maintenance_only else 'images'
+def load_images(revision, checksum, component=None):
+    require(component in (None, 'maintenance', 'api'))
+    bundle = component or 'images'
     target = receive(f'procurement-uat-{bundle}-{revision[:12]}.tar', checksum, 2 * 1024**3)
     docker('load', '--input', str(target), timeout=180)
-    components = ('maintenance',) if maintenance_only else COMPONENTS
+    components = (component,) if component else COMPONENTS
     ids = {component: image_id(component, revision) for component in components}
     write(UAT / 'evidence' / ('images-' + revision[:12] + '.json'), json.dumps(ids))
     return {'imagesLoadedAndVerified': len(ids)}
@@ -327,17 +329,38 @@ def backup_restore():
     for table in HISTORY:
         query = f'SELECT "MigrationId" FROM {table} ORDER BY "MigrationId";'
         require(psql(database, query) == psql(proof, query) != '')
-    tables = ('identity.users', 'organization.companies', 'procurement.projects', 'procurement.suppliers', 'procurement.proposals')
+    tables = ('identity.users', 'identity.credentials', 'organization.companies', 'procurement.projects',
+              'procurement.suppliers', 'procurement.proposals', 'procurement.module_access', 'procurement.project_action_grants')
     for table in tables:
         query = f'SELECT count(*) FROM {table};'
         require(psql(database, query) == psql(proof, query))
     return {'encryptedBackupBytes': len(ciphertext), 'restoredMigrationHistories': len(HISTORY), 'comparedTables': len(tables)}
 
 
-def api_smoke(revision):
+def compare_identities(rows):
+    verify()
+    _, database = identity()
+    existing = next(row for row in rows if row['project'] == 'intech-staging' and row['service'] == 'intech-postgres')
+    require(re.fullmatch('[a-f0-9]{32}', existing['instance']))
+    staging_database = 'intech_staging_' + existing['instance']
+    statement = '''BEGIN READ ONLY;
+    SELECT encode(sha256(convert_to("NormalizedUsername",'UTF8')),'hex') FROM identity.users;
+    COMMIT;'''
+    args = ('psql', '-XwqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'intech_owner')
+    identifiers = []
+    for container, target in ((existing['id'], staging_database), (DATABASE_CONTAINER, database)):
+        records = docker('exec', '-i', container, *args, '-d', target, data=statement.encode()).decode().splitlines()
+        require(all(re.fullmatch('[a-f0-9]{64}', record) for record in records))
+        require(len(set(records)) == len(records))
+        identifiers.append(set(records))
+    return {'existingStagingAccounts': len(identifiers[0]), 'uatAccounts': len(identifiers[1]),
+            'overlappingUsernames': len(identifiers[0] & identifiers[1])}
+
+
+def api_smoke(revision, web_revision):
     verify()
     instance, database = identity()
-    web = image_id('web', revision)
+    web = image_id('web', web_revision)
     api = image_id('api', revision)
     labels = ('--label', 'com.docker.compose.project=' + PROJECT, '--label', 'com.intech.instance=' + instance)
     bounds = ('--network', NETWORK, *labels, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
@@ -377,13 +400,18 @@ def api_smoke(revision):
                 break
             running = docker('inspect', '--format', '{{.State.Running}}', api_id).decode().strip()
             if running != 'true':
-                output = docker('logs', '--tail', '25', api_id).decode(errors='replace')
+                log = subprocess.run(['docker', 'logs', '--tail', '25', api_id], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, timeout=10, check=True)
+                output = log.stdout.decode(errors='replace')
                 outcome = docker('inspect', '--format', '{{.State.ExitCode}} {{.State.OOMKilled}}', api_id).decode().strip()
                 failure = re.search(r'Unhandled exception\. ([A-Za-z0-9_.]+):', output)
-                print(json.dumps({'apiExit': outcome, 'errorType': failure.group(1) if failure else None}))
+                print(json.dumps({'apiExit': outcome, 'errorType': failure.group(1) if failure else None,
+                                  'diagnosticLines': len(output.splitlines())}))
                 for marker in ('Deployment security configuration is incomplete or unsafe', 'Procurement access requires a verified target',
+                               'Procurement UAT database receipt or schema could not be verified',
                                'Data Protection certificate unavailable', 'reporting', 'notification', 'UnauthorizedAccessException',
-                               'AddressInUseException', 'Permission denied', 'Read-only file system', 'Failed to create CoreCLR'):
+                               'AddressInUseException', 'Permission denied', 'Read-only file system', 'Failed to create CoreCLR',
+                               'Unsupported private configuration source', 'FileNotFoundException', 'CryptographicException'):
                     if marker.lower() in output.lower():
                         print(json.dumps({'startupFailure': marker}))
                 raise RuntimeError('uat_api_stopped_during_startup')
@@ -406,9 +434,7 @@ def api_smoke(revision):
                         docker('rm', container)
 
 
-def main():
-    os.umask(0o077)
-    action = sys.argv[1]
+def run_action(action):
     initial = inventory()
     postgres = project_state(initial)
     if action == 'prepare':
@@ -421,19 +447,23 @@ def main():
         result = verify()
     elif action == 'certificate':
         result = transfer_certificate()
-    elif action in ('load-images', 'load-maintenance', 'migrate', 'import', 'import-identity', 'api-smoke'):
+    elif action in ('load-images', 'load-maintenance', 'load-api', 'migrate', 'import', 'import-identity', 'api-smoke'):
         revision = sys.argv[2]
         require(re.fullmatch('[a-f0-9]{40}', revision))
-        if action in ('load-images', 'load-maintenance'):
-            result = load_images(revision, sys.argv[3], maintenance_only=action == 'load-maintenance')
+        if action in ('load-images', 'load-maintenance', 'load-api'):
+            result = load_images(revision, sys.argv[3], {'load-maintenance': 'maintenance', 'load-api': 'api'}.get(action))
         elif action == 'migrate':
             result = migrate(revision)
         elif action == 'api-smoke':
-            result = api_smoke(revision)
+            web_revision = sys.argv[3] if len(sys.argv) == 4 else revision
+            require(re.fullmatch('[a-f0-9]{40}', web_revision))
+            result = api_smoke(revision, web_revision)
         else:
             result = import_snapshot(revision, sys.argv[3], sys.argv[4], identity_import=action == 'import-identity')
     elif action == 'backup-restore':
         result = backup_restore()
+    elif action == 'compare-identities':
+        result = compare_identities(initial)
     else:
         raise RuntimeError('unknown_operation')
     baseline = preserved(initial)
@@ -441,6 +471,20 @@ def main():
     result.update(status='PASS', operation=action, preservedContainers=len(baseline))
     write(UAT / 'evidence' / (action + '-' + secrets.token_hex(8) + '.json'), json.dumps(result))
     print(json.dumps(result))
+
+
+def main():
+    os.umask(0o077)
+    action = sys.argv[1]
+    if action == 'prepare':
+        run_action(action)
+        return
+    identity()
+    lock = UAT / 'operation.lock'
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'a') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_action(action)
 
 
 if __name__ == '__main__':
