@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
+using Intech.Procurement;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.AspNetCore.Antiforgery;
@@ -17,7 +18,7 @@ public static class CoreAuthEndpoints
 {
     private static readonly CoreUser Dummy = new();
     private static readonly string DummyHash = Passwords.Hash(Dummy, Guid.NewGuid().ToString("N"));
-    public static void MapCoreAuth(this WebApplication app)
+    public static void MapCoreAuth(this WebApplication app, bool enforceProcurementIsolation, bool procurementEnabled)
     {
         var retainImportedPasswords = ProcurementUatTarget.Matches(app.Configuration, app.Environment.EnvironmentName) &&
             app.Configuration.GetValue<bool>("Procurement:IntegratedStaging");
@@ -53,9 +54,15 @@ public static class CoreAuthEndpoints
             await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)), new AuthenticationProperties { ExpiresUtc = session.ExpiresAt, IsPersistent = false });
             return Results.Ok(UserView(user));
         }).AllowAnonymous().RequireRateLimiting("login");
-        auth.MapGet("/me", async (FoundationDbContext db, HttpContext ctx) => {
+        auth.MapGet("/me", async (FoundationDbContext db, ProcurementAccess procurement, HttpContext ctx, CancellationToken ct) => {
             var u = await Current(db, ctx); var grants = await db.Memberships.Where(m => m.UserId == u.Id).ToArrayAsync();
-            return Results.Ok(new { user = UserView(u), memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }) });
+            var ready = u.Active && !u.MustChangePassword;
+            var moduleAccess = new
+            {
+                Sales = ready && (!enforceProcurementIsolation || !await procurement.IsProcurementOnly(u.Id, ct)),
+                Procurement = ready && procurementEnabled && await procurement.HasModule(ctx.User, ct)
+            };
+            return Results.Ok(new { user = UserView(u), memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }), moduleAccess });
         }).RequireAuthorization();
         auth.MapPost("/logout", async (FoundationDbContext db, Intech.Notifications.NotificationDevices devices, HttpContext ctx) => {
             var sid = Guid.Parse(ctx.User.FindFirstValue("sid")!); var s = await db.Sessions.SingleAsync(s => s.Id == sid);

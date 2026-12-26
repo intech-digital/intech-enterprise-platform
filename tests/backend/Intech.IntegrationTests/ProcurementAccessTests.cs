@@ -54,9 +54,30 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
 
         var user = await scenario.AddUser();
         using var client = await scenario.Login(user);
+        var salesOnly = (await client.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("moduleAccess");
+        Assert.True(salesOnly.GetProperty("sales").GetBoolean());
+        Assert.False(salesOnly.GetProperty("procurement").GetBoolean());
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/procurement/projects")).StatusCode);
         await scenario.Grant(user, scenario.Project, ProcurementAction.ProjectRead);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/procurement/projects")).StatusCode);
+        var both = (await client.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("moduleAccess");
+        Assert.True(both.GetProperty("sales").GetBoolean());
+        Assert.True(both.GetProperty("procurement").GetBoolean());
+
+        var procurementOnlyUser = await scenario.AddUser();
+        var enrollment = new ProcurementEnrollment { UserId = procurementOnlyUser.Id, ProcurementOnly = true,
+            GrantedBy = ProcurementEnrollment.LegacyImportIssuer, GrantedAt = DateTimeOffset.UtcNow };
+        scenario.Db.Add(enrollment);
+        await scenario.Db.SaveChangesAsync();
+        using var procurementOnlyClient = await scenario.Login(procurementOnlyUser);
+        var procurementOnly = (await procurementOnlyClient.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("moduleAccess");
+        Assert.False(procurementOnly.GetProperty("sales").GetBoolean());
+        Assert.True(procurementOnly.GetProperty("procurement").GetBoolean());
+        enrollment.Revoke(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        await scenario.Db.SaveChangesAsync();
+        var neither = (await procurementOnlyClient.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("moduleAccess");
+        Assert.False(neither.GetProperty("sales").GetBoolean());
+        Assert.False(neither.GetProperty("procurement").GetBoolean());
 
         user.SessionVersion++;
         await scenario.Core.SaveChangesAsync();

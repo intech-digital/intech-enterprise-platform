@@ -1,6 +1,6 @@
 export interface User { id: string; username: string; displayName: string; role: string; active: boolean; mustChangePassword: boolean; version: number }
 export interface Grant { companyId: string; businessUnitId: string | null }
-export interface Session { user: User; memberships: Grant[] }
+export interface Session { user: User; memberships: Grant[]; moduleAccess?: { sales: boolean; procurement: boolean } }
 export interface Company { id: string; code: string; name: string; active: boolean; version: number }
 export interface Unit extends Company { companyId: string; line: string; location: string }
 export interface Audit { id: string; action: string; resourceType: string; resourceId: string; at: string; outcome: string; correlationId: string }

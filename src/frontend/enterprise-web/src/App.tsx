@@ -3,7 +3,6 @@ import { Link as RouterLink } from 'react-router-dom';
 import { CoreError } from './core-api';
 import { useSession } from './session';
 import { WorkspaceIcon } from './WorkspaceIcon';
-import { useWorkspace } from './procurement/api';
 export { Layout } from './Shell';
 
 const modules = [
@@ -12,10 +11,10 @@ const modules = [
 
 export function Home() {
   const session = useSession();
-  const procurement = useWorkspace();
+  const access = session.data?.moduleAccess;
   const availableModules = [
-    ...(!procurement.data?.procurementOnly ? modules : []),
-    ...(procurement.data ? [{ title: 'Kiểm soát mua hàng', description: 'Công trình, định mức, đề xuất, giao nhận và công nợ.', to: '/procurement', icon: 'data' as const }] : []),
+    ...(access?.sales ? modules : []),
+    ...(access?.procurement ? [{ title: 'Kiểm soát mua hàng', description: 'Công trình, định mức, đề xuất, giao nhận và công nợ.', to: '/procurement', icon: 'data' as const }] : []),
   ];
   const user = session.data?.user;
   const destination = user?.mustChangePassword ? '/password' : '/login';
@@ -46,8 +45,9 @@ export function Home() {
     {sessionUnavailable && <Alert severity="warning" action={<Button color="inherit" onClick={() => { void session.refetch(); }}>Thử lại</Button>}>
       Chưa xác minh được phiên đăng nhập. Bạn có thể thử lại hoặc đăng nhập lại.
     </Alert>}
-    <Box component="section" aria-labelledby="modules-title">
+    {user && !user.mustChangePassword && <Box component="section" aria-labelledby="modules-title">
       <Typography id="modules-title" component="h2" variant="h5" mb={1.5}>Phân hệ nghiệp vụ</Typography>
+      {availableModules.length === 0 && <Alert severity="info">Tài khoản chưa được cấp quyền vào phân hệ nghiệp vụ.</Alert>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(auto-fill, minmax(295px, 1fr))' }, gap: 2 }}>
         {availableModules.map(module => <ButtonBase key={module.to} component={RouterLink} to={user?.mustChangePassword ? destination : module.to}
           sx={{ display: 'block', textAlign: 'left', borderRadius: 2, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 3 },
@@ -64,6 +64,6 @@ export function Home() {
           </Paper>
         </ButtonBase>)}
       </Box>
-    </Box>
+    </Box>}
   </Stack>;
 }

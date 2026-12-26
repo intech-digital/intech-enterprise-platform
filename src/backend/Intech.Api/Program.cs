@@ -133,7 +133,8 @@ if (app.Configuration.GetValue<bool>("Procurement:NotificationsEnabled") && (!pr
     throw new InvalidOperationException("Procurement notifications require a verified synthetic Test or Demo target.");
 if (procurementEnabled && !procurementTest && !procurementDemo && !procurementUat)
     throw new InvalidOperationException("Procurement access requires a verified target with the applicable deployment profile.");
-if (procurementTarget || procurementDemo || procurementUat)
+var enforceProcurementIsolation = procurementTarget || procurementDemo || procurementUat;
+if (enforceProcurementIsolation)
     app.UseProcurementIsolation();
 if (procurementEnabled)
     app.MapProcurement();
@@ -157,7 +158,7 @@ app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken 
     }
     catch { return Results.Json(new { status = "Unhealthy", postgres = "DependencyUnavailable", redis = "DependencyUnavailable" }, statusCode: 503); }
 });
-app.MapCoreAuth();
+app.MapCoreAuth(enforceProcurementIsolation, procurementEnabled);
 app.MapCoreAdmin();
 app.MapCoreStorage();
 app.MapSales();

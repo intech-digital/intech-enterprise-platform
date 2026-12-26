@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link as RouterLink, NavLink, Outlet, useLocation, useNavigation } from 'react-router-dom';
-import { Box, Button, Chip, Drawer, Link, List, ListItemButton, ListItemText, Stack, SvgIcon, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Drawer, Link, List, ListItemButton, ListItemText, Stack, SvgIcon, Typography } from '@mui/material';
 import LoadingState from './LoadingState';
 import NotificationEntry from './notifications/NotificationEntry';
 import { queryString, useSalesQuery } from './sales/api';
@@ -62,8 +62,12 @@ export function Layout() {
   const publicHome = location.pathname === '/' && !user;
   const admin = user?.role === 'admin' || user?.role === 'director';
   const salesPage = location.pathname === '/sales' || location.pathname.startsWith('/sales/');
-  const canUseSales = !!user && !user.mustChangePassword && salesPage && !procurement.data?.procurementOnly;
-  const canUseProcurement = !!procurement.data && (location.pathname === '/procurement' || location.pathname.startsWith('/procurement/'));
+  const procurementPath = location.pathname === '/procurement' || location.pathname.startsWith('/procurement/');
+  const moduleAccess = session.data?.moduleAccess;
+  const canUseSales = salesPage && moduleAccess?.sales === true;
+  const canUseProcurement = procurementPath && moduleAccess?.procurement === true && !!procurement.data;
+  const deniedModule = user && !user.mustChangePassword &&
+    ((salesPage && moduleAccess?.sales !== true) || (procurementPath && moduleAccess?.procurement !== true));
   const hasSidebar = canUseSales || canUseProcurement;
   const procurementGroups = procurementMenu(procurement.data, admin);
   const procurementParams = new URLSearchParams(location.search);
@@ -185,7 +189,11 @@ export function Layout() {
           </Typography>}
           {canUseSales && supportsSalesScope(location.pathname) && <SalesScope onlySales={location.pathname === '/sales/targets'}/>}
           <Stack direction="row" alignItems="center" justifyContent="flex-end" flexWrap="wrap" gap={.75} sx={{ ml: 'auto', minWidth: 0 }}>
-            {user && !user.mustChangePassword && (!procurement.data?.procurementOnly || procurement.data.notificationsEnabled) && <NotificationEntry/>}
+            {user && !user.mustChangePassword && (moduleAccess?.sales || procurement.data?.notificationsEnabled) && <NotificationEntry/>}
+            {moduleAccess?.sales && moduleAccess.procurement && (salesPage || procurementPath) &&
+              <Button component={RouterLink} to={salesPage ? '/procurement' : '/sales'} size="small">
+                {salesPage ? 'Kiểm soát mua hàng' : 'Quản lý kinh doanh'}
+              </Button>}
             {profile && (!publicHome || demoProfiles.includes(profile)) && <Chip label={demoProfiles.includes(profile) ? profile.toUpperCase() + ' · Dữ liệu giả lập' : profile.toUpperCase()} size="small" variant="outlined"/>}
             {roleName && <Chip label={roleName} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.main', fontWeight: 600 }}/>}
             {hasAssistant && <Button variant="outlined" aria-expanded={assistantOpen} aria-controls={assistantOpen ? 'intech-assistant' : undefined}
@@ -206,7 +214,7 @@ export function Layout() {
         pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: approvalInbox ? 'none' : canUseProcurement ? 1920 : 1500,
         width: '100%', mx: 'auto', minWidth: 0, ...(approvalInbox && {
           display: { lg: 'flex' }, flexDirection: 'column', flex: 1, minHeight: 0, overflowY: { lg: 'auto' },
-        }) }}><Outlet/></Box>
+        }) }}>{deniedModule ? <Alert severity="error">Tài khoản chưa được cấp quyền vào phân hệ này.</Alert> : <Outlet/>}</Box>
     </Box>
     {assistantOpen && <Suspense fallback={<Box sx={{ position: 'fixed', top: 76, right: 16, zIndex: 12, px: 2, bgcolor: 'background.paper',
       border: '1px solid', borderColor: 'divider', borderRadius: 2, boxShadow: 3 }}><LoadingState compact label="Đang mở Trợ lý"/></Box>}>
