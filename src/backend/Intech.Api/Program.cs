@@ -171,10 +171,15 @@ app.MapSalesSnapshot();
 app.MapSalesDrafts();
 app.MapSalesReporting();
 app.MapNotifications();
-app.MapGet("/api/environment", () => Results.Ok(new { profile = app.Environment.EnvironmentName switch
+var legacyTestData = procurementUat && app.Configuration.GetValue<bool>("Procurement:IntegratedStaging");
+app.MapGet("/api/environment", () => Results.Ok(new
 {
-    "Demo" => "Demo", "Test" => "Test", "Staging" => "Staging", "Production" => "Production", "Packaging" => "Packaging", _ => "Local"
-} }));
+    profile = app.Environment.EnvironmentName switch
+    {
+        "Demo" => "Demo", "Test" => "Test", "Staging" => "Staging", "Production" => "Production", "Packaging" => "Packaging", _ => "Local"
+    },
+    legacyTestData
+}));
 if (args.Contains("--core-test-host")) await CoreTestHost.Prepare(app, args[Array.IndexOf(args, "--core-test-host") + 1]);
 // Explicit CLI operations only; no automatic migrations and no HTTP bootstrap route.
 if (args.Contains("--core-migrate") || args.Contains("--core-bootstrap"))

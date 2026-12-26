@@ -14,6 +14,8 @@ public sealed record ResetInput(string Password);
 
 public static class CoreAdminEndpoints
 {
+    internal const string ArchivedAccount = "identity.account_archived";
+
     public static void MapCoreAdmin(this WebApplication app)
     {
         var core = app.MapGroup("/api/core").RequireAuthorization();
@@ -60,10 +62,10 @@ public static class CoreAdminEndpoints
         }).RequireAuthorization("Admin");
         core.MapGet("/users", async (FoundationDbContext db, HttpContext ctx) => {
             var a = await Current(db, ctx); var grants = await Grants(db, a.Id); var memberships = await db.Memberships.ToArrayAsync();
-            return Results.Ok((await db.Users.OrderBy(u => u.Username).ToArrayAsync()).Where(u => VisibleUser(a, u, grants, memberships.Where(m => m.UserId == u.Id))).Select(UserView));
+            return Results.Ok((await Directory(db).OrderBy(u => u.Username).ToArrayAsync()).Where(u => VisibleUser(a, u, grants, memberships.Where(m => m.UserId == u.Id))).Select(UserView));
         }).RequireAuthorization("Admin");
         core.MapGet("/users/{id:guid}", async (Guid id, FoundationDbContext db, HttpContext ctx) => {
-            var a = await Current(db, ctx); var u = await db.Users.FindAsync(id) ?? throw new CoreFault(404, "Không tìm thấy tài khoản"); var grants = await db.Memberships.Where(m => m.UserId == id).ToArrayAsync();
+            var a = await Current(db, ctx); var u = await DirectoryAccount(db, id); var grants = await db.Memberships.Where(m => m.UserId == id).ToArrayAsync();
             Demand(VisibleUser(a, u, await Grants(db, a.Id), grants)); return Results.Ok(new { user = UserView(u), memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }) });
         }).RequireAuthorization("Admin");
         core.MapPost("/users", async (UserInput input, FoundationDbContext db, HttpContext ctx) => {
@@ -75,7 +77,7 @@ public static class CoreAdminEndpoints
             Audit(db, ctx, "user_created", "user", u.Id, company: input.Memberships.FirstOrDefault()?.CompanyId); await db.SaveChangesAsync(); return Results.Ok(UserView(u));
         }).RequireAuthorization("Admin");
         core.MapPut("/users/{id:guid}", async (Guid id, UserInput input, FoundationDbContext db, HttpContext ctx) => {
-            var a = await Current(db, ctx); var u = await db.Users.FindAsync(id) ?? throw new CoreFault(404, "Không tìm thấy tài khoản");
+            var a = await Current(db, ctx); var u = await DirectoryAccount(db, id);
             Demand(CorePolicy.CanManage(a, u)); var old = await db.Memberships.Where(m => m.UserId == id).ToArrayAsync(); Demand(VisibleUser(a, u, await Grants(db, a.Id), old)); Match(ctx, u.Version);
             await ValidateUser(db, a, input); if (input.InitialPassword is not null) throw new CoreFault(400, "Dùng quy trình đặt lại mật khẩu riêng");
             await using var tx = await db.Database.BeginTransactionAsync();
@@ -85,7 +87,7 @@ public static class CoreAdminEndpoints
             Audit(db, ctx, "user_updated", "user", id, company: input.Memberships.FirstOrDefault()?.CompanyId); await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(UserView(u));
         }).RequireAuthorization("Admin");
         core.MapPost("/users/{id:guid}/reset-password", async (Guid id, ResetInput input, FoundationDbContext db, HttpContext ctx) => {
-            var a = await Current(db, ctx); var u = await db.Users.FindAsync(id) ?? throw new CoreFault(404, "Không tìm thấy tài khoản");
+            var a = await Current(db, ctx); var u = await DirectoryAccount(db, id);
             Demand(CorePolicy.CanManage(a, u) && VisibleUser(a, u, await Grants(db, a.Id), await Grants(db, id))); Match(ctx, u.Version);
             if (!Passwords.ValidNew(input.Password)) throw new CoreFault(400, "Mật khẩu ban đầu phải có 12–128 ký tự");
             var credential = await db.Credentials.SingleOrDefaultAsync(c => c.UserId == id);
@@ -106,6 +108,14 @@ public static class CoreAdminEndpoints
             return Results.Ok(await db.AuditEvents.Where(e => a.Role == "director" || (e.CompanyId != null && ids.Contains(e.CompanyId.Value))).OrderByDescending(e => e.At).Take(200).ToArrayAsync());
         }).RequireAuthorization("Admin");
     }
+    // Archived identities retain their keys for historical references and cannot be reactivated through account management.
+    internal static IQueryable<CoreUser> Directory(FoundationDbContext db) => db.Users.Where(user =>
+        !db.AuditEvents.Any(entry => entry.ResourceId == user.Id && entry.ResourceType == "user" &&
+            entry.Action == ArchivedAccount && entry.Outcome == "success"));
+
+    private static async Task<CoreUser> DirectoryAccount(FoundationDbContext db, Guid id) =>
+        await Directory(db).SingleOrDefaultAsync(user => user.Id == id) ?? throw new CoreFault(404, "Không tìm thấy tài khoản");
+
     public static void Demand(bool allowed) { if (!allowed) throw new CoreFault(403, "Không có quyền thực hiện thao tác này"); }
     public static void Match(HttpContext ctx, long version)
     {

@@ -92,9 +92,10 @@ export function Layout() {
   const roleName = user && ({ director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Sale', viewer: 'Chỉ xem' }[user.role] || user.role);
   const environment = useQuery({ queryKey: ['environment'], queryFn: async () => {
     const response = await fetch('/api/environment');
-    return response.ok ? await response.json() as { profile: string } : { profile: 'Local' };
+    return response.ok ? await response.json() as { profile: string; legacyTestData?: boolean } : { profile: 'Local' };
   }, retry: false });
   const profile = environment.data?.profile;
+  const environmentSuffix = environment.data?.legacyTestData ? ' · Dữ liệu Legacy kiểm thử' : ' · Dữ liệu giả lập';
   const params = new URLSearchParams(scopeSearch);
   const scope = { companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') };
   const overdue = useSalesQuery<{ total: number }>(['dashboard-actions', 'over', scope], '/actions' + queryString({ ...scope, kind: 'over', size: 6 }), canUseSales);
@@ -194,7 +195,7 @@ export function Layout() {
               <Button component={RouterLink} to={salesPage ? '/procurement' : '/sales'} size="small">
                 {salesPage ? 'Kiểm soát mua hàng' : 'Quản lý kinh doanh'}
               </Button>}
-            {profile && (!publicHome || demoProfiles.includes(profile)) && <Chip label={demoProfiles.includes(profile) ? profile.toUpperCase() + ' · Dữ liệu giả lập' : profile.toUpperCase()} size="small" variant="outlined"/>}
+            {profile && (!publicHome || demoProfiles.includes(profile)) && <Chip label={profile.toUpperCase() + (demoProfiles.includes(profile) ? environmentSuffix : '')} size="small" variant="outlined"/>}
             {roleName && <Chip label={roleName} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.main', fontWeight: 600 }}/>}
             {hasAssistant && <Button variant="outlined" aria-expanded={assistantOpen} aria-controls={assistantOpen ? 'intech-assistant' : undefined}
               onClick={event => toggleAssistant(event.currentTarget)} sx={{ gap: .75 }}>

@@ -96,6 +96,32 @@ public sealed class CorePlatformTests(CoreFixture f) : IClassFixture<CoreFixture
         Assert.Equal(HttpStatusCode.OK, (await admin.SendAsync(deactivate)).StatusCode); Assert.Equal(HttpStatusCode.Unauthorized, (await logged.GetAsync("/api/auth/me")).StatusCode);
     }
     [Fact]
+    public async Task Archived_accounts_retain_history_and_are_excluded_from_management()
+    {
+        var archived = await f.User(active: false);
+        var inactive = await f.User(active: false);
+        await using (var db = f.Db())
+        {
+            db.Credentials.Remove(await db.Credentials.SingleAsync(row => row.UserId == archived.Id));
+            db.AuditEvents.Add(new AuditEvent { Action = "identity.account_archived", ResourceType = "user", ResourceId = archived.Id });
+            await db.SaveChangesAsync();
+        }
+
+        using var director = await f.Client("fixture-director", f.Changed);
+        var directory = await director.GetFromJsonAsync<JsonElement[]>("/api/core/users");
+        Assert.DoesNotContain(directory!, row => row.GetProperty("id").GetGuid() == archived.Id);
+        Assert.Contains(directory!, row => row.GetProperty("id").GetGuid() == inactive.Id);
+        using var archivedDetail = await director.GetAsync($"/api/core/users/{archived.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, archivedDetail.StatusCode);
+        using var reset = await director.PostAsJsonAsync($"/api/core/users/{archived.Id}/reset-password", new { password = f.Changed });
+        Assert.Equal(HttpStatusCode.NotFound, reset.StatusCode);
+
+        await using var history = f.Db();
+        Assert.True(await history.Users.AnyAsync(row => row.Id == archived.Id && !row.Active));
+        Assert.True(await history.AuditEvents.AnyAsync(row => row.ResourceId == archived.Id));
+    }
+
+    [Fact]
     public async Task Concurrent_bootstrap_creates_exactly_one_user_without_resetting_existing_databases()
     {
         var name = "intech_test_" + Guid.NewGuid().ToString("N"); var connection = new Npgsql.NpgsqlConnectionStringBuilder(f.Pg.GetConnectionString());
