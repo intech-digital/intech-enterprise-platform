@@ -16,6 +16,11 @@ interface PaymentDetail { id: string; version: number; businessNumber: string; l
   steps: { roundId: string; position: number; roleSnapshot: string; outcome: string | null; reason: string | null }[] }
 interface Entry { id: string; amount: number; kind: string; paidOn: string; reversesEntryId: string | null }
 interface Ledger { total: number; totalPaid: number; outstanding: number; due: string | null; dueVersion: number; status: string; items: Entry[] }
+interface LegacyRequest { id: string; businessNumber: string; supplier: string; kind: string; requestedOn: string | null;
+  amount: number | null; recorded: boolean }
+interface LegacyRequestDetail extends LegacyRequest { requester: string | null; createdAt: string;
+  lines: { position: number; projectId: string; evaluationRevisionId: string; number: string; amount: number | null; before: number | null; ledgerVerified: boolean }[];
+  steps: { position: number; person: string | null; state: string; at: string | null }[] }
 const kinds = [choice('tam-ung', 'Tạm ứng'), choice('thanh-toan', 'Thanh toán')];
 
 export default function Payments() {
@@ -28,6 +33,8 @@ export default function Payments() {
   const [ledger, chooseLedger] = useState<Order | null>(null);
   const [supplierId, setSupplier] = useState('');
   const [grouped, setGrouped] = useState(false);
+  const [legacyOffset, setLegacyOffset] = useState(0);
+  const [legacyId, setLegacyId] = useState('');
   const requestId = params.get('request');
   const canReport = (project ? [project] : projects).some(item => ['payment.read', 'price.read', 'report.read'].every(action => permits(item, action, true)));
   const canExport = (project ? [project] : projects).some(item => permits(item, 'report.export', true) && permits(item, 'payment.read', true));
@@ -37,6 +44,9 @@ export default function Payments() {
   const report = useProcurement<PayControl>(canReport ? '/reports/payment-control' + query({ ...scope, status, search, offset, supplierId }) : null);
   const payable = useProcurement<PayControl>(create && canCreate ? '/reports/payment-control' + query({ ...scope, status: 'open', limit: 100 }) : null);
   const requests = useProcurement<Page<PaymentRequest>>('/payment-requests' + query(scope));
+  const canReadRequests = (project ? [project] : projects).some(row => permits(row, 'payment.read', true));
+  const legacy = useProcurement<Page<LegacyRequest>>(canReadRequests ? '/legacy-payment-requests' + query({ ...scope, offset: legacyOffset }) : null);
+  const legacyDetail = useProcurement<LegacyRequestDetail>(legacyId ? '/legacy-payment-requests/' + legacyId : null);
   const byId = new Map(projects.map(item => [item.id, item]));
   function open(id: string) {
     const next = new URLSearchParams(params);
@@ -97,6 +107,28 @@ export default function Payments() {
         render={row => [row.businessNumber, date(row.requestedOn), row.posted ? 'Đã ghi chi' : 'Chưa ghi chi',
           <DetailButton key="request" onClick={() => open(row.revisionId)}>Xem phiếu</DetailButton>]}/>}
     </Section>
+    {canReadRequests && <Section title="Đề nghị thanh toán từ Legacy">
+      <Pending loading={legacy.isPending} error={legacy.error} retry={() => void legacy.refetch()}/>
+      {legacy.data && <>
+        <Register sticky title="Phiếu thanh toán từ Legacy" rows={legacy.data.items} rowKey={row => row.id}
+          headings={['Số phiếu', 'Nhà cung cấp', 'Ngày dự kiến', 'Số tiền đề nghị', 'Ghi chi']}
+          render={row => [<DetailButton onClick={() => setLegacyId(row.id)}>{row.businessNumber}</DetailButton>,
+            row.supplier, date(row.requestedOn), money(row.amount), row.recorded ? 'Đã đối chiếu sổ chi' : 'Chưa xác minh ghi chi']}/>
+        <Pagination count={legacy.data.count} offset={legacyOffset} change={setLegacyOffset}/>
+      </>}
+    </Section>}
+    <DetailDrawer open={Boolean(legacyId)} close={() => setLegacyId('')} title={legacyDetail.data?.businessNumber ?? 'Chi tiết phiếu Legacy'} wide>
+      {legacyId && <Pending loading={legacyDetail.isPending} error={legacyDetail.error} retry={() => void legacyDetail.refetch()}/>}
+      {legacyDetail.data && <>
+        <Typography>{legacyDetail.data.supplier} · {legacyDetail.data.requester ?? 'Chưa rõ người đề nghị'} · {date(legacyDetail.data.createdAt)}</Typography>
+        <Register title="Khoản đề nghị từ Legacy" rows={legacyDetail.data.lines} rowKey={row => String(row.position)}
+          headings={['Dự án', 'Bảng giá', 'Còn lại lúc lập', 'Số tiền đề nghị', 'Đối chiếu sổ chi']}
+          render={row => [byId.get(row.projectId)?.name, row.number, money(row.before), money(row.amount), row.ledgerVerified ? 'Đã khớp' : 'Chưa xác minh']}/>
+        <Register title="Lịch sử duyệt chi từ Legacy" rows={legacyDetail.data.steps} rowKey={row => String(row.position)}
+          headings={['Người duyệt', 'Ngày', 'Trạng thái']}
+          render={row => [row.person, date(row.at), <Status key="state" value={row.state}/>]}/>
+      </>}
+    </DetailDrawer>
     <DetailDrawer open={Boolean(requestId)} close={() => open('')} title="Chi tiết đề nghị thanh toán" wide printable>
       {requestId && <RequestDetail key={requestId} id={requestId}/>}
     </DetailDrawer>

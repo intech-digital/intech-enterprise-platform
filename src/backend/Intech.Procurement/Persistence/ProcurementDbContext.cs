@@ -57,6 +57,13 @@ public sealed class ProcurementDbContext(DbContextOptions<ProcurementDbContext> 
             table.HasOne<LegacyMaterialCatalogRow>().WithMany().HasForeignKey(row => new { row.SourceRevision, Ordinal = row.CatalogOrdinal })
                 .OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<LegacyPaymentEvidence>(table =>
+        {
+            table.ToTable("legacy_payment_evidence");
+            table.HasKey(row => row.Id);
+            table.HasIndex(row => new { row.SourceRevision, row.Reference }).IsUnique();
+            table.Property(row => row.SourceDetails).HasColumnType("jsonb");
+        });
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)

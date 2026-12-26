@@ -43,3 +43,19 @@ public sealed class LegacyNormCatalogMatch
     public long SourceRevision { get; init; }
     public int CatalogOrdinal { get; init; }
 }
+
+public sealed class LegacyPaymentEvidence
+{
+    public Guid Id { get; init; }
+    public required string BusinessNumber { get; init; }
+    public required string Supplier { get; init; }
+    public required string Kind { get; init; }
+    public required string Reference { get; init; }
+    public required string SourceDetails { get; init; }
+    public required Guid[] ProjectIds { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+    public DateOnly? RequestedOn { get; init; }
+    public decimal Amount { get; init; }
+    public bool Recorded { get; init; }
+    public long SourceRevision { get; init; }
+}

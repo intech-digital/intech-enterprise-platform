@@ -9,6 +9,7 @@ internal static class ProcurementRegisterQueries
 {
     internal static void MapRegisters(this RouteGroupBuilder group)
     {
+        group.MapLegacyPaymentEvidence();
         group.MapGet("/proposals/{id:guid}/evaluations", async (Guid id, HttpContext http, ProcurementAccess access,
             ProcurementDbContext db, int? offset, int? limit, CancellationToken ct) =>
         {

@@ -122,7 +122,8 @@ public sealed class ProcurementFoundationTests(ProcurementFixture fixture) : ICl
             id => Assert.EndsWith("_ProcurementProposalDeliveryContact", id),
             id => Assert.EndsWith("_ProcurementLegacyNormDetails", id),
             id => Assert.EndsWith("_ProcurementLegacyEvidence", id),
-            id => Assert.EndsWith("_ProcurementLegacyMaterialCatalog", id));
+            id => Assert.EndsWith("_ProcurementLegacyMaterialCatalog", id),
+            id => Assert.EndsWith("_ProcurementLegacyPaymentEvidence", id));
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         await using var connection = new NpgsqlConnection(target.ConnectionString);
         await connection.OpenAsync();

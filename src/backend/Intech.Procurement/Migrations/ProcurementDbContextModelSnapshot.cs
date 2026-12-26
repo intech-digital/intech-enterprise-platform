@@ -562,6 +562,60 @@ namespace Intech.Procurement.Migrations
                     b.ToTable("legacy_norm_catalog_matches", "procurement");
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyPaymentEvidence", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("numeric(28,8)");
+
+                    b.Property<string>("BusinessNumber")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<Guid[]>("ProjectIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<bool>("Recorded")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("RequestedOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("SourceDetails")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("SourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Supplier")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SourceRevision", "Reference")
+                        .IsUnique();
+
+                    b.ToTable("legacy_payment_evidence", "procurement");
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.LegacyProposalAttribution", b =>
                 {
                     b.Property<Guid>("ProposalRevisionId")

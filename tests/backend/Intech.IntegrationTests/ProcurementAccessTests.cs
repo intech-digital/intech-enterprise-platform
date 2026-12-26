@@ -104,6 +104,36 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
     }
 
     [Fact]
+    public async Task Legacy_payment_evidence_requires_all_projects_and_separate_price_grants()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var reader = await scenario.AddUser();
+        await scenario.Grant(reader, scenario.Project, ProcurementAction.PaymentRead);
+        var receipt = new LegacyPaymentEvidence { Id = Guid.NewGuid(), BusinessNumber = "SYN-REQ",
+            Supplier = "Synthetic supplier", Kind = "tam-ung", Reference = "synthetic-payment", ProjectIds = [scenario.Project.Id],
+            SourceDetails = """{"Requester":"Synthetic requester","Lines":[],"Steps":[]}""",
+            SourceRevision = 1937, CreatedAt = DateTimeOffset.UtcNow, Amount = 123m };
+        var outside = new LegacyPaymentEvidence { Id = Guid.NewGuid(), BusinessNumber = "SYN-OUT",
+            Supplier = receipt.Supplier, Kind = receipt.Kind, Reference = "synthetic-out",
+            ProjectIds = [scenario.Project.Id, scenario.OtherCompanyProject.Id], SourceDetails = receipt.SourceDetails,
+            SourceRevision = receipt.SourceRevision, CreatedAt = receipt.CreatedAt, Amount = 456m };
+        scenario.Db.AddRange(receipt, outside);
+        await scenario.Db.SaveChangesAsync();
+        using var client = await scenario.Login(reader);
+        var result = await client.GetFromJsonAsync<JsonElement>("/api/procurement/legacy-payment-requests");
+        var visible = Assert.Single(result.GetProperty("items").EnumerateArray());
+        Assert.Equal(receipt.Id, visible.GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, visible.GetProperty("amount").ValueKind);
+        var detail = await client.GetFromJsonAsync<JsonElement>($"/api/procurement/legacy-payment-requests/{receipt.Id}");
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("amount").ValueKind);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.GetAsync($"/api/procurement/legacy-payment-requests/{outside.Id}")).StatusCode);
+        await scenario.Grant(reader, scenario.Project, ProcurementAction.PriceRead);
+        detail = await client.GetFromJsonAsync<JsonElement>($"/api/procurement/legacy-payment-requests/{receipt.Id}");
+        Assert.Equal(receipt.Amount, detail.GetProperty("amount").GetDecimal());
+    }
+
+    [Fact]
     public async Task Imported_password_retention_is_limited_to_staging_scope_and_the_reviewed_enrollment()
     {
         await using var scenario = await Scenario.Create(fixture);
