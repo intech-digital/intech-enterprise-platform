@@ -48,10 +48,7 @@ export function PasswordPage({ procurement = false }: { procurement?: boolean } 
   </Paper>;
 }
 
-const procurementDialog = { '& .MuiDialog-container': { justifyContent: 'flex-end' },
-  '& .MuiDialog-paper': { m: 0, borderRadius: 0, width: { xs: '100%', sm: 620 }, maxWidth: '100%', height: '100%', maxHeight: '100%' } } as const;
-
-export function UsersPage({ procurement = false }: { procurement?: boolean } = {}) {
+export function UsersPage() {
   const cache = useQueryClient(); const session = useSession();
   const users = useQuery({ queryKey: ['users'], queryFn: () => coreApi<User[]>('/api/core/users') });
   const companies = useQuery({ queryKey: ['companies'], queryFn: () => coreApi<Company[]>('/api/core/companies') });
@@ -69,15 +66,9 @@ export function UsersPage({ procurement = false }: { procurement?: boolean } = {
   };
   const save = useMutation({ mutationFn: () => coreApi('/api/core/users' + (editing !== null && editing !== 'new' ? '/' + editing.id : ''), editing === 'new' ? 'POST' : 'PUT', { username, displayName, role, active, memberships: grants, initialPassword: editing === 'new' ? initialPassword : null }, editing !== null && editing !== 'new' ? editing.version : undefined), onSuccess: async () => { setEditing(null); setPassword(''); await cache.invalidateQueries({ queryKey: ['users'] }); } });
   const reset = useMutation({ mutationFn: () => coreApi('/api/core/users/' + (editing !== null && editing !== 'new' ? editing.id : '') + '/reset-password', 'POST', { password: initialPassword }, editing !== null && editing !== 'new' ? editing.version : undefined), onSuccess: async () => { setEditing(null); setPassword(''); await cache.invalidateQueries({ queryKey: ['users'] }); } });
-  return <Stack spacing={3}><Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography component="h1" variant="h4">{procurement ? "Tài khoản nhân viên" : "Quản lý tài khoản"}</Typography><Button variant="contained" onClick={() => { void open('new'); }}>Tạo tài khoản</Button></Box>{users.isPending && <LoadingState label="Đang tải tài khoản"/>}{(users.isError || detailError) && <Alert severity="error">{detailError || errorText(users.error)}</Alert>}
-    {procurement && users.data && <Stack direction="row" flexWrap="wrap" gap={1}>
-      <Chip variant="outlined" label={users.data.length + ' tài khoản trong phạm vi'}/>
-      <Chip variant="outlined" label={users.data.filter(row => row.active).length + ' đang hoạt động'}/>
-      <Chip variant="outlined" label={users.data.filter(row => !row.active).length + ' đã khóa'}/>
-      <Chip variant="outlined" label={users.data.filter(row => row.mustChangePassword).length + ' cần đổi mật khẩu'}/>
-    </Stack>}
+  return <Stack spacing={3}><Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography component="h1" variant="h4">Quản lý tài khoản</Typography><Button variant="contained" onClick={() => { void open('new'); }}>Tạo tài khoản</Button></Box>{users.isPending && <LoadingState label="Đang tải tài khoản"/>}{(users.isError || detailError) && <Alert severity="error">{detailError || errorText(users.error)}</Alert>}
     <Paper variant="outlined" sx={{ p: 2, overflowX: 'auto' }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={procurement ? 2 : 1} mb={2}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1} mb={2}>
         <TextField label="Tìm tài khoản" placeholder="Họ tên hoặc tên đăng nhập" type="search" value={search}
           onChange={e => setSearch(e.target.value)} sx={{ width: { sm: 270 } }}/>
         <TextField select label="Lọc vai trò" value={roleFilter} onChange={e => setRoleFilter(e.target.value)} sx={{ minWidth: 160 }}>
@@ -90,7 +81,7 @@ export function UsersPage({ procurement = false }: { procurement?: boolean } = {
       {visibleUsers?.length === 0 ? <Typography color="text.secondary" py={2}>Không có tài khoản phù hợp.</Typography> :
         <Table aria-label="Danh sách tài khoản"><TableHead><TableRow>{['Tài khoản', 'Họ tên', 'Vai trò', 'Trạng thái', 'Thao tác'].map(x => <TableCell key={x}>{x}</TableCell>)}</TableRow></TableHead><TableBody>{visibleUsers?.map(u => <TableRow key={u.id} onClick={openRecordDetails} sx={recordDetailsStyle}><TableCell>{u.username}</TableCell><TableCell>{u.displayName}</TableCell><TableCell>{roleLabels[u.role] ?? u.role}</TableCell><TableCell><Chip size="small" label={u.active ? 'Hoạt động' : 'Đã khóa'} color={u.active ? 'success' : 'default'} variant="outlined"/>{u.mustChangePassword && <Typography variant="caption" display="block">Cần đổi mật khẩu</Typography>}</TableCell><TableCell><Button data-record-detail disabled={u.id === session.data?.user.id} onClick={() => { void open(u); }} aria-label={'Sửa ' + u.username}>Sửa</Button></TableCell></TableRow>)}</TableBody></Table>}
     </Paper>
-    <Dialog open={editing !== null} onClose={() => setEditing(null)} fullWidth maxWidth="sm" sx={procurement ? procurementDialog : undefined}><DialogTitle>{editing === 'new' ? 'Tạo tài khoản' : 'Chỉnh sửa tài khoản'}</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+    <Dialog open={editing !== null} onClose={() => setEditing(null)} fullWidth maxWidth="sm"><DialogTitle>{editing === 'new' ? 'Tạo tài khoản' : 'Chỉnh sửa tài khoản'}</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
       <TextField label="Tên đăng nhập" value={username} onChange={e => setUsername(e.target.value)} required/><TextField label="Họ tên hiển thị" value={displayName} onChange={e => setName(e.target.value)} required/>
       <TextField select label="Vai trò" value={role} onChange={e => setRole(e.target.value)}>{['viewer', 'sale', 'manager', 'admin', ...(session.data?.user.role === 'director' ? ['director'] : [])].map(r => <MenuItem key={r} value={r}>{roleLabels[r]}</MenuItem>)}</TextField><FormControlLabel label="Tài khoản hoạt động" control={<Checkbox checked={active} onChange={e => setActive(e.target.checked)}/>}/>
       <Box><Typography variant="subtitle2">Phạm vi truy cập</Typography><Typography color="text.secondary" variant="body2">Chọn công ty và đơn vị mà tài khoản được phép làm việc.</Typography></Box>{grants.map((g, i) => <Stack key={g.companyId + g.businessUnitId} direction="row" alignItems="center"><Typography sx={{ flex: 1 }}>{companies.data?.find(c => c.id === g.companyId)?.name} · {g.businessUnitId ? units.data?.find(u => u.id === g.businessUnitId)?.name : 'Toàn công ty'}</Typography><Button onClick={() => setGrants(grants.filter((_, j) => j !== i))}>Gỡ</Button></Stack>)}

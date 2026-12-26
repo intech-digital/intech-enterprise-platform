@@ -89,7 +89,8 @@ export function Layout() {
   };
   const scopeSearch = salesScopeSearch(location.search);
   const active = routeTitles.find(([to]) => location.pathname === to || to !== '/' && location.pathname.startsWith(to + '/'));
-  const roleName = user && ({ director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Sale', viewer: 'Chỉ xem' }[user.role] || user.role);
+  const coreRoleName = user && ({ director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Sale', viewer: 'Chỉ xem' }[user.role] || user.role);
+  const roleName = procurementPath ? procurement.data?.procurementRole ?? coreRoleName : coreRoleName;
   const environment = useQuery({ queryKey: ['environment'], queryFn: async () => {
     const response = await fetch('/api/environment');
     return response.ok ? await response.json() as { profile: string; legacyTestData?: boolean } : { profile: 'Local' };

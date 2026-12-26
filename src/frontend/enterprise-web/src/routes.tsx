@@ -32,10 +32,7 @@ const router = createBrowserRouter([{ element: <Layout/>, hydrateFallbackElement
         const { OrganizationPage } = await import('./CorePages');
         return { Component: () => <OrganizationPage procurement/> };
       } },
-      { path: 'employees', lazy: async () => {
-        const { UsersPage } = await import('./CorePages');
-        return { Component: () => <UsersPage procurement/> };
-      } },
+      { path: 'employees', lazy: async () => ({ Component: (await import('./procurement/Employees')).default }) },
       { path: 'password', lazy: async () => {
         const { PasswordPage } = await import('./CorePages');
         return { Component: () => <PasswordPage procurement/> };

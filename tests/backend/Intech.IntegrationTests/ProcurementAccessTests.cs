@@ -98,6 +98,35 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
     }
 
     [Fact]
+    public async Task Employee_directory_separates_module_role_and_hides_other_scopes()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var admin = await scenario.AddUser(role: "admin");
+        var employee = await scenario.AddUser();
+        var outside = await scenario.AddUser();
+        var salesOnly = await scenario.AddUser();
+        var membership = await scenario.Core.Memberships.SingleAsync(row => row.UserId == outside.Id);
+        scenario.Core.Memberships.Remove(membership);
+        scenario.Core.Memberships.Add(new Membership { UserId = outside.Id, CompanyId = scenario.OtherCompanyProject.CompanyId });
+        scenario.Core.AuditEvents.Add(new AuditEvent { Action = "identity.legacy_procurement_profile", ResourceType = "user",
+            ResourceId = employee.Id, Details = """{"role":"maintLead","label":"Trưởng nhóm bảo trì"}""" });
+        await scenario.Core.SaveChangesAsync();
+        await scenario.Enroll(admin);
+        await scenario.Enroll(employee);
+        await scenario.Enroll(outside);
+
+        using var client = await scenario.Login(admin);
+        var directory = await client.GetFromJsonAsync<JsonElement[]>("/api/procurement/employees");
+        var row = Assert.Single(directory!, row => row.GetProperty("id").GetGuid() == employee.Id);
+        Assert.Equal("viewer", row.GetProperty("coreRole").GetString());
+        Assert.Equal("Trưởng nhóm bảo trì", row.GetProperty("procurementRole").GetString());
+        Assert.DoesNotContain(directory!, row => row.GetProperty("id").GetGuid() == outside.Id);
+        Assert.DoesNotContain(directory!, row => row.GetProperty("id").GetGuid() == salesOnly.Id);
+        using var employeeClient = await scenario.Login(employee);
+        Assert.Equal(HttpStatusCode.Forbidden, (await employeeClient.GetAsync("/api/procurement/employees")).StatusCode);
+    }
+
+    [Fact]
     public async Task Cross_company_bu_and_project_are_filtered_before_count_and_detail()
     {
         await using var scenario = await Scenario.Create(fixture);

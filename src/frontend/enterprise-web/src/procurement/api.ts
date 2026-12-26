@@ -10,7 +10,7 @@ export interface Project extends Choice {
   projectType?: string | null; address?: string | null; createdByMe?: boolean; grants: Grant[];
 }
 export interface Creation { companyId: string; businessUnitId: string | null; companyCode?: string; company: string; unit: string | null }
-export interface Workspace { procurementOnly: boolean; notificationsEnabled: boolean; projects: Project[]; creation: Creation[] }
+export interface Workspace { procurementOnly: boolean; procurementRole?: string | null; notificationsEnabled: boolean; projects: Project[]; creation: Creation[] }
 export interface Outcome { id: string; relatedId: string | null; version: number | null; state: string | null }
 export type Method = 'POST' | 'PUT';
 export interface Request { path: string; method?: Method; body?: unknown }

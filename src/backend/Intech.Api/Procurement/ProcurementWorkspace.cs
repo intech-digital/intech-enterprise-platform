@@ -35,6 +35,7 @@ internal static class ProcurementWorkspace
         var units = await core.BusinessUnits.Where(row => row.Active && unitIds.Contains(row.Id))
             .ToDictionaryAsync(row => row.Id, row => row.Name, ct);
         return Results.Ok(new { ProcurementOnly = await access.IsProcurementOnly(actor, ct), Creation = creation,
+            ProcurementRole = await ProcurementEmployees.RoleLabel(core, actor, ct),
             NotificationsEnabled = http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Procurement:NotificationsEnabled"),
             Projects = projects.Select(row => new { row.Id, row.Code, row.Name, row.CompanyId, row.BusinessUnitId, row.ProjectType, row.Address,
                 Company = companies.GetValueOrDefault(row.CompanyId), Unit = row.BusinessUnitId is Guid unit ? units.GetValueOrDefault(unit) : null,

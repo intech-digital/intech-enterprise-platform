@@ -35,6 +35,7 @@ internal static class ProcurementEndpoints
         group.MapBonus();
         group.MapPeriodReport();
         group.MapAdministration();
+        group.MapEmployees();
         group.MapCatalogConventions();
         group.MapOperationalReports();
         group.MapSigningTimeline();
