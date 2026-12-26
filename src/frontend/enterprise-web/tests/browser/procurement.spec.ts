@@ -25,17 +25,19 @@ async function pick(page: Page, label: string, name: string | RegExp) {
   await page.getByRole('option', { name }).first().click();
 }
 
-test('operational overview and proposal entry reuse the authorized project scope', async ({ page }) => {
+test('operational overview and proposal entry reuse the authorized project scope', async ({ page }, info) => {
   await login(page, fixture.entryWriter);
   await page.goto('/procurement');
   await expect(page.getByRole('region', { name: 'Công việc cần theo dõi' })).toBeVisible();
   await expect(page.getByText('Dự án · 1', { exact: true })).toBeVisible();
+  if (info.project.name === 'mobile') await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('link', { name: 'Lập đề xuất', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Lập đề xuất mới', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Lập đề xuất', exact: true }).click();
   await expect(page).toHaveURL(new RegExp('project=' + fixture.entryProjectId));
   await expect(page.getByRole('heading', { name: 'Lập đề xuất vật tư', exact: true })).toBeVisible();
   await page.getByLabel('Tên kỹ sư').fill('Kỹ sư đang nhập');
+  if (info.project.name === 'mobile') await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('link', { name: 'Định mức dự án', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Đề xuất chưa lưu' })).toBeVisible();
   await page.getByRole('button', { name: 'Tiếp tục nhập' }).click();
@@ -449,7 +451,7 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await page.getByRole('textbox', { name: 'Tên đơn vị', exact: true }).fill('Cái');
   await clickWrite(page, 'Thêm đơn vị tính', '/material-units');
   await page.getByRole('textbox', { name: 'Mã vật tư', exact: true }).fill('E2E-M01');
-  await page.getByLabel('Tên vật tư').fill('Vật tư kiểm thử');
+  await page.getByRole('textbox', { name: 'Tên vật tư', exact: true }).fill('Vật tư kiểm thử');
   await pick(page, 'Đơn vị tính', /EA/);
   await clickWrite(page, 'Thêm vật tư', '/materials');
   await page.getByRole('table', { name: 'Thư viện vật tư' }).getByRole('cell', { name: 'Vật tư kiểm thử', exact: true }).click();
