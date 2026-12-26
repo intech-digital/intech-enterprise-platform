@@ -406,13 +406,15 @@ def api_smoke(revision, web_revision):
         pg = config['ConnectionStrings']['Postgres'].split(';')
         require('Username=intech_migration' in pg and sum(value.startswith('Password=') for value in pg) == 1)
         config['ConnectionStrings']['Postgres'] = ';'.join('Username=intech_app' if value == 'Username=intech_migration'
-                                                         else 'Password=' + password if value.startswith('Password=') else value for value in pg)
+                                                         else 'Password=' + password if value.startswith('Password=')
+                                                         else 'Timeout=20' if value.startswith('Timeout=') else value for value in pg)
         config_name = 'api-smoke-' + secrets.token_hex(8) + '.json'
         write(UAT / 'private' / config_name, json.dumps(config), 0o400, 1654)
         api_id = docker('run', '-d', '--name', PROJECT + '-api-proof', '--network-alias', 'intech-uat-api',
                         *bounds, '--cpus', '0.15', '--memory', '768m', '--tmpfs', '/var/intech/keys:rw,noexec,nosuid,size=16m,uid=1654,gid=1654,mode=0700',
                         '--env', 'DOTNET_ENVIRONMENT=Staging', '--env', 'ASPNETCORE_ENVIRONMENT=Staging',
                         '--env', 'DOTNET_gcServer=0',
+                        '--env', 'SSL_CERT_FILE=/run/secrets/project-ca.crt',
                         '--env', 'INTECH_HEALTH_HOST=intech-erp-staging.pages.dev',
                         *bind(config_name, '/run/secrets/config.json'), *bind('ca.crt', '/run/secrets/project-ca.crt'),
                         *bind('protection.pfx', '/run/secrets/protection.pfx'), api).decode().strip()
