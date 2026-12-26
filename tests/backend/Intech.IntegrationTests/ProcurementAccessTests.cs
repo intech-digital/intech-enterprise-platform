@@ -391,6 +391,18 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         using var managerClient = await scenario.Login(manager);
         Assert.Equal(HttpStatusCode.Forbidden, (await managerClient.GetAsync(target)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await managerClient.GetAsync($"/api/procurement/projects/{scenario.Project.Id}/access")).StatusCode);
+        await CoreFixture.Csrf(managerClient);
+        async Task<HttpStatusCode> Delegate(Guid projectId, string action)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/procurement/projects/{projectId}/access/accounts/{staff.Id}/grants")
+            { Content = JsonContent.Create(new { action }) };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            using var response = await managerClient.SendAsync(request);
+            return response.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.OK, await Delegate(scenario.Project.Id, "proposal.assign"));
+        Assert.Equal(HttpStatusCode.NotFound, await Delegate(scenario.OtherProject.Id, "proposal.assign"));
+        Assert.Equal(HttpStatusCode.Forbidden, await Delegate(scenario.Project.Id, "project.access.manage"));
     }
 
     [Fact]
