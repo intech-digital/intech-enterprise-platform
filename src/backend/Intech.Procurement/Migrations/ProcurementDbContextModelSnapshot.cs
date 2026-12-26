@@ -393,6 +393,62 @@ namespace Intech.Procurement.Migrations
                     b.ToTable("inspection_evidence", "procurement");
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyEvaluationEvidence", b =>
+                {
+                    b.Property<Guid>("EvaluationRevisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("DocumentedPaid")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("numeric(28,8)");
+
+                    b.Property<decimal?>("DocumentedTotal")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("numeric(28,8)");
+
+                    b.Property<DateOnly?>("DueOn")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("LedgerEntryCount")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("SelectedQuoteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SourceRevision")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Steps")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("SubmittedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("SubmittedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SubmittedByName")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.HasKey("EvaluationRevisionId");
+
+                    b.HasIndex("SelectedQuoteId");
+
+                    b.ToTable("legacy_evaluation_evidence", "procurement");
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.LegacyIdentityLink", b =>
                 {
                     b.Property<Guid>("Id")
@@ -453,6 +509,31 @@ namespace Intech.Procurement.Migrations
                         {
                             t.HasCheckConstraint("CK_proc_identity_resolution", "(\"Status\" = 'Verified' AND \"ErpUserId\" IS NOT NULL AND\n length(btrim(coalesce(\"VerifiedEmployeeIdentifier\", ''))) > 0 AND\n \"ReviewedBy\" IS NOT NULL AND \"ReviewedBy\" <> \"ErpUserId\" AND \"ReviewedAt\" IS NOT NULL AND\n length(btrim(coalesce(\"ResolutionReference\", ''))) > 0)\nOR (\"Status\" IN ('Unresolved','Conflict','HistoricalOnly') AND \"ErpUserId\" IS NULL\n    AND \"VerifiedEmployeeIdentifier\" IS NULL)");
                         });
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyProposalAttribution", b =>
+                {
+                    b.Property<Guid>("ProposalRevisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RequestedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RequestedByName")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("SourceRevision")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.HasKey("ProposalRevisionId");
+
+                    b.ToTable("legacy_proposal_attribution", "procurement");
                 });
 
             modelBuilder.Entity("Intech.Procurement.Domain.Material", b =>
@@ -2063,11 +2144,34 @@ namespace Intech.Procurement.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyEvaluationEvidence", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.EvaluationRevision", null)
+                        .WithOne()
+                        .HasForeignKey("Intech.Procurement.Domain.LegacyEvaluationEvidence", "EvaluationRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.Procurement.Domain.SupplierQuote", null)
+                        .WithMany()
+                        .HasForeignKey("SelectedQuoteId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.LegacyIdentityLink", b =>
                 {
                     b.HasOne("Intech.Procurement.Domain.SourceRecord", null)
                         .WithMany()
                         .HasForeignKey("SourceRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyProposalAttribution", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.ProposalRevision", null)
+                        .WithOne()
+                        .HasForeignKey("Intech.Procurement.Domain.LegacyProposalAttribution", "ProposalRevisionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

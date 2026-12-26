@@ -20,6 +20,7 @@ export interface TimelineItem {
   id: string;
   projectId: string;
   projectName: string;
+  projectCode?: string | null;
   author: string | null;
   buyers: string[];
   workflow: string;
@@ -30,6 +31,7 @@ export interface TimelineItem {
   status: keyof typeof timelineStatuses;
   lineCount: number;
   deliveredCount: number;
+  overdueCount?: number;
   neededOn: string | null;
   engineerName?: string | null;
   engineerPhone?: string | null;

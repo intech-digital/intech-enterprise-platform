@@ -12,6 +12,10 @@ interface SigningRound {
   id: string; workflow: string; submittedAt: string; closedAt: string | null; author: string | null; mine: boolean;
   signatureProjectId: string | null; status: string; waitingSince: string | null; steps: ApprovalStep[]; record: RoundRecord | null;
 }
+interface LegacySigningRow {
+  evaluationRevisionId: string; proposalId: string; projectId: string; projectName: string; businessNumber: string | null;
+  state: string; submittedByName: string | null; submittedAt: string | null; handler: string | null; role: string | null; position: number | null;
+}
 const views = [
   choice('open', 'Đang trình ký'), choice('mine', 'Đến lượt tôi'), choice('done', 'Đã xong 7 ngày'),
   choice('closed', 'Đã hoàn tất'), choice('rejected', 'Đã từ chối'), choice('all', 'Tất cả trạng thái'),
@@ -72,6 +76,7 @@ export default function SigningTimeline() {
   const [draft, setDraft] = useState(emptyFilters);
   const [filters, apply] = useState(emptyFilters);
   const [offset, page] = useState(0);
+  const [legacyOffset, legacyPage] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -80,6 +85,8 @@ export default function SigningTimeline() {
   const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
   const rounds = useProcurement<Page<SigningRound>>(reportPath + query({ ...scope, ...filters, tracking: true, view, workflow, offset }), true,
     { retryTransient: true });
+  const showLegacy = view !== 'mine' && (!workflow || workflow === 'evaluation');
+  const legacy = useProcurement<Page<LegacySigningRow>>(showLegacy ? reportPath + '/legacy-quotations' + query({ ...scope, ...filters, view, offset: legacyOffset }) : null);
   const projects = new Map(workspace.projects.filter(row => row.grants.length > 0).map(row => [row.id, row]));
   const selected = params.get('round') ?? '';
   const validRound = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(selected);
@@ -92,13 +99,13 @@ export default function SigningTimeline() {
   return <Section title="Timeline trình ký">
     <Stack component="form" direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1} onSubmit={event => {
       event.preventDefault();
-      if (!invalidDates) { apply({ ...draft, search: draft.search.trim(), handler: draft.handler.trim() }); page(0); }
+      if (!invalidDates) { apply({ ...draft, search: draft.search.trim(), handler: draft.handler.trim() }); page(0); legacyPage(0); }
     }}>
       <TextField label="Tìm mã hồ sơ" type="search" value={draft.search} onChange={e => setDraft({ ...draft, search: e.target.value })}
         slotProps={{ htmlInput: { maxLength: 120 } }}/>
-      <Pick label="Loại nghiệp vụ" value={workflow} set={value => { setWorkflow(value); page(0); }}
+      <Pick label="Loại nghiệp vụ" value={workflow} set={value => { setWorkflow(value); page(0); legacyPage(0); }}
         choices={Object.entries(names).map(([id, name]) => choice(id, name))} all="Tất cả loại nghiệp vụ"/>
-      <Pick label="Trạng thái ký" value={view} set={value => { setView(value || 'all'); page(0); }} choices={views}/>
+      <Pick label="Trạng thái ký" value={view} set={value => { setView(value || 'all'); page(0); legacyPage(0); }} choices={views}/>
       <TextField label="Người hoặc vai trò đang xử lý" value={draft.handler} onChange={e => setDraft({ ...draft, handler: e.target.value })}
         slotProps={{ htmlInput: { maxLength: 120 } }}/>
       <TextField label="Trình từ ngày" type="date" value={draft.fromDate} error={invalidDates}
@@ -106,7 +113,7 @@ export default function SigningTimeline() {
       <TextField label="Trình đến ngày" type="date" value={draft.toDate} error={invalidDates}
         onChange={e => setDraft({ ...draft, toDate: e.target.value })}/>
       <Button type="submit" variant="outlined" disabled={invalidDates}>Lọc hồ sơ</Button>
-      {Object.values(filters).some(Boolean) && <Button onClick={() => { setDraft(emptyFilters); apply(emptyFilters); page(0); }}>Xóa bộ lọc</Button>}
+      {Object.values(filters).some(Boolean) && <Button onClick={() => { setDraft(emptyFilters); apply(emptyFilters); page(0); legacyPage(0); }}>Xóa bộ lọc</Button>}
     </Stack>
     <Pending loading={rounds.isPending} error={rounds.error} retry={() => void rounds.refetch()}/>
     {rounds.data && <>
@@ -121,6 +128,15 @@ export default function SigningTimeline() {
             waitLabel(asRecord(row), now), <DetailButton onClick={() => select(row.id)}>Xem chi tiết</DetailButton>];
         }}/>
       <Pagination count={rounds.data.count} offset={offset} change={page}/>
+    </>}
+    {showLegacy && <Pending loading={legacy.isPending} error={legacy.error} retry={() => void legacy.refetch()}/>}
+    {Boolean(legacy.data?.count) && legacy.data && <>
+      <Register title="Duyệt giá từ Legacy" sticky rows={legacy.data.items} rowKey={row => row.evaluationRevisionId}
+        headings={['Mã bảng giá', 'Dự án', 'Người trình', 'Ngày trình', 'Bước hiện tại', 'Đang xử lý', 'Trạng thái']}
+        render={row => [procLink('/procurement/proposals/' + row.proposalId + query({ project: row.projectId, tab: 'quote', view: 'quotes', evaluationRevision: row.evaluationRevisionId }), row.businessNumber ?? 'Xem bảng giá', true),
+          row.projectName, row.submittedByName, approvalDate(row.submittedAt), row.position == null ? null : row.position + 1,
+          [row.handler, row.role].filter(Boolean).join(' · '), row.state === 'pending' ? 'Chờ đối soát bước ký' : <Status key="status" value={row.state}/>]}/>
+      <Pagination count={legacy.data.count} offset={legacyOffset} change={legacyPage}/>
     </>}
     {validRound && <RoundDrawer key={selected} selected={selected} listEntry={rounds.data?.items.find(row => row.id === selected)}
       scope={scope} projects={projects} close={() => select('')}/>}

@@ -7,6 +7,37 @@ namespace Intech.Api.Procurement;
 
 internal static class ProcurementQuotationCommands
 {
+    private static async Task<IResult> Suppliers(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        string? search, int? offset, int? limit, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    {
+        if (search?.Length > 120 || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh"))
+            return Results.BadRequest();
+        var allowed = await access.ProjectIds(http.User, ProcurementAction.SupplierRead, ct);
+        if (projectId.HasValue && !allowed.Contains(projectId.Value)) return Results.NotFound();
+        if (allowed.Length == 0) return Results.Forbid();
+        var links = from link in db.Set<ProjectSupplier>()
+                    join project in db.Set<Project>() on link.ProjectId equals project.Id
+                    where allowed.Contains(project.Id) && (!projectId.HasValue || project.Id == projectId)
+                        && (!companyId.HasValue || project.CompanyId == companyId) && (!unitId.HasValue || project.BusinessUnitId == unitId)
+                        && (projectType == null || project.ProjectType == projectType)
+                    select link;
+        var suppliers = db.Set<Supplier>().Where(supplier => links.Any(link => link.SupplierId == supplier.Id));
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            suppliers = suppliers.Where(row => row.Name.Contains(term) || row.FullName != null && row.FullName.Contains(term)
+                || row.TaxCode != null && row.TaxCode.Contains(term)
+                || db.Set<SupplierAlias>().Any(alias => alias.SupplierId == row.Id && alias.Name.Contains(term)));
+        }
+        var count = await suppliers.CountAsync(ct);
+        var items = await suppliers.OrderBy(row => row.Name).ThenBy(row => row.Id)
+            .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100))
+            .Select(row => new { row.Id, row.Name, row.FullName, row.Version, row.TaxCode, row.Address,
+                ProjectIds = links.Where(link => link.SupplierId == row.Id).OrderBy(link => link.ProjectId).Select(link => link.ProjectId).ToArray() })
+            .ToArrayAsync(ct);
+        return Results.Ok(new { count, items });
+    }
+
     internal static void MapQuotationCommands(this RouteGroupBuilder group)
     {
         group.MapPost("/projects/{projectId:guid}/suppliers", (Guid projectId, SupplierInput input, HttpContext http, ProcurementCommands commands) =>
@@ -48,27 +79,8 @@ internal static class ProcurementQuotationCommands
                     c.Db.Add(new ProjectSupplier { ProjectId = projectId, SupplierId = id });
                 return new(id, projectId);
             }));
-        group.MapGet("/projects/{projectId:guid}/suppliers", async (Guid projectId, string? search, int? offset, int? limit, HttpContext http,
-            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
-        {
-            if (!(await access.ProjectIds(http.User, ProcurementAction.SupplierRead, ct)).Contains(projectId)) return Results.NotFound();
-            var query = from link in db.Set<ProjectSupplier>()
-                        join supplier in db.Set<Supplier>() on link.SupplierId equals supplier.Id
-                        where link.ProjectId == projectId
-                        select supplier;
-            if (!string.IsNullOrWhiteSpace(search))
-            {
-                if (search.Length > 120) return Results.BadRequest();
-                query = query.Where(row => row.Name.Contains(search) || row.FullName != null && row.FullName.Contains(search)
-                    || row.TaxCode != null && row.TaxCode.Contains(search)
-                    || db.Set<SupplierAlias>().Any(alias => alias.SupplierId == row.Id && alias.Name.Contains(search)));
-            }
-            var count = await query.CountAsync(ct);
-            var items = await query.OrderBy(row => row.Name).ThenBy(row => row.Id)
-                .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100))
-                .Select(row => new { row.Id, row.Name, row.FullName, row.Version, row.TaxCode, row.Address }).ToArrayAsync(ct);
-            return Results.Ok(new { count, items });
-        });
+        group.MapGet("/projects/{projectId:guid}/suppliers", Suppliers);
+        group.MapGet("/suppliers", Suppliers);
         group.MapPost("/proposals/{id:guid}/evaluations", (Guid id, QuoteInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "evaluation.create", id, input, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite),
                 c => SaveQuote(c, id, input, null, null)));

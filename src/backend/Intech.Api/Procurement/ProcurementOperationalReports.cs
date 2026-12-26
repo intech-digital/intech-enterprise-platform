@@ -13,7 +13,15 @@ internal static partial class ProcurementOperationalReports
         group.MapGet("/reports/dashboard", Read);
         group.MapGet("/reports/dashboard/proposals/export", Export);
         group.MapGet("/reports/construction/export", ExportConstruction);
+        group.MapGet("/proposals/worklist", ReadWorklist);
     }
+
+    private static Task<IResult> ReadWorklist(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        string? state, bool? related, string? search, int? offset, HttpContext http, ProcurementAccess access,
+        ProcurementDbContext db, FoundationDbContext core, TimeProvider time, CancellationToken ct) =>
+        ReadDashboard(projectId, companyId, unitId, projectType, null, null, null, null, null,
+            offset, null, true, null, related == true ? "open-mine" : "open", null, null, search,
+            false, null, http, access, db, core, time, ct, proposalWorklist: true, worklistState: state);
 
     private static Task<IResult> Read(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, DateOnly? month, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId, string? progress,
         int? offset, int? limit, bool? timelineOnly, string? timelineStatus, string? timelineView, bool? construction, bool? documentControl,
@@ -34,12 +42,16 @@ internal static partial class ProcurementOperationalReports
         DateOnly? month, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId, string? progress,
         int? offset, int? limit, bool? timelineOnly, string? timelineStatus, string? timelineView, bool? construction, bool? documentControl,
         string? search, bool exportConstruction, Guid? urgentAuthorId, HttpContext http, ProcurementAccess access,
-        ProcurementDbContext db, FoundationDbContext core, TimeProvider time, CancellationToken ct)
+        ProcurementDbContext db, FoundationDbContext core, TimeProvider time, CancellationToken ct,
+        bool proposalWorklist = false, string? worklistState = null)
     {
         if (fromDate > toDate || progress is not (null or "empty" or "done" or "late" or "risk" or "open")) return Results.BadRequest();
         if (timelineStatus is not (null or "OnTime" or "Risk" or "Late") || timelineView is not (null or "mine" or "open" or "open-mine" or "receive" or "done" or "all")
             || search?.Length > 120) return Results.BadRequest();
-        var reportIds = await access.ProjectIds(http.User, documentControl == true ? ProcurementAction.AttachmentRead : ProcurementAction.ReportRead, ct);
+        if (worklistState is not (null or "late" or "rejected" or "pending" or "risk" or "active")) return Results.BadRequest();
+        var proposalScope = await access.Scope(http.User, ProcurementAction.ProposalRead, ct);
+        var reportIds = proposalWorklist ? proposalScope.Select(scope => scope.ProjectId).Distinct().ToArray()
+            : await access.ProjectIds(http.User, documentControl == true ? ProcurementAction.AttachmentRead : ProcurementAction.ReportRead, ct);
         if (exportConstruction)
             reportIds = reportIds.Intersect(await access.ProjectIds(http.User, ProcurementAction.ReportExport, ct)).ToArray();
         if (reportIds.Length == 0) return Results.Forbid();
@@ -54,7 +66,6 @@ internal static partial class ProcurementOperationalReports
         var documentIds = (await access.ProjectIds(http.User, ProcurementAction.AttachmentRead, ct)).Intersect(reportIds).ToHashSet();
         var inventoryIds = (await access.ProjectIds(http.User, ProcurementAction.InventoryRead, ct)).Intersect(reportIds)
             .Where(id => !projectId.HasValue || id == projectId.Value).ToArray();
-        var proposalScope = await access.Scope(http.User, ProcurementAction.ProposalRead, ct);
         var quoteScope = await access.Scope(http.User, ProcurementAction.EvaluationRead, ct);
         var alertProjects = (await access.ProjectIds(http.User, ProcurementAction.NotificationRead, ct)).ToHashSet();
         var actor = ProcurementAccess.Subject(http.User)!.Value;
@@ -66,7 +77,13 @@ internal static partial class ProcurementOperationalReports
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLowerInvariant();
-            scoped = scoped.Where(row => row.ProjectName.ToLower().Contains(term) || row.Number != null && row.Number.ToLower().Contains(term));
+            var people = proposalWorklist ? await core.Users.Where(user => user.DisplayName.ToLower().Contains(term))
+                .Select(user => user.Id).ToArrayAsync(ct) : [];
+            scoped = scoped.Where(row => row.ProjectName.ToLower().Contains(term) || row.ProjectCode.ToLower().Contains(term)
+                || row.Number != null && row.Number.ToLower().Contains(term)
+                || proposalWorklist && (row.AuthorName != null && row.AuthorName.ToLower().Contains(term)
+                    || row.Author.HasValue && people.Contains(row.Author.Value)
+                    || db.Set<ProposalBuyer>().Any(buyer => buyer.ProposalId == row.Id && people.Contains(buyer.BuyerId))));
         }
         var proposals = await scoped.Take(5001).ToArrayAsync(ct);
         if (proposals.Length > 5000) return Limit();
@@ -79,7 +96,8 @@ internal static partial class ProcurementOperationalReports
         var approvedRevisions = approved.Select(row => row.RevisionId).ToArray();
         var timelineRevisions = timeline.Select(row => row.RevisionId).ToArray();
         var approvedIds = approved.Select(row => row.Id).ToArray();
-        var assigned = (await db.Set<ProposalBuyer>().Where(row => row.BuyerId == actor && approvedIds.Contains(row.ProposalId))
+        var relevantForAssignment = proposalWorklist ? proposals.Select(row => row.Id).ToArray() : approvedIds;
+        var assigned = (await db.Set<ProposalBuyer>().Where(row => row.BuyerId == actor && relevantForAssignment.Contains(row.ProposalId))
             .Select(row => row.ProposalId).ToArrayAsync(ct)).ToHashSet();
         var alertsVisible = approved.Where(row => alertProjects.Contains(row.ProjectId) || assigned.Contains(row.Id)).Select(row => row.Id).ToHashSet();
         var assignmentDates = await db.Set<CommandReceipt>().Where(row => row.Action == ProcurementProposalCommands.AssignAction
@@ -108,12 +126,18 @@ internal static partial class ProcurementOperationalReports
         var timelineRows = await TimelineStatuses(db, timelineOrders, byOrder, states, readableQuotes, actor, today, now, ct);
         if (timelineOnly == true)
         {
+            string WorklistState(ProposalRow row) => states[row.RevisionId].Status switch
+            {
+                "rejected" => "rejected", "pending" => "pending",
+                _ => timelineRows[row.Id].Status switch { TimelineStatus.Late => "late", TimelineStatus.Risk => "risk", _ => "active" }
+            };
             var relevant = timelineOrders.Where(row => timelineStatus == null || timelineRows[row.Id].Status.ToString() == timelineStatus)
                 .Where(row => timelineView switch
                 {
                     "mine" => timelineRows[row.Id].Mine,
                     "open" => timelineRows[row.Id].Stage != TimelineStage.Complete,
-                    "open-mine" => timelineRows[row.Id].Mine && timelineRows[row.Id].Stage != TimelineStage.Complete,
+                    "open-mine" => (timelineRows[row.Id].Mine || proposalWorklist && (row.Author == actor || row.Creator == actor || assigned.Contains(row.Id)))
+                        && timelineRows[row.Id].Stage != TimelineStage.Complete,
                     "receive" => byOrder[row.RevisionId].Any(line => line.DeliveredOn.HasValue && !line.Received),
                     "done" => timelineRows[row.Id].Stage == TimelineStage.Complete,
                     _ => true
@@ -121,23 +145,26 @@ internal static partial class ProcurementOperationalReports
                 .OrderByDescending(row => timelineRows[row.Id].Status)
                 .ThenBy(row => timelineRows[row.Id].Stage)
                 .ThenByDescending(row => row.BusinessDate).ThenBy(row => row.Id).ToArray();
+            var counts = proposalWorklist ? relevant.GroupBy(WorklistState).Select(group => new { state = group.Key, count = group.Count() }).ToArray() : [];
+            if (worklistState is not null) relevant = relevant.Where(row => WorklistState(row) == worklistState).ToArray();
             var page = relevant.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)).ToArray();
             var orderIds = page.Select(row => row.Id).ToArray();
             var buyers = await db.Set<ProposalBuyer>().Where(row => orderIds.Contains(row.ProposalId)).OrderBy(row => row.Position).ToArrayAsync(ct);
             var users = page.Select(row => row.Author).OfType<Guid>().Concat(buyers.Select(row => row.BuyerId)).Distinct().ToArray();
             var names = await core.Users.Where(row => users.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
-            return Results.Ok(new { asOf = today, count = relevant.Length,
+            return Results.Ok(new { asOf = today, count = relevant.Length, worklistCounts = counts,
                 statusCounts = relevant.GroupBy(row => timelineRows[row.Id].Status).Select(group => new { status = group.Key.ToString(), count = group.Count() }),
                 items = page.Select(row => new
                 {
-                    row.Id, row.ProjectId, row.ProjectName, row.RevisionId, row.Number, row.BusinessDate,
+                    row.Id, row.ProjectId, row.ProjectName, row.ProjectCode, row.RevisionId, row.Number, row.BusinessDate,
                     row.EngineerName, row.EngineerPhone, row.DeliveryAddress,
-                    author = row.Author.HasValue ? names.GetValueOrDefault(row.Author.Value) : null,
+                    author = row.AuthorName ?? (row.Author.HasValue ? names.GetValueOrDefault(row.Author.Value) : null),
                     buyers = buyers.Where(buyer => buyer.ProposalId == row.Id).Select(buyer => names.GetValueOrDefault(buyer.BuyerId)),
                     workflow = states[row.RevisionId].Status,
                     Status = timelineRows[row.Id].Status.ToString(), Stage = timelineRows[row.Id].Stage.ToString(),
                     LineCount = byOrder[row.RevisionId].Count(),
                     DeliveredCount = byOrder[row.RevisionId].Count(line => line.DeliveredOn.HasValue),
+                    OverdueCount = byOrder[row.RevisionId].Count(line => !line.DeliveredOn.HasValue && line.NeededOn < today),
                     NeededOn = byOrder[row.RevisionId].Where(line => !line.DeliveredOn.HasValue).Min(line => line.NeededOn)
                 }) });
         }
@@ -245,6 +272,8 @@ internal static partial class ProcurementOperationalReports
         return from proposal in scoped
                join project in db.Set<Project>() on proposal.ProjectId equals project.Id
                join revision in revisions on proposal.Id equals revision.ProposalId
+               join legacy in db.Set<LegacyProposalAttribution>() on revision.Id equals legacy.ProposalRevisionId into attributions
+               from legacy in attributions.DefaultIfEmpty()
                where reportIds.Contains(project.Id) && (!projectId.HasValue || projectId == project.Id)
                    && (!fromDate.HasValue || revision.BusinessDate >= fromDate) && (!toDate.HasValue || revision.BusinessDate <= toDate)
                    && (!buyerId.HasValue || db.Set<ProposalBuyer>().Any(row => row.ProposalId == proposal.Id && row.BuyerId == buyerId))
@@ -252,11 +281,14 @@ internal static partial class ProcurementOperationalReports
                    && !revisions.Any(next => next.ProposalId == proposal.Id && next.Revision > revision.Revision)
                select new ProposalRow
                {
-                   Id = proposal.Id, ProjectId = project.Id, ProjectName = project.Name, Number = proposal.BusinessNumber,
+                   Id = proposal.Id, ProjectId = project.Id, ProjectName = project.Name, ProjectCode = project.Code, Number = proposal.BusinessNumber,
                    RevisionId = revision.Id, BusinessDate = revision.BusinessDate, RecordedAt = revision.RecordedAt, Revoked = proposal.RevokedAt.HasValue,
                    Urgent = revision.Urgent, LegacyState = revision.LegacyState,
                    EngineerName = revision.EngineerName, EngineerPhone = revision.EngineerPhone, DeliveryAddress = revision.DeliveryAddress,
-                   Author = revisions.Where(first => first.ProposalId == proposal.Id && first.Revision == 1).Select(first => first.RecordedBy).FirstOrDefault()
+                   AuthorName = legacy == null ? null : legacy.RequestedByName,
+                   Author = legacy == null ? revisions.Where(first => first.ProposalId == proposal.Id && first.Revision == 1)
+                       .Select(first => first.RecordedBy).FirstOrDefault() : legacy.RequestedById,
+                   Creator = legacy == null ? null : legacy.CreatedById
                };
     }
 
@@ -310,6 +342,7 @@ internal static partial class ProcurementOperationalReports
         public Guid Id { get; init; }
         public Guid ProjectId { get; init; }
         public required string ProjectName { get; init; }
+        public string ProjectCode { get; init; } = "";
         public Guid RevisionId { get; init; }
         public string? Number { get; init; }
         public DateOnly? BusinessDate { get; init; }
@@ -321,6 +354,8 @@ internal static partial class ProcurementOperationalReports
         public string? EngineerPhone { get; init; }
         public string? DeliveryAddress { get; init; }
         public Guid? Author { get; init; }
+        public string? AuthorName { get; init; }
+        public Guid? Creator { get; init; }
     }
 
     private sealed record TrackingLine(Guid Id, Guid RevisionId, Guid? MaterialId, decimal? Quantity, decimal? NormQuantity, decimal? PriorQuantity, string? VarianceReason,

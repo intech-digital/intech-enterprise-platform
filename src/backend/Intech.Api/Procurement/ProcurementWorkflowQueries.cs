@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Intech.BuildingBlocks;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +39,8 @@ internal static class ProcurementWorkflowQueries
                            && (string.IsNullOrEmpty(search) || proposal.BusinessNumber != null && proposal.BusinessNumber.Contains(search))
                         select new { proposal.Id, proposal.ProjectId, proposal.BusinessNumber, proposal.Version, proposal.RevokedAt,
                             RevisionId = rev.Id, rev.Revision, rev.BusinessDate, rev.LegacyState,
+                            RequestedByName = db.Set<LegacyProposalAttribution>().Where(row => row.ProposalRevisionId == rev.Id)
+                                .Select(row => row.RequestedByName).FirstOrDefault(),
                             rev.EngineerName, rev.EngineerPhone, rev.DeliveryAddress };
             if (view is "control" or "quotes")
             {
@@ -98,7 +101,7 @@ internal static class ProcurementWorkflowQueries
             return Results.File(ProcurementWorkbook.Write([new("Đề xuất", cells)]), ProcurementWorkbook.ContentType, "Chi tiet de xuat.xlsx");
         });
         group.MapGet("/proposals/{id:guid}/revisions/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http,
-            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+            ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, CancellationToken ct) =>
         {
             var actor = ProcurementAccess.Subject(http.User)!.Value;
             var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
@@ -152,7 +155,17 @@ internal static class ProcurementWorkflowQueries
                     new ProcurementStepState(step.Position, step.AssigneeId, step.RoleSnapshot, step.Outcome, step.Actor)).ToArray(), ProcurementApprovalAccess.ProposalWorkflow),
                 _ => "unresolved"
             });
+            var attribution = await db.Set<LegacyProposalAttribution>().SingleOrDefaultAsync(row => row.ProposalRevisionId == revisionId, ct);
+            var authorId = attribution?.RequestedById ?? (attribution == null
+                ? await db.Set<ProposalRevision>().Where(row => row.ProposalId == id && row.Revision == 1).Select(row => row.RecordedBy).SingleOrDefaultAsync(ct)
+                : null);
+            var buyerIds = await db.Set<ProposalBuyer>().Where(row => row.ProposalId == id).OrderBy(row => row.Position)
+                .Select(row => row.BuyerId).ToArrayAsync(ct);
+            var names = await core.Users.Where(row => row.Id == authorId || buyerIds.Contains(row.Id))
+                .ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
             return Results.Ok(new { revision, lines, state,
+                requester = attribution?.RequestedByName ?? (authorId.HasValue ? names.GetValueOrDefault(authorId.Value) : null),
+                buyers = buyerIds.Select(buyer => names.GetValueOrDefault(buyer)).OfType<string>(),
                 rounds = rounds.Select(row => new { row.Id, row.SubmittedAt, row.ClosedAt, row.Version,
                     Steps = steps.Where(step => step.RoundId == row.Id).Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
         });

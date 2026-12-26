@@ -28,6 +28,11 @@ public sealed class ProcurementAccess(ProcurementDbContext db, FoundationDbConte
         (await Scope(principal, action, ct)).Where(scope => scope.Reach == ProcurementReach.Project)
             .Select(scope => scope.ProjectId).Distinct().ToArray();
 
+    public async Task<Guid[]> ProposalDraftProjects(ClaimsPrincipal principal, CancellationToken ct) =>
+        (await Scope(principal, ProcurementAction.ProposalWrite, ct))
+            .Where(scope => scope.Reach is ProcurementReach.Project or ProcurementReach.Owner)
+            .Select(scope => scope.ProjectId).Distinct().ToArray();
+
     public async Task<bool> HasModule(ClaimsPrincipal principal, CancellationToken ct)
     {
         var id = Subject(principal);

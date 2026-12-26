@@ -5,6 +5,7 @@ import { DetailDrawer, DetailButton, CommandForm, FormGrid, PageHeader, Paginati
 import { useProcurementContext } from './Workspace';
 
 interface Supplier extends Choice { fullName: string | null; taxCode: string | null; address: string | null; bankAccount: string | null; bank: string | null; version: number }
+interface SupplierRow extends Supplier { projectIds: string[] }
 interface SupplierProfile { supplier: Supplier; aliases: string[];
   ratings: { evaluationRevisionId: string; businessNumber: string; quality: number; schedule: number; ratedAt: string; note: string | null }[] }
 interface Purchase { revisionId: string; proposalNumber: string; approvedAt: string; total: number; paid: number; remaining: number }
@@ -27,60 +28,64 @@ function SupplierForm({ project, existing, after }: { project: Project; existing
 }
 
 export default function Suppliers() {
-  const { project, workspace } = useProcurementContext();
+  const { project, projects, workspace, company, unit, projectType } = useProcurementContext();
   const [search, setSearch] = useState('');
   const [offset, page] = useState(0);
-  const [active, choose] = useState<{ projectId: string; supplier: string } | null>(null);
+  const [active, choose] = useState<{ projectId: string; supplier: string; projectIds: string[] } | null>(null);
   const [create, adding] = useState(false);
   const [tab, setTab] = useState('info');
-  const canRead = permits(project, 'supplier.read', true);
+  const canRead = (project ? [project] : projects).some(row => permits(row, 'supplier.read', true));
   const canWrite = permits(project, 'supplier.write', true);
-  const base = project ? '/projects/' + project.id + '/suppliers' : null;
-  const rows = useProcurement<Page<Supplier>>(canRead ? base + query({ search, offset }) : null);
-  const detail = useProcurement<SupplierProfile>(canRead && active && active.projectId === project?.id ? base + '/' + active.supplier + '/profile' : null);
-  const destinations = workspace.projects.filter(item => item.id !== project?.id && item.companyId === project?.companyId
-    && item.businessUnitId === project?.businessUnitId && permits(item, 'supplier.write', true));
+  const rows = useProcurement<Page<SupplierRow>>(canRead ? '/suppliers' + query({ projectId: project?.id, companyId: company, unitId: unit, projectType, search, offset }) : null);
+  const detailProject = active ? projects.find(row => row.id === active.projectId) : undefined;
+  const detail = useProcurement<SupplierProfile>(active && detailProject ? `/projects/${detailProject.id}/suppliers/${active.supplier}/profile` : null);
+  const detailWrite = permits(detailProject, 'supplier.write', true);
+  const destinations = workspace.projects.filter(item => item.id !== detailProject?.id && item.companyId === detailProject?.companyId
+    && item.businessUnitId === detailProject?.businessUnitId && permits(item, 'supplier.write', true));
   return <Stack gap={2}><PageHeader title="Thông tin NCC" actions={canWrite && <Button variant="contained" onClick={() => adding(!create)}>
     {create ? 'Hủy thêm' : 'Thêm nhà cung cấp'}
   </Button>}>
     {project?.name}
   </PageHeader>
-    {!project && <Alert severity="info">Chọn công trình để xem nhà cung cấp đã liên kết.</Alert>}
-    {project && canRead && <Section title="Danh sách nhà cung cấp">
+    {!canRead && <Alert severity="info">Chưa có dự án được cấp quyền xem nhà cung cấp trong bộ lọc này.</Alert>}
+    {canRead && <Section title="Danh sách nhà cung cấp">
       <TextField label="Tìm tên, tên cũ hoặc mã số thuế" size="small" value={search} onChange={e => { setSearch(e.target.value); page(0); }}/>
       <Pending loading={rows.isPending} error={rows.error}/>
       {rows.data && <><Register title="Nhà cung cấp" rows={rows.data.items} rowKey={row => row.id}
-        headings={['Tên giao dịch', 'Tên pháp lý', 'Mã số thuế', 'Địa chỉ', 'Thông tin']}
-        render={row => [row.name, row.fullName, row.taxCode, row.address, <DetailButton key="detail" onClick={() => {
-          choose({ projectId: project.id, supplier: row.id }); adding(false); setTab('info');
+        headings={['Tên giao dịch', 'Tên pháp lý', 'Mã số thuế', 'Địa chỉ', 'Dự án', 'Thông tin']}
+        render={row => [row.name, row.fullName, row.taxCode, row.address, row.projectIds.length, <DetailButton key="detail" onClick={() => {
+          choose({ projectId: row.projectIds[0], supplier: row.id, projectIds: row.projectIds }); adding(false); setTab('info');
         }}>Xem hồ sơ</DetailButton>]}/>
         <Pagination offset={offset} count={rows.data.count} change={page}/></>}
     </Section>}
     <DetailDrawer open={Boolean(project && create && canWrite)} close={() => adding(false)} title="Nhà cung cấp mới">
       {project && create && <SupplierForm key={project.id} project={project}
-      after={id => { choose({ projectId: project.id, supplier: id }); adding(false); setTab('info'); }}/>}
+      after={id => { choose({ projectId: project.id, supplier: id, projectIds: [project.id] }); adding(false); setTab('info'); }}/>}
     </DetailDrawer>
-    <DetailDrawer open={Boolean(project && active?.projectId === project.id && !create)} close={() => choose(null)}
-      title={detail.data?.supplier.name ?? 'Hồ sơ nhà cung cấp'} subtitle={project?.name} wide>
+    <DetailDrawer open={Boolean(detailProject && !create)} close={() => choose(null)}
+      title={detail.data?.supplier.name ?? 'Hồ sơ nhà cung cấp'} subtitle={detailProject?.name} wide>
+      {active && active.projectIds.length > 1 && <Pick label="Dự án liên kết" value={active.projectId}
+        set={projectId => { choose({ ...active, projectId }); setTab('info'); }} choices={projects.filter(row => active.projectIds.includes(row.id))}/>}
       <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
-    {project && detail.data && !create && <>
+    {detailProject && detail.data && !create && <>
       <Tabs value={tab} onChange={(_, value: string) => setTab(value)} variant="scrollable" aria-label="Hồ sơ nhà cung cấp">
         <Tab label="Thông tin" value="info"/><Tab label="Đánh giá" value="ratings"/>
-        {['payment.read', 'price.read', 'report.read'].every(action => permits(project, action, true)) && <Tab label="Giao dịch và công nợ" value="history"/>}
-        {canWrite && <Tab label="Chỉnh sửa" value="edit"/>}
+        {['payment.read', 'price.read', 'report.read'].every(action => permits(detailProject, action, true)) && <Tab label="Giao dịch và công nợ" value="history"/>}
+        {detailWrite && <Tab label="Chỉnh sửa" value="edit"/>}
       </Tabs>
       {tab === 'info' && <Register title="Hồ sơ nhà cung cấp" rows={[detail.data]} rowKey={row => row.supplier.id}
-        headings={['Tên pháp lý', 'Mã số thuế', 'Địa chỉ', 'Tên cũ', 'Ngân hàng']}
-        render={row => [row.supplier.fullName, row.supplier.taxCode, row.supplier.address, row.aliases.join(', '), row.supplier.bank]}/>}
-      {tab === 'edit' && canWrite && <SupplierForm key={detail.data.supplier.id + ':' + detail.data.supplier.version} project={project} existing={detail.data.supplier} after={() => setTab('info')}/>}
-      {tab === 'info' && destinations.length > 0 && <LinkSupplier key={project.id + ':' + detail.data.supplier.id}
-        source={project.id} supplier={detail.data.supplier.id} destinations={destinations}/>}
+        headings={['Tên pháp lý', 'Mã số thuế', 'Địa chỉ', 'Tên cũ', ...(permits(detailProject, 'supplier.banking.read', true) ? ['Ngân hàng', 'Số tài khoản'] : [])]}
+        render={row => [row.supplier.fullName, row.supplier.taxCode, row.supplier.address, row.aliases.join(', '),
+          ...(permits(detailProject, 'supplier.banking.read', true) ? [row.supplier.bank, row.supplier.bankAccount] : [])]}/>}
+      {tab === 'edit' && detailWrite && <SupplierForm key={detail.data.supplier.id + ':' + detail.data.supplier.version} project={detailProject} existing={detail.data.supplier} after={() => setTab('info')}/>}
+      {tab === 'info' && destinations.length > 0 && <LinkSupplier key={detailProject.id + ':' + detail.data.supplier.id}
+        source={detailProject.id} supplier={detail.data.supplier.id} destinations={destinations}/>}
       {tab === 'ratings' && <Typography variant="body2">{detail.data.ratings.length} lượt đánh giá trong hồ sơ</Typography>}
       {tab === 'ratings' && <Register title="Đánh giá nhà cung cấp" rows={detail.data.ratings} rowKey={row => row.evaluationRevisionId}
         headings={['Đề xuất', 'Ngày đánh giá', 'Chất lượng / 5', 'Tiến độ / 5', 'Nhận xét']}
         render={row => [row.businessNumber, date(row.ratedAt), row.quality, row.schedule, row.note]}/>}
-      {tab === 'history' && ['payment.read', 'price.read', 'report.read'].every(action => permits(project, action, true)) &&
-        <Purchases key={project.id + ':' + detail.data.supplier.id} project={project} supplier={detail.data.supplier.id}/>}
+      {tab === 'history' && ['payment.read', 'price.read', 'report.read'].every(action => permits(detailProject, action, true)) &&
+        <Purchases key={detailProject.id + ':' + detail.data.supplier.id} project={detailProject} supplier={detail.data.supplier.id}/>}
     </>}
     </DetailDrawer>
   </Stack>;

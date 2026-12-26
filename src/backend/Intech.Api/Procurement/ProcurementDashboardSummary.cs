@@ -162,7 +162,7 @@ internal static partial class ProcurementOperationalReports
             {
                 var need = timelineLines[row.RevisionId].Select(line => line.OriginalNeed).Min();
                 var lead = need.HasValue && row.BusinessDate.HasValue ? need.Value.DayNumber - row.BusinessDate.Value.DayNumber : (int?)null;
-                var name = row.Author.HasValue ? authors.GetValueOrDefault(row.Author.Value) : null;
+                var name = row.AuthorName ?? (row.Author.HasValue ? authors.GetValueOrDefault(row.Author.Value) : null);
                 var loss = priceIds.Contains(row.ProjectId) && (lossReasons is not null || byProposalPolicy.GetValueOrDefault(row.Id) is not null)
                     ? byProposal[row.Id].Sum(line => line.Loss) : null;
                 return new ConstructionLine(row.Id, row.ProjectId, row.ProjectName, row.Number, row.Author, name ?? "(không rõ)",

@@ -150,6 +150,23 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.True(string.IsNullOrEmpty(readerWorkbook[0].At(5, "D")?.Value));
         using var denied = await readerClient.GetAsync($"/api/procurement/reports/dashboard?projectId={Guid.NewGuid()}");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+
+        await first.Grant(director, project, ProcurementAction.SupplierRead, ProcurementAction.PaymentRead);
+        first.Db.Add(new LegacyProposalAttribution { ProposalRevisionId = revision.Id,
+            RequestedByName = "Synthetic requester", CreatedById = director.Id, SourceRevision = "fixture" });
+        first.Db.Add(new LegacyEvaluationEvidence { EvaluationRevisionId = quote.EvaluationRevisionId,
+            State = "approved", ApprovedAt = new DateTimeOffset(2025, 3, 1, 9, 0, 0, TimeSpan.Zero),
+            SelectedQuoteId = quote.Id, DocumentedTotal = 165, DocumentedPaid = 20, LedgerEntryCount = 1, SourceRevision = "fixture" });
+        await first.Db.SaveChangesAsync();
+        var suppliers = await client.GetFromJsonAsync<JsonElement>("/api/procurement/suppliers");
+        Assert.Equal(supplier.Id, Assert.Single(suppliers.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var worklist = await client.GetFromJsonAsync<JsonElement>("/api/procurement/proposals/worklist?related=true&search=Synthetic%20requester");
+        Assert.Equal("Synthetic requester", Assert.Single(worklist.GetProperty("items").EnumerateArray()).GetProperty("author").GetString());
+        var ledger = await client.GetFromJsonAsync<JsonElement>("/api/procurement/reports/payment-control");
+        var balance = Assert.Single(ledger.GetProperty("items").EnumerateArray());
+        Assert.True(balance.GetProperty("legacy").GetBoolean());
+        Assert.Equal(145, balance.GetProperty("remaining").GetDecimal());
+        Assert.Equal(HttpStatusCode.Forbidden, (await readerClient.GetAsync("/api/procurement/reports/payment-control")).StatusCode);
     }
 
     [Fact]

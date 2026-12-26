@@ -8,8 +8,8 @@ import { DetailDrawer, DetailButton, DecimalField, CommandForm, ExportButton, Fo
 import { useProcurementContext } from './Workspace';
 
 interface Order { revisionId: string; projectId: string; projectName: string; evaluationNumber: string | null; supplierId: string; supplier: string; outstanding?: number;
-  total: number; paid: number; remaining: number; due: string | null; status: string }
-interface PayControl extends Page<Order> { totals: { total: number; paid: number; remaining: number; overdueAmount: number; suppliers: number; orders: number; overdueOrders: number } }
+  total: number; paid: number; remaining: number; due: string | null; status: string; legacy?: boolean }
+interface PayControl extends Page<Order> { legacyUnderReview?: number; totals: { total: number; paid: number; remaining: number; overdueAmount: number; suppliers: number; orders: number; overdueOrders: number } }
 interface PaymentRequest { id: string; revisionId: string; version: number; businessNumber: string; requestedOn: string; posted: boolean }
 interface PaymentDetail { id: string; version: number; businessNumber: string; latest: boolean; state: string;
   lines: { id: string; projectId: string; evaluationRevisionId: string; amount: number | null; outstandingSnapshot: number | null }[];
@@ -50,6 +50,7 @@ export default function Payments() {
       </Stack>
       <Pending loading={report.isPending} error={report.error} retry={() => void report.refetch()}/>
       {report.data && <>
+        {Boolean(report.data.legacyUnderReview) && <Alert severity="warning">{report.data.legacyUnderReview} bảng giá Legacy đã duyệt đang chờ đối soát. Tổng tiền bên dưới chỉ gồm các bảng đã xác minh.</Alert>}
         <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
           {([['Giá trị đã duyệt', report.data.totals.total], ['Đã chi', report.data.totals.paid],
             ['Còn phải trả', report.data.totals.remaining], ['Quá hạn', report.data.totals.overdueAmount]] as const).map(([label, amount]) =>
@@ -69,11 +70,11 @@ export default function Payments() {
         <Register sticky title="Công nợ nhà cung cấp" rows={report.data.items} rowKey={row => row.revisionId}
           headings={['NCC', 'Dự án', 'Phiếu duyệt giá', 'Tổng sau thuế', 'Đã chi', 'Còn lại', 'Hạn', 'Trạng thái', 'Sổ chi']}
           render={row => [row.supplier, row.projectName, row.evaluationNumber, money(row.total), money(row.paid), money(row.remaining), date(row.due),
-            <Status key="status" value={row.status}/>, <DetailButton key="ledger" onClick={() => chooseLedger(row)}>Xem sổ</DetailButton>]}/>}
+            <Status key="status" value={row.status}/>, row.legacy ? 'Số dư từ Legacy' : <DetailButton key="ledger" onClick={() => chooseLedger(row)}>Xem sổ</DetailButton>]}/>}
         <Pagination offset={offset} count={report.data.count} change={page}/>
         {projects.some(item => permits(item, 'payment.write', true)) && <Button onClick={() => showing(!create)} sx={{ alignSelf: 'flex-start' }}>Lập đề nghị thanh toán</Button>}
         <DetailDrawer open={create} close={() => showing(false)} title="Lập đề nghị thanh toán" wide>
-          {create && <PaymentForm key={project?.id ?? 'all'} orders={report.data.items.filter(row => permits(byId.get(row.projectId), 'payment.write', true))}
+          {create && <PaymentForm key={project?.id ?? 'all'} orders={report.data.items.filter(row => !row.legacy && permits(byId.get(row.projectId), 'payment.write', true))}
           done={id => { showing(false); open(id); }}/>}
         </DetailDrawer>
       </>}

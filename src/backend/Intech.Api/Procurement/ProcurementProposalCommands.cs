@@ -15,7 +15,8 @@ internal static partial class ProcurementProposalCommands
     internal static void MapProposalCommands(this RouteGroupBuilder group)
     {
         group.MapPost("/projects/{projectId:guid}/proposals", (Guid projectId, DraftInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "proposal.create", projectId, input, c => c.ProjectPermission(projectId, ProcurementAction.ProposalWrite),
+            commands.Run(http, "proposal.create", projectId, input, async c =>
+                Require((await c.Access.ProposalDraftProjects(c.Actor, c.Ct)).Contains(projectId), "resource_not_found", 404),
                 c => CreateDraft(c, projectId, input)));
 
         group.MapPut("/proposals/{id:guid}/draft", (Guid id, UpdateDraftInput input, HttpContext http, ProcurementCommands commands) =>
@@ -161,6 +162,7 @@ internal static partial class ProcurementProposalCommands
         var proposals = await c.Db.Set<Proposal>().Where(row => row.ProjectId == proposal.ProjectId
             && row.BusinessNumber != null).OrderBy(row => row.BusinessNumber).ThenBy(row => row.Id).ToArrayAsync(c.Ct);
         var slots = new List<(Proposal Proposal, bool Own, int Number)>();
+        var canReplaceOther = (await c.Access.ProjectIds(c.Actor, ProcurementAction.ProposalWrite, c.Ct)).Contains(proposal.ProjectId);
         var max = 0;
         foreach (var candidate in proposals)
         {
@@ -176,7 +178,7 @@ internal static partial class ProcurementProposalCommands
             {
                 var own = await c.Db.Set<ProposalRevision>().AnyAsync(row => row.ProposalId == candidate.Id
                     && row.Revision == 1 && row.RecordedBy == c.UserId, c.Ct);
-                slots.Add((candidate, own, number));
+                if (own || canReplaceOther) slots.Add((candidate, own, number));
             }
         }
         var slot = slots.OrderByDescending(row => row.Own).ThenBy(row => row.Number).Select(row => row.Proposal).FirstOrDefault();
@@ -208,6 +210,7 @@ internal static partial class ProcurementProposalCommands
         string? sourceNumber = null, bool requireContact = true)
     {
         var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = projectId };
+        c.AuditCompany ??= await c.Db.Set<Project>().Where(row => row.Id == projectId).Select(row => (Guid?)row.CompanyId).SingleAsync(c.Ct);
         c.Db.Add(proposal);
         var revision = await WriteRevision(c, proposal, null, input, sourceNumber, requireContact);
         return new(proposal.Id, revision.Id, 0, "draft");
@@ -277,6 +280,8 @@ internal static partial class ProcurementProposalCommands
         if (project.HasNorm == false) return null;
         var approvedNorm = await ProcurementNormAdjustments.EffectiveForProposal(c, project.Id);
         Require(approvedNorm is not null, "norm_not_approved", 409);
+        Require(!await db.Set<NormLine>().AnyAsync(row => row.RevisionId == approvedNorm!.Id && row.MaterialId == null, c.Ct),
+            "norm_material_mapping_required", 409);
         var budgets = await db.Set<NormLine>().Where(row => row.RevisionId == approvedNorm!.Id && row.MaterialId != null)
             .GroupBy(row => row.MaterialId!.Value).ToDictionaryAsync(group => group.Key, group => group.Sum(row => row.Quantity ?? 0), c.Ct);
         var latest = await (from item in db.Set<Proposal>()
@@ -287,11 +292,11 @@ internal static partial class ProcurementProposalCommands
                                 && !db.Set<Proposal>().Any(newer => newer.ReplacesProposalId == item.Id)
                                 && !db.Set<ProposalRevision>().Any(newer => newer.ProposalId == item.Id && newer.Revision > rev.Revision)
                             orderby rev.BusinessDate, item.BusinessNumber, item.Id, line.Position
-                            select new { rev.Id, MaterialId = line.MaterialId!.Value, Qty = line.RequestedQuantity!.Value,
+                            select new { rev.Id, rev.LegacyState, MaterialId = line.MaterialId!.Value, Qty = line.RequestedQuantity!.Value,
                                 line.PriorQuantity, line.NormQuantity }).ToArrayAsync(c.Ct);
         var states = new Dictionary<Guid, string>();
-        foreach (var revisionId in latest.Select(row => row.Id).Distinct())
-            states[revisionId] = (await ProcurementRounds.Current(c, revisionId, Workflow)).State;
+        foreach (var revision in latest.Select(row => new { row.Id, row.LegacyState }).Distinct())
+            states[revision.Id] = revision.LegacyState ?? (await ProcurementRounds.Current(c, revision.Id, Workflow)).State;
         var committed = new Dictionary<Guid, decimal>();
         var pending = new Dictionary<Guid, decimal>();
         foreach (var line in latest)

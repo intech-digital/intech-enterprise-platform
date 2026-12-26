@@ -43,6 +43,7 @@ export class ProcurementError extends Error {
       workbook_already_imported: 'Tệp này đã được nhập vào công trình.',
       workbook_validation_failed: 'Tệp còn lỗi. Hãy xem trước và sửa từng dòng lỗi.',
       norm_not_approved: 'Công trình chưa có định mức đã duyệt.',
+      norm_material_mapping_required: 'Định mức đã duyệt còn vật tư chưa liên kết. Cần đối soát trước khi trình ký đề xuất.',
       confirm_over_norm: 'Khối lượng vượt định mức. Cần xác nhận và ghi lý do.',
       supplier_bank_profile_required: 'Nhà cung cấp còn thiếu tài khoản hoặc ngân hàng.',
       line_already_received: 'Vật tư này đã được xác nhận nhận hàng.',

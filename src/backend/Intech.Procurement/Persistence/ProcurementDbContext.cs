@@ -21,6 +21,27 @@ public sealed class ProcurementDbContext(DbContextOptions<ProcurementDbContext> 
         ProcurementModel.ConfigureProvenance(model);
         ProcurementModel.ConfigureIdentity(model);
         ProcurementModel.ConfigureDocuments(model);
+        model.Entity<LegacyProposalAttribution>(table =>
+        {
+            table.ToTable("legacy_proposal_attribution");
+            table.HasKey(row => row.ProposalRevisionId);
+            table.HasOne<ProposalRevision>().WithOne().HasForeignKey<LegacyProposalAttribution>(row => row.ProposalRevisionId)
+                .OnDelete(DeleteBehavior.Restrict);
+            table.Property(row => row.RequestedByName).HasMaxLength(160);
+            table.Property(row => row.SourceRevision).HasMaxLength(40);
+        });
+        model.Entity<LegacyEvaluationEvidence>(table =>
+        {
+            table.ToTable("legacy_evaluation_evidence");
+            table.HasKey(row => row.EvaluationRevisionId);
+            table.HasOne<EvaluationRevision>().WithOne().HasForeignKey<LegacyEvaluationEvidence>(row => row.EvaluationRevisionId)
+                .OnDelete(DeleteBehavior.Restrict);
+            table.HasOne<SupplierQuote>().WithMany().HasForeignKey(row => row.SelectedQuoteId).OnDelete(DeleteBehavior.Restrict);
+            table.Property(row => row.State).HasMaxLength(20);
+            table.Property(row => row.SubmittedByName).HasMaxLength(160);
+            table.Property(row => row.Steps).HasColumnType("jsonb");
+            table.Property(row => row.SourceRevision).HasMaxLength(40);
+        });
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)

@@ -197,7 +197,14 @@ internal static class ProcurementNormAdjustments
             if (current.Round is not null)
                 return workflow == ProcurementRounds.NormPricingFirst && current.Round.SubmittedAt is null ? current with { State = "pricing" } : current;
         }
-        return new(null, "draft");
+        var verifiedLegacy = await (from revision in db.Set<NormRevision>()
+                                    join link in db.Set<SourceLink>() on revision.ProjectId equals link.TargetId
+                                    join source in db.Set<SourceRecord>() on link.SourceRecordId equals source.Id
+                                    where revision.Id == id && revision.Revision == 1 && revision.RecordedBy == null
+                                        && link.TargetKind == "projects" && source.SourceSystem == "legacy-procurement-json"
+                                        && source.Disposition == "project_norm_snapshot"
+                                    select revision.Id).AnyAsync(ct);
+        return new(null, verifiedLegacy ? "approved" : "draft");
     }
 
     internal static async Task<NormRevision?> EffectiveForProposal(ProcurementCommandContext c, Guid projectId)

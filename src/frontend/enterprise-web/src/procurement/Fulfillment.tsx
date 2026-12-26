@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Box, Button, Checkbox, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
 import { permits, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, Participant, QuotationWorkbook } from './forms';
@@ -14,6 +15,8 @@ interface QuoteOption { id: string; supplierId: string; supplierSnapshot: string
 interface Fee { id?: string; quoteId?: string; description: string; unit: string | null; quantity: number; unitPrice: number | null; taxRate: number; sourceRow: number | null }
 type FeeInput = Omit<Fee, 'quantity' | 'unitPrice' | 'taxRate'> & { quantity: string; unitPrice: string; taxRate: string };
 interface Comparison { quotes: QuoteOption[]; lines: QuoteCell[]; fees: Fee[]; state: string;
+  legacyApproval?: { submittedByName: string | null; submittedAt: string | null; approvedAt: string | null;
+    steps: { position: number; role: string | null; name: string | null; outcome: string | null; recordedAt: string | null; reason: string | null }[] } | null;
   rating: { quality: number; schedule: number; note: string | null } | null;
   rounds: { id: string; submittedAt: string; steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[] }
 interface FormOption { supplierId: string; shipping: string; vat: string; delivery: string; payment: string; warranty: string;
@@ -141,13 +144,16 @@ function QuoteFees({ fees, update }: { fees: FeeInput[]; update: (fees: FeeInput
 export function Quotations({ id, data, project, current }: { id: string; data: ProposalDetail; project: Project; current: boolean }) {
   const path = '/proposals/' + id + '/evaluations';
   const canRead = permits(project, 'evaluation.read') && permits(project, 'price.read');
-  const canWrite = current && data.state === 'approved' && permits(project, 'evaluation.write');
+  const canWrite = current && !data.revision.legacyState && data.state === 'approved' && permits(project, 'evaluation.write');
   const register = useProcurement<Page<Evaluation>>(permits(project, 'evaluation.read') ? path : null);
+  const [params] = useSearchParams();
   const [selected, setSelected] = useState('');
   const [historical, setHistorical] = useState('');
   const [editor, show] = useState('');
   const [signer, sign] = useState('');
-  const evaluation = register.data?.items.find(row => row.id === selected);
+  const requested = params.get('evaluationRevision');
+  const evaluation = selected ? register.data?.items.find(row => row.id === selected)
+    : register.data?.items.find(row => row.revisionId === requested) ?? register.data?.items[0];
   const revisions = useProcurement<{ id: string; revision: number; recordedAt: string }[]>(evaluation && canRead ? path + '/' + evaluation.id + '/revisions' : null);
   const viewed = historical || evaluation?.revisionId;
   const compare = useProcurement<Comparison>(viewed && canRead ? '/evaluation-revisions/' + viewed + '/comparison' : null);
@@ -164,7 +170,7 @@ export function Quotations({ id, data, project, current }: { id: string; data: P
         if (register.error) void register.refetch();
         else if (viewed) void compare.refetch();
       }}/>
-      <Pick label="Bảng so sánh" value={selected} set={value => { setSelected(value); setHistorical(''); show(''); }} choices={(register.data?.items ?? []).map((row, i) => choice(row.id, (row.businessNumber ?? 'Bảng ' + (i + 1)) + ' · phiên bản ' + row.revision))}/>
+      <Pick label="Bảng so sánh" value={evaluation?.id ?? ''} set={value => { setSelected(value); setHistorical(''); show(''); }} choices={(register.data?.items ?? []).map((row, i) => choice(row.id, (row.businessNumber ?? 'Bảng ' + (i + 1)) + ' · phiên bản ' + row.revision))}/>
       {evaluation && Boolean(revisions.data?.some(row => row.id !== evaluation.revisionId)) && <Pick label="Lịch sử phiên bản bảng giá"
         value={historical} set={value => { setHistorical(value); show(''); }} all="Phiên bản hiện hành"
         choices={(revisions.data ?? []).filter(row => row.id !== evaluation.revisionId).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt)))}/>}
@@ -181,6 +187,13 @@ export function Quotations({ id, data, project, current }: { id: string; data: P
         <Button variant="outlined" sx={{ alignSelf: 'flex-start', '@media print': { display: 'none' } }} onClick={() => window.print()}>In bảng so sánh</Button>
         {viewed && permits(project, 'report.export') && <ExportButton path={'/evaluation-revisions/' + viewed + '/comparison/export'}
           name="Bang so sanh gia.xlsx">Xuất bảng so sánh</ExportButton>}
+        {compare.data.legacyApproval && <Section title="Ký duyệt từ Legacy">
+          <Typography variant="body2">Người trình {compare.data.legacyApproval.submittedByName ?? 'Chưa đối soát'} · {date(compare.data.legacyApproval.submittedAt)}</Typography>
+          {compare.data.state === 'pending' && <Typography variant="body2" color="warning.main">Bước ký đang chờ đối soát để tiếp tục trên ERP.</Typography>}
+          <Register title="Bước duyệt giá" rows={compare.data.legacyApproval.steps} rowKey={row => String(row.position)}
+            headings={['Bước', 'Người xử lý', 'Trạng thái', 'Ngày', 'Ý kiến']} render={row => [row.role ?? row.position + 1, row.name,
+              <Status key="state" value={row.outcome ?? 'pending'}/>, date(row.recordedAt), row.reason]}/>
+        </Section>}
         {compare.data.rounds.map(round => <Stack key={round.id} gap={1}>
           <Typography variant="subtitle2">Trình ngày {date(round.submittedAt)}</Typography>
           <Register title="Lịch sử duyệt giá" rows={round.steps} rowKey={row => String(row.position)}
@@ -221,7 +234,7 @@ function QuoteMatrix({ comparison, lines }: { comparison: Comparison; lines: Pro
     render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), ...comparison.quotes.map(quote => {
       const cell = prices.get(row.id + ':' + quote.id);
       return cell && <Box sx={{ p: 1, borderRadius: 1, bgcolor: quote.selected ? 'success.light' : undefined,
-        color: quote.selected ? 'success.contrastText' : undefined, minWidth: 125 }}>
+        color: quote.selected ? 'text.primary' : undefined, minWidth: 125 }}>
         <Typography variant="body2" fontWeight={700}>{money(cell.unitPrice)}</Typography>
         <Typography variant="caption">{number(cell.quantity)} · VAT {number(cell.taxRate)}%</Typography>
         {cell.quantityChangeReason && <Typography variant="caption" display="block">{cell.quantityChangeReason}</Typography>}

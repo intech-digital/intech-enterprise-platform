@@ -26,6 +26,33 @@ namespace Intech.IntegrationTests;
 public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
 {
     [Fact]
+    public async Task Scoped_proposal_author_can_create_draft_without_permission_to_edit_other_proposals()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var employee = await scenario.AddUser();
+        var other = await scenario.AddUser();
+        await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalWrite, ProcurementReach.Owner);
+        await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalRead);
+        var existing = await scenario.Purchase(scenario.Project, other.Id);
+        using var client = await scenario.Login(employee);
+        await CoreFixture.Csrf(client);
+
+        var draft = new { engineerName = "Synthetic", engineerPhone = "0912345678", deliveryAddress = "Synthetic site", lines = Array.Empty<object>() };
+        async Task<HttpStatusCode> Execute(HttpMethod method, string path, object body)
+        {
+            using var request = new HttpRequestMessage(method, "/api/procurement" + path) { Content = JsonContent.Create(body) };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.OK, await Execute(HttpMethod.Post, $"/projects/{scenario.Project.Id}/proposals", draft));
+        Assert.Equal(HttpStatusCode.NotFound, await Execute(HttpMethod.Post, $"/projects/{scenario.OtherProject.Id}/proposals", draft));
+        Assert.Equal(HttpStatusCode.NotFound, await Execute(HttpMethod.Put, $"/proposals/{existing.Proposal.Id}/draft",
+            new { revisionId = existing.Revision.Id, expectedVersion = 0, draft }));
+        Assert.True(await scenario.Db.Set<ProposalRevision>().AnyAsync(row => row.RecordedBy == employee.Id));
+    }
+
+    [Fact]
     public async Task Imported_password_retention_is_limited_to_staging_scope_and_the_reviewed_enrollment()
     {
         await using var scenario = await Scenario.Create(fixture);

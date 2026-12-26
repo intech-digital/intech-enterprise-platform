@@ -1,4 +1,5 @@
 using Intech.BuildingBlocks;
+using System.Text.Json;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +10,59 @@ internal static class ProcurementSigningTimeline
 {
     private const int InboxPageSize = 100;
 
-    internal static void MapSigningTimeline(this RouteGroupBuilder group) => group.MapGet("/reports/signing-timeline", Read);
+    internal static void MapSigningTimeline(this RouteGroupBuilder group)
+    {
+        group.MapGet("/reports/signing-timeline", Read);
+        group.MapGet("/reports/signing-timeline/legacy-quotations", LegacyQuotations);
+    }
+
+    private static async Task<IResult> LegacyQuotations(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        string? view, string? search, string? handler, DateOnly? fromDate, DateOnly? toDate, int? offset,
+        HttpContext http, ProcurementAccess access, ProcurementDbContext db, TimeProvider clock, CancellationToken ct)
+    {
+        if (search?.Length > 120 || handler?.Length > 120 || fromDate > toDate || toDate == DateOnly.MaxValue
+            || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")
+            || view is not (null or "open" or "all" or "closed" or "rejected" or "done" or "mine")) return Results.BadRequest();
+        var subject = ProcurementAccess.Subject(http.User)!.Value;
+        var projects = await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct);
+        if (projects.Length == 0) return Results.Forbid();
+        if (projectId.HasValue && !projects.Contains(projectId.Value)) return Results.NotFound();
+        var readable = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
+        var start = BusinessMidnight(fromDate);
+        var until = BusinessMidnight(toDate?.AddDays(1));
+        var recent = clock.GetUtcNow().AddDays(-7);
+        var term = search?.Trim().ToLowerInvariant() ?? "";
+        var data = await (from evidence in db.Set<LegacyEvaluationEvidence>()
+                          join revision in db.Set<EvaluationRevision>() on evidence.EvaluationRevisionId equals revision.Id
+                          join evaluation in db.Set<Evaluation>() on revision.EvaluationId equals evaluation.Id
+                          join proposal in readable on revision.ProposalId equals proposal.Id
+                          join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+                          where projects.Contains(project.Id) && (!projectId.HasValue || projectId == project.Id)
+                            && (!companyId.HasValue || companyId == project.CompanyId) && (!unitId.HasValue || unitId == project.BusinessUnitId)
+                            && (projectType == null || projectType == project.ProjectType) && proposal.ArchivedAt == null && proposal.RevokedAt == null
+                            && !db.Set<ApprovalRound>().Any(round => round.EvaluationRevisionId == revision.Id && round.Workflow == ProcurementRounds.Evaluation)
+                            && (view == "all" || view == "closed" && evidence.State == "approved"
+                                || view == "rejected" && evidence.State == "rejected" || view == "done" && evidence.ApprovedAt >= recent
+                                || (view == null || view == "open") && evidence.State == "pending")
+                            && (!start.HasValue || evidence.SubmittedAt >= start) && (!until.HasValue || evidence.SubmittedAt < until)
+                            && (term == "" || evaluation.BusinessNumber != null && evaluation.BusinessNumber.ToLower().Contains(term))
+                          orderby evidence.SubmittedAt descending, revision.Id
+                          select new { evidence, proposalId = proposal.Id, projectId = project.Id, projectName = project.Name, evaluation.BusinessNumber })
+            .Take(5001).ToArrayAsync(ct);
+        if (data.Length > 5000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
+        var items = data.Select(row =>
+        {
+            var steps = JsonSerializer.Deserialize<JsonElement>(row.evidence.Steps);
+            var current = row.evidence.State == "pending" ? steps.EnumerateArray().FirstOrDefault(step =>
+                step.GetProperty("outcome").ValueKind == JsonValueKind.Null) : default;
+            return new { row.evidence.EvaluationRevisionId, row.evidence.State, row.evidence.SubmittedByName, row.evidence.SubmittedAt,
+                row.BusinessNumber, row.proposalId, row.projectId, row.projectName,
+                handler = current.ValueKind == JsonValueKind.Object ? current.GetProperty("name").GetString() : null,
+                role = current.ValueKind == JsonValueKind.Object ? current.GetProperty("role").GetString() : null,
+                position = current.ValueKind == JsonValueKind.Object ? current.GetProperty("position").GetInt32() : (int?)null };
+        }).Where(row => string.IsNullOrWhiteSpace(handler) || (row.handler + " " + row.role).Contains(handler.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+        return Results.Ok(new { count = items.Length, items = items.Skip(Math.Max(0, offset ?? 0)).Take(25) });
+    }
 
     private static async Task<IResult> Read(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string? view,
         string? workflow, int? offset, bool? inbox, bool? countOnly, Guid? roundId, bool? tracking,

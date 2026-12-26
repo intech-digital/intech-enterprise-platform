@@ -1,6 +1,7 @@
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace Intech.Api.Procurement;
 
@@ -21,6 +22,7 @@ internal static class ProcurementQuotationRegisters
         var visible = await Visible(db, http, access, ct);
         var data = await ReadComparison(id, visible, db, ct);
         if (data is null) return Results.NotFound();
+        var legacy = await db.Set<LegacyEvaluationEvidence>().SingleOrDefaultAsync(row => row.EvaluationRevisionId == id, ct);
         var rounds = await db.Set<ApprovalRound>().Where(row => row.Workflow == ProcurementRounds.Evaluation && row.EvaluationRevisionId == id)
             .OrderByDescending(row => row.SubmittedAt).ThenBy(row => row.Id).Take(101).ToArrayAsync(ct);
         if (rounds.Length > 100) return Results.BadRequest();
@@ -36,7 +38,7 @@ internal static class ProcurementQuotationRegisters
         var current = rounds.Where(row => !rounds.Any(next => next.PreviousRoundId == row.Id)).Take(2).ToArray();
         var state = current.Length switch
         {
-            0 => "draft",
+            0 => legacy?.State ?? "draft",
             1 => ProcurementRounds.State(current[0], steps.Where(step => step.RoundId == current[0].Id)
                 .Select(step => new ProcurementStepState(step.Position, step.AssigneeId, step.RoleSnapshot, step.Outcome, step.Actor)).ToArray(),
                 ProcurementRounds.Evaluation),
@@ -49,7 +51,9 @@ internal static class ProcurementQuotationRegisters
                               where rev.Id == data.Revision.ProposalRevisionId
                               select new { item.BusinessNumber, rev.EngineerName, rev.EngineerPhone, rev.DeliveryAddress, rev.Note })
             .SingleOrDefaultAsync(ct);
-        return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating,
+        var legacyApproval = legacy is null ? null : new { legacy.SubmittedByName, legacy.SubmittedAt, legacy.ApprovedAt,
+            Steps = JsonSerializer.Deserialize<JsonElement>(legacy.Steps) };
+        return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating, legacyApproval,
             rounds = rounds.Select(round => new { round.Id, round.SubmittedAt, steps = steps.Where(step => step.RoundId == round.Id)
                 .Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
     }

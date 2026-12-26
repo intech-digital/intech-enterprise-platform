@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Checkbox, Chip, FormControlLabel, LinearProgress, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useSession } from '../session';
 import { permits, query, useProcurement } from './api';
-import { ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number } from './shared';
+import { DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number } from './shared';
 import { useProcurementContext } from './Workspace';
 import { DashboardOverview, type Overview } from './DashboardOverview';
 import { ProposalDeliveryLines, ProposalReference } from './Proposals';
@@ -42,8 +42,11 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
       render={row => [<ProposalReference key="proposal" id={row.id} revision={row.revisionId} tab="tracking" label={row.number ?? 'Xem hồ sơ'}/>,
         names.get(row.projectId), date(row.businessDate), <Status key="status" value={row.status}/>,
         number(row.delivered) + '/' + number(row.lines), row.stale, row.unconfirmed,
-        <Button size="small" aria-expanded={expanded === row.id} onClick={() => expand(expanded === row.id ? '' : row.id)}>Dòng vật tư</Button>]}/>
-    {order && <ProposalDeliveryLines key={order.id} id={order.id} revision={order.revisionId}/>}
+        <Button size="small" aria-haspopup="dialog" onClick={() => expand(row.id)}>Dòng vật tư</Button>]}/>
+    <DetailDrawer open={Boolean(order)} close={() => expand('')} title={'Dòng vật tư · ' + (order?.number ?? 'Đề xuất')}
+      subtitle={order ? names.get(order.projectId) : undefined} wide>
+      {order && <ProposalDeliveryLines key={order.id} id={order.id} revision={order.revisionId}/>}
+    </DetailDrawer>
     <Pagination count={data.count} offset={offset} change={setOffset}/>
   </Section>;
   return <Stack gap={2}>

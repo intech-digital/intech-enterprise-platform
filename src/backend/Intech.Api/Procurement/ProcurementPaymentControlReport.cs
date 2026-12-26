@@ -77,14 +77,47 @@ internal static class ProcurementPaymentControlReport
                         Remaining = remaining, Due = due, ApprovedAt = approval.ClosedAt!.Value,
                         Terms = quote.TermsSnapshot,
                         EntryCount = lines.Count(line => line.EvaluationRevisionId == revision.Id),
-                        Status = remaining <= 0 ? "paid" : due < today ? "overdue" : due <= nextWeek ? "soon" : "open"
+                        Status = remaining <= 0 ? "paid" : due < today ? "overdue" : due <= nextWeek ? "soon" : "open",
+                        Legacy = false
                     };
+
+        var legacyBase = from evidence in db.Set<LegacyEvaluationEvidence>()
+                         join revision in revisions on evidence.EvaluationRevisionId equals revision.Id
+                         join evaluation in db.Set<Evaluation>() on revision.EvaluationId equals evaluation.Id
+                         join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
+                         join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+                         where evidence.State == "approved" && projects.Contains(project.Id)
+                             && (!projectId.HasValue || projectId == project.Id)
+                             && (!companyId.HasValue || project.CompanyId == companyId) && (!unitId.HasValue || project.BusinessUnitId == unitId)
+                             && (projectType == null || project.ProjectType == projectType)
+                             && proposal.RevokedAt == null && proposal.ArchivedAt == null
+                             && !effective.Any(round => round.EvaluationRevisionId == revision.Id)
+                             && !revisions.Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision)
+                         select new { evidence, revision, evaluation, proposal, project };
+        var legacyOrders = from row in legacyBase
+                           join quote in quotes on row.evidence.SelectedQuoteId equals quote.Id
+                           where quote.EvaluationRevisionId == row.revision.Id && quote.Selected && quote.Currency == "VND"
+                               && quote.SupplierId.HasValue && row.evidence.ApprovedAt.HasValue && row.evidence.DocumentedTotal.HasValue
+                               && row.evidence.DocumentedPaid.HasValue && row.evidence.LedgerEntryCount.HasValue
+                           let remaining = decimal.Floor(row.evidence.DocumentedTotal!.Value - row.evidence.DocumentedPaid!.Value + 0.5m)
+                           let due = row.evidence.DueOn
+                           select new
+                           {
+                               RevisionId = row.revision.Id, ProjectId = row.project.Id, ProjectCode = row.project.Code, ProjectName = row.project.Name,
+                               ProposalNumber = row.proposal.BusinessNumber, EvaluationNumber = row.evaluation.BusinessNumber,
+                               SupplierId = quote.SupplierId!.Value, Supplier = quote.SupplierSnapshot, Total = row.evidence.DocumentedTotal!.Value,
+                               Paid = row.evidence.DocumentedPaid!.Value, Remaining = remaining, Due = due,
+                               ApprovedAt = row.evidence.ApprovedAt!.Value, Terms = quote.TermsSnapshot, EntryCount = row.evidence.LedgerEntryCount!.Value,
+                               Status = remaining <= 0 ? "paid" : due < today ? "overdue" : due <= nextWeek ? "soon" : "open", Legacy = true
+                           };
+        var legacyUnderReview = await legacyBase.CountAsync(row => !legacyOrders.Any(order => order.RevisionId == row.revision.Id), ct);
+        query = query.Concat(legacyOrders);
 
         if (export)
         {
             var orders = await query.OrderBy(row => row.Supplier).ThenByDescending(row => row.ApprovedAt).ThenBy(row => row.RevisionId)
                 .Take(2001).Select(row => new ExportOrder(row.RevisionId, row.ProjectName, row.ProjectCode, row.ProposalNumber,
-                    row.EvaluationNumber, row.Supplier, row.ApprovedAt, row.Total, row.Remaining, row.Due, row.Status, row.Terms)).ToArrayAsync(ct);
+                    row.EvaluationNumber, row.SupplierId, row.Supplier, row.ApprovedAt, row.Total, row.Paid, row.Remaining, row.Due, row.Status, row.Terms, row.Legacy)).ToArrayAsync(ct);
             return await Export(orders, db, today, ct);
         }
 
@@ -109,32 +142,32 @@ internal static class ProcurementPaymentControlReport
             .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100))
             .Select(row => new PaymentControlRow(row.RevisionId, row.ProjectId, row.ProjectCode, row.ProjectName, row.ProposalNumber,
                 row.EvaluationNumber, row.SupplierId, row.Supplier, row.Total, row.Paid, row.Remaining, row.Due, row.ApprovedAt,
-                row.EntryCount, row.Status)).ToArrayAsync(ct);
-        return Results.Ok(new PaymentControlResponse("VND", totals, count, items));
+                row.EntryCount, row.Status, row.Legacy)).ToArrayAsync(ct);
+        return Results.Ok(new PaymentControlResponse("VND", totals, count, items, legacyUnderReview));
     }
 
     private sealed record PaymentControlRow(Guid RevisionId, Guid ProjectId, string ProjectCode, string ProjectName,
         string? ProposalNumber, string? EvaluationNumber, Guid SupplierId, string Supplier, decimal Total,
-        decimal Paid, decimal Remaining, DateOnly? Due, DateTimeOffset ApprovedAt, int EntryCount, string Status);
+        decimal Paid, decimal Remaining, DateOnly? Due, DateTimeOffset ApprovedAt, int EntryCount, string Status, bool Legacy);
     private sealed record PaymentControlTotals(int Orders, int Suppliers, decimal Total, decimal Paid, decimal Remaining,
         int Entries, int OverdueOrders, decimal OverdueAmount);
-    private sealed record PaymentControlResponse(string Currency, PaymentControlTotals Totals, int Count, PaymentControlRow[] Items);
+    private sealed record PaymentControlResponse(string Currency, PaymentControlTotals Totals, int Count, PaymentControlRow[] Items, int LegacyUnderReview);
 
     private static async Task<IResult> Export(ExportOrder[] orders, ProcurementDbContext db, DateOnly today, CancellationToken ct)
     {
         if (orders.Length > 2000) return Results.BadRequest(new { code = "export_limit_exceeded" });
-        var ids = orders.Select(order => order.Id).ToArray();
+        var ids = orders.Where(order => !order.Legacy).Select(order => order.Id).ToArray();
         var entries = await db.Set<PaymentEntry>().Where(entry => ids.Contains(entry.EvaluationRevisionId))
             .OrderBy(entry => entry.PaidOn).ThenBy(entry => entry.RecordedAt).ThenBy(entry => entry.Id).Take(10001)
             .Select(entry => new { entry.EvaluationRevisionId, entry.PaidOn, entry.Amount, entry.Kind }).ToArrayAsync(ct);
         if (entries.Length > 10000) return Results.BadRequest(new { code = "export_limit_exceeded" });
         var byOrder = entries.ToLookup(entry => entry.EvaluationRevisionId);
-        var byName = orders.ToLookup(order => order.Supplier, StringComparer.Ordinal);
+        var bySupplier = orders.ToLookup(order => order.SupplierId);
         List<object?[]> summary =
         [
             [$"KIỂM SOÁT THANH TOÁN NHÀ CUNG CẤP — xuất ngày {today:dd/MM/yyyy}"], [],
             ["NCC", "Số đơn hàng của NCC", "Dự án", "Mã dự án", "Đề xuất", "Phiếu duyệt giá", "Bảng", "Ngày duyệt", "Giá trị sau thuế",
-                "Đã tạm ứng", "Đã thanh toán", "Tổng đã chi", "Còn lại", "Hạn TT phần còn lại", "Trạng thái", "Các lần chi", "Điều kiện thanh toán"]
+                "Đã tạm ứng", "Đã thanh toán", "Tổng đã chi", "Còn lại", "Hạn TT phần còn lại", "Trạng thái", "Các lần chi", "Điều kiện thanh toán", "Nguồn"]
         ];
         List<object?[]> detail =
         [
@@ -150,17 +183,17 @@ internal static class ProcurementPaymentControlReport
         {
             var payments = byOrder[order.Id];
             var advanced = payments.Where(row => row.Kind == "tam-ung").Sum(row => row.Amount);
-            var paid = payments.Sum(row => row.Amount);
+            var paid = order.Paid;
             var approved = DateOnly.FromDateTime(order.ApprovedAt.ToOffset(TimeSpan.FromHours(7)).DateTime);
             var notes = string.Join("; ", payments.Select(row => $"{row.PaidOn:dd/MM/yyyy} {KindLabel(row.Kind)} {row.Amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"))}"));
-            summary.Add([order.Supplier, byName[order.Supplier].Count(), order.ProjectName, order.ProjectCode, order.ProposalNumber,
-                order.EvaluationNumber, null, approved, order.Total, advanced, paid - advanced, paid, Math.Max(0, order.Remaining),
-                order.Due, StatusLabel(order.Status), notes, order.Terms]);
+            summary.Add([order.Supplier, bySupplier[order.SupplierId].Count(), order.ProjectName, order.ProjectCode, order.ProposalNumber,
+                order.EvaluationNumber, null, approved, order.Total, order.Legacy ? null : advanced, order.Legacy ? null : paid - advanced, paid, Math.Max(0, order.Remaining),
+                order.Due, StatusLabel(order.Status), notes, order.Terms, order.Legacy ? "Legacy" : "ERP"]);
             foreach (var row in payments)
                 detail.Add([row.PaidOn, KindLabel(row.Kind), row.Amount, order.Supplier, order.ProjectName, order.ProposalNumber, order.EvaluationNumber, null, null]);
         }
-        foreach (var group in byName)
-            suppliers.Add([group.Key, group.Count(), group.Sum(row => row.Total), group.Sum(row => byOrder[row.Id].Sum(entry => entry.Amount)),
+        foreach (var group in bySupplier)
+            suppliers.Add([group.First().Supplier, group.Count(), group.Sum(row => row.Total), group.Sum(row => row.Paid),
                 group.Sum(row => Math.Max(0, row.Remaining)), group.Where(row => row.Remaining > 0 && row.Due.HasValue).Select(row => row.Due).Min(),
                 group.Count(row => row.Status == "overdue")]);
 
@@ -175,5 +208,5 @@ internal static class ProcurementPaymentControlReport
     };
 
     private sealed record ExportOrder(Guid Id, string ProjectName, string ProjectCode, string? ProposalNumber, string? EvaluationNumber,
-        string Supplier, DateTimeOffset ApprovedAt, decimal Total, decimal Remaining, DateOnly? Due, string Status, string? Terms);
+        Guid SupplierId, string Supplier, DateTimeOffset ApprovedAt, decimal Total, decimal Paid, decimal Remaining, DateOnly? Due, string Status, string? Terms, bool Legacy);
 }

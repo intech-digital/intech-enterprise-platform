@@ -11,7 +11,7 @@ import { Documents, SignatureEvidence } from './Documents';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
 
 export interface Proposal { id: string; projectId: string; businessNumber: string | null; revisionId: string; revision: number; version: number; businessDate: string | null; revokedAt: string | null; legacyState: string | null;
-  engineerName?: string | null; engineerPhone?: string | null; deliveryAddress?: string | null }
+  engineerName?: string | null; engineerPhone?: string | null; deliveryAddress?: string | null; requestedByName?: string | null }
 export interface ProposalLine { id: string; materialId: string; code: string | null; description: string; requestedQuantity: number; unitSnapshot: string; normQuantity: number | null;
   priorQuantity: number | null; requiredOn: string | null; varianceReason: string | null; trackingVersion: number | null;
   orderedOn: string | null; promisedOn: string | null; committedOn: string | null; deliveredOn: string | null; received: boolean; cancelled: boolean;
@@ -19,7 +19,7 @@ export interface ProposalLine { id: string; materialId: string; code: string | n
 export interface ProposalDetail {
   revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
     engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null };
-  lines: ProposalLine[]; state: string;
+  lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[];
   rounds: { id: string; submittedAt: string; closedAt: string | null; version: number;
     steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[];
 }
@@ -55,6 +55,13 @@ export default function Proposals() {
 }
 
 interface StockDraft { projectId: string; material: Choice; quantity: number }
+const worklistStates: Record<string, string> = {
+  late: 'Trễ hạn giao', rejected: 'Bị trả lại, cần sửa', pending: 'Đang trình ký', risk: 'Nguy cơ chậm', active: 'Đang mua hoặc chờ phân công',
+};
+
+const canCreateProposal = (project: Project | undefined) => project?.grants.some(grant =>
+  grant.key === 'proposal.write' && (grant.reach === 'Project' || grant.reach === 'Owner')) === true;
+
 function ProposalRegister({ view }: { view: string }) {
   const { project, projects, company, unit, projectType } = useProcurementContext();
   const [params, setParams] = useSearchParams();
@@ -64,22 +71,24 @@ function ProposalRegister({ view }: { view: string }) {
   const [search, setSearch] = useState('');
   const [list, setList] = useState('open');
   const [mine, setMine] = useState(false);
+  const [worklistState, setWorklistState] = useState('');
   const [open, setOpen] = useState('');
   const [selected, selectProposal] = useState<{ id: string; projectId: string; title: string; revision?: string }>();
   const [revoked, showRevoked] = useState(false);
   const title = view === 'quotes' ? 'So sánh nhà cung cấp' : view === 'control' ? 'Kiểm soát đề xuất MH'
     : view === 'project' ? 'Đề xuất của dự án' : 'Lập đề xuất';
-  const canSeeActive = view === 'mine' && (project ? [project] : projects).some(item => permits(item, 'report.read', true) && permits(item, 'proposal.read'));
+  const canSeeActive = view === 'mine' && (project ? [project] : projects).some(item => permits(item, 'proposal.read'));
   const activeList = canSeeActive && list === 'open';
   const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
   const register = useProcurement<Page<Proposal>>(activeList ? null : '/proposals' + query({ ...scope,
     offset, search, view: revoked ? 'revoked' : view === 'project' ? undefined : view }));
-  const processing = useProcurement<Page<TimelineItem> & { statusCounts: { status: keyof typeof timelineStatuses; count: number }[] }>(activeList ? '/reports/dashboard' + query({
-    ...scope, timelineOnly: true, timelineView: mine ? 'open-mine' : 'open', offset, search,
+  const processing = useProcurement<Page<TimelineItem> & { worklistCounts: { state: string; count: number }[] }>(activeList ? '/proposals/worklist' + query({
+    ...scope, state: worklistState, related: mine, offset, search,
   }) : null);
   const name = new Map(projects.map(item => [item.id, item.name]));
   const [stockDismissed, dismissStock] = useState(false);
-  const canDraft = view === 'mine' && permits(project, 'proposal.write', true);
+  const canDraft = view === 'mine' && canCreateProposal(project);
+  const canImport = view === 'mine' && permits(project, 'proposal.write', true);
   const draft = canDraft && (params.get('draft') === '1' || Boolean(initial && !stockDismissed));
   function showDraft(show: boolean) {
     const next = new URLSearchParams(params);
@@ -102,10 +111,10 @@ function ProposalRegister({ view }: { view: string }) {
   </Stack>;
   return <Stack gap={2}><PageHeader title={title} actions={canDraft && <>
     <Button variant="contained" onClick={() => showDraft(true)}>Lập đề xuất</Button>
-    <Button variant="outlined" onClick={() => setOpen(open === 'xlsx' ? '' : 'xlsx')}>Nhập XLSX</Button>
+    {canImport && <Button variant="outlined" onClick={() => setOpen(open === 'xlsx' ? '' : 'xlsx')}>Nhập XLSX</Button>}
   </>}>{project?.name ?? (view === 'mine' ? 'Chọn dự án để lập đề xuất.' : undefined)}</PageHeader>
-    <DetailDrawer open={Boolean(project && open === 'xlsx')} close={() => setOpen('')} wide title="Nhập lệnh đề xuất" subtitle={project?.name}>
-      {project && open === 'xlsx' && <WorkbookForm key={project.id} id={project.id} kind="proposal" done={toDetail}/>}
+    <DetailDrawer open={Boolean(project && open === 'xlsx' && canImport)} close={() => setOpen('')} wide title="Nhập lệnh đề xuất" subtitle={project?.name}>
+      {project && open === 'xlsx' && canImport && <WorkbookForm key={project.id} id={project.id} kind="proposal" done={toDetail}/>}
     </DetailDrawer>
     <Section title={view === 'mine' ? 'Đề xuất vật tư' : title}>
       {canSeeActive && <Tabs value={list} aria-label="Phạm vi đề xuất" variant="scrollable" onChange={(_, value: string) => { setList(value); setOffset(0); }}>
@@ -118,7 +127,7 @@ function ProposalRegister({ view }: { view: string }) {
         <Tab value="revoked" label="Lệnh đã thu hồi"/>
       </Tabs>}
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
-        <TextField size="small" type="search" label={activeList ? 'Tìm công trình hoặc số đề xuất' : 'Tìm theo số đề xuất'}
+        <TextField size="small" type="search" label={activeList ? 'Tìm số đề xuất, người đề xuất hoặc người mua' : 'Tìm theo số đề xuất'}
           slotProps={{ htmlInput: { maxLength: 120 } }} value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }}/>
         {activeList && <FormControlLabel label="Chỉ liên quan đến tôi"
           control={<Checkbox checked={mine} onChange={e => { setMine(e.target.checked); setOffset(0); }}/>}/>}
@@ -126,38 +135,48 @@ function ProposalRegister({ view }: { view: string }) {
       {activeList && <>
         <Pending loading={processing.isPending} error={processing.error} retry={() => void processing.refetch()}/>
         {processing.data && <>
-          <Stack direction="row" gap={1} flexWrap="wrap">{processing.data.statusCounts?.map(row =>
-            <Chip key={row.status} label={timelineStatuses[row.status][0] + ' · ' + row.count} color={timelineStatuses[row.status][1]} variant="outlined"/>)}</Stack>
+          <Stack direction="row" gap={1} flexWrap="wrap"><Chip label={`Tất cả · ${processing.data.worklistCounts.reduce((sum, row) => sum + row.count, 0)}`}
+            color={worklistState === '' ? 'primary' : 'default'} onClick={() => { setWorklistState(''); setOffset(0); }}/>
+            {processing.data.worklistCounts.map(row => <Chip key={row.state} label={`${worklistStates[row.state] ?? row.state} · ${row.count}`}
+              color={worklistState === row.state ? 'primary' : 'default'} onClick={() => { setWorklistState(row.state); setOffset(0); }}/>)}</Stack>
           <Register sticky title="Đề xuất đang xử lý" rows={processing.data.items} rowKey={row => row.id}
           headings={['Đề xuất', 'Dự án', 'Người lập', 'Kỹ sư / SĐT', 'Địa chỉ giao hàng', 'Mua hàng', 'Ngày đề xuất', 'Trạng thái', 'Công đoạn', 'Tiến độ', 'Đã giao / số dòng', 'Ngày cần gần nhất']}
           render={row => {
             const [label, color] = timelineStatuses[row.status];
             return [<DetailButton key="proposal" onClick={() => selectProposal({
               id: row.id, projectId: row.projectId, title: row.number ?? 'Đề xuất vật tư', revision: row.revisionId,
-            })}>{row.number ?? 'Đề xuất vật tư'}</DetailButton>, row.projectName, row.author,
+            })}>{row.number ?? 'Đề xuất vật tư'}</DetailButton>, [row.projectCode, row.projectName].filter(Boolean).join(' · '), row.author,
             [row.engineerName, row.engineerPhone].filter(Boolean).join(' · ') || '—',
             row.deliveryAddress || '—',
             row.buyers?.join(', ') || '—', date(row.businessDate),
             <Status value={row.workflow}/>, stages[row.stage],
-            <Chip key="state" label={label} size="small" color={color} variant="outlined"/>,
+            <Stack key="state" gap={.5}><Chip label={label} size="small" color={color} variant="outlined"/>
+              {Boolean(row.overdueCount) && <Typography variant="caption" color="error.main">{row.overdueCount} dòng quá hạn</Typography>}</Stack>,
             `${number(row.deliveredCount)} / ${number(row.lineCount)}`, date(row.neededOn)];
           }}/>
           <Pagination count={processing.data.count} offset={offset} change={setOffset}/></>}
       </>}
       {!activeList && <Pending loading={register.isPending} error={register.error} retry={() => void register.refetch()}/>}
       {!activeList && register.data && <><Register sticky title="Sổ đề xuất" rows={register.data.items}
-        headings={['Số đề xuất', 'Dự án', 'Kỹ sư / SĐT', 'Địa chỉ giao hàng', 'Ngày', 'Phiên bản', 'Trạng thái lịch sử']}
+        headings={['Số đề xuất', 'Dự án', 'Người đề xuất', 'Kỹ sư / SĐT', 'Địa chỉ giao hàng', 'Ngày', 'Phiên bản', 'Trạng thái lịch sử']}
         rowKey={row => row.id} render={row => [view === 'control' || view === 'quotes'
           ? procLink('/procurement/proposals/' + row.id + query({ project: row.projectId, view, tab }), row.businessNumber ?? 'Đề xuất nháp', true)
           : <DetailButton key="proposal" onClick={() => selectProposal({
           id: row.id, projectId: row.projectId, title: row.businessNumber ?? 'Đề xuất nháp',
         })}>{row.businessNumber ?? 'Đề xuất nháp'}</DetailButton>,
-          name.get(row.projectId),
+          name.get(row.projectId), row.requestedByName,
           [row.engineerName, row.engineerPhone].filter(Boolean).join(' · ') || '—',
           row.deliveryAddress || '—',
           date(row.businessDate), row.revision, row.revokedAt || row.legacyState ? <Status key="state" value={row.revokedAt ? 'revoked' : row.legacyState!}/> : '']}/>
         <Pagination count={register.data.count} offset={offset} change={setOffset}/></>}
     </Section>
+    {view === 'mine' && !project && projects.some(canCreateProposal) && <Section title="Lập đề xuất mới">
+      <Stack direction="row" gap={1} flexWrap="wrap">{projects.filter(canCreateProposal).map(row =>
+        <Button key={row.id} variant="outlined" onClick={() => {
+          const next = new URLSearchParams(params);
+          next.set('project', row.id); next.set('draft', '1'); setParams(next);
+        }}>{row.code} · {row.name}</Button>)}</Stack>
+    </Section>}
     <DetailDrawer open={Boolean(active)} close={() => selectProposal(undefined)} wide printable title={active?.title ?? 'Chi tiết đề xuất'}
       subtitle={active && name.get(active.projectId)}>
       {active && <ProposalDetailView key={active.id} id={active.id} initialTab={tab} initialRevision={active.revision} drawer/>}
@@ -346,6 +365,7 @@ export function ProposalDeliveryLines({ id, revision }: { id: string; revision: 
   return <Stack gap={1}>
     <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
     {result.data && <>
+      <RecordFacts fields={[["Người đề xuất", result.data.requester], ["Người mua hàng", result.data.buyers?.join(', ') || null]]}/>
       <ProposalContactFacts engineerName={result.data.revision.engineerName} engineerPhone={result.data.revision.engineerPhone}
         deliveryAddress={result.data.revision.deliveryAddress}/>
       <Register title="Tiến độ từng dòng vật tư" rows={result.data.lines} rowKey={row => row.id}

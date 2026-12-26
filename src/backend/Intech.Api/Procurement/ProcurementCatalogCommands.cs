@@ -107,7 +107,7 @@ internal static class ProcurementCatalogCommands
         group.MapGet("/projects/{id:guid}/proposal-reasons", async (Guid id, HttpContext http, ProcurementAccess access,
             ProcurementDbContext db, CancellationToken ct) =>
         {
-            if (!(await access.ProjectIds(http.User, ProcurementAction.ProposalWrite, ct)).Contains(id)) return Results.NotFound();
+            if (!(await access.ProposalDraftProjects(http.User, ct)).Contains(id)) return Results.NotFound();
             var settings = await db.Set<BusinessPolicy>().Where(row => row.ProjectId == id && row.Key == "proposal.reasons")
                 .OrderByDescending(row => row.Revision).Select(row => row.Settings).FirstOrDefaultAsync(ct);
             return Results.Ok(settings is null ? [] : JsonSerializer.Deserialize<string[]>(settings) ?? []);
