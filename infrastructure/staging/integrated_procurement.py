@@ -104,7 +104,8 @@ def prereq(project, database, rehearsal):
     if rehearsal:
         add += [f'REVOKE ALL ON DATABASE {database} FROM PUBLIC;',
                 f'GRANT CONNECT,CREATE,TEMP ON DATABASE {database} TO intech_migration;',
-                f'GRANT CONNECT ON DATABASE {database} TO intech_app;']
+                f'GRANT CONNECT ON DATABASE {database} TO intech_app;',
+                'GRANT CREATE ON SCHEMA public TO intech_migration;']
         for schema in BASE:
             add += [f'GRANT USAGE ON SCHEMA {schema} TO intech_migration,intech_app;',
                     f'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA {schema} TO intech_migration,intech_app;']
@@ -122,8 +123,6 @@ def config(project, database, migration):
     require(value['Deployment']['Instance'] == project.instance and value['Deployment']['Synthetic'] is True)
     value['Procurement'] = {'AccessEnabled': True, 'IntegratedStaging': True, 'NotificationsEnabled': False}
     source = value['ConnectionStrings']['Postgres']
-    source = re.sub(r'(?i)(^|;)Timeout=[^;]+', r'\1Timeout=20', source)
-    value['ConnectionStrings']['Postgres'] = source
     if database != project.database:
         target_id = database.removeprefix('intech_staging_')
         value['Deployment'].update(Instance=target_id, Database=database)
@@ -132,8 +131,19 @@ def config(project, database, migration):
         candidate = json.loads((UAT / 'private' / 'migration-config.json').read_bytes())
         source = candidate['ConnectionStrings']['Postgres']
         value['DataProtection']['CertificatePassword'] = candidate['DataProtection']['CertificatePassword']
-        value['ConnectionStrings']['Postgres'] = re.sub(r'(?i)(^|;)Database=[^;]+', r'\1Database=' + database, source)
+        source = re.sub(r'(?i)(^|;)Database=[^;]+', r'\1Database=' + database, source)
+    value['ConnectionStrings']['Postgres'] = re.sub(r'(?i)(^|;)Timeout=[^;]+', r'\1Timeout=20', source)
     return json.dumps(value).encode()
+
+
+def config_shape(project):
+    settings = json.loads(config(project, project.database, True))
+    values = {key.strip().lower(): value for key, value in
+              (part.split('=', 1) for part in settings['ConnectionStrings']['Postgres'].split(';') if part)}
+    return {'port': values.get('port', '5432'), 'dbBound': values.get('database') == project.database,
+            'hostBound': values.get('host') == 'intech-postgres', 'roleBound': values.get('username') == 'intech_migration',
+            'sslVerified': values.get('ssl mode') == 'VerifyFull',
+            'rootCertificateBound': values.get('root certificate') == '/run/secrets/project-ca.crt'}
 
 
 def package(kind, checksum, payload_hash):
@@ -438,7 +448,8 @@ def main():
                 settings = json.loads((project.private / 'config.json').read_bytes())
                 result = {'ownedDatabase': True, 'accessMode': settings['Deployment'].get('AccessMode'), 'erpTables': len(fingerprint(project, project.database)),
                           'runningServices': len(project.containers()),
-                          'coreMigrations': int(psql(project, project.database, 'SELECT count(*) FROM public."__EFMigrationsHistory"'))}
+                          'coreMigrations': int(psql(project, project.database, 'SELECT count(*) FROM public."__EFMigrationsHistory"')),
+                          'targetConfig': config_shape(project)}
             elif action == 'sales-smoke' and not args:
                 result = sales_session_smoke(project)
             elif action in ('load-api', 'load-maintenance') and len(args) == 2:
