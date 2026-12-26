@@ -1260,6 +1260,18 @@ namespace Intech.Procurement.Migrations
                     b.Property<DateOnly?>("BusinessDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("DeliveryAddress")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("EngineerName")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("EngineerPhone")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("LegacyState")
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");

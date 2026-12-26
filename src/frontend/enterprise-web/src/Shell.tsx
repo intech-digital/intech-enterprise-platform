@@ -7,7 +7,7 @@ import NotificationEntry from './notifications/NotificationEntry';
 import { queryString, useSalesQuery } from './sales/api';
 import SalesScope, { salesScopeSearch, supportsSalesScope } from './sales/SalesScope';
 import { SessionLinks, useSession } from './session';
-import { query as procurementQuery, useProcurement, useWorkspace } from './procurement/api';
+import { useProcurement, useWorkspace } from './procurement/api';
 import { procurementMenu, procurementPage, procurementTarget, type ProcurementScreen } from './procurement/navigation';
 
 const AssistantWidget = lazy(async () => ({ default: (await import('./sales/assistance/Assistant')).AssistantWidget }));
@@ -69,13 +69,10 @@ export function Layout() {
   const procurementParams = new URLSearchParams(location.search);
   const procurementActive = procurementPage(location.pathname, procurementParams);
   const [collapsedProcurementGroups, setCollapsedProcurementGroups] = useState<string[]>([]);
-  const approvalProject = procurementParams.get('project');
-  const approvalScopeReady = !approvalProject || procurement.data?.projects.some(project => project.id === approvalProject);
-  const showApprovalCount = canUseProcurement && approvalScopeReady &&
+  const approvalInbox = procurementActive?.id === 'ky-duyet';
+  const showApprovalCount = canUseProcurement &&
     procurementGroups.some(group => group.items.some(item => 'id' in item && item.id === 'ky-duyet'));
-  const pendingApprovals = useProcurement<{ count: number }>(showApprovalCount
-    ? '/approval-inbox' + procurementQuery({ projectId: approvalProject, companyId: procurementParams.get('company'),
-      unitId: procurementParams.get('unit'), projectType: procurementParams.get('projectType') }) : null).data?.count ?? 0;
+  const pendingApprovals = useProcurement<{ count: number }>(showApprovalCount ? '/approval-inbox' : null).data?.count ?? 0;
   const hasAssistant = canUseSales && location.pathname !== '/sales/assistant';
   const assistantOpen = hasAssistant && assistantOwner === user?.id;
   const closeAssistant = (restoreFocus = false) => {
@@ -175,7 +172,7 @@ export function Layout() {
     <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
     {hasSidebar && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{canUseProcurement ? marketNav('desktop') : salesNav}</Box>}
     {hasSidebar && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{canUseProcurement ? marketNav('mobile') : salesNav}</Drawer>}
-    <Box sx={{ minWidth: 0 }}>
+    <Box sx={{ minWidth: 0, ...(approvalInbox && { display: { lg: 'flex' }, flexDirection: 'column', height: { lg: '100dvh' } }) }}>
       <Box component="header" className="erp-header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
           {hasSidebar && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
@@ -205,7 +202,11 @@ export function Layout() {
           '@media (prefers-reduced-motion: reduce)': { '&::after': { width: '100%', animation: 'none' } },
         }}/>}
       </Box>
-      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 }, pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: canUseProcurement ? 1920 : 1500, width: '100%', mx: 'auto', minWidth: 0 }}><Outlet/></Box>
+      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 },
+        pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: approvalInbox ? 'none' : canUseProcurement ? 1920 : 1500,
+        width: '100%', mx: 'auto', minWidth: 0, ...(approvalInbox && {
+          display: { lg: 'flex' }, flexDirection: 'column', flex: 1, minHeight: 0, overflowY: { lg: 'auto' },
+        }) }}><Outlet/></Box>
     </Box>
     {assistantOpen && <Suspense fallback={<Box sx={{ position: 'fixed', top: 76, right: 16, zIndex: 12, px: 2, bgcolor: 'background.paper',
       border: '1px solid', borderColor: 'divider', borderRadius: 2, boxShadow: 3 }}><LoadingState compact label="Đang mở Trợ lý"/></Box>}>

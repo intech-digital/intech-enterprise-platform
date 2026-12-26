@@ -45,11 +45,12 @@ internal static class ProcurementNormCommands
                 .Select(row => new { row.Id, row.Revision, row.PreviousRevisionId, row.SourceNumber, row.RecordedAt }).ToArrayAsync(ct);
             return Results.Ok(new { count, items });
         });
-        group.MapGet("/projects/{id:guid}/norms/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        group.MapGet("/projects/{id:guid}/norms/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http, ProcurementAccess access,
+            ProcurementDbContext db, FoundationDbContext core, CancellationToken ct) =>
         {
             if (!(await access.ProjectIds(http.User, ProcurementAction.NormRead, ct)).Contains(id)) return Results.NotFound();
             var revision = await db.Set<NormRevision>().Where(row => row.ProjectId == id && row.Id == revisionId)
-                .Select(row => new { row.Id, row.Revision, row.PreviousRevisionId, row.SourceNumber }).SingleOrDefaultAsync(ct);
+                .Select(row => new { row.Id, row.Revision, row.PreviousRevisionId, row.SourceNumber, row.RecordedAt }).SingleOrDefaultAsync(ct);
             if (revision is null) return Results.NotFound();
             var prices = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
             var lines = await db.Set<NormLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
@@ -61,7 +62,17 @@ internal static class ProcurementNormCommands
                     decision.StepId == step.Id && decision.ActorId == step.AssigneeId && decision.Outcome == "approved"
                     && decision.SignatureAssetId != null)))
                 .OrderByDescending(round => round.SubmittedAt).ThenBy(round => round.Id).Take(20).Select(round => round.Id).ToArrayAsync(ct) : [];
-            return Results.Ok(new { revision, lines, signedRounds });
+            var signers = signedRounds.Length == 0 ? [] : await (
+                from step in db.Set<ApprovalStep>()
+                join decision in db.Set<ApprovalDecision>() on step.Id equals decision.StepId
+                where signedRounds.Contains(step.RoundId) && decision.ActorId == step.AssigneeId
+                    && decision.Outcome == "approved" && decision.SignatureAssetId != null
+                select new { step.AssigneeId, step.RoleSnapshot }).Distinct().ToArrayAsync(ct);
+            var names = signers.Length == 0 ? new Dictionary<Guid, string>()
+                : await ProcurementSigningTimeline.ReadNames(core, signers.Select(row => row.AssigneeId), ct);
+            var signedBy = signers.Select(row => row.AssigneeId.HasValue ? names.GetValueOrDefault(row.AssigneeId.Value) ?? row.RoleSnapshot
+                : row.RoleSnapshot).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+            return Results.Ok(new { revision, lines, signedRounds, signedBy });
         });
     }
 

@@ -7,7 +7,7 @@ export interface Choice { id: string; name: string; code?: string }
 export interface Grant { key: string; reach: 'Project' | 'Assigned' | 'Owner' }
 export interface Project extends Choice {
   companyId: string; businessUnitId: string | null; company: string | null; unit: string | null;
-  projectType?: string | null; createdByMe?: boolean; grants: Grant[];
+  projectType?: string | null; address?: string | null; createdByMe?: boolean; grants: Grant[];
 }
 export interface Creation { companyId: string; businessUnitId: string | null; companyCode?: string; company: string; unit: string | null }
 export interface Workspace { procurementOnly: boolean; notificationsEnabled: boolean; projects: Project[]; creation: Creation[] }
@@ -34,6 +34,9 @@ export class ProcurementError extends Error {
       invalid_project_type: 'Chọn một loại dự án trong danh sách.',
       invalid_project_contract: 'Giá trị hợp đồng sau VAT phải là số nguyên VND lớn hơn 0.',
       invalid_project_tax_code: 'Mã số thuế gồm 10 chữ số hoặc 10 chữ số kèm dấu gạch ngang và 3 chữ số của chi nhánh.',
+      proposal_engineer_name_required: 'Vui lòng nhập tên kỹ sư phụ trách nhận hàng.',
+      proposal_engineer_phone_invalid: 'Số điện thoại kỹ sư chưa hợp lệ (8–15 chữ số).',
+      proposal_delivery_address_required: 'Vui lòng nhập địa chỉ giao hàng.',
       project_creation_denied: 'Bạn không có quyền tạo dự án cho công ty và đơn vị đã chọn.',
       reason_in_use: 'Lý do đã được dùng trong hồ sơ. Hãy giữ lại lý do gốc.',
       duplicate_supplier: 'Tên giao dịch, tên cũ hoặc mã số thuế đã có trong dự án.',
@@ -47,6 +50,7 @@ export class ProcurementError extends Error {
       approved_quote_overlap: 'Dòng vật tư đã có bảng giá được duyệt hoặc cần đối soát. Kiểm tra bảng đang có hiệu lực.',
       payment_not_approved_or_confirmed: 'Chỉ ghi chi phiếu đã duyệt và có xác nhận.',
       report_period_or_scope_too_large: 'Hãy thu hẹp công trình hoặc khoảng thời gian báo cáo.',
+      approval_inbox_limit_exceeded: 'Hộp thư vượt giới hạn tải hiện tại (500 bước ký).',
     };
     super(reasons[code] ?? messages[status] ?? 'Không thể kết nối hoặc xử lý yêu cầu. Vui lòng thử lại.');
   }
@@ -75,13 +79,19 @@ export function query(params: Record<string, string | number | boolean | null | 
   return search.size ? '?' + search : '';
 }
 
-export function useProcurement<T>(path: string | null, enabled = true) {
+export function useProcurement<T>(path: string | null, enabled = true, { retryTransient = false } = {}) {
   const session = useSession();
   return useQuery({
     queryKey: ['procurement', session.data?.user.id, path], enabled: enabled && Boolean(path && session.data && !session.data.user.mustChangePassword),
-    queryFn: async ({ signal }) => (await call(path!, 'GET', undefined, undefined, signal)).json() as Promise<T>,
-    retry: false,
+    queryFn: ({ signal }) => readProcurement<T>(path!, signal),
+    retry: retryTransient
+      ? (failures, error) => failures === 0 && (error instanceof ProcurementError ? error.status >= 500 : error instanceof TypeError)
+      : false,
   });
+}
+
+export async function readProcurement<T>(path: string, signal: AbortSignal): Promise<T> {
+  return (await call(path, 'GET', undefined, undefined, signal)).json() as Promise<T>;
 }
 
 export const useWorkspace = () => useProcurement<Workspace>('/workspace');

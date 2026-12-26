@@ -22,6 +22,7 @@ export default function ProcurementWorkspace() {
     return <Alert severity="warning">Trang này cần quyền nghiệp vụ mua hàng phù hợp.</Alert>;
 
   const accountSignature = page?.id === 'cai-dat';
+  const approvalInbox = page?.id === 'ky-duyet';
   const company = accountSignature ? '' : params.get('company') ?? '';
   const unit = accountSignature ? '' : params.get('unit') ?? '';
   const projectId = accountSignature ? '' : params.get('project') ?? '';
@@ -38,17 +39,18 @@ export default function ProcurementWorkspace() {
     if (key !== 'project') next.delete('project');
     change(next, { replace: true });
   }
-  if (projectId && !project) return <Stack gap={2}><PageHeader title="Kiểm soát mua hàng"/>
+  if (!approvalInbox && projectId && !project) return <Stack gap={2}><PageHeader title="Kiểm soát mua hàng"/>
     <ChoiceFilters allProjects={availableProjects} scope={scope} set={select}/>
     <Alert severity="warning">Công trình này không nằm trong phạm vi hiện tại. Chọn công trình khác để tiếp tục.</Alert></Stack>;
 
-  const showScope = !accountSignature && !page?.coreAdmin && page?.id !== 'mat-khau';
-  return <Stack gap={2} sx={{ pb: 4, minWidth: 0 }}>
+  const showScope = !approvalInbox && !accountSignature && !page?.coreAdmin && page?.id !== 'mat-khau';
+  return <Stack gap={2} sx={{ pb: approvalInbox ? 0 : 4, minWidth: 0, ...(approvalInbox && { flex: 1, minHeight: 0 }) }}>
     {showScope && <Stack component="section" className="no-print" aria-label="Phạm vi mua hàng" direction={{ xs: 'column', lg: 'row' }} alignItems={{ lg: 'center' }} gap={1}
       sx={{ pl: { lg: 2 }, p: { xs: 1.25, lg: 1.5 }, border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
       <ChoiceFilters allProjects={availableProjects} scope={scope} set={select}/>
     </Stack>}
-    <Outlet key={[company, unit, projectType, projectId].join('/')} context={{ workspace: workspace.data, ...scope, project } satisfies WorkspaceContext}/>
+    <Outlet key={approvalInbox ? 'approvals' : [company, unit, projectType, projectId].join('/')}
+      context={{ workspace: workspace.data, ...scope, project } satisfies WorkspaceContext}/>
   </Stack>;
 }
 

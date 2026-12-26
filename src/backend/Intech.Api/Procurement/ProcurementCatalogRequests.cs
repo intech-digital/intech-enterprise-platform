@@ -97,6 +97,22 @@ internal static partial class ProcurementCatalogRequests
                 .Select(row => new { row.Id, row.ProposedCode, row.Description, row.UnitId, row.BatchAnchorRevisionId }).ToArrayAsync(ct);
             return Results.Ok(new { count, items });
         });
+        group.MapGet("/projects/{id:guid}/code-requests/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct)).Contains(id)) return Results.NotFound();
+            var anchor = await db.Set<CodeRequestRevision>().Where(row => row.ProjectId == id && row.Id == revisionId)
+                .Select(row => (Guid?)(row.BatchAnchorRevisionId ?? row.Id)).SingleOrDefaultAsync(ct);
+            if (!anchor.HasValue) return Results.NotFound();
+            var items = await (from row in db.Set<CodeRequestRevision>()
+                               join unit in db.Set<MaterialUnit>() on row.UnitId equals unit.Id into units
+                               from unit in units.DefaultIfEmpty()
+                               where row.ProjectId == id && (row.Id == anchor.Value || row.BatchAnchorRevisionId == anchor.Value)
+                               orderby row.ProposedCode, row.Id
+                               select new { row.Id, row.ProposedCode, row.Description, row.UnitId, UnitName = unit == null ? null : unit.Name })
+                .ToArrayAsync(ct);
+            return Results.Ok(new { anchorId = anchor.Value, items });
+        });
     }
 
     private static async Task VerifyCreationScope(ProcurementCommandContext c, CreateProjectInput input)

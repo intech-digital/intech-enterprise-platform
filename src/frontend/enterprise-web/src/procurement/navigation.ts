@@ -116,7 +116,7 @@ export function procurementTarget(item: ProcurementScreen, params: URLSearchPara
   const search = new URLSearchParams();
   for (const key of ['company', 'unit', 'project', 'projectType']) {
     const value = params.get(key);
-    if (value && item.id !== 'cai-dat') search.set(key, value);
+    if (value && item.id !== 'cai-dat' && item.id !== 'ky-duyet') search.set(key, value);
   }
   if (item.view) search.set('view', item.view);
   return { pathname: item.to, search: search.toString() };

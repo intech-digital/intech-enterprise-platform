@@ -131,6 +131,7 @@ internal static partial class ProcurementOperationalReports
                 items = page.Select(row => new
                 {
                     row.Id, row.ProjectId, row.ProjectName, row.RevisionId, row.Number, row.BusinessDate,
+                    row.EngineerName, row.EngineerPhone, row.DeliveryAddress,
                     author = row.Author.HasValue ? names.GetValueOrDefault(row.Author.Value) : null,
                     buyers = buyers.Where(buyer => buyer.ProposalId == row.Id).Select(buyer => names.GetValueOrDefault(buyer.BuyerId)),
                     workflow = states[row.RevisionId].Status,
@@ -254,6 +255,7 @@ internal static partial class ProcurementOperationalReports
                    Id = proposal.Id, ProjectId = project.Id, ProjectName = project.Name, Number = proposal.BusinessNumber,
                    RevisionId = revision.Id, BusinessDate = revision.BusinessDate, RecordedAt = revision.RecordedAt, Revoked = proposal.RevokedAt.HasValue,
                    Urgent = revision.Urgent, LegacyState = revision.LegacyState,
+                   EngineerName = revision.EngineerName, EngineerPhone = revision.EngineerPhone, DeliveryAddress = revision.DeliveryAddress,
                    Author = revisions.Where(first => first.ProposalId == proposal.Id && first.Revision == 1).Select(first => first.RecordedBy).FirstOrDefault()
                };
     }
@@ -315,6 +317,9 @@ internal static partial class ProcurementOperationalReports
         public bool Revoked { get; init; }
         public bool? Urgent { get; init; }
         public string? LegacyState { get; init; }
+        public string? EngineerName { get; init; }
+        public string? EngineerPhone { get; init; }
+        public string? DeliveryAddress { get; init; }
         public Guid? Author { get; init; }
     }
 

@@ -1,24 +1,50 @@
-import { useState } from 'react';
-import { Alert, Button, Checkbox, Chip, Divider, FormControlLabel, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
-import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { useIsMutating } from '@tanstack/react-query';
+import { useBlocker, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
-import { EvidenceField, MaterialLines, Participant, WorkbookForm, emptyLine, validLines, type EditLine } from './forms';
-import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number, procLink } from './shared';
+import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
+import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 import { Quotations, Tracking } from './Fulfillment';
 import { Documents, SignatureEvidence } from './Documents';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
 
-export interface Proposal { id: string; projectId: string; businessNumber: string | null; revisionId: string; revision: number; version: number; businessDate: string | null; revokedAt: string | null; legacyState: string | null }
+export interface Proposal { id: string; projectId: string; businessNumber: string | null; revisionId: string; revision: number; version: number; businessDate: string | null; revokedAt: string | null; legacyState: string | null;
+  engineerName?: string | null; engineerPhone?: string | null; deliveryAddress?: string | null }
 export interface ProposalLine { id: string; materialId: string; code: string | null; description: string; requestedQuantity: number; unitSnapshot: string; normQuantity: number | null;
   priorQuantity: number | null; requiredOn: string | null; varianceReason: string | null; trackingVersion: number | null;
   orderedOn: string | null; promisedOn: string | null; committedOn: string | null; deliveredOn: string | null; received: boolean; cancelled: boolean;
   quoteStamped: boolean | null; invoiceReceived: boolean | null; handover: boolean | null }
 export interface ProposalDetail {
-  revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null };
+  revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
+    engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null };
   lines: ProposalLine[]; state: string;
   rounds: { id: string; submittedAt: string; closedAt: string | null; version: number;
     steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[];
+}
+
+export function isValidPhone(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 40 || !/^\+?[0-9\s\-.()]+$/.test(trimmed)) return false;
+  const digits = (trimmed.match(/[0-9]/g) ?? []).length;
+  return digits >= 8 && digits <= 15;
+}
+
+export function ProposalContactFacts({ engineerName, engineerPhone, deliveryAddress, missingAlert }: {
+  engineerName?: string | null; engineerPhone?: string | null; deliveryAddress?: string | null; missingAlert?: boolean;
+}) {
+  const complete = Boolean(engineerName?.trim() && engineerPhone?.trim() && deliveryAddress?.trim());
+  const telHref = engineerPhone?.trim() ? 'tel:' + engineerPhone.replace(/[^+0-9]/g, '') : undefined;
+  return <Stack gap={1}>
+    {missingAlert && !complete && <Alert severity="warning">Đề xuất còn thiếu tên/SĐT kỹ sư hoặc địa chỉ giao hàng. Vui lòng bấm Sửa đề xuất để bổ sung đầy đủ trước khi trình ký.</Alert>}
+    <RecordFacts fields={[
+      ['Kỹ sư liên hệ', engineerName?.trim() || 'Chưa cập nhật'],
+      ['Số ĐT kỹ sư', engineerPhone?.trim() && telHref
+        ? <Link href={telHref} underline="hover">{engineerPhone.trim()}</Link> : 'Chưa cập nhật'],
+      ['Địa chỉ giao hàng', deliveryAddress?.trim() || 'Chưa cập nhật'],
+    ]}/>
+  </Stack>;
 }
 
 export default function Proposals() {
@@ -71,10 +97,8 @@ function ProposalRegister({ view }: { view: string }) {
   const tab = view === 'quotes' ? 'quote' : 'overview';
   const active = selected && projects.some(item => item.id === selected.projectId) && (!project || project.id === selected.projectId) ? selected : undefined;
   if (project && draft) return <Stack gap={2}>
-    <PageHeader title="Lập đề xuất vật tư" actions={<Button onClick={() => showDraft(false)}>Quay lại danh sách</Button>}>{project.name}</PageHeader>
-    <Section title="Thông tin và vật tư đề xuất">
-      <ProposalDraft key={project.id} project={project} stock={stockDismissed ? undefined : initial} done={toDetail}/>
-    </Section>
+    <PageHeader title="Lập đề xuất vật tư">{project.name}</PageHeader>
+    <ProposalDraft key={project.id} project={project} stock={stockDismissed ? undefined : initial} done={toDetail} cancel={() => showDraft(false)}/>
   </Stack>;
   return <Stack gap={2}><PageHeader title={title} actions={canDraft && <>
     <Button variant="contained" onClick={() => showDraft(true)}>Lập đề xuất</Button>
@@ -105,12 +129,15 @@ function ProposalRegister({ view }: { view: string }) {
           <Stack direction="row" gap={1} flexWrap="wrap">{processing.data.statusCounts?.map(row =>
             <Chip key={row.status} label={timelineStatuses[row.status][0] + ' · ' + row.count} color={timelineStatuses[row.status][1]} variant="outlined"/>)}</Stack>
           <Register sticky title="Đề xuất đang xử lý" rows={processing.data.items} rowKey={row => row.id}
-          headings={['Đề xuất', 'Dự án', 'Người lập', 'Mua hàng', 'Ngày đề xuất', 'Trạng thái', 'Công đoạn', 'Tiến độ', 'Đã giao / số dòng', 'Ngày cần gần nhất']}
+          headings={['Đề xuất', 'Dự án', 'Người lập', 'Kỹ sư / SĐT', 'Địa chỉ giao hàng', 'Mua hàng', 'Ngày đề xuất', 'Trạng thái', 'Công đoạn', 'Tiến độ', 'Đã giao / số dòng', 'Ngày cần gần nhất']}
           render={row => {
             const [label, color] = timelineStatuses[row.status];
             return [<DetailButton key="proposal" onClick={() => selectProposal({
               id: row.id, projectId: row.projectId, title: row.number ?? 'Đề xuất vật tư', revision: row.revisionId,
-            })}>{row.number ?? 'Đề xuất vật tư'}</DetailButton>, row.projectName, row.author, row.buyers?.join(', ') || '—', date(row.businessDate),
+            })}>{row.number ?? 'Đề xuất vật tư'}</DetailButton>, row.projectName, row.author,
+            [row.engineerName, row.engineerPhone].filter(Boolean).join(' · ') || '—',
+            row.deliveryAddress || '—',
+            row.buyers?.join(', ') || '—', date(row.businessDate),
             <Status value={row.workflow}/>, stages[row.stage],
             <Chip key="state" label={label} size="small" color={color} variant="outlined"/>,
             `${number(row.deliveredCount)} / ${number(row.lineCount)}`, date(row.neededOn)];
@@ -118,13 +145,17 @@ function ProposalRegister({ view }: { view: string }) {
           <Pagination count={processing.data.count} offset={offset} change={setOffset}/></>}
       </>}
       {!activeList && <Pending loading={register.isPending} error={register.error} retry={() => void register.refetch()}/>}
-      {!activeList && register.data && <><Register sticky title="Sổ đề xuất" rows={register.data.items} headings={['Số đề xuất', 'Dự án', 'Ngày', 'Phiên bản', 'Trạng thái lịch sử']}
+      {!activeList && register.data && <><Register sticky title="Sổ đề xuất" rows={register.data.items}
+        headings={['Số đề xuất', 'Dự án', 'Kỹ sư / SĐT', 'Địa chỉ giao hàng', 'Ngày', 'Phiên bản', 'Trạng thái lịch sử']}
         rowKey={row => row.id} render={row => [view === 'control' || view === 'quotes'
           ? procLink('/procurement/proposals/' + row.id + query({ project: row.projectId, view, tab }), row.businessNumber ?? 'Đề xuất nháp', true)
           : <DetailButton key="proposal" onClick={() => selectProposal({
           id: row.id, projectId: row.projectId, title: row.businessNumber ?? 'Đề xuất nháp',
         })}>{row.businessNumber ?? 'Đề xuất nháp'}</DetailButton>,
-          name.get(row.projectId), date(row.businessDate), row.revision, row.revokedAt || row.legacyState ? <Status key="state" value={row.revokedAt ? 'revoked' : row.legacyState!}/> : '']}/>
+          name.get(row.projectId),
+          [row.engineerName, row.engineerPhone].filter(Boolean).join(' · ') || '—',
+          row.deliveryAddress || '—',
+          date(row.businessDate), row.revision, row.revokedAt || row.legacyState ? <Status key="state" value={row.revokedAt ? 'revoked' : row.legacyState!}/> : '']}/>
         <Pagination count={register.data.count} offset={offset} change={setOffset}/></>}
     </Section>
     <DetailDrawer open={Boolean(active)} close={() => selectProposal(undefined)} wide printable title={active?.title ?? 'Chi tiết đề xuất'}
@@ -134,34 +165,118 @@ function ProposalRegister({ view }: { view: string }) {
   </Stack>;
 }
 
-function ProposalDraft({ project, proposal, existing, stock, done }: { project: Project; proposal?: string; existing?: ProposalDetail; stock?: StockDraft; done: (result: Outcome) => void }) {
+function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
+  project: Project; proposal?: string; existing?: ProposalDetail; stock?: StockDraft;
+  done: (result: Outcome) => void; cancel: () => void;
+}) {
+  const formId = useId();
+  const discardTitle = useId();
+  const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
+  const allowExit = useRef(false);
+  const [askDiscard, setAskDiscard] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const reasons = useProcurement<string[]>(permits(project, 'proposal.write', true) ? '/projects/' + project.id + '/proposal-reasons' : null);
-  const catalog = useProcurement<Page<Choice>>('/projects/' + project.id + '/materials?limit=100');
-  const [lines, setLines] = useState<EditLine[]>(existing?.lines.length
-    ? existing.lines.map(row => ({ materialId: row.materialId, quantity: String(row.requestedQuantity), requiredOn: row.requiredOn ?? '', varianceReason: row.varianceReason ?? '', price: '' }))
-    : [stock ? { ...emptyLine(), materialId: stock.material.id, quantity: String(stock.quantity) } : emptyLine()]);
+  const [lines, setLines] = useState<EditLine[]>(() => existing?.lines.length
+    ? existing.lines.map(row => ({ ...emptyLine(), materialId: row.materialId ?? '', quantity: String(row.requestedQuantity),
+      requiredOn: row.requiredOn ?? '', varianceReason: row.varianceReason ?? '',
+      material: row.materialId ? { id: row.materialId, code: row.code ?? undefined, name: row.description, unit: row.unitSnapshot } : undefined }))
+    : [stock ? { ...emptyLine(), materialId: stock.material.id, material: stock.material, quantity: String(stock.quantity) } : emptyLine()]);
   const [businessDate, setDate] = useState(existing?.revision.businessDate ?? '');
+  const [engineerName, setEngineerName] = useState(existing?.revision.engineerName ?? '');
+  const [engineerPhone, setEngineerPhone] = useState(existing?.revision.engineerPhone ?? '');
+  const [deliveryAddress, setDeliveryAddress] = useState(existing?.revision.deliveryAddress ?? project.address ?? '');
   const [note, setNote] = useState(existing?.revision.note ?? '');
   const [urgent, setUrgent] = useState(existing?.revision.urgent === true);
-  function request() {
-    const draft = { businessDate: businessDate || null, note, urgent, lines: lines.map(row => ({
+  const phoneInvalid = Boolean(engineerPhone.trim()) && !isValidPhone(engineerPhone);
+  const contactValid = Boolean(engineerName.trim() && engineerName.trim().length <= 160 && isValidPhone(engineerPhone)
+    && deliveryAddress.trim() && deliveryAddress.trim().length <= 400);
+  const lineErrors = materialLineErrors(lines, { allowRepeated: true });
+  const valid = contactValid && note.length <= 1200 && validMaterialLines(lines, lineErrors, 500);
+  const draft = { businessDate: businessDate || null, note, urgent,
+    engineerName: engineerName.trim(), engineerPhone: engineerPhone.trim(), deliveryAddress: deliveryAddress.trim(),
+    lines: lines.map(row => ({
       materialId: row.materialId, quantity: Number(row.quantity), requiredOn: row.requiredOn || null, varianceReason: row.varianceReason || null,
     })) };
+  const snapshot = JSON.stringify([businessDate, note, urgent, engineerName, engineerPhone, deliveryAddress,
+    lines.map(row => [row.materialId, row.quantity, row.requiredOn, row.varianceReason])]);
+  const [initialDraft] = useState(snapshot);
+  const dirty = Boolean(stock) || snapshot !== initialDraft;
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => !allowExit.current && dirty && (
+    currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      if (!allowExit.current) event.preventDefault();
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  function close() {
+    if (dirty) { setAskDiscard(true); return; }
+    cancel();
+  }
+  function keepEditing() {
+    setAskDiscard(false);
+    blocker.reset?.();
+  }
+  function discard() {
+    allowExit.current = true;
+    if (blocker.state === 'blocked') blocker.proceed();
+    else cancel();
+  }
+  function request() {
     return existing && proposal ? { path: '/proposals/' + proposal + '/draft', method: 'PUT' as const,
       body: { revisionId: existing.revision.id, expectedVersion: existing.revision.version, draft } }
       : { path: '/projects/' + project.id + '/proposals', body: draft };
   }
-  return <CommandForm label={existing ? 'Lưu phiên bản nháp' : 'Lưu đề xuất nháp'} request={request} disabled={!validLines(lines, true)} onDone={done}>
-    <FormGrid>
-      <TextField label="Ngày đề xuất" type="date" size="small" value={businessDate} onChange={e => setDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}/>
-      <FormControlLabel label="Đề xuất gấp" control={<Checkbox checked={urgent} onChange={e => setUrgent(e.target.checked)}/>}/>
-    </FormGrid>
-    <TextField label="Ghi chú đề xuất" size="small" multiline value={note} onChange={e => setNote(e.target.value)}/>
-    <Pending error={reasons.error}/>
-    <MaterialLines items={stock && !catalog.data?.items.some(row => row.id === stock.material.id)
-      ? [stock.material, ...(catalog.data?.items ?? [])] : catalog.data?.items ?? []} lines={lines} change={setLines} variant="proposal" reasons={reasons.data}/>
-    <Pending error={catalog.error}/>
-  </CommandForm>;
+  const label = existing ? 'Lưu phiên bản nháp' : 'Lưu đề xuất nháp';
+  return <>
+    <CommandForm formId={formId} label={label} request={request} disabled={!valid} onDone={result => { allowExit.current = true; done(result); }}>
+      <Section title="Thông tin đề xuất">
+        <Box sx={{ display: 'grid', gap: 1.5, alignItems: 'start', gridTemplateColumns: {
+          xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))',
+        }, '& > *': { minWidth: 0 } }}>
+          <TextField label="Ngày đề xuất" type="date" value={businessDate} onChange={e => setDate(e.target.value)} disabled={saving}/>
+          <FormControlLabel label="Đề xuất gấp" sx={{ m: 0, minHeight: 40 }}
+            control={<Checkbox checked={urgent} disabled={saving} onChange={e => setUrgent(e.target.checked)}/>}/>
+          <TextField label="Tên kỹ sư" required value={engineerName} onChange={e => setEngineerName(e.target.value)} disabled={saving}
+            slotProps={{ htmlInput: { maxLength: 160 } }}/>
+          <TextField label="Số ĐT kỹ sư" required type="tel" value={engineerPhone} onChange={e => setEngineerPhone(e.target.value)}
+            disabled={saving} error={phoneInvalid} slotProps={{ htmlInput: { maxLength: 40 } }}
+            helperText={phoneInvalid ? 'Nhập số điện thoại hợp lệ (8–15 chữ số).' : undefined}/>
+          <TextField label="Địa chỉ giao hàng" required multiline minRows={2} value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)}
+            disabled={saving} sx={{ gridColumn: { xl: 'span 2' } }} slotProps={{ htmlInput: { maxLength: 400 } }}/>
+          <TextField label="Ghi chú đề xuất" multiline minRows={2} value={note} onChange={e => setNote(e.target.value)}
+            disabled={saving} sx={{ gridColumn: { xl: 'span 2' } }} slotProps={{ htmlInput: { maxLength: 1200 } }}/>
+        </Box>
+      </Section>
+      <Section title="Danh sách vật tư">
+        <Pending error={reasons.error} retry={() => void reasons.refetch()}/>
+        <MaterialLines project={project.id} lines={lines} change={setLines} variant="proposal" reasons={reasons.data}
+          limit={500} disabled={saving} errors={lineErrors} tools={permits(project, 'proposal.write', true) && <>
+            <WorkbookTemplate project={project.id} kind="proposal"/>
+            <Button variant="outlined" onClick={() => setImportOpen(true)} disabled={saving}>Nhập Excel</Button>
+          </>}/>
+        <Typography variant="body2" color="text.secondary">
+          Với dự án có định mức, ERP kiểm tra số lượng khi trình ký. Hãy ghi lý do nếu đề xuất vật tư ngoài hoặc vượt định mức.
+        </Typography>
+      </Section>
+    </CommandForm>
+    <MaterialEntryFooter status={saving ? 'Đang lưu…' : dirty ? 'Có thay đổi chưa lưu' : 'Điền thông tin liên hệ và danh sách vật tư.'}>
+      <Button type="button" onClick={close} disabled={saving}>{existing ? 'Hủy' : 'Quay lại danh sách'}</Button>
+      <Button variant="contained" type="submit" form={formId} disabled={!valid || saving}>{label}</Button>
+    </MaterialEntryFooter>
+    <DetailDrawer open={importOpen} close={() => setImportOpen(false)} title="Nhập danh sách vật tư từ Excel" wide>
+      {importOpen && <WorkbookForm id={project.id} kind="proposal" stage={{ limit: 500, replaces: hasMaterialEdits(lines),
+        apply: rows => { setLines(rows); setImportOpen(false); } }}/>}
+    </DetailDrawer>
+    <Dialog open={askDiscard || blocker.state === 'blocked'} onClose={keepEditing} aria-labelledby={discardTitle}>
+      <DialogTitle id={discardTitle}>Đề xuất chưa lưu</DialogTitle>
+      <DialogContent>Rời màn hình sẽ bỏ các thay đổi chưa lưu.</DialogContent>
+      <DialogActions><Button onClick={keepEditing}>Tiếp tục nhập</Button><Button color="error" onClick={discard}>Rời màn hình</Button></DialogActions>
+    </Dialog>
+  </>;
 }
 
 function ProposalActions({ id, project, data, done }: { id: string; project: Project; data: ProposalDetail; done: (result: Outcome) => void }) {
@@ -183,9 +298,10 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
     {canDraft && <>
       <Button sx={{ alignSelf: 'flex-start' }} onClick={() => edit(true)}>Sửa đề xuất</Button>
       <DetailDrawer open={showEdit} close={() => edit(false)} title="Sửa đề xuất" subtitle={data.revision.businessNumber ?? project.name} wide>
-        {showEdit && <ProposalDraft project={project} proposal={id} existing={data} done={outcome => { edit(false); done(outcome); }}/>}
+        {showEdit && <ProposalDraft project={project} proposal={id} existing={data} cancel={() => edit(false)} done={outcome => { edit(false); done(outcome); }}/>}
       </DetailDrawer>
-      <CommandForm label="Trình ký đề xuất" disabled={!signature || new Set([controller, lead, director].filter(Boolean)).size !== 3 || !data.lines.length}
+      <CommandForm label="Trình ký đề xuất" disabled={!signature || new Set([controller, lead, director].filter(Boolean)).size !== 3 || !data.lines.length
+          || !data.revision.engineerName?.trim() || !isValidPhone(data.revision.engineerPhone ?? '') || !data.revision.deliveryAddress?.trim()}
           request={() => ({ path: '/proposals/' + id + '/submit', body: { ...refs, signers: [controller, lead, director], signatureId: signature, confirmOverNorm: over } })}
           onDone={done}>
           <FormGrid>
@@ -229,11 +345,15 @@ export function ProposalDeliveryLines({ id, revision }: { id: string; revision: 
   const result = useProcurement<ProposalDetail>('/proposals/' + id + '/revisions/' + revision);
   return <Stack gap={1}>
     <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
-    {result.data && <Register title="Tiến độ từng dòng vật tư" rows={result.data.lines} rowKey={row => row.id}
+    {result.data && <>
+      <ProposalContactFacts engineerName={result.data.revision.engineerName} engineerPhone={result.data.revision.engineerPhone}
+        deliveryAddress={result.data.revision.deliveryAddress}/>
+      <Register title="Tiến độ từng dòng vật tư" rows={result.data.lines} rowKey={row => row.id}
       headings={['Mã vật tư', 'Vật tư', 'Số lượng', 'Ngày cần', 'Ngày đặt', 'NCC hẹn', 'Ngày giao', 'Tình trạng']}
       render={row => [row.code, row.description, number(row.requestedQuantity) + ' ' + (row.unitSnapshot ?? ''),
         date(row.requiredOn), date(row.orderedOn), date(row.promisedOn), date(row.deliveredOn),
-        row.cancelled ? 'Đã hủy' : row.received ? 'Đã xác nhận nhận hàng' : row.deliveredOn ? 'Chờ xác nhận' : row.orderedOn ? 'Đã đặt hàng' : 'Chưa đặt hàng']}/>}
+        row.cancelled ? 'Đã hủy' : row.received ? 'Đã xác nhận nhận hàng' : row.deliveredOn ? 'Chờ xác nhận' : row.orderedOn ? 'Đã đặt hàng' : 'Chưa đặt hàng']}/>
+    </>}
   </Stack>;
 }
 
@@ -291,8 +411,13 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
         {control && canDocuments && <Tab value="documents" label="Chứng từ"/>}
       </Tabs>
       {(tab === 'overview' || tab === 'norm') && <>
-        <Section title="Chi tiết vật tư">
+        <Section title="Thông tin giao nhận và liên hệ">
+          <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
+            deliveryAddress={data.revision.deliveryAddress}
+            missingAlert={!data.revision.legacyState && permits(project, 'proposal.write') && ['draft', 'rejected'].includes(data.state)}/>
           {data.revision.note && <Typography>{data.revision.note}</Typography>}
+        </Section>
+        <Section title="Chi tiết vật tư">
           <Register sticky title="Chi tiết vật tư" rows={data.lines} rowKey={row => row.id}
             headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lượng', 'Định mức', 'Lũy kế trước', 'Vượt định mức', 'Ngày cần', 'Lý do']}
             render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), number(row.normQuantity), number(row.priorQuantity),

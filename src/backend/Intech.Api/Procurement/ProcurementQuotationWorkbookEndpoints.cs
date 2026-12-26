@@ -13,10 +13,7 @@ internal static partial class ProcurementWorkbookEndpoints
     private static async Task<IResult> HandleQuotation(Guid id, Guid revisionId, string fileName, bool persist, HttpContext http,
         ProcurementAccess access, ProcurementDbContext db, ProcurementCommands commands, CancellationToken ct)
     {
-        var actor = ProcurementAccess.Subject(http.User)!.Value;
-        foreach (var action in new[] { ProcurementAction.EvaluationWrite, ProcurementAction.PriceRead })
-            if (!await access.Proposals(actor, await access.Scope(http.User, action, ct)).AnyAsync(row => row.Id == id, ct))
-                return Results.NotFound();
+        if (!await CanUseQuoteWorkbook(id, http, access, ct)) return Results.NotFound();
         if (fileName.Length is < 6 or > 160 || !fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)
             || fileName.IndexOfAny(['/', '\\', ':']) >= 0 || fileName.Any(char.IsControl))
             return Results.BadRequest(new { code = "invalid_workbook_name" });
@@ -24,12 +21,7 @@ internal static partial class ProcurementWorkbookEndpoints
             return Results.StatusCode(415);
         var bytes = await ReadUpload(http.Request, ct);
         if (bytes is null) return Results.StatusCode(413);
-        var origin = await (from proposal in db.Set<Proposal>()
-                            join project in db.Set<Project>() on proposal.ProjectId equals project.Id
-                            join revision in db.Set<ProposalRevision>() on proposal.Id equals revision.ProposalId
-                            where proposal.Id == id && revision.Id == revisionId && proposal.RevokedAt == null && proposal.ArchivedAt == null
-                                && !db.Set<ProposalRevision>().Any(row => row.ProposalId == id && row.Revision > revision.Revision)
-                            select new { project.Id, project.Code, proposal.BusinessNumber, revision.SourceNumber }).SingleOrDefaultAsync(ct);
+        var origin = await FindQuoteWorkbookOrigin(db, id, revisionId, ct);
         if (origin is null) return Results.NotFound();
         IReadOnlyList<ProcurementWorkbook.Sheet> sheets;
         try
@@ -73,6 +65,25 @@ internal static partial class ProcurementWorkbookEndpoints
             }
             return first!;
         });
+    }
+
+    private sealed record QuoteWorkbookOrigin(Guid Id, string Code, string? BusinessNumber, string? SourceNumber);
+
+    private static Task<QuoteWorkbookOrigin?> FindQuoteWorkbookOrigin(ProcurementDbContext db, Guid id, Guid revisionId, CancellationToken ct) =>
+        (from proposal in db.Set<Proposal>()
+         join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+         join revision in db.Set<ProposalRevision>() on proposal.Id equals revision.ProposalId
+         where proposal.Id == id && revision.Id == revisionId && proposal.RevokedAt == null && proposal.ArchivedAt == null
+             && !db.Set<ProposalRevision>().Any(row => row.ProposalId == id && row.Revision > revision.Revision)
+         select new QuoteWorkbookOrigin(project.Id, project.Code, proposal.BusinessNumber, revision.SourceNumber)).SingleOrDefaultAsync(ct);
+
+    private static async Task<bool> CanUseQuoteWorkbook(Guid id, HttpContext http, ProcurementAccess access, CancellationToken ct)
+    {
+        var actor = ProcurementAccess.Subject(http.User)!.Value;
+        foreach (var action in new[] { ProcurementAction.EvaluationWrite, ProcurementAction.PriceRead })
+            if (!await access.Proposals(actor, await access.Scope(http.User, action, ct)).AnyAsync(row => row.Id == id, ct))
+                return false;
+        return true;
     }
 
     private static async Task<QuoteSheet[]> MapQuotes(ProcurementDbContext db, IReadOnlyList<ProcurementWorkbook.Sheet> sheets,

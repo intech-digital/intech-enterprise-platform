@@ -20,7 +20,7 @@ internal static partial class ProcurementWorkbookMapping
         {
             var header = Header(sheet, 10000);
             if (header == 0 || !sheet.Rows.TryGetValue(header + 1, out var sub)) continue;
-            var columns = sub.Where(cell => Starts(Value(cell.Value), "đơn giá"))
+            var columns = sub.Where(cell => Starts(Value(cell.Value), PriceHeading))
                 .OrderBy(cell => cell.Key.Length).ThenBy(cell => cell.Key, StringComparer.Ordinal)
                 .Where(cell => Value(sheet.At(header, cell.Key)).ToUpperInvariant() is not ("ĐM" or "ĐMVT" or "ĐỊNH MỨC"))
                 .Select(cell => cell.Key).ToArray();
@@ -37,11 +37,11 @@ internal static partial class ProcurementWorkbookMapping
                 .Select(s => s.Id).Distinct().Take(2).ToArray()).ToArray();
             if (ids.Any(match => match.Length != 1) || ids.SelectMany(item => item).Distinct().Count() != columns.Length)
                 issues.Add(new(header, "supplier_unresolved"));
-            var codeColumn = Column(sheet, header, "mã hàng", exact: true);
-            var descriptionColumn = Column(sheet, header, "nội dung");
+            var codeColumn = Column(sheet, header, MaterialHeading, exact: true);
+            var descriptionColumn = Column(sheet, header, DescriptionHeading);
             var vatColumn = Column(sheet, header + 1, "VAT") ?? Column(sheet, header, "VAT");
-            var unitColumn = Column(sheet, header, "đơn vị") ?? Column(sheet, header, "đvt", exact: true);
-            var quantityColumn = Column(sheet, header + 1, "lần này") ?? Column(sheet, header, "lần này");
+            var unitColumn = Column(sheet, header, UnitHeading) ?? Column(sheet, header, "đvt", exact: true);
+            var quantityColumn = Column(sheet, header + 1, CurrentQuantityHeading) ?? Column(sheet, header, CurrentQuantityHeading);
             if (unitColumn is null || quantityColumn is null) throw new InvalidDataException();
 
             var marked = Enumerable.Range(0, columns.Length).Where(i => sheet.At(header, columns[i])?.Yellow == true
@@ -78,7 +78,7 @@ internal static partial class ProcurementWorkbookMapping
                 var vatCell = sheet.At(row, vatColumn);
                 var vat = Numeric(vatCell);
                 if ((vatCell?.Invalid == true || Value(vatCell).Length != 0) && (vat is not (>= 0 and <= 100) || decimal.Round(vat.Value, 6) != vat))
-                    issues.Add(new(row, "invalid_vat_rate"));
+                    issues.Add(new(row, "invalid_vat_rate", vatColumn));
                 var prices = columns.Select(column => Numeric(sheet.At(row, column))).ToArray();
                 var fee = code.Length == 0 && IsFee(desc);
                 var ordinal = int.TryParse(Value(sheet.At(row, "A")), out var index) && index > 0 ? index - 1 : (int?)null;
@@ -89,11 +89,11 @@ internal static partial class ProcurementWorkbookMapping
                     var cell = sheet.At(row, columns[i]);
                     if (cell?.Yellow == true) marked.Add(i);
                     if ((cell?.Invalid == true || Value(cell).Length != 0) && !ValidNumber(prices[i], false))
-                        issues.Add(new(row, "invalid_price"));
+                        issues.Add(new(row, "invalid_price", columns[i]));
                 }
                 if (code.Length == 0)
                 {
-                    if (!fee) issues.Add(new(row, "missing_quotation_code"));
+                    if (!fee) issues.Add(new(row, "missing_quotation_code", codeColumn));
                     else if (!ValidNumber(quantity, true) || desc.Length > 400 || unit.Length > 160 || fees[0].Count >= 100)
                         issues.Add(new(row, "invalid_quotation_fee"));
                     else for (var i = 0; i < columns.Length; i++)
@@ -115,7 +115,7 @@ internal static partial class ProcurementWorkbookMapping
                 }
                 if (!ValidNumber(quantity, true) || quantity != match[0].Quantity)
                 {
-                    issues.Add(new(row, "quotation_quantity_mismatch"));
+                    issues.Add(new(row, "quotation_quantity_mismatch", quantityColumn));
                     continue;
                 }
                 for (var i = 0; i < columns.Length; i++)

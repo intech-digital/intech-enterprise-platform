@@ -28,7 +28,7 @@ internal static partial class ProcurementProposalCommands
                 var state = await ProcurementRounds.Current(c, prior.Id, Workflow);
                 Require(state.State is "draft" or "rejected", "proposal_cannot_be_revised", 409);
                 var version = c.Advance(proposal, input.ExpectedVersion);
-                var revision = await WriteRevision(c, proposal, prior, input.Draft);
+                var revision = await WriteRevision(c, proposal, prior, input.Draft, requireContact: true);
                 return new(id, revision.Id, version, "draft");
             }));
 
@@ -139,10 +139,12 @@ internal static partial class ProcurementProposalCommands
         var rows = items.Select(row => new DraftLineInput(row.MaterialId!.Value, row.RequestedQuantity!.Value, row.RequiredOn, row.VarianceReason)).ToArray();
         Require(!await c.Db.Set<Proposal>().AnyAsync(row => row.ReplacesProposalId == id, c.Ct), "proposal_superseded", 409);
         var norm = await NormUsage(c, proposal, rows, input.ConfirmOverNorm);
+        var contact = RequireDeliveryContact(latest.EngineerName, latest.EngineerPhone, latest.DeliveryAddress);
         var catalog = await ProcurementNormCommands.Catalog(c, proposal.ProjectId, rows.Select(row => row.MaterialId).ToArray());
         var revision = new ProposalRevision
         {
             Id = Guid.NewGuid(), ProposalId = id, Revision = latest.Revision + 1, Note = latest.Note,
+            EngineerName = contact.Name, EngineerPhone = contact.Phone, DeliveryAddress = contact.Address,
             BusinessDate = latest.BusinessDate, RecordedBy = c.UserId, RecordedAt = c.Now, SourceNumber = latest.SourceNumber, Urgent = latest.Urgent
         };
         if (proposal.BusinessNumber is null)
@@ -202,28 +204,51 @@ internal static partial class ProcurementProposalCommands
     internal static void Active(Proposal proposal) =>
         Require(proposal.RevokedAt is null && proposal.ArchivedAt is null, "proposal_inactive", 409);
 
-    internal static async Task<CommandOutcome> CreateDraft(ProcurementCommandContext c, Guid projectId, DraftInput input, string? sourceNumber = null)
+    internal static async Task<CommandOutcome> CreateDraft(ProcurementCommandContext c, Guid projectId, DraftInput input,
+        string? sourceNumber = null, bool requireContact = true)
     {
         var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = projectId };
         c.Db.Add(proposal);
-        var revision = await WriteRevision(c, proposal, null, input, sourceNumber);
+        var revision = await WriteRevision(c, proposal, null, input, sourceNumber, requireContact);
         return new(proposal.Id, revision.Id, 0, "draft");
     }
 
     private static async Task<ProposalRevision> WriteRevision(ProcurementCommandContext c, Proposal proposal, ProposalRevision? previous, DraftInput input,
-        string? sourceNumber = null)
+        string? sourceNumber = null, bool requireContact = true)
     {
         Require(input is not null && input.Lines is { Length: <= 500 } && input.Lines.All(row => row is not null), "invalid_proposal_lines");
+        var contact = requireContact
+            ? RequireDeliveryContact(input!.EngineerName, input.EngineerPhone, input.DeliveryAddress)
+            : (Name: OptionalText(input!.EngineerName, 160), Phone: OptionalPhone(input.EngineerPhone), Address: OptionalText(input.DeliveryAddress, 400));
         var catalog = await ProcurementNormCommands.Catalog(c, proposal.ProjectId, input!.Lines.Select(row => row.MaterialId).ToArray());
         var revision = new ProposalRevision
         {
             Id = Guid.NewGuid(), ProposalId = proposal.Id, Revision = (previous?.Revision ?? 0) + 1,
             BusinessDate = input.BusinessDate ?? previous?.BusinessDate ?? c.BusinessDate, Note = OptionalText(input.Note, 1200),
+            EngineerName = contact.Name, EngineerPhone = contact.Phone, DeliveryAddress = contact.Address,
             RecordedBy = c.UserId, RecordedAt = c.Now, SourceNumber = previous?.SourceNumber ?? sourceNumber, Urgent = input.Urgent ?? previous?.Urgent
         };
         c.Db.Add(revision);
         AddLines(c, revision.Id, input.Lines, catalog, null);
         return revision;
+    }
+
+    internal static (string Name, string Phone, string Address) RequireDeliveryContact(string? name, string? phone, string? address)
+    {
+        Require(!string.IsNullOrWhiteSpace(name) && name.Trim().Length <= 160, "proposal_engineer_name_required");
+        var normalizedPhone = OptionalPhone(phone);
+        Require(normalizedPhone is not null, "proposal_engineer_phone_invalid");
+        Require(!string.IsNullOrWhiteSpace(address) && address.Trim().Length <= 400, "proposal_delivery_address_required");
+        return (name!.Trim(), normalizedPhone!, address!.Trim());
+    }
+
+    private static string? OptionalPhone(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (trimmed.Length > 40 || !PhonePattern().IsMatch(trimmed)) return null;
+        var digits = trimmed.Count(char.IsAsciiDigit);
+        return digits is >= 8 and <= 15 ? trimmed : null;
     }
 
     private static void AddLines(ProcurementCommandContext c, Guid revisionId, DraftLineInput[] rows,
@@ -299,7 +324,11 @@ internal static partial class ProcurementProposalCommands
     [GeneratedRegex("[0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex NumberPattern();
 
-    internal sealed record DraftInput(DateOnly? BusinessDate, string? Note, DraftLineInput[] Lines, bool? Urgent = null);
+    [GeneratedRegex(@"^\+?[0-9\s\-\.\(\)]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex PhonePattern();
+
+    internal sealed record DraftInput(DateOnly? BusinessDate, string? Note, DraftLineInput[] Lines, bool? Urgent = null,
+        string? EngineerName = null, string? EngineerPhone = null, string? DeliveryAddress = null);
     internal sealed record DraftLineInput(Guid MaterialId, decimal Quantity, DateOnly? RequiredOn, string? VarianceReason);
     private sealed record UpdateDraftInput(Guid RevisionId, long ExpectedVersion, DraftInput Draft);
     private sealed record SubmitInput(Guid RevisionId, long ExpectedVersion, Guid[] Signers, Guid SignatureId, bool ConfirmOverNorm);

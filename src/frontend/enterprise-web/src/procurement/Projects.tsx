@@ -1,9 +1,9 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Alert, Box, Button, FormControlLabel, Stack, Switch, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useIsMutating, useQuery } from '@tanstack/react-query';
-import { Link as RouterLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { permits, previewCode, ProcurementError, query, useProcurement, type Choice, type Creation, type Outcome, type Page, type Project } from './api';
-import { emptyLine, MaterialLines, Participant, validLines, QuotationWorkbook, WorkbookForm, type EditLine } from './forms';
+import { emptyLine, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, QuotationWorkbook, validMaterialLines, WorkbookForm, WorkbookTemplate, workbookSizeLimit, type EditLine } from './forms';
 import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, money, number, procLink, statusLabel } from './shared';
 import { useProcurementContext } from './Workspace';
 import { projectTypes } from './scope';
@@ -19,7 +19,12 @@ interface ProjectDetail extends Choice {
 interface Material extends Choice { unitId: string; unit: string }
 interface Norm { id: string; revision: number; previousRevisionId: string | null; sourceNumber: string | null; recordedAt: string }
 interface NormPricingLine { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice?: number | null }
-interface NormDetail { lines: (NormPricingLine & { materialId: string | null })[]; signedRounds?: string[] }
+interface NormDetail {
+  revision: { recordedAt: string | null };
+  lines: (NormPricingLine & { materialId: string | null })[];
+  signedRounds?: string[];
+  signedBy?: string[];
+}
 interface CodeRequest { id: string; proposedCode: string; description: string; batchAnchorRevisionId: string | null }
 
 const taxCodePattern = /^[0-9]{10}(?:-[0-9]{3})?$/;
@@ -634,7 +639,12 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
   const canWrite = permits(project, 'norm.write', true);
   const canRead = permits(project, 'norm.read', true);
   const canPrice = permits(project, 'norm.price', true);
-  const [lines, setLines] = useState<EditLine[]>([emptyLine()]);
+  const [lines, setLines] = useState<EditLine[]>(() => [emptyLine()]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [showSignatures, setShowSignatures] = useState(false);
+  const approvalForm = useId();
+  const submitForm = useId();
+  const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
   const [params] = useSearchParams();
   const [selected, select] = useState(params.get('revision') ?? '');
   const [tab, setTab] = useState(canPrice && (params.get('pricing') === '1' || !canWrite && (view === 'norm-request' || !canRead)) ? 'pricing'
@@ -650,11 +660,11 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
   const [pricingFlow, setPricingFlow] = useState('');
   const register = useProcurement<Page<Norm>>(canRead ? root + '/norms' : null);
   const revision = selected || last || register.data?.items[0]?.id || '';
-  const materials = useProcurement<Page<Material>>(canWrite ? root + '/materials?limit=100' : null);
   const detail = useProcurement<NormDetail>(canRead && revision ? root + '/norms/' + revision : null);
   const pricingDraft = useProcurement<{ revisionId: string | null; lines: NormPricingLine[] }>(canPrice && tab === 'pricing'
     ? root + '/norms/pricing-first/lines' : null);
-  const editable = lines.map(row => ({ materialId: row.materialId, quantity: Number(row.quantity), referencePrice: row.price ? Number(row.price) : null }));
+  const editable = lines.map(row => ({ materialId: row.materialId, quantity: Number(row.quantity),
+    ...(mode === 'new' && { referencePrice: canPrice && row.price ? Number(row.price) : null }) }));
   const signers = [signer, second, third].filter(Boolean);
   const normLines = detail.data?.lines ?? [];
   const matches = normLines.filter(row => row.materialCode.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
@@ -664,6 +674,24 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
   const values = pricingLines.flatMap(row => prices[row.id] ? [{ lineId: row.id, unitPrice: Number(prices[row.id]) }] : []);
   const pricingSigners = flow === 'first' ? [signer, second].filter(Boolean) : signers;
   const canSeePrice = permits(project, 'price.read', true);
+  const version = register.data?.items.find(row => row.id === revision);
+  const showPrices = canPrice && mode === 'new';
+  const lineLimit = mode === 'new' ? 1000 : 500;
+  const lineErrors = materialLineErrors(lines, { price: showPrices });
+  const valid = validMaterialLines(lines, lineErrors, lineLimit);
+  const dirty = hasMaterialEdits(lines);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && (
+    currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) { event.preventDefault(); }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const saveLabel = mode === 'supplements' ? 'Trình duyệt bổ sung' : 'Lưu định mức';
+  const lockSave = !valid || mode === 'supplements' && (!revision || !pricer || new Set(signers).size !== 3)
+    || mode === 'pricing-first' && !pricer;
+  const lockSubmit = !signer || dirty || signer === second;
   return <Stack gap={2}>
     <Tabs value={tab} onChange={(_, value: string) => setTab(value)} aria-label="Nghiệp vụ định mức" variant="scrollable">
       {canRead && <Tab label="Vật tư" value="materials"/>}<Tab label="Lập và trình duyệt" value="approval"/>
@@ -676,11 +704,20 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
         action={canWrite && tab !== 'approval' && view !== 'norm-request' ?
           <Button color="inherit" onClick={() => setTab('approval')}>Lập định mức</Button> : undefined}>
         Chưa có định mức cho dự án này.
-      </Alert> : <Pick label="Phiên bản định mức" value={revision} set={value => { select(value); setPrices({}); }}
+      </Alert> : <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}><Pick label="Phiên bản định mức" value={revision} set={value => { select(value); setPrices({}); }}
         choices={[...(register.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt))),
-          ...(revision && !register.data?.items.some(row => row.id === revision) ? [choice(revision, 'Phiên bản đang xem')] : [])]}/>}
-      {revision && permits(project, 'report.export', true) && <ExportButton path={root + '/norms/' + revision + '/export'} name="Dinh muc.xlsx"/>}
-      {detail.data?.signedRounds?.map(round => <SignatureEvidence key={round} project={project.id} round={round}/>)}
+          ...(revision && !register.data?.items.some(row => row.id === revision) ? [choice(revision, 'Phiên bản đang xem')] : [])]}/>
+        {(detail.data?.revision.recordedAt ?? version?.recordedAt) &&
+          <Typography variant="body2" color="text.secondary">Cập nhật {date(detail.data?.revision.recordedAt ?? version?.recordedAt)}</Typography>}
+        {!!detail.data?.signedBy?.length && <Typography variant="body2">Đã ký · {detail.data.signedBy.join(', ')}</Typography>}
+        {revision && permits(project, 'report.export', true) && <ExportButton path={root + '/norms/' + revision + '/export'} name="Dinh muc.xlsx">Xuất Excel</ExportButton>}
+        {!!detail.data?.signedRounds?.length && <Box component="details" open={showSignatures} onToggle={event => setShowSignatures(event.currentTarget.open)}>
+          <Typography component="summary" variant="body2" sx={{ cursor: 'pointer', color: 'primary.main' }}>Xem chữ ký</Typography>
+          {showSignatures && <Stack gap={1} sx={{ mt: 1 }}>
+            {detail.data.signedRounds.map(round => <SignatureEvidence key={round} project={project.id} round={round}/>)}
+          </Stack>}
+        </Box>}
+      </Stack>}
     </Section>}
     {tab === 'materials' && canRead && <Section title="Vật tư định mức">
       <TextField type="search" size="small" label="Tìm mã vật tư trong định mức" value={search} onChange={event => setSearch(event.target.value)}/>
@@ -696,32 +733,60 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
           select(row.id); setPrices({}); setTab('materials');
         }}>Phiên bản {row.revision}</Button>, row.sourceNumber, date(row.recordedAt)]}/>
     </Section>}
-    {tab === 'approval' && canWrite && <Section title={view === 'norm-request' ? 'Lập đề xuất định mức vật tư' : 'Lập định mức'}>
-      <Pick label="Nghiệp vụ định mức" value={mode} set={changeMode} choices={[
-        ...(view !== 'norm-request' ? [choice('new', 'Định mức mới / thay thế')] : []),
-        ...(view !== 'norm' ? [choice('supplements', 'Bổ sung định mức'), choice('pricing-first', 'Bổ sung áp giá trước')] : [])]}/>
-      <CommandForm label={mode === 'supplements' ? 'Trình duyệt bổ sung' : 'Lưu định mức'} disabled={!validLines(lines)
-        || mode === 'supplements' && (!revision || !pricer || signers.length !== 3) || mode === 'pricing-first' && !pricer}
+    {tab === 'approval' && canWrite && <>
+      <CommandForm label={saveLabel} formId={approvalForm} disabled={lockSave}
         request={() => ({ path: root + '/norms' + (mode === 'new' ? '' : '/' + mode),
-          body: { previousRevisionId: revision || null, lines: editable, ...(mode !== 'new' ? { pricerId: pricer } : {}), ...(mode === 'supplements' ? { signers } : {}) } })}
-        onDone={result => { setLast(mode === 'supplements' ? result.relatedId ?? result.id : result.id); select(''); }}>
-        <MaterialLines items={materials.data?.items ?? []} lines={lines} change={setLines} variant="norm" price={canPrice && mode === 'new'}/>
-        {mode !== 'new' && <FormGrid>
-          <Participant project={project.id} kind="pricer" label="Nhân sự áp giá" value={pricer} set={choosePricer}/>
-          {mode === 'supplements' && <>
-            <Participant project={project.id} kind="norm" label="Kiểm soát viên định mức" value={signer} set={setSigner}/>
-            <Participant project={project.id} kind="norm" label="Trưởng phòng dự án" value={second} set={setSecond}/>
-            <Participant project={project.id} kind="norm" label="Giám đốc định mức" value={third} set={setThird}/>
-          </>}
-        </FormGrid>}
+          body: { previousRevisionId: revision || null, lines: editable,
+            ...(mode !== 'new' ? { pricerId: pricer } : {}), ...(mode === 'supplements' ? { signers } : {}) } })}
+        onDone={result => { setLast(mode === 'supplements' ? result.relatedId ?? result.id : result.id); select(''); setLines([emptyLine()]); }}>
+        <Section title={view === 'norm-request' ? 'Lập đề xuất định mức vật tư' : 'Lập định mức'}>
+          <Box sx={{ width: '100%', maxWidth: '22rem', '& > *': { width: '100%' } }}>
+            <Pick label="Nghiệp vụ định mức" value={mode} set={changeMode} disabled={saving} choices={[
+              ...(view !== 'norm-request' ? [choice('new', 'Định mức mới / thay thế')] : []),
+              ...(view !== 'norm' ? [choice('supplements', 'Bổ sung định mức'), choice('pricing-first', 'Bổ sung áp giá trước')] : [])]}/>
+          </Box>
+          <MaterialLines project={project.id} lines={lines} change={setLines} variant="norm" price={showPrices} limit={lineLimit}
+            errors={lineErrors} disabled={saving} tools={<>
+              <WorkbookTemplate project={project.id} kind="norm"/>
+              <Button variant="outlined" onClick={() => setImportOpen(true)} disabled={saving}>Nhập Excel</Button>
+            </>}/>
+        </Section>
+        {mode !== 'new' && <Section title="Luồng xử lý và phê duyệt">
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' },
+            gap: 1.5, '& > *': { minWidth: 0 } }}>
+            <Participant project={project.id} kind="pricer" label="Nhân sự áp giá" value={pricer} set={choosePricer}/>
+            {mode === 'supplements' && <>
+              <Participant project={project.id} kind="norm" label="Kiểm soát viên định mức" value={signer} set={setSigner}/>
+              <Participant project={project.id} kind="norm" label="Trưởng phòng dự án" value={second} set={setSecond}/>
+              <Participant project={project.id} kind="norm" label="Giám đốc định mức" value={third} set={setThird}/>
+            </>}
+          </Box>
+        </Section>}
       </CommandForm>
-      {mode === 'new' && revision && <CommandForm label="Trình ký định mức" disabled={!signer} inline
-        request={() => ({ path: root + '/norms/' + revision + '/submit', body: { signers: [signer, second].filter(Boolean) } })}>
-        <Participant project={project.id} kind="norm" label="Người ký định mức" value={signer} set={setSigner}/>
-        <Participant project={project.id} kind="norm" label="Người ký thứ hai" value={second} set={setSecond}/>
-      </CommandForm>}
-    </Section>}
-    {tab === 'approval' && canWrite && view !== 'norm-request' && <Section title="Nhập định mức từ Excel"><WorkbookForm id={project.id} kind="norm" done={result => { setLast(result.id); select(''); }}/></Section>}
+      {mode === 'new' && revision && <Section title="Luồng phê duyệt">
+        <CommandForm label="Trình ký định mức" formId={submitForm} disabled={lockSubmit} inline
+          request={() => ({ path: root + '/norms/' + revision + '/submit', body: { signers: [signer, second].filter(Boolean) } })}>
+          <Participant project={project.id} kind="norm" label="Người ký định mức" value={signer} set={setSigner}/>
+          <Participant project={project.id} kind="norm" label="Người ký thứ hai" value={second} set={setSecond}/>
+        </CommandForm>
+      </Section>}
+      <MaterialEntryFooter status={saving ? 'Đang xử lý…' : dirty ? 'Có thay đổi chưa lưu' : 'Nhập vật tư hoặc nạp danh sách từ Excel.'}>
+        <Button variant="contained" type="submit" form={approvalForm} disabled={saving || lockSave}>{saveLabel}</Button>
+        {mode === 'new' && revision && <Button variant="outlined" type="submit" form={submitForm} disabled={saving || lockSubmit}>Trình ký định mức</Button>}
+      </MaterialEntryFooter>
+      <DetailDrawer open={importOpen} close={() => setImportOpen(false)} title="Nhập định mức từ Excel" wide>
+        {importOpen && <WorkbookForm id={project.id} kind="norm"
+          stage={view === 'norm-request' ? { limit: lineLimit, replaces: dirty,
+            apply: rows => { setLines(rows); setImportOpen(false); } } : undefined}
+          done={result => { setLast(result.id); select(''); setImportOpen(false); }}/>}
+      </DetailDrawer>
+    </>}
+    <Dialog open={blocker.state === 'blocked'} onClose={() => blocker.reset?.()} aria-labelledby="norm-unsaved-title">
+      <DialogTitle id="norm-unsaved-title">Định mức chưa lưu</DialogTitle>
+      <DialogContent>Rời màn hình sẽ bỏ các thay đổi chưa lưu trong bảng vật tư.</DialogContent>
+      <DialogActions><Button onClick={() => blocker.reset?.()}>Tiếp tục nhập</Button>
+        <Button color="error" onClick={() => blocker.proceed?.()}>Rời màn hình</Button></DialogActions>
+    </Dialog>
     {tab === 'pricing' && canPrice && <Section title="Áp giá và trình ký">
       <Pick label="Luồng áp giá" value={flow} set={value => { setPricingFlow(value); setPrices({}); }}
         choices={[...(canRead ? [choice('approved', 'Áp giá sau duyệt định mức')] : []), choice('first', 'Bổ sung áp giá trước')]}/>
@@ -820,6 +885,10 @@ type WorkbookKind = 'norm' | 'proposal' | 'quote' | 'catalog';
 type QueuedWorkbook = { id: string; file: File; kind?: WorkbookKind; done?: boolean };
 function workbookKind(name: string): WorkbookKind | undefined {
   const task = name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('đ', 'd').replace(/\.xlsx$/i, '');
+  if (task === 'mau dinh muc') return 'norm';
+  if (task === 'mau de xuat') return 'proposal';
+  if (task === 'mau bang bao gia') return 'quote';
+  if (task === 'mau thu vien ma') return 'catalog';
   if (/(?:^|[_\s-])pdg[-_\s]*dx[-_\s]*\d/.test(task)) return 'quote';
   if (/(?:^|[_\s-])th\.|phe duyet dinh muc/.test(task)) return 'norm';
   if (/(?:^|[_\s-])dx[-_\s]*\d|lenh[\s_-]+de[\s_-]+xuat[\s_-]+vat[\s_-]+tu/.test(task)) return 'proposal';
@@ -842,14 +911,22 @@ function ImportFiles({ project }: { project: Project }) {
   function enqueue(picked: FileList | null) {
     const sources = [...(picked ?? [])];
     if (!sources.length) return;
-    const valid = sources.filter(file => /\.xlsx$/i.test(file.name) && file.size > 0);
+    const valid = sources.filter(file => /\.xlsx$/i.test(file.name) && file.size > 0 && file.size <= workbookSizeLimit);
     const newItems = valid.slice(0, 20 - files.length).map(file => ({ id: crypto.randomUUID(), file, kind: workbookKind(file.name) }));
-    warn(valid.length !== sources.length ? 'Chỉ nhận tệp XLSX có nội dung.' : newItems.length !== valid.length ? 'Hàng đợi chứa tối đa 20 tệp.' : '');
+    warn(valid.length !== sources.length ? 'Chỉ nhận tệp XLSX có nội dung và dung lượng tối đa 4 MB.' : newItems.length !== valid.length ? 'Hàng đợi chứa tối đa 20 tệp.' : '');
     setFiles(items => [...items, ...newItems]);
     if (newItems.length > 0) select(newItems[0].id);
   }
   const kind = selected && choices.find(row => row.id === selected.kind)?.id;
   return <Section title="Hàng đợi nhập Excel">
+    <Stack direction="row" flexWrap="wrap" gap={1}>
+      {choices.map(form => form.id !== 'quote' &&
+        <WorkbookTemplate key={form.id} project={project.id} kind={form.id} label={'Tải mẫu ' + form.label.toLocaleLowerCase('vi')}/>)}
+    </Stack>
+    {choices.some(form => form.id === 'quote') && <Box component="details">
+      <Typography component="summary" variant="body2" sx={{ cursor: 'pointer', color: 'primary.main' }}>Tải mẫu so sánh nhà cung cấp</Typography>
+      <Stack gap={1} mt={1}><QueuedQuotation project={project.id}/></Stack>
+    </Box>}
     <Typography variant="body2" color="text.secondary">
       Tên tệp có thể dùng mẫu Mã dự án_Tên dự án_Nhiệm vụ. Nhận diện TH, ĐX và PDG-ĐX theo tên. Kiểm tra loại tệp và xem trước từng tệp để nhập.
     </Typography>
@@ -874,7 +951,7 @@ function ImportFiles({ project }: { project: Project }) {
   </Section>;
 }
 
-function QueuedQuotation({ project, file, done }: { project: string; file: File; done: () => void }) {
+function QueuedQuotation({ project, file, done }: { project: string; file?: File; done?: () => void }) {
   const [search, setSearch] = useState('');
   const [selected, select] = useState('');
   const proposals = useProcurement<Page<Proposal>>('/proposals' + query({ projectId: project, view: 'quotes', search, limit: 25 }));
@@ -884,7 +961,8 @@ function QueuedQuotation({ project, file, done }: { project: string; file: File;
     <Pending loading={proposals.isPending} error={proposals.error}/>
     <Pick label="Đề xuất cho bảng giá" value={selected} set={select}
       choices={(proposals.data?.items ?? []).map(row => choice(row.id, row.businessNumber ?? row.id))}/>
-    {proposal && <QuotationWorkbook key={proposal.revisionId} source={file}
-      path={'/proposals/' + proposal.id + '/revisions/' + proposal.revisionId + '/workbooks/quotation'} done={done}/>}
+    {proposal && (file && done ? <QuotationWorkbook key={proposal.revisionId} source={file}
+      path={'/proposals/' + proposal.id + '/revisions/' + proposal.revisionId + '/workbooks/quotation'} done={done}/>
+      : <WorkbookTemplate kind="quotation" path={'/proposals/' + proposal.id + '/revisions/' + proposal.revisionId + '/workbooks/quotation'}/>)}
   </>;
 }

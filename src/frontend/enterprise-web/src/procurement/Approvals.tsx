@@ -1,102 +1,342 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Alert, Box, Button, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
-import SigningTimeline from './SigningTimeline';
-import { permits } from './api';
-import { query, useProcurement, type Page } from './api';
-import { EvidenceField } from './forms';
-import { SignatureEvidence } from './Documents';
-import { CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, procLink } from './shared';
+import {
+  Alert, Box, Button, Chip, Collapse, List, ListItem, ListItemButton, Paper, Stack, Tab, Tabs, TextField,
+  ToggleButton, ToggleButtonGroup, Typography, useMediaQuery, type Theme,
+} from '@mui/material';
+import { useIsMutating } from '@tanstack/react-query';
+import ApprovalDetail from './ApprovalDetail';
+import {
+  approvalDate, approvalTitle, emptyFilters, filterAndSort, names, projectLabel, useApprovalHistory, waitLabel, workflowLabel,
+  type ApprovalRecord, type Filters, type InboxTab, type SortField, type ViewMode,
+} from './approvalInbox';
+import { permits, query, useProcurement, type Page, type Project } from './api';
+import { projectTypes, type WorkspaceScope } from './scope';
+import { PageHeader, Pagination, Pending, Pick, ProcurementIcon, Status, choice, money, number } from './shared';
 import { useProcurementContext } from './Workspace';
 
-interface Task { roundId: string; stepId: string; revisionId: string; workflow: string; version: number; position: number; roleSnapshot: string;
-  submittedAt: string; projectIds: string[]; proposalId: string | null; evaluationId: string | null }
-const names: Record<string, string> = { proposal: 'Đề xuất mua hàng', evaluation: 'Bảng duyệt giá', payment: 'Đề nghị thanh toán', norm: 'Định mức',
-  'norm.price': 'Áp giá định mức', 'norm.price-first': 'Định mức áp giá trước', 'norm.supplement': 'Bổ sung định mức', catalog: 'Yêu cầu cấp mã' };
+const tabs: Record<InboxTab, string> = {
+  pending: 'Cần tôi ký', submitted: 'Tôi đã trình', processed: 'Đã xử lý',
+};
+const sortOptions: Record<SortField, string> = {
+  waiting: 'Thời gian chờ', submitted: 'Ngày trình', amount: 'Giá trị', project: 'Dự án',
+  company: 'Công ty', workflow: 'Loại hồ sơ', author: 'Người trình',
+};
+const pageSize = 25;
+const inboxPath = '/approval-inbox';
+const countPath = (view: InboxTab) => '/reports/signing-timeline' + query({ view, countOnly: true });
+const scopeKeys = ['project', 'company', 'unit', 'projectType'] as const;
+type ScopeKey = typeof scopeKeys[number];
 
-function Sign({ task }: { task: Task }) {
-  const [signatureId, setSignature] = useState('');
-  const [reason, setReason] = useState('');
-  const [approve, setApprove] = useState(true);
-  const id = task.projectIds[0];
-  const target = '/rounds/' + task.roundId + '/steps/' + task.stepId + '/decision';
-  const detail = '/projects/' + id;
-  const model = task.workflow;
-  const normPath = ({ norm: 'norms', 'norm.price': 'norms/pricing', 'norm.price-first': 'norms/pricing-first', 'norm.supplement': 'norms/supplements' } as Record<string, string>)[model];
-  const path = model === 'proposal' ? '/proposals/' + task.proposalId + target
-    : model === 'evaluation' ? '/proposals/' + task.proposalId + '/evaluations/' + task.evaluationId + target
-      : model === 'payment' ? '/payment-revisions/' + task.revisionId + target
-        : model === 'catalog' ? detail + '/code-requests/' + task.revisionId + target
-          : normPath ? detail + '/' + normPath + '/' + task.revisionId + target : '';
-  const canOpen = Boolean(task.proposalId);
-  const decision = { expectedVersion: task.version, approve, signatureId: approve ? signatureId : null, reason };
-  return <Stack gap={1.25}>
-    {canOpen && procLink('/procurement/proposals/' + task.proposalId + query({ project: id, tab: model === 'evaluation' ? 'quote' : 'overview' }), 'Mở hồ sơ đề xuất')}
-    {model === 'payment' && procLink('/procurement/payments' + query({ project: id, request: task.revisionId }), 'Mở đề nghị thanh toán')}
-    {model === 'catalog' && procLink('/procurement/projects' + query({ project: id, tab: 'catalog' }), 'Mở danh sách mã')}
-    {normPath && procLink('/procurement/projects' + query({ project: id, tab: 'norm' }), 'Mở định mức công trình')}
-    {id && <SignatureEvidence project={id} round={task.roundId}/>}
-    <Stack direction="row" gap={1}>
-      <Button variant={approve ? 'contained' : 'outlined'} onClick={() => setApprove(true)}>Duyệt</Button>
-      <Button variant={!approve ? 'contained' : 'outlined'} color="error" onClick={() => setApprove(false)}>Từ chối</Button>
+function ApprovalFilters({ scope, allProjects, filters, authors, setFilter, setScope, clear, sort, desc, setSort,
+  toggleDirection, hasFilters, busy }: {
+  scope: WorkspaceScope; allProjects: Project[]; filters: Filters; authors: string[];
+  setFilter: (key: keyof Filters, value: string) => void; setScope: (key: ScopeKey, value: string) => void; clear: () => void;
+  sort: SortField; desc: boolean; setSort: (key: SortField) => void; toggleDirection: () => void; hasFilters: boolean; busy: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const companies = [...new Map(allProjects.map(row => [
+    row.companyId, choice(row.companyId, row.company ?? 'Công ty'),
+  ])).values()];
+  const units = [...new Map(allProjects.filter(row => row.businessUnitId && (!scope.company || row.companyId === scope.company))
+    .map(row => [row.businessUnitId!, choice(row.businessUnitId!, row.unit ?? 'Đơn vị')])).values()];
+  const moreFilters = [scope.company, scope.unit, scope.projectType,
+    filters.author, filters.from, filters.to, filters.minAmount, filters.maxAmount, filters.minWait].filter(Boolean).length;
+  const invalidDays = Boolean(filters.from && filters.to && filters.from > filters.to);
+  const invalidAmount = Boolean(filters.minAmount && filters.maxAmount && Number(filters.minAmount) > Number(filters.maxAmount));
+  const controlStyle = { minWidth: 0, '& .MuiInputBase-root': { width: '100%' } };
+  return <Stack component="section" aria-label="Bộ lọc hồ sơ ký duyệt" gap={expanded ? 1 : 0} sx={{ p: 1.25 }}>
+    <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: {
+      xs: 'repeat(2, minmax(0, 1fr))', sm: 'minmax(12rem, 1.5fr) repeat(3, minmax(0, 1fr))', xl: 'minmax(16rem, 2fr) repeat(3, minmax(0, 1fr))',
+    }, '& > *': controlStyle }}>
+      <TextField type="search" size="small" label="Tìm hồ sơ" placeholder="Mã hồ sơ, dự án, người trình…" value={filters.search}
+        onChange={e => setFilter('search', e.target.value)} disabled={busy} sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}/>
+      <Pick label="Dự án" all="Tất cả dự án" choices={scope.projects} value={scope.projects.some(row => row.id === scope.projectId) ? scope.projectId : ''}
+        set={value => setScope('project', value)} disabled={busy}/>
+      <Pick label="Loại hồ sơ" all="Tất cả loại hồ sơ" choices={Object.entries(names).map(([id, name]) => choice(id, name))}
+        value={filters.workflow} set={value => setFilter('workflow', value)} disabled={busy}/>
+      <Stack direction="row" gap={.5} sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}>
+        <Box sx={{ flex: 1, minWidth: 0, '& > *': { width: '100%', minWidth: 0 } }}>
+          <Pick label="Sắp xếp" value={sort} set={value => setSort((value || 'submitted') as SortField)}
+            choices={Object.entries(sortOptions).map(([id, name]) => choice(id, name))} disabled={busy}/>
+        </Box>
+        <Button variant="outlined" aria-label={desc ? 'Đang giảm dần, đổi sang tăng dần' : 'Đang tăng dần, đổi sang giảm dần'}
+          onClick={toggleDirection} disabled={busy} sx={{ minWidth: 40, px: .5 }}>
+          <ProcurementIcon path={desc ? 'M12 5v14m-5-5 5 5 5-5' : 'M12 19V5m-5 5 5-5 5 5'}/>
+        </Button>
+      </Stack>
+    </Box>
+    <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
+      <Button variant="outlined" size="small" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-controls="approval-more-filters"
+        startIcon={<ProcurementIcon path="M4 6h16M7 12h10m-7 6h4"/>}>Bộ lọc{moreFilters ? ' (' + moreFilters + ')' : ''}</Button>
+      {hasFilters && <Button size="small" onClick={clear} disabled={busy}>Xóa bộ lọc</Button>}
     </Stack>
-    <CommandForm label={approve ? 'Ký duyệt hồ sơ' : 'Gửi từ chối'} confirm="Quyết định sẽ được ghi vào lịch sử của bước ký."
-      disabled={!path || (approve ? !signatureId : !reason.trim())} request={() => ({ path, body: model === 'proposal' || model === 'evaluation'
-        ? { revisionId: task.revisionId, decision } : decision })}>
-      {approve && <EvidenceField project={id} kind="signature" label="Chữ ký của tôi" value={signatureId} set={setSignature}/>}
-      <TextField size="small" label={approve ? 'Ý kiến duyệt' : 'Lý do từ chối'} value={reason} onChange={e => setReason(e.target.value)} required={!approve}/>
-    </CommandForm>
+    <Collapse id="approval-more-filters" in={expanded} unmountOnExit>
+      <Box sx={{ display: 'grid', gap: 1, pt: .5, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 11rem), 1fr))',
+        '& > *': controlStyle }}>
+        <Pick label="Công ty" all="Tất cả công ty" choices={companies} value={companies.some(row => row.id === scope.company) ? scope.company : ''}
+          set={value => setScope('company', value)} disabled={busy}/>
+        <Pick label="Đơn vị" all="Tất cả đơn vị" choices={units} value={units.some(row => row.id === scope.unit) ? scope.unit : ''}
+          set={value => setScope('unit', value)} disabled={busy}/>
+        <Pick label="Loại dự án" all="Tất cả loại dự án" choices={projectTypes} value={projectTypes.some(row => row.id === scope.projectType) ? scope.projectType : ''}
+          set={value => setScope('projectType', value)} disabled={busy}/>
+        <Pick label="Người trình" all="Tất cả người trình" choices={authors.map(name => choice(name, name))}
+          value={authors.includes(filters.author) ? filters.author : ''} set={value => setFilter('author', value)} disabled={busy}/>
+        <TextField type="date" size="small" label="Trình từ ngày" value={filters.from} onChange={e => setFilter('from', e.target.value)}
+          error={invalidDays} disabled={busy} slotProps={{ inputLabel: { shrink: true } }}/>
+        <TextField type="date" size="small" label="Trình đến ngày" value={filters.to} onChange={e => setFilter('to', e.target.value)}
+          error={invalidDays} disabled={busy} slotProps={{ inputLabel: { shrink: true } }}/>
+        <TextField type="number" size="small" label="Giá trị từ (₫)" value={filters.minAmount} onChange={e => setFilter('minAmount', e.target.value)}
+          error={invalidAmount} disabled={busy} slotProps={{ htmlInput: { min: 0 } }}/>
+        <TextField type="number" size="small" label="Giá trị đến (₫)" value={filters.maxAmount} onChange={e => setFilter('maxAmount', e.target.value)}
+          error={invalidAmount} disabled={busy} slotProps={{ htmlInput: { min: 0 } }}/>
+        <TextField type="number" size="small" label="Chờ từ (giờ)" value={filters.minWait} onChange={e => setFilter('minWait', e.target.value)}
+          disabled={busy} slotProps={{ htmlInput: { min: 0 } }}/>
+      </Box>
+      {invalidDays && <Typography variant="body2" color="error">Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.</Typography>}
+      {invalidAmount && <Typography variant="body2" color="error">Giá trị tối thiểu phải nhỏ hơn hoặc bằng giá trị tối đa.</Typography>}
+    </Collapse>
   </Stack>;
 }
 
+function RecordList({ rows, mode, projects, groupScope, selected, select, now, busy }: {
+  rows: ApprovalRecord[]; mode: ViewMode; projects: Map<string, Project>; selected: string | undefined;
+  groupScope?: Set<string>; select: (id: string) => void; now: number; busy: boolean;
+}) {
+  const groups = new Map<string, ApprovalRecord[]>();
+  if (mode === 'project') {
+    for (const row of rows) {
+      for (const project of row.projectIds.length ? row.projectIds : ['']) {
+        if (groupScope && !groupScope.has(project)) continue;
+        const group = groups.get(project);
+        if (group) group.push(row); else groups.set(project, [row]);
+      }
+    }
+  }
+  const list = (records: ApprovalRecord[]) => <List disablePadding>
+    {records.map(row => <ListItem key={row.roundId} disablePadding divider>
+      <ListItemButton component="button" type="button" selected={row.roundId === selected} aria-pressed={row.roundId === selected}
+        onClick={() => select(row.roundId)} disabled={busy} aria-label={'Xem bước ký · ' + approvalTitle(row) + ' · ' + workflowLabel(row.workflow)}
+        sx={{ py: 1.25, px: 1.5, width: '100%', textAlign: 'left', borderLeft: 3, borderColor: 'transparent',
+          '&.Mui-selected': { borderColor: 'primary.main' } }}>
+        <Stack gap={.4} sx={{ width: '100%', minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Stack direction="row" alignItems="flex-start" justifyContent="space-between" flexWrap="wrap" gap={.75}>
+            <Typography variant="body2" fontWeight={800}>{approvalTitle(row)}</Typography>
+            <Status value={row.status ?? 'Đến lượt ký'}/>
+          </Stack>
+          <Stack direction="row" flexWrap="wrap" gap={.75} alignItems="center">
+            <Typography variant="caption" color="text.secondary">{workflowLabel(row.workflow)}</Typography>
+            {row.urgent && <Chip size="small" label="Gấp" color="error" variant="outlined"/>}
+          </Stack>
+          <Typography variant="body2">
+            {row.projectIds.flatMap(id => { const project = projects.get(id); return project ? [projectLabel(project)] : []; }).join(' · ') || '—'}
+          </Typography>
+          <Stack direction="row" gap={.5} justifyContent="space-between" flexWrap="wrap">
+            <Typography variant="caption" color="text.secondary">{row.submittedByName ?? '—'} · {approvalDate(row.submittedAt)}</Typography>
+            {row.totalAmount != null && <Typography variant="body2" fontWeight={700}>{money(row.totalAmount)}</Typography>}
+          </Stack>
+          {row.waitingSince && <Typography variant="caption" color="text.secondary">Chờ {waitLabel(row, now).toLocaleLowerCase('vi')}</Typography>}
+        </Stack>
+      </ListItemButton>
+    </ListItem>)}
+  </List>;
+  if (mode === 'record') return list(rows);
+  return <>{[...groups].map(([id, records]) => {
+    const project = projects.get(id);
+    return <Box key={id} component="section" aria-label={project ? projectLabel(project) : 'Dự án'}>
+      <Typography component="h3" variant="subtitle2" fontWeight={750}
+        sx={{ px: 1.5, py: 1, bgcolor: 'action.hover', overflowWrap: 'anywhere' }}>
+        {project ? projectLabel(project) : 'Dự án'}
+      </Typography>
+      {list(records)}
+    </Box>;
+  })}</>;
+}
+
 export default function Approvals() {
-  const { project, projects, company, unit, projectType, workspace } = useProcurementContext();
+  const scope = useProcurementContext();
   const [params, setParams] = useSearchParams();
-  const [workflow, setWorkflow] = useState('');
-  const [tab, setTab] = useState<'pending' | 'submitted' | 'processed'>('pending');
-  const [search, setSearch] = useState('');
-  function setRound(round: string) {
+  const [mode, setMode] = useState<ViewMode>('record');
+  const [filters, setFilters] = useState(emptyFilters);
+  const [sort, setSort] = useState<SortField>('waiting');
+  const [desc, setDesc] = useState(true);
+  const [offset, setOffset] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const [success, setSuccess] = useState<{ roundId: string; title: string; approve: boolean; next: string | undefined } | null>(null);
+  const busy = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
+  const desktop = useMediaQuery((theme: Theme) => theme.breakpoints.up('lg'));
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const masterTitle = useRef<HTMLHeadingElement>(null);
+  const returnToMaster = useRef(false);
+  const listScroll = useRef<HTMLDivElement>(null);
+  const allProjects = scope.workspace.projects.filter(row => row.grants.length > 0);
+  const projects = new Map(allProjects.map(row => [row.id, row]));
+  const canReadHistory = allProjects.some(row => permits(row, 'report.read', true));
+  const requestedTab = params.get('approvalTab');
+  const tab = canReadHistory && (requestedTab === 'submitted' || requestedTab === 'processed') ? requestedTab : 'pending';
+  const selected = params.get('round');
+
+  const pending = useProcurement<Page<ApprovalRecord>>(inboxPath);
+  const history = useApprovalHistory(tab, canReadHistory);
+  const submittedCount = useProcurement<{ count: number }>(canReadHistory && tab !== 'submitted' ? countPath('submitted') : null);
+  const processedCount = useProcurement<{ count: number }>(canReadHistory && tab !== 'processed' ? countPath('processed') : null);
+  const counts = {
+    pending: pending.data?.count,
+    submitted: (tab === 'submitted' ? history : submittedCount).data?.count,
+    processed: (tab === 'processed' ? history : processedCount).data?.count,
+  };
+  const result = tab === 'pending' ? pending : history;
+  const items = result.data?.items ?? [];
+  const rows = filterAndSort(items, projects, scope, filters, sort, desc, now);
+  const currentIndex = rows.findIndex(row => row.roundId === selected);
+  const active = result.isSuccess ? rows[currentIndex] : undefined;
+  const activeId = active?.roundId;
+  const page = currentIndex >= 0 ? Math.floor(currentIndex / pageSize) * pageSize
+    : Math.min(offset, Math.max(0, Math.floor((rows.length - 1) / pageSize) * pageSize));
+  const mobileDetail = Boolean(active && !desktop);
+  const authors = [...new Set(items.flatMap(row => row.submittedByName ?? []))].sort((a, b) => a.localeCompare(b, 'vi'));
+  const hasFilters = scopeKeys.some(key => params.has(key)) || Object.values(filters).some(Boolean);
+  const groupScope = scopeKeys.some(key => params.has(key)) ? new Set(scope.projects
+    .filter(project => !scope.projectId || project.id === scope.projectId).map(project => project.id)) : undefined;
+  const nextTask = success && result.isSuccess &&
+    (rows.find(row => row.roundId === success.next) ?? rows.find(row => row.roundId !== success.roundId));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (activeId && !desktop) titleRef.current?.focus();
+    if (!activeId && returnToMaster.current) {
+      returnToMaster.current = false;
+      masterTitle.current?.focus();
+    }
+  }, [activeId, desktop, selected]);
+  useEffect(() => { if (listScroll.current) listScroll.current.scrollTop = 0; }, [page, tab, mode]);
+
+  function setRound(round: string, replace = true) {
     const next = new URLSearchParams(params);
     if (round) next.set('round', round); else next.delete('round');
-    setParams(next, { replace: true });
+    setParams(next, { replace, preventScrollReset: true });
   }
-  const [offset, setOffset] = useState(0);
-  const canReadHistory = (project ? [project] : projects).some(row => permits(row, 'report.read', true));
-  const tasks = useProcurement<Page<Task>>('/approval-inbox' + query({ projectId: project?.id, companyId: company, unitId: unit, projectType }));
-  const active = tasks.data?.items.find(task => task.roundId === params.get('round'));
-  const name = new Map(workspace.projects.map(row => [row.id, row.code + ' · ' + row.name]));
-  const rows = (tasks.data?.items ?? []).filter(task => (!workflow || task.workflow === workflow) &&
-    [names[task.workflow], task.roleSnapshot, ...task.projectIds.map(id => name.get(id))].join(' ').toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
-  return <Stack gap={2}><PageHeader title="Ký duyệt">{tasks.data ? tasks.data.count + ' hồ sơ đã đến lượt bạn' : undefined}</PageHeader>
-    {canReadHistory && <Tabs value={tab} onChange={(_, value: typeof tab) => { setTab(value); setRound(''); }} aria-label="Hồ sơ ký duyệt" variant="scrollable">
-      <Tab value="pending" label="Cần tôi ký"/><Tab value="submitted" label="Tôi đã trình"/><Tab value="processed" label="Đã xử lý"/>
-    </Tabs>}
-    {canReadHistory && tab !== 'pending' ? <SigningTimeline key={tab} history={tab}/> : <>
-    <Pending loading={tasks.isPending} error={tasks.error} retry={() => void tasks.refetch()}/>
-    {tasks.data && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', xl: 'minmax(0, 1.15fr) minmax(0, 1fr)' }, gap: 2, alignItems: 'start' }}>
-      <Section title="Cần tôi ký">
-        <TextField size="small" type="search" label="Tìm nghiệp vụ, dự án hoặc vai trò" value={search} onChange={event => { setSearch(event.target.value); setOffset(0); }}/>
-        <Pick label="Loại hồ sơ" value={workflow} set={value => { setWorkflow(value); setOffset(0); }} choices={Object.entries(names).map(([id, label]) => choice(id, label))} all="Tất cả"/>
-        <Register title="Hồ sơ cần tôi ký" rows={rows.slice(offset, offset + 25)} rowKey={row => row.roundId}
-          headings={['Nghiệp vụ', 'Dự án', 'Vai trò', 'Ngày trình']}
-          render={row => [<Button data-record-detail size="small" aria-label={'Xem bước ký · ' + (names[row.workflow] ?? row.workflow)}
-            aria-pressed={active?.roundId === row.roundId} onClick={() => setRound(row.roundId)}>
-            {names[row.workflow] ?? row.workflow}</Button>, row.projectIds.map(id => name.get(id)).filter(Boolean).join(', '),
-            row.roleSnapshot ?? 'Bước ' + (row.position + 1), date(row.submittedAt)]}/>
-        {rows.length > 25 && <Stack direction="row" gap={1}>
-          <Button disabled={offset === 0} onClick={() => { setRound(''); setOffset(Math.max(0, offset - 25)); }}>Trang trước</Button>
-          <Button disabled={offset + 25 >= rows.length} onClick={() => { setRound(''); setOffset(offset + 25); }}>Trang sau</Button>
-        </Stack>}
-      </Section>
-      <Section title={active ? names[active.workflow] ?? 'Xử lý bước ký' : 'Chi tiết hồ sơ'}>
-        {active ? <>
-          <Typography variant="body2" color="text.secondary">{active.roleSnapshot} · Trình ngày {date(active.submittedAt)}</Typography>
-          <Sign key={active.roundId + ':' + active.version} task={active}/>
-        </> : <Typography variant="body2" color="text.secondary">Chọn một hồ sơ để xem và ký duyệt.</Typography>}
-      </Section>
-    </Box>}
-    {!projects.length && <Typography color="text.secondary">Tài khoản chưa có dự án được cấp quyền.</Typography>}
-    {params.get('round') && tasks.isSuccess && !active && <Alert severity="info">Bước ký đã kết thúc hoặc không còn trong phạm vi hiện tại.</Alert>}
-    </>}
+  function closeDetail() {
+    if (active) returnToMaster.current = true;
+    setRound('');
+  }
+  function selectRound(id: string) {
+    setSuccess(null);
+    setRound(id, desktop);
+  }
+  function changeTab(value: InboxTab) {
+    const next = new URLSearchParams(params);
+    if (value === 'pending') next.delete('approvalTab'); else next.set('approvalTab', value);
+    next.delete('round');
+    setSuccess(null);
+    setFilters(current => ({ ...current, author: '' }));
+    setOffset(0);
+    setSort(value === 'pending' ? 'waiting' : 'submitted');
+    setDesc(true);
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
+  function setScope(key: ScopeKey, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    if (key === 'company') next.delete('unit');
+    if (key !== 'project') next.delete('project');
+    next.delete('round');
+    setOffset(0);
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
+  function clearFilters() {
+    const next = new URLSearchParams(params);
+    scopeKeys.forEach(key => next.delete(key));
+    setFilters(emptyFilters);
+    setOffset(0);
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
+  function onSigned(approve: boolean) {
+    if (!active) return;
+    setSuccess({ roundId: active.roundId, title: approvalTitle(active), approve, next: rows[currentIndex + 1]?.roundId });
+    closeDetail();
+  }
+
+  return <Stack gap={1.25} sx={{ flex: 1, minWidth: 0, minHeight: { lg: '34rem' } }}>
+    <Box sx={{ display: { xs: mobileDetail ? 'none' : 'block', lg: 'block' } }}>
+      <PageHeader title="Ký duyệt"/>
+    </Box>
+    {success && <Alert severity="success" role="status" action={nextTask &&
+      <Button color="inherit" size="small" onClick={() => selectRound(nextTask.roundId)}>Hồ sơ tiếp theo</Button>}>
+      {success.approve ? 'Đã ký duyệt ' : 'Đã từ chối '}{success.title}.
+    </Alert>}
+    <Paper variant="outlined" sx={{ display: { xs: mobileDetail ? 'none' : 'block', lg: 'block' }, flexShrink: 0, minWidth: 0 }}>
+      <Tabs value={tab} onChange={(_, value: InboxTab) => changeTab(value)} aria-label="Hồ sơ ký duyệt" variant="scrollable" scrollButtons="auto"
+        sx={{ px: .75, borderBottom: 1, borderColor: 'divider' }}>
+        {(Object.keys(tabs) as InboxTab[]).filter(key => key === 'pending' || canReadHistory).map(key =>
+          <Tab key={key} value={key} id={'approval-tab-' + key} aria-controls="approval-panel" disabled={busy}
+            label={<Stack direction="row" alignItems="center" gap={.75}>{tabs[key]}
+              <Chip component="span" size="small" color={key === tab ? 'primary' : 'default'}
+                label={counts[key] == null ? '—' : number(counts[key])} sx={{ height: 20, fontSize: 11 }}/>
+            </Stack>}/>)}
+      </Tabs>
+      <ApprovalFilters scope={scope} allProjects={allProjects} authors={authors} filters={filters} setScope={setScope} clear={clearFilters}
+        setFilter={(key, value) => { setFilters(current => ({ ...current, [key]: value })); setOffset(0); }}
+        sort={sort} desc={desc} setSort={value => {
+          setSort(value); setDesc(['waiting', 'submitted', 'amount'].includes(value)); setOffset(0);
+        }} toggleDirection={() => { setDesc(value => !value); setOffset(0); }} hasFilters={hasFilters} busy={busy}/>
+    </Paper>
+    <Box id="approval-panel" role={mobileDetail ? undefined : 'tabpanel'} aria-labelledby={mobileDetail ? undefined : 'approval-tab-' + tab}
+      sx={{ display: 'grid', flex: 1, minWidth: 0, minHeight: { lg: '22rem' }, gap: 1.25,
+        gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, .37fr) minmax(0, .63fr)' },
+        gridTemplateRows: { lg: 'minmax(0, 1fr)' } }}>
+      <Paper component="section" aria-labelledby="approval-master-title" variant="outlined"
+        sx={{ display: { xs: mobileDetail ? 'none' : 'flex', lg: 'flex' }, flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
+        <Stack gap={.75} sx={{ p: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+          <Stack direction="row" gap={.75} flexWrap="wrap" alignItems="center" justifyContent="space-between">
+            <Typography component="h2" id="approval-master-title" variant="subtitle1" fontWeight={800} tabIndex={-1} ref={masterTitle}>
+              Hộp thư ký duyệt
+            </Typography>
+            <Typography variant="caption" color="text.secondary" role="status">
+              {result.data ? number(rows.length) + ' hồ sơ' : ''}
+            </Typography>
+          </Stack>
+          <ToggleButtonGroup exclusive size="small" value={mode} disabled={busy} onChange={(_, value: ViewMode | null) => {
+            if (value) setMode(value);
+          }} aria-label="Cách hiển thị hồ sơ" sx={{ alignSelf: 'flex-start' }}>
+            <ToggleButton value="record">Theo hồ sơ</ToggleButton>
+            <ToggleButton value="project">Theo dự án</ToggleButton>
+          </ToggleButtonGroup>
+        </Stack>
+        <Box ref={listScroll} sx={{ flex: 1, minHeight: 0, overflowY: { lg: 'auto' }, overscrollBehaviorY: { lg: 'contain' } }}>
+          {(result.isPending || result.isError) && <Box sx={{ p: 1.25 }}>
+            <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
+          </Box>}
+          {result.isSuccess && (rows.length ? <RecordList rows={rows.slice(page, page + pageSize)} mode={mode}
+            projects={projects} groupScope={groupScope} selected={activeId} select={selectRound} now={now} busy={busy}/> :
+            <Box sx={{ p: 1.25 }}><Alert severity="info" variant="outlined">
+              {hasFilters ? 'Không có hồ sơ phù hợp với bộ lọc.' : tab === 'pending' ? 'Hiện không có hồ sơ nào đến lượt bạn ký.'
+                : tab === 'submitted' ? 'Bạn chưa trình hồ sơ nào trong phạm vi được cấp quyền.' : 'Bạn chưa xử lý hồ sơ nào trong phạm vi được cấp quyền.'}
+            </Alert></Box>)}
+        </Box>
+        {rows.length > pageSize && <Box sx={{ p: .75, borderTop: 1, borderColor: 'divider', pointerEvents: busy ? 'none' : undefined }}>
+          <Pagination offset={page} count={rows.length} size={pageSize} change={value => { if (!busy) { setRound(''); setOffset(value); } }}/>
+        </Box>}
+      </Paper>
+      {(active || !mobileDetail) && <Paper component="section" variant="outlined" aria-labelledby={active ? 'approval-detail-title' : undefined}
+        aria-label={active ? undefined : 'Chi tiết hồ sơ'} sx={{ display: { xs: active ? 'flex' : 'none', lg: 'flex' },
+          flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
+        {active ? <ApprovalDetail key={tab + ':' + active.roundId} task={active} tab={tab} now={now} close={closeDetail}
+          projects={active.projectIds.flatMap(id => { const project = projects.get(id); return project ? [project] : []; })}
+          onSigned={onSigned} titleRef={titleRef}/> :
+          <Stack justifyContent="center" alignItems="center" gap={1} sx={{ p: 3, height: '100%', textAlign: 'center' }}>
+            <ProcurementIcon path="M7 3h7l4 4v14H7zM14 3v5h4M10 12h5m-5 4h5"/>
+            <Typography component="h2" variant="h6">Chi tiết hồ sơ</Typography>
+            <Typography variant="body2" color="text.secondary">Chọn một hồ sơ trong danh sách để xem chi tiết.</Typography>
+          </Stack>}
+      </Paper>}
+    </Box>
+    {result.isSuccess && selected && !active && !busy && <Alert severity="info" action={<Button size="small" color="inherit" onClick={closeDetail}>Bỏ chọn</Button>}>
+      {items.some(item => item.roundId === selected) ? 'Hồ sơ đang nằm ngoài kết quả lọc.'
+        : 'Vòng ký đã thay đổi hoặc không còn trong phạm vi hiện tại.'}
+    </Alert>}
   </Stack>;
 }

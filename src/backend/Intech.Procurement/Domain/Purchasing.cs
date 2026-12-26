@@ -50,6 +50,9 @@ public sealed class ProposalRevision
     public int Revision { get; init; }
     public string? SourceNumber { get; init; }
     public string? Note { get; init; }
+    public string? EngineerName { get; init; }
+    public string? EngineerPhone { get; init; }
+    public string? DeliveryAddress { get; init; }
     public bool? Urgent { get; init; }
     public string? LegacyState { get; init; }
     public Guid? RecordedBy { get; init; }

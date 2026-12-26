@@ -18,8 +18,12 @@ internal static partial class ProcurementOperationalReports
                                 && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision)
                               select line.ProposalLineId).Distinct().ToArrayAsync(ct);
         var selected = quoteIds.ToHashSet();
-        var descriptions = await db.Set<ProposalLine>().Where(row => revisionIds.Contains(row.RevisionId))
-            .Select(row => new { row.Id, row.Description }).ToDictionaryAsync(row => row.Id, row => row.Description, ct);
+        var materials = await (from row in db.Set<ProposalLine>()
+                               join material in db.Set<Material>() on row.MaterialId equals material.Id into matches
+                               from material in matches.DefaultIfEmpty()
+                               where revisionIds.Contains(row.RevisionId)
+                               select new { row.Id, row.Description, Code = material == null ? null : material.Code })
+            .ToDictionaryAsync(row => row.Id, ct);
         var roots = proposals.ToDictionary(row => row.RevisionId);
         var evidence = lines.Select(line =>
         {
@@ -45,7 +49,7 @@ internal static partial class ProcurementOperationalReports
                 {
                     id = group.Key, revisionId = group.First().Proposal.RevisionId, number = group.First().Proposal.Number,
                     missingLines = group.Count(row => !row.Line.QuoteStamped || row.Delivered && (!row.Line.InvoiceReceived || !row.Line.HandedOver)),
-                    lines = group.Select(row => new { row.Line.Id, description = descriptions[row.Line.Id],
+                    lines = group.Select(row => new { row.Line.Id, materials[row.Line.Id].Description, materials[row.Line.Id].Code,
                         quotation = row.Line.QuoteStamped, invoice = row.Delivered ? (bool?)row.Line.InvoiceReceived : null,
                         handover = row.Delivered ? (bool?)row.Line.HandedOver : null })
                 }).OrderBy(row => row.number).ThenBy(row => row.id).ToArray()

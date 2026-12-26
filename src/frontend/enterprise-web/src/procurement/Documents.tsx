@@ -226,13 +226,16 @@ function DocumentActions({ row, base, mutable, archive }: { row: DocumentRow; ba
   </Stack>;
 }
 
-export function SignatureEvidence({ project, round }: { project: string; round: string }) {
+export function SignatureEvidence({ project, round, showEmpty }: { project: string; round: string; showEmpty?: boolean }) {
   const workspace = useWorkspace();
   const scope = workspace.data?.projects.find(row => row.id === project);
   const path = '/projects/' + project + '/approval-rounds/' + round + '/signatures';
   const data = useProcurement<{ id: string; role: string | null; at: string; contentType: string; version: number }[]>(
     path, permits(scope, 'signature.read', true));
-  if (!data.data?.length) return null;
+  if (!data.data?.length) return showEmpty ? <>
+    <Pending loading={data.isPending} error={data.error} retry={() => void data.refetch()}/>
+    {data.isSuccess && <Typography variant="body2" color="text.secondary">Chưa có chứng từ chữ ký.</Typography>}
+  </> : null;
   return <Stack direction="row" flexWrap="wrap" gap={2} aria-label="Chữ ký đã ghi nhận">
     {data.data.map(item => <Stack key={item.id + ':' + item.role} gap={.5}>
       <Typography variant="caption">{item.role ?? 'Người duyệt'} · {date(item.at)}</Typography>

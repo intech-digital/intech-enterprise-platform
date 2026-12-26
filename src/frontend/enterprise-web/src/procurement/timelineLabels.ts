@@ -31,4 +31,7 @@ export interface TimelineItem {
   lineCount: number;
   deliveredCount: number;
   neededOn: string | null;
+  engineerName?: string | null;
+  engineerPhone?: string | null;
+  deliveryAddress?: string | null;
 }

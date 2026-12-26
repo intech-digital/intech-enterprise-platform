@@ -118,6 +118,9 @@ internal static partial class ProcurementModel
         revision.Property(x => x.LegacyState).HasMaxLength(16);
         revision.HasAlternateKey(x => new { x.Id, x.ProposalId });
         revision.Property(x => x.SourceNumber).HasMaxLength(160);
+        revision.Property(x => x.EngineerName).HasMaxLength(160);
+        revision.Property(x => x.EngineerPhone).HasMaxLength(40);
+        revision.Property(x => x.DeliveryAddress).HasMaxLength(400);
         revision.HasIndex(x => new { x.ProposalId, x.Revision }).IsUnique();
         revision.HasOne<Proposal>().WithMany().HasForeignKey(x => x.ProposalId).OnDelete(DeleteBehavior.Restrict);
 

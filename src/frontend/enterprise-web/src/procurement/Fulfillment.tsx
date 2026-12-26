@@ -5,6 +5,7 @@ import { EvidenceField, Participant, QuotationWorkbook } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
 import { DecimalField, CommandForm, DetailDrawer, ExportButton, FormGrid, Pending, Pick, Register, Section, Status, choice, date, money, number } from './shared';
 import type { ProposalDetail, ProposalLine } from './Proposals';
+import { ProposalContactFacts } from './Proposals';
 
 interface Evaluation { id: string; businessNumber: string | null; revisionId: string; revision: number; version: number }
 interface QuoteCell { quoteId: string; proposalLineId: string; description: string; unitPrice: number | null; taxRate: number | null; quantity: number; quantityChangeReason: string | null }
@@ -157,6 +158,8 @@ export function Quotations({ id, data, project, current }: { id: string; data: P
   const canEdit = canWrite && !historical && ['draft', 'rejected'].includes(compare.data?.state ?? '');
   return <Stack gap={2}>
     <Section title="Bảng so sánh nhà cung cấp">
+      <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
+        deliveryAddress={data.revision.deliveryAddress}/>
       <Pending error={register.error ?? compare.error} retry={() => {
         if (register.error) void register.refetch();
         else if (viewed) void compare.refetch();
@@ -292,6 +295,8 @@ export function Tracking({ id, data, project, current }: { id: string; data: Pro
   const receipt = current && data.state === 'approved' && permits(project, 'receipt.confirm') && permits(project, 'attachment.write');
   return <Stack gap={2}>
     <Section title="Đặt hàng và giao nhận">
+      <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
+        deliveryAddress={data.revision.deliveryAddress}/>
       <Register title="Tiến độ dòng vật tư" rows={data.lines} rowKey={row => row.id}
         headings={['Vật tư', 'Số lượng', 'Ngày đặt', 'NCC hẹn', 'Đã giao', 'Xác nhận nhận']}
         render={row => [row.description, number(row.requestedQuantity), date(row.orderedOn), date(row.promisedOn), date(row.deliveredOn), row.received ? 'Đã nhận' : 'Chưa nhận']}/>

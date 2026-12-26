@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
-import { Alert, Button, Stack, TextField, Typography } from '@mui/material';
-import { useMutation } from '@tanstack/react-query';
-import { previewFile, query, useProcurement, type Choice, type Outcome } from './api';
-import { DecimalField, CommandForm, FormGrid, Pending, Pick, ProcurementIcon, Register, choice, number } from './shared';
+import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { Alert, Button, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useIsMutating, useMutation } from '@tanstack/react-query';
+import { previewFile, query, useProcurement, type Choice, type Outcome, type Page } from './api';
+import { DecimalField, CommandForm, ExportButton, Pending, Pick, ProcurementIcon, Register, choice, number } from './shared';
 import { Documents } from './Documents';
 import { ImagePreview, isPreviewImage } from '../ImagePreview';
 
@@ -14,16 +14,22 @@ export function useEvidence(project: string | undefined, kind: string, enabled =
   return useProcurement<(Choice & { contentType: string })[]>(project ? '/projects/' + project + '/my-evidence' + query({ kind, targetId }) : null, enabled);
 }
 
-export function EvidenceField({ project, kind, value, set, label, required = true, targetId }: { project: string; kind: 'signature' | 'receipt' | 'inspection'; value: string; set: (id: string) => void; label: string; required?: boolean; targetId?: string }) {
+export function EvidenceField({ project, kind, value, set, label, required = true, targetId, compact, disabled }: {
+  project: string; kind: 'signature' | 'receipt' | 'inspection'; value: string; set: (id: string) => void;
+  label: string; required?: boolean; targetId?: string; compact?: boolean; disabled?: boolean;
+}) {
   const evidence = useEvidence(project, kind, true, targetId);
   const asset = value ? evidence.data?.find(row => row.id === value) : evidence.data?.length === 1 ? evidence.data[0] : undefined;
   return <>
-    <Pending loading={evidence.isPending} error={evidence.error}/>
-    <Pick label={label} value={value} set={set} choices={evidence.data ?? []} required={required}/>
-    {asset && isPreviewImage(asset.contentType) && <ImagePreview alt={label + ' · ' + asset.name}
+    <Pending loading={evidence.isPending} error={evidence.error} retry={compact ? () => void evidence.refetch() : undefined}/>
+    <Pick label={label} value={value} set={set} choices={evidence.data ?? []} required={required} disabled={disabled}/>
+    {asset && isPreviewImage(asset.contentType) && <ImagePreview compact={compact} alt={label + ' · ' + asset.name}
       src={'/api/procurement/projects/' + project + '/my-evidence/' + asset.id + '/image' + query({ kind, targetId })}/>}
     {evidence.isSuccess && !evidence.data.length && <Alert severity="info">Chưa có tệp sẵn sàng trong phạm vi này.</Alert>}
-    {kind === 'signature' ? <Documents kind="signature" selected={set}/> :
+    {kind === 'signature' ? (compact ? <details>
+      <Typography component="summary" variant="body2" sx={{ cursor: 'pointer', color: 'primary.main' }}>Tải chữ ký cá nhân</Typography>
+      {!disabled && <Stack mt={1}><Documents kind="signature" selected={set}/></Stack>}
+    </details> : <Documents kind="signature" selected={set}/>) :
       <Documents project={project} kind={kind} targetId={targetId} selected={set}/>}
   </>;
 }
@@ -38,44 +44,125 @@ export function Participant({ project, kind, proposalId, value, set, label }: {
   </>;
 }
 
-export interface EditLine { materialId: string; quantity: string; requiredOn: string; varianceReason: string; price: string }
-export const emptyLine = (): EditLine => ({ materialId: '', quantity: '', requiredOn: '', varianceReason: '', price: '' });
-export const validLines = (lines: EditLine[], allowRepeatedMaterial = false) => lines.length > 0 && lines.every(row => row.materialId && Number(row.quantity) > 0)
-  && (allowRepeatedMaterial || new Set(lines.map(row => row.materialId)).size === lines.length);
+type MaterialOption = Choice & { unit?: string };
+export interface EditLine {
+  key: string; materialId: string; material?: MaterialOption; quantity: string; requiredOn: string; varianceReason: string; price: string;
+}
+export const emptyLine = (): EditLine => ({ key: crypto.randomUUID(), materialId: '', quantity: '', requiredOn: '', varianceReason: '', price: '' });
+export const hasMaterialEdits = (lines: EditLine[]) => lines.some(row => row.materialId || row.quantity || row.price || row.requiredOn || row.varianceReason);
 
-export function MaterialLines({ items, lines, change, variant, price, reasons }: {
-  items: Choice[]; lines: EditLine[]; change: (items: EditLine[]) => void; variant: 'norm' | 'proposal'; price?: boolean; reasons?: string[];
+const validDecimal = (value: string, minimum: number) => value !== '' && Number.isFinite(Number(value))
+  && Number(value) >= minimum && Number(value) < 1e20 && (value.split('.')[1]?.length ?? 0) <= 8;
+export function materialLineErrors(lines: EditLine[], options: { allowRepeated?: boolean; price?: boolean }) {
+  const counts = new Map<string, number>();
+  for (const row of lines) counts.set(row.materialId, (counts.get(row.materialId) ?? 0) + 1);
+  return new Map(lines.map(row => [row.key, {
+    material: !row.materialId ? 'Chọn vật tư trong danh mục.' : !options.allowRepeated && (counts.get(row.materialId) ?? 0) > 1
+      ? 'Vật tư đã có trong bảng.' : '',
+    quantity: validDecimal(row.quantity, .00000001) ? '' : 'Nhập số dương, tối đa 8 chữ số thập phân.',
+    price: options.price && row.price && !validDecimal(row.price, 0) ? 'Nhập giá không âm, tối đa 8 chữ số thập phân.' : '',
+  }]));
+}
+
+export function validMaterialLines(lines: EditLine[], errors: ReturnType<typeof materialLineErrors>, limit: number) {
+  return lines.length > 0 && lines.length <= limit && Array.from(errors.values()).every(row => !row.material && !row.quantity && !row.price);
+}
+
+export function MaterialLines({ project, lines, change, variant, price, reasons, errors, limit, disabled, tools }: {
+  project: string; lines: EditLine[]; change: Dispatch<SetStateAction<EditLine[]>>;
+  variant: 'norm' | 'proposal'; price?: boolean; reasons?: string[]; errors: ReturnType<typeof materialLineErrors>;
+  limit: number; disabled: boolean; tools?: ReactNode;
 }) {
-  function update(i: number, fields: Partial<EditLine>) {
-    change(lines.map((line, index) => index === i ? { ...line, ...fields } : line));
+  const [search, setSearch] = useState('');
+  const catalog = useProcurement<Page<MaterialOption>>('/projects/' + project + '/materials' + query({ limit: 100, search: search.trim() }));
+  const items = catalog.data?.items ?? [];
+  const byId = new Map(items.map(row => [row.id, row]));
+  const proposal = variant === 'proposal';
+  function update(key: string, patch: Partial<EditLine>) {
+    change(current => current.map(row => row.key === key ? { ...row, ...patch } : row));
   }
-  return <Stack gap={2}>
-    {lines.map((line, i) => <Stack key={i} gap={1.5} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2 }}>
-      <FormGrid>
-        <Pick label={'Vật tư ' + (i + 1)} value={line.materialId} set={materialId => update(i, { materialId })} choices={items} required/>
-        <DecimalField size="small" label={'Số lượng ' + (i + 1)} value={line.quantity} change={value => update(i, { quantity: value })}
-          required min={0.00000001}/>
-        {variant === 'proposal' && <>
-          <TextField size="small" label="Ngày cần giao" type="date" value={line.requiredOn} onChange={e => update(i, { requiredOn: e.target.value })} slotProps={{ inputLabel: { shrink: true } }}/>
-          {reasons?.length ? <Pick label={'Lý do ngoài hoặc vượt định mức ' + (i + 1)} value={line.varianceReason}
-            set={varianceReason => update(i, { varianceReason })} all="Chưa chọn lý do"
-            choices={[...new Set([...reasons, line.varianceReason].filter(Boolean))].map(reason => choice(reason, reason))}/> :
-            <TextField size="small" label="Lý do ngoài hoặc vượt định mức" value={line.varianceReason} onChange={e => update(i, { varianceReason: e.target.value })}/>}
-        </>}
-        {price && <DecimalField size="small" label="Đơn giá định mức" value={line.price} change={value => update(i, { price: value })}
-          min={0}/>}
-      </FormGrid>
-      {lines.length > 1 && <Button color="error" size="small" sx={{ alignSelf: 'flex-start' }}
-        onClick={() => change(lines.filter((_, index) => index !== i))}>Bỏ dòng {i + 1}</Button>}
-    </Stack>)}
-    <Button onClick={() => change([...lines, emptyLine()])} sx={{ alignSelf: 'flex-start' }}>Thêm dòng vật tư</Button>
+  return <Stack gap={1.25} minWidth={0}>
+    <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+      <TextField label="Tìm vật tư trong danh mục" type="search" value={search} onChange={event => setSearch(event.target.value)}
+        disabled={disabled} slotProps={{ htmlInput: { maxLength: 120 } }} sx={{ flex: '1 1 18rem', minWidth: 0, maxWidth: '38rem' }}/>
+      <Button type="button" variant="outlined" startIcon={<ProcurementIcon path="M12 5v14M5 12h14"/>}
+        onClick={() => change(current => [...current, emptyLine()])} disabled={disabled || lines.length >= limit}>
+        {proposal ? 'Thêm dòng vật tư' : 'Thêm vật tư'}
+      </Button>
+      {tools && <Stack direction="row" gap={1} flexWrap="wrap" sx={{ ml: { lg: 'auto' } }}>{tools}</Stack>}
+    </Stack>
+    <Pending loading={catalog.isPending} error={catalog.error} retry={() => void catalog.refetch()}/>
+    {catalog.data && !items.length && <Typography variant="body2" color="text.secondary">Không tìm thấy vật tư phù hợp.</Typography>}
+    {catalog.data && catalog.data.count > items.length && <Typography variant="caption" color="text.secondary">
+      Hiện {items.length}/{catalog.data.count} vật tư. Tìm theo mã hoặc tên để thu hẹp danh sách.
+    </Typography>}
+    <Register title={proposal ? 'Dòng vật tư đề xuất' : 'Nhập dòng định mức'} compact sticky rows={lines}
+      editable={{ widths: [56, undefined, 108, 144, ...(price ? [165] : []), ...(proposal ? [148, 188] : []), 56],
+        minWidth: proposal ? 930 : price ? 710 : 550 }}
+      rowKey={row => row.key}
+      headings={['STT', 'Mã và tên vật tư', 'Đơn vị tính', proposal ? 'Số lượng đề xuất' : 'Số lượng',
+        ...(price ? ['Đơn giá định mức'] : []), ...(proposal ? ['Ngày cần giao', 'Lý do ngoài/vượt định mức'] : []), 'Thao tác']}
+      render={(line, index) => {
+        const n = index + 1;
+        const material = byId.get(line.materialId) ?? line.material;
+        const choices = material && !byId.has(material.id) ? [material, ...items] : items;
+        const issue = errors.get(line.key);
+        const materialError = (line.materialId || line.quantity) ? issue?.material : undefined;
+        const quantityError = (line.materialId || line.quantity) ? issue?.quantity : undefined;
+        return [
+          n,
+          <Pick label={'Vật tư ' + n} inCell value={line.materialId} choices={choices} required disabled={disabled}
+            set={materialId => update(line.key, { materialId, material: byId.get(materialId) ?? (materialId === line.materialId ? material : undefined) })}
+            error={Boolean(materialError)} helperText={materialError}/>,
+          material?.unit,
+          <DecimalField inputLabel={'Số lượng ' + n} value={line.quantity} change={quantity => update(line.key, { quantity })}
+            required min={.00000001} disabled={disabled} error={Boolean(quantityError)} helperText={quantityError}/>,
+          ...(price ? [<DecimalField inputLabel={'Đơn giá định mức ' + n} value={line.price} change={value => update(line.key, { price: value })}
+            min={0} disabled={disabled} error={Boolean(issue?.price)} helperText={issue?.price || undefined}/>] : []),
+          ...(proposal ? [
+            <TextField type="date" value={line.requiredOn} onChange={e => update(line.key, { requiredOn: e.target.value })}
+              disabled={disabled} slotProps={{ input: { notched: false }, htmlInput: { 'aria-label': 'Ngày cần giao ' + n } }}/>,
+            reasons?.length ? <Pick label={'Lý do ngoài hoặc vượt định mức ' + n} inCell value={line.varianceReason}
+              set={varianceReason => update(line.key, { varianceReason })} all="Chọn lý do…" disabled={disabled}
+              choices={[...new Set([...reasons, line.varianceReason].filter(Boolean))].map(reason => choice(reason, reason))}/> :
+              <TextField value={line.varianceReason} onChange={e => update(line.key, { varianceReason: e.target.value })}
+                disabled={disabled} slotProps={{ input: { notched: false }, htmlInput: { 'aria-label': 'Lý do ngoài hoặc vượt định mức ' + n, maxLength: 1200 } }}/>,
+          ] : []),
+          <Tooltip title={'Bỏ dòng ' + n} disableInteractive>
+            <span style={{ display: 'inline-flex' }}>
+              <IconButton type="button" color="error" aria-label={'Bỏ dòng ' + n} disabled={disabled} sx={{ width: 36, height: 36 }}
+                onClick={() => change(current => current.length === 1 ? [emptyLine()] : current.filter(item => item.key !== line.key))}>
+                <ProcurementIcon path="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/>
+              </IconButton>
+            </span>
+          </Tooltip>,
+        ];
+      }}/>
+  </Stack>;
+}
+
+export function MaterialEntryFooter({ status, children }: { status: string; children: ReactNode }) {
+  return <Stack component="footer" direction="row" flexWrap="wrap" gap={1} alignItems="center" justifyContent="space-between"
+    sx={{ position: 'sticky', bottom: 0, zIndex: 3, bgcolor: 'background.paper', p: 1.25, border: 1, borderColor: 'divider', borderRadius: 2 }}>
+    <Typography variant="body2" color="text.secondary" role="status">{status}</Typography>
+    <Stack direction="row" gap={1} flexWrap="wrap" sx={{ ml: 'auto' }}>{children}</Stack>
   </Stack>;
 }
 
 interface WorkbookPreview {
   sheet: string; previousRevisionId?: string; policyRevision?: number;
-  items: { row: number; code: string; quantity?: number | null; unit?: string; name?: string; error?: string | null }[];
-  errors?: { row: number | null; code: string }[];
+  items: { row: number; code: string; materialId?: string | null; quantity?: number | null; unit?: string; name?: string;
+    price?: number | null; requiredOn?: string | null; error?: string | null }[];
+  errors?: WorkbookIssue[];
+}
+interface WorkbookIssue { row: number | null; code: string; column?: string | null }
+type WorkbookKind = 'proposal' | 'norm' | 'catalog';
+const templateNames = { proposal: 'Mau de xuat.xlsx', norm: 'Mau dinh muc.xlsx', catalog: 'Mau thu vien ma.xlsx', quotation: 'Mau bang bao gia.xlsx' };
+export const workbookSizeLimit = 4 * 1024 * 1024;
+
+export function WorkbookTemplate(props: ({ project: string; kind: WorkbookKind } | { path: string; kind: 'quotation' }) & { label?: string }) {
+  const path = 'project' in props ? '/projects/' + props.project + '/workbooks/' + props.kind : props.path;
+  return <ExportButton path={path + '/template'} name={templateNames[props.kind]}>{props.label ?? 'Tải Excel mẫu'}</ExportButton>;
 }
 const fileErrors: Record<string, string> = {
   invalid_quotation_terms: 'Điều khoản quá dài hoặc có nhiều giá trị khác nhau',
@@ -92,9 +179,12 @@ const fileErrors: Record<string, string> = {
   duplicate_material: 'Vật tư xuất hiện nhiều lần', duplicate_material_structure: 'Trùng cấu trúc mã', invalid_code_parts: 'Thành phần mã không đúng quy ước',
   workbook_project_mismatch: 'Mã công trình trong tệp khác công trình đang chọn', invalid_row_count: 'Số dòng vượt giới hạn hoặc tệp rỗng',
   invalid_price: 'Đơn giá không hợp lệ', invalid_delivery_date: 'Ngày giao không hợp lệ',
+  invalid_vat_rate: 'Thuế VAT phải từ 0 đến 100.',
 };
+const issueText = (issue: WorkbookIssue) => [issue.row == null ? '' : 'Dòng ' + issue.row,
+  issue.column ? 'Cột ' + issue.column : '', fileErrors[issue.code] ?? issue.code].filter(Boolean).join(' · ');
 interface QuotePreview {
-  sheets: { sheet: string; suppliers: string[]; selected: number | null; errors: { row: number | null; code: string }[];
+  sheets: { sheet: string; suppliers: string[]; selected: number | null; errors: WorkbookIssue[];
     items: { row: number; code: string; unit: string; quantity: number | null; prices: (number | null)[];
       description: string; fee: boolean; suggestedCode: string | null }[] }[];
 }
@@ -105,6 +195,10 @@ function WorkbookFile({ label, file, select, busy }: { label: string; file: File
     if (!files?.length || busy) return;
     if (files.length !== 1 || !/\.xlsx$/i.test(files[0].name)) {
       setError('Chọn một tệp XLSX cho mỗi lần xem trước.');
+      return;
+    }
+    if (!files[0].size || files[0].size > workbookSizeLimit) {
+      setError('Chọn tệp có dữ liệu và dung lượng tối đa 4 MB.');
       return;
     }
     setError('');
@@ -125,19 +219,35 @@ function WorkbookFile({ label, file, select, busy }: { label: string; file: File
   </Stack>;
 }
 
+function WorkbookInput({ file, fixed, label, busy, loading, error, onPick, onPreview }: {
+  file: File | null; fixed?: boolean; label: string; busy: boolean; loading: boolean; error: Error | null;
+  onPick: (file: File) => void; onPreview: (file: File) => void;
+}) {
+  return <>
+    {!fixed && <WorkbookFile label={label} file={file} busy={busy} select={onPick}/>}
+    <Button disabled={!file || busy} onClick={() => file && onPreview(file)} sx={{ alignSelf: 'flex-start' }}>
+      {label === 'Tệp bảng giá XLSX' ? 'Xem trước bảng giá' : 'Xem trước'}
+    </Button>
+    <Pending loading={loading} error={error}/>
+  </>;
+}
+
 export function QuotationWorkbook({ path, done, source }: { path: string; done: (result: Outcome) => void; source?: File }) {
   const [file, setFile] = useState<File | null>(source ?? null);
+  const [imported, setImported] = useState(false);
   const preview = useMutation({ mutationFn: (source: File) =>
     previewFile<QuotePreview>(path + '/preview' + query({ fileName: source.name }), source) });
+  const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
   const sheets = preview.data?.sheets;
   return <Stack gap={1.25}>
-    {!source && <WorkbookFile label="Tệp bảng giá XLSX" file={file} busy={preview.isPending} select={picked => { preview.reset(); setFile(picked); }}/>}
-    <Button disabled={!file || preview.isPending} onClick={() => file && preview.mutate(file)} sx={{ alignSelf: 'flex-start' }}>Xem trước bảng giá</Button>
-    <Pending loading={preview.isPending} error={preview.error}/>
+    <WorkbookTemplate kind="quotation" path={path}/>
+    <WorkbookInput label="Tệp bảng giá XLSX" file={file} fixed={Boolean(source)} busy={preview.isPending || saving} loading={preview.isPending} error={preview.error}
+      onPick={picked => { setImported(false); preview.reset(); setFile(picked); }} onPreview={picked => preview.mutate(picked)}/>
+    {imported && <Alert severity="success" role="status">Đã lưu bảng giá nháp.</Alert>}
     {sheets && <>
       {sheets.map(sheet => <Stack key={sheet.sheet} gap={1}>
         <Typography variant="subtitle2">{sheet.sheet} · {sheet.items.length} dòng · {sheet.selected === null ? 'Chưa chọn NCC' : 'Chọn ' + sheet.suppliers[sheet.selected]}</Typography>
-        {sheet.errors.map((error, i) => <Alert key={i} severity="warning">{error.row ? 'Dòng ' + error.row + ' · ' : ''}{fileErrors[error.code] ?? error.code}</Alert>)}
+        {sheet.errors.map((error, i) => <Alert key={i} severity="warning">{issueText(error)}</Alert>)}
         <Register title={sheet.sheet} rows={sheet.items.slice(0, 25)} rowKey={row => String(row.row)}
           headings={['Dòng', 'Nội dung', 'Mã hàng', 'Đơn vị', 'Số lượng', ...sheet.suppliers]}
           render={row => [row.row, row.description, row.fee ? 'Chi phí đi kèm' : row.code || (row.suggestedCode ? 'Gợi ý ' + row.suggestedCode : '—'),
@@ -146,35 +256,80 @@ export function QuotationWorkbook({ path, done, source }: { path: string; done: 
       </Stack>)}
       <CommandForm label="Nhập bảng giá" disabled={sheets.some(sheet => sheet.errors.length > 0)}
         confirm="Tạo một bảng nháp cho mỗi sheet. Rà soát thuế, phí và bổ sung điều khoản trước khi trình ký."
-        request={() => ({ path: path + '/import' + query({ fileName: file?.name }), body: file })} onDone={done}/>
+        request={() => ({ path: path + '/import' + query({ fileName: file?.name }), body: file })} onDone={result => {
+          setImported(true); setFile(null); preview.reset(); done(result);
+        }}/>
     </>}
   </Stack>;
 }
-export function WorkbookForm({ id, kind, done, source }: { id: string; kind: 'proposal' | 'norm' | 'catalog'; done?: (result: Outcome) => void; source?: File }) {
+interface WorkbookStage {
+  limit: number;
+  allowPrice?: boolean;
+  replaces: boolean;
+  apply: (lines: EditLine[]) => void;
+}
+
+export function WorkbookForm({ id, kind, done, source, stage }: {
+  id: string; kind: WorkbookKind; done?: (result: Outcome) => void; source?: File; stage?: WorkbookStage;
+}) {
   const [file, setFile] = useState<File | null>(source ?? null);
   const [signer, setSigner] = useState('');
+  const [imported, setImported] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const path = '/projects/' + id + '/workbooks/' + kind;
   const preview = useMutation({ mutationFn: (source: File) => previewFile<WorkbookPreview>(path + '/preview' + query({ fileName: source.name }), source) });
+  const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
   const data = preview.data;
   const errors = data?.errors?.length || data?.items.some(row => row.error);
+  const stageError = stage && data && !errors
+    ? data.items.length > stage.limit ? 'Tệp vượt giới hạn ' + number(stage.limit) + ' dòng của biểu mẫu.'
+      : !stage.allowPrice && data.items.some(row => row.price != null) ? 'Để trống đơn giá trong tệp cho nghiệp vụ đang chọn.'
+      : !data.items.length || data.items.some(row => !row.materialId || row.quantity == null)
+        ? 'Tệp chưa có dòng vật tư hợp lệ.' : ''
+    : '';
   const params = new URLSearchParams(query({ fileName: file?.name, previousRevisionId: data?.previousRevisionId, policyRevision: data?.policyRevision }));
   if (signer) params.append('signer', signer);
+  function applyRows() {
+    if (!stage || !data || errors || stageError) return;
+    stage.apply(data.items.map(row => ({
+      ...emptyLine(), materialId: row.materialId!, quantity: String(row.quantity), price: row.price == null ? '' : String(row.price),
+      requiredOn: row.requiredOn ?? '', material: { id: row.materialId!, code: row.code, name: row.name ?? row.code, unit: row.unit },
+    })));
+  }
   return <Stack gap={1.25}>
-    {!source && <WorkbookFile label="Tệp XLSX" file={file} busy={preview.isPending} select={picked => { preview.reset(); setFile(picked); }}/>}
-    <Button disabled={!file || preview.isPending} onClick={() => file && preview.mutate(file)} sx={{ alignSelf: 'flex-start' }}>Xem trước</Button>
-    <Pending loading={preview.isPending} error={preview.error}/>
+    <WorkbookTemplate kind={kind} project={id}/>
+    <WorkbookInput label="Tệp XLSX" file={file} fixed={Boolean(source)} busy={preview.isPending || saving}
+      loading={preview.isPending} error={preview.error}
+      onPick={picked => { setImported(false); setConfirmReplace(false); preview.reset(); setFile(picked); }}
+      onPreview={picked => { setConfirmReplace(false); preview.mutate(picked); }}/>
+    {imported && <Alert severity="success" role="status">{kind === 'catalog' ? 'Đã trình ký lô mã.' : 'Đã nhập dữ liệu từ Excel.'}</Alert>}
     {data && <>
       <Typography variant="subtitle2">{data.sheet} · {data.items.length} dòng</Typography>
       {data.errors?.map((error, index) => <Alert key={index} severity="warning">
-        {error.row ? 'Dòng ' + error.row + ' · ' : ''}{fileErrors[error.code] ?? error.code}
+        {issueText(error)}
       </Alert>)}
-      <Register title="Xem trước workbook" rows={data.items.slice(0, 25)} rowKey={row => String(row.row)} headings={['Dòng', 'Mã hàng', 'ĐVT / tên', 'Khối lượng', 'Lỗi']}
-        render={row => [row.row, row.code, row.unit ?? row.name, number(row.quantity), row.error ? fileErrors[row.error] ?? row.error : '']}/>
+      <Register title="Xem trước workbook" rows={data.items.slice(0, 25)} rowKey={row => String(row.row)}
+        headings={['Dòng', 'Mã hàng', 'ĐVT / tên', 'Khối lượng', ...(stage && kind === 'proposal' ? ['Ngày cần giao'] : []), 'Lỗi']}
+        render={row => [row.row, row.code, row.unit ?? row.name, number(row.quantity),
+          ...(stage && kind === 'proposal' ? [row.requiredOn] : []), row.error ? fileErrors[row.error] ?? row.error : '']}/>
       {data.items.length > 25 && <Typography variant="caption">Hiện 25 dòng đầu. Kiểm tra lỗi bên trên trước khi ghi.</Typography>}
-      {kind === 'catalog' && <Participant project={id} kind="catalog" label="Người duyệt lô mã" value={signer} set={setSigner}/>}
-      <CommandForm label={kind === 'catalog' ? 'Trình ký lô mã' : 'Nhập workbook'} disabled={Boolean(errors || kind === 'catalog' && !signer)}
-        confirm="Dữ liệu hợp lệ sẽ được ghi vào công trình đang chọn."
-        request={() => ({ path: path + '/import?' + params.toString(), body: file })} onDone={done}/>
+      {stage ? <>
+        {stageError && <Alert severity="warning">{stageError}</Alert>}
+        <Typography variant="body2" color="text.secondary">Dữ liệu được nạp vào bảng để kiểm tra và lưu hoặc trình duyệt theo thao tác của bạn.</Typography>
+        {confirmReplace ? <Alert severity="warning" action={<Stack direction="row" gap={1}>
+          <Button size="small" onClick={() => setConfirmReplace(false)}>Giữ dòng hiện tại</Button>
+          <Button size="small" onClick={applyRows} disabled={saving || preview.isPending}>Thay thế dòng vật tư</Button>
+        </Stack>}>Thay toàn bộ các dòng đang nhập bằng các dòng từ Excel?</Alert>
+          : <Button variant="contained" disabled={Boolean(errors || stageError || saving || preview.isPending)}
+            sx={{ alignSelf: 'flex-start' }} onClick={() => { if (stage.replaces) setConfirmReplace(true); else applyRows(); }}>Nạp vào bảng vật tư</Button>}
+      </> : <>
+        {kind === 'catalog' && <Participant project={id} kind="catalog" label="Người duyệt lô mã" value={signer} set={setSigner}/>}
+        <CommandForm label={kind === 'catalog' ? 'Trình ký lô mã' : 'Nhập workbook'} disabled={Boolean(errors || kind === 'catalog' && !signer)}
+          confirm="Dữ liệu hợp lệ sẽ được ghi vào công trình đang chọn."
+          request={() => ({ path: path + '/import?' + params.toString(), body: file })} onDone={result => {
+            setImported(true); setFile(null); preview.reset(); done?.(result);
+          }}/>
+      </>}
     </>}
   </Stack>;
 }

@@ -6,7 +6,7 @@ namespace Intech.Api.Procurement;
 
 internal static partial class ProcurementWorkbookMapping
 {
-    internal sealed record Issue(int? Row, string Code);
+    internal sealed record Issue(int? Row, string Code, string? Column = null);
     internal sealed record Row(int Number, string Code, string Unit, decimal? Quantity, decimal? Price, DateOnly? RequiredOn);
     internal sealed record Input(string Sheet, string? ProjectCode, string? SourceNumber, DateOnly? Date, Row[] Rows, Issue[] Issues);
     internal sealed record CatalogInput(string Sheet, int[] Rows, ProcurementCatalogConventions.CodeParts[] Parts);
@@ -16,11 +16,11 @@ internal static partial class ProcurementWorkbookMapping
         var sheet = workbook.FirstOrDefault(item => Contains(item.Name, "thư viện")) ?? workbook[0];
         var titles = sheet.Rows.Where(row => row.Key <= 15).Select(row => (row.Key, Cells: row.Value
             .Where(cell => cell.Key.Length == 1 && cell.Key[0] <= 'T').ToDictionary(cell => cell.Key, cell => Fold(Value(cell.Value)))))
-            .FirstOrDefault(row => row.Cells.Values.Any(title => Contains(title, "quy cach")));
+            .FirstOrDefault(row => row.Cells.Values.Any(title => Contains(title, Fold(SpecificationHeading))));
         var header = titles.Key;
         string? Find(string title) => titles.Cells?.FirstOrDefault(cell => Contains(cell.Value, title)).Key;
-        var p = titles.Cells?.Where(cell => Contains(cell.Value, "ma hang muc")).OrderBy(cell => cell.Key).LastOrDefault().Key;
-        var r = Find("quy cach");
+        var p = titles.Cells?.Where(cell => Contains(cell.Value, Fold(CatalogCategoryHeading))).OrderBy(cell => cell.Key).LastOrDefault().Key;
+        var r = Find(Fold(SpecificationHeading));
         var columns = header == 0 || p is null || r is null
             ? new string?[] { "B", "C", "D", "E", "F", "G", "H" }
             : [p, Find("ma vat tu") ?? Find("loai vat tu"), r, Find("hang san xuat") ?? Find("ma hang"),
@@ -61,21 +61,21 @@ internal static partial class ProcurementWorkbookMapping
         {
             var candidates = workbook.Where(x => !x.Name.Equals("ĐMVT", StringComparison.OrdinalIgnoreCase))
                 .Select(x => (Sheet: x, Header: Header(x, 20)))
-                .Where(x => x.Header > 0 && Column(x.Sheet, x.Header + 1, "lần này") is not null
-                    || x.Header > 0 && Column(x.Sheet, x.Header, "lần này") is not null)
+                .Where(x => x.Header > 0 && Column(x.Sheet, x.Header + 1, CurrentQuantityHeading) is not null
+                    || x.Header > 0 && Column(x.Sheet, x.Header, CurrentQuantityHeading) is not null)
                 .OrderByDescending(x => Contains(x.Sheet.Name, "lệnh đề xuất") || Contains(Value(x.Sheet.At(1, "A")), "lệnh đề xuất"));
             (sheet, header) = candidates.FirstOrDefault();
         }
         if (sheet is null || header == 0) throw new InvalidDataException();
 
-        var codeColumn = Column(sheet, header, "mã hàng", exact: true)!;
-        var descriptionColumn = Column(sheet, header, "nội dung");
-        var categoryColumn = Column(sheet, header, "hạng mục");
-        var unitColumn = Column(sheet, header, "đơn vị") ?? Column(sheet, header, "đvt", exact: true);
-        var quantityColumn = norm ? Column(sheet, header, "duyệt mua") : Column(sheet, header + 1, "lần này") ?? Column(sheet, header, "lần này");
+        var codeColumn = Column(sheet, header, MaterialHeading, exact: true)!;
+        var descriptionColumn = Column(sheet, header, DescriptionHeading);
+        var categoryColumn = Column(sheet, header, CategoryHeading);
+        var unitColumn = Column(sheet, header, UnitHeading) ?? Column(sheet, header, "đvt", exact: true);
+        var quantityColumn = norm ? Column(sheet, header, ApprovedQuantityHeading) : Column(sheet, header + 1, CurrentQuantityHeading) ?? Column(sheet, header, CurrentQuantityHeading);
         var alternativeQuantity = norm ? Column(sheet, header, "bvtc") : null;
-        var priceColumn = norm ? Column(sheet, header, "đơn giá") : null;
-        var dateColumn = norm ? null : Column(sheet, header, "ngày giao");
+        var priceColumn = norm ? Column(sheet, header, PriceHeading) : null;
+        var dateColumn = norm ? null : Column(sheet, header, DeliveryHeading);
         if (unitColumn is null || quantityColumn is null && alternativeQuantity is null || norm && categoryColumn is null)
             throw new InvalidDataException();
 
@@ -129,11 +129,11 @@ internal static partial class ProcurementWorkbookMapping
             var dateCell = sheet.At(number, dateColumn);
             var date = Date(dateCell);
             if (date.HasValue) required = date;
-            if (code.Length is 0 or > 160 || sheet.At(number, codeColumn)?.Invalid == true) issues.Add(new(number, "invalid_material_code"));
-            if (unit.Length is 0 or > 160 || unitCell?.Invalid == true) issues.Add(new(number, "invalid_unit"));
-            if (!ValidNumber(quantity, positive: true)) issues.Add(new(number, "invalid_quantity"));
-            if ((Value(priceCell).Length != 0 || priceCell?.Invalid == true) && !ValidNumber(price, positive: false)) issues.Add(new(number, "invalid_price"));
-            if ((Value(dateCell).Length != 0 || dateCell?.Invalid == true) && !date.HasValue) issues.Add(new(number, "invalid_delivery_date"));
+            if (code.Length is 0 or > 160 || sheet.At(number, codeColumn)?.Invalid == true) issues.Add(new(number, "invalid_material_code", codeColumn));
+            if (unit.Length is 0 or > 160 || unitCell?.Invalid == true) issues.Add(new(number, "invalid_unit", unitColumn));
+            if (!ValidNumber(quantity, positive: true)) issues.Add(new(number, "invalid_quantity", quantityColumn ?? alternativeQuantity));
+            if ((Value(priceCell).Length != 0 || priceCell?.Invalid == true) && !ValidNumber(price, positive: false)) issues.Add(new(number, "invalid_price", priceColumn));
+            if ((Value(dateCell).Length != 0 || dateCell?.Invalid == true) && !date.HasValue) issues.Add(new(number, "invalid_delivery_date", dateColumn));
             rows.Add(new Row(number, code, unit, quantity, price, required));
         }
         if (rows.Count == 0) issues.Add(new(null, "invalid_row_count"));
@@ -156,7 +156,7 @@ internal static partial class ProcurementWorkbookMapping
     }
 
     private static int Header(Sheet sheet, int limit) => sheet.Rows.TakeWhile(row => row.Key <= limit)
-        .FirstOrDefault(row => row.Value.Values.Any(cell => Value(cell).Equals("mã hàng", StringComparison.OrdinalIgnoreCase))).Key;
+        .FirstOrDefault(row => row.Value.Values.Any(cell => Value(cell).Equals(MaterialHeading, StringComparison.OrdinalIgnoreCase))).Key;
 
     private static string? Column(Sheet sheet, int row, string title, bool exact = false) => sheet.Rows.TryGetValue(row, out var cells)
         ? cells.FirstOrDefault(column => exact ? Value(column.Value).Equals(title, StringComparison.OrdinalIgnoreCase) : Contains(Value(column.Value), title)).Key

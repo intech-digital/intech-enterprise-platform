@@ -44,7 +44,12 @@ internal static class ProcurementQuotationRegisters
         };
         var rating = await db.Set<SupplierRating>().Where(row => row.EvaluationRevisionId == id)
             .Select(row => new { row.Quality, row.Schedule, row.Note, row.RatedAt }).SingleOrDefaultAsync(ct);
-        return Results.Ok(new { data.Revision, data.Quotes, data.Lines, data.Fees, state, rating,
+        var proposal = await (from rev in db.Set<ProposalRevision>()
+                              join item in db.Set<Proposal>() on rev.ProposalId equals item.Id
+                              where rev.Id == data.Revision.ProposalRevisionId
+                              select new { item.BusinessNumber, rev.EngineerName, rev.EngineerPhone, rev.DeliveryAddress, rev.Note })
+            .SingleOrDefaultAsync(ct);
+        return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating,
             rounds = rounds.Select(round => new { round.Id, round.SubmittedAt, steps = steps.Where(step => step.RoundId == round.Id)
                 .Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
     }
@@ -83,6 +88,10 @@ internal static class ProcurementQuotationRegisters
             .Select(row => new ComparisonRevision(row.Id, row.ProposalRevisionId, row.Revision, row.RecordedAt))
             .SingleOrDefaultAsync(ct);
         if (target is null) return null;
+        var evalNumber = await (from rev in db.Set<EvaluationRevision>()
+                                join eval in db.Set<Evaluation>() on rev.EvaluationId equals eval.Id
+                                where rev.Id == id
+                                select eval.BusinessNumber).SingleOrDefaultAsync(ct);
         var quotes = await db.Set<SupplierQuote>().Where(row => row.EvaluationRevisionId == id).OrderBy(row => row.Position)
             .Select(row => new ComparisonQuote(row.Id, row.Position, row.SupplierId, row.SupplierSnapshot, row.Selected, row.TermsSnapshot,
                 row.Currency, row.Shipping, row.ShippingTaxRate, row.Subtotal, row.Tax, row.Total)).ToArrayAsync(ct);
@@ -94,7 +103,7 @@ internal static class ProcurementQuotationRegisters
                                 select new ComparisonLine(price.QuoteId, price.ProposalLineId, line.Description, line.UnitSnapshot, price.Quantity,
                                     price.UnitPrice, price.TaxRate, price.QuantityChangeReason)).ToArrayAsync(ct);
         var fees = await db.Set<QuoteFee>().Where(row => ids.Contains(row.QuoteId)).OrderBy(row => row.Position).ThenBy(row => row.QuoteId).ToArrayAsync(ct);
-        return new(target, quotes, linePrices, fees);
+        return new(target, evalNumber, quotes, linePrices, fees);
     }
 
     private static async Task<IResult> History(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string materialCode, bool? selectedOnly,
@@ -290,7 +299,7 @@ internal static class ProcurementQuotationRegisters
         string? TermsSnapshot, string? Currency, decimal? Shipping, decimal? ShippingTaxRate, decimal? Subtotal, decimal? Tax, decimal? Total);
     private sealed record ComparisonLine(Guid QuoteId, Guid ProposalLineId, string Description, string? UnitSnapshot,
         decimal? Quantity, decimal? UnitPrice, decimal? TaxRate, string? QuantityChangeReason);
-    private sealed record QuoteComparison(ComparisonRevision Revision, ComparisonQuote[] Quotes, ComparisonLine[] Lines, QuoteFee[] Fees);
+    private sealed record QuoteComparison(ComparisonRevision Revision, string? BusinessNumber, ComparisonQuote[] Quotes, ComparisonLine[] Lines, QuoteFee[] Fees);
 
     private static async Task<IQueryable<EvaluationRevision>> Visible(ProcurementDbContext db, HttpContext http, ProcurementAccess access,
         CancellationToken ct)

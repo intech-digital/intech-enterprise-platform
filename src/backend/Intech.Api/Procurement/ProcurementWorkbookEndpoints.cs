@@ -12,6 +12,20 @@ internal static partial class ProcurementWorkbookEndpoints
 {
     internal static void MapWorkbooks(this RouteGroupBuilder group)
     {
+        group.MapGet("/projects/{id:guid}/workbooks/{kind}/template", async (Guid id, string kind, HttpContext http,
+            ProcurementAccess access, CancellationToken ct) =>
+        {
+            if (WorkbookAction(kind) is not { } permission || !(await access.ProjectIds(http.User, permission, ct)).Contains(id))
+                return Results.NotFound();
+            return TemplateResult(kind);
+        });
+        group.MapGet("/proposals/{id:guid}/revisions/{revisionId:guid}/workbooks/quotation/template", async (Guid id, Guid revisionId,
+            HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!await CanUseQuoteWorkbook(id, http, access, ct) || await FindQuoteWorkbookOrigin(db, id, revisionId, ct) is null)
+                return Results.NotFound();
+            return TemplateResult("quotation");
+        });
         group.MapPost("/proposals/{id:guid}/revisions/{revisionId:guid}/workbooks/quotation/preview", (Guid id, Guid revisionId,
             string fileName, HttpContext http, ProcurementAccess access, ProcurementDbContext db, ProcurementCommands commands, CancellationToken ct) =>
             HandleQuotation(id, revisionId, fileName, false, http, access, db, commands, ct));
@@ -26,11 +40,24 @@ internal static partial class ProcurementWorkbookEndpoints
             Handle(id, kind, fileName, previousRevisionId, true, http, access, db, commands, ct));
     }
 
+    private static ProcurementAction? WorkbookAction(string kind) => kind switch
+    {
+        "norm" => ProcurementAction.NormWrite,
+        "catalog" => ProcurementAction.CatalogRequest,
+        "proposal" => ProcurementAction.ProposalWrite,
+        _ => null,
+    };
+
+    private static IResult TemplateResult(string kind)
+    {
+        var (bytes, name) = Template(kind);
+        return Results.File(bytes, ProcurementWorkbook.ContentType, name);
+    }
+
     private static async Task<IResult> Handle(Guid id, string kind, string fileName, Guid? previousRevisionId, bool persist, HttpContext http,
         ProcurementAccess access, ProcurementDbContext db, ProcurementCommands commands, CancellationToken ct)
     {
-        if (kind is not ("norm" or "proposal" or "catalog")) return Results.NotFound();
-        var permission = kind switch { "norm" => ProcurementAction.NormWrite, "catalog" => ProcurementAction.CatalogRequest, _ => ProcurementAction.ProposalWrite };
+        if (WorkbookAction(kind) is not { } permission) return Results.NotFound();
         if (!(await access.ProjectIds(http.User, permission, ct)).Contains(id)) return Results.NotFound();
         if (fileName.Length is < 6 or > 160 || !fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)
             || fileName.IndexOfAny(['/', '\\', ':']) >= 0 || fileName.Any(char.IsControl))
@@ -82,7 +109,7 @@ internal static partial class ProcurementWorkbookEndpoints
                     items.Select(row => new ProcurementNormCommands.NormLineInput(row.MaterialId!.Value, row.Quantity!.Value, row.Price)).ToArray()))
                 : await ProcurementProposalCommands.CreateDraft(c, id, new(input.Date, null, items.Select(row =>
                     new ProcurementProposalCommands.DraftLineInput(row.MaterialId!.Value, row.Quantity!.Value, row.RequiredOn, null)).ToArray()),
-                    OptionalText(input.SourceNumber, 160));
+                    OptionalText(input.SourceNumber, 160), requireContact: false);
             var record = new SourceRecord { Id = Guid.NewGuid(), SourceSystem = "legacy-xlsx", SourceDataset = origin,
                 Generation = "backend-import-v1", Collection = kind, ExternalId = digest, SourceVersion = "1", Disposition = "imported", ObservedAt = c.Now };
             c.Db.Add(record);

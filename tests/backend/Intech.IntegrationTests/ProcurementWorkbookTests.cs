@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -85,6 +86,32 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
         Assert.True(await scenario.Db.Set<SourceLink>().AnyAsync(row => row.TargetId == proposalRevision.Id));
         Assert.Empty(await scenario.Db.Set<ApprovalRound>().ToArrayAsync());
         Assert.Equal("Npgsql.EntityFrameworkCore.PostgreSQL", scenario.Db.Database.ProviderName);
+
+        scenario.Db.Add(new MaterialAlias { MaterialId = material.Id, Code = "000123" });
+        await scenario.Db.SaveChangesAsync();
+        var templatePath = $"/api/procurement/projects/{project.Id}/workbooks";
+        using var forbiddenTemplate = await restricted.GetAsync(templatePath + "/proposal/template");
+        Assert.Equal(HttpStatusCode.NotFound, forbiddenTemplate.StatusCode);
+        var normTemplate = await client.GetByteArrayAsync(templatePath + "/norm/template");
+        Assert.Equal(new[] { "BM01_ÁP GIÁ", "TH_ÁP GIÁ", "Hướng dẫn" }, ProcurementWorkbook.Read(normTemplate).Select(sheet => sheet.Name));
+        var completedNorm = FillTemplate(normTemplate, (2, ["1", "Cơ điện", "000123", "Vật tư", "EA", 2.25m, null]));
+        Assert.False(ProcurementWorkbook.Read(completedNorm)[0].At(2, "C")!.Numeric);
+        using var normPreview = await Send(client, project.Id, "norm/preview", "Mau dinh muc.xlsx", completedNorm);
+        normPreview.EnsureSuccessStatusCode();
+        Assert.Empty((await normPreview.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors").EnumerateArray());
+        using var templateNormImport = await Send(client, project.Id, "norm/import", "Mau dinh muc.xlsx", completedNorm,
+            Guid.NewGuid(), $"&previousRevisionId={firstId}");
+        templateNormImport.EnsureSuccessStatusCode();
+        var proposalTemplate = await client.GetByteArrayAsync(templatePath + "/proposal/template");
+        var invalidTemplate = FillTemplate(proposalTemplate, (3, [1, "000123", "Vật tư", "EA", "không hợp lệ"]));
+        using var invalidTemplatePreview = await Send(client, project.Id, "proposal/preview", "Mau de xuat.xlsx", invalidTemplate);
+        invalidTemplatePreview.EnsureSuccessStatusCode();
+        var issue = Assert.Single((await invalidTemplatePreview.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors").EnumerateArray());
+        Assert.Equal(3, issue.GetProperty("row").GetInt32());
+        Assert.Equal("E", issue.GetProperty("column").GetString());
+        var completedProposal = FillTemplate(proposalTemplate, (3, [1, "000123", "Vật tư", "EA", 2m, "09/12/2026"]));
+        using var templateProposal = await Send(client, project.Id, "proposal/import", "Mau de xuat.xlsx", completedProposal, Guid.NewGuid());
+        templateProposal.EnsureSuccessStatusCode();
     }
 
     [Fact]
@@ -118,7 +145,9 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
         Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
 
         var name = "Mau thu vien.xlsx";
-        var bytes = Library(duplicate: false);
+        var template = await writer.GetByteArrayAsync($"/api/procurement/projects/{project.Id}/workbooks/catalog/template");
+        var bytes = FillTemplate(template, (2, ["DM", "T1", "Ø16 × 0,58", "H1", "VN", "Cái", "Ống mẫu"]),
+            (3, ["DM", "T1", "20 × 1.5", "H1", "JP", "Cái", "Thanh mẫu"]));
         using var preview = await Send(writer, project.Id, "catalog/preview", name, bytes);
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
         var rows = (await preview.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items");
@@ -212,6 +241,49 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
         new("Thư viện", [["TT", "Mã hạng mục", "Loại vật tư", "Quy cách", "Hãng sản xuất", "Xuất xứ", "Đơn vị tính", "Tên hạng mục"],
             [1, "DM", "T1", "Ø16 × 0,58", "H1", "VN", "Cái", "Ống mẫu"],
             [2, "DM", "T1", duplicate ? "Phi 16 x 0.58" : "20 × 1.5", "H1", "JP", "Cái", "Thanh mẫu"]])]);
+
+    internal static byte[] FillTemplate(byte[] template, params (int Row, object?[] Values)[] edits)
+    {
+        const string path = "xl/worksheets/sheet1.xml";
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        using var stream = new MemoryStream();
+        stream.Write(template);
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = zip.GetEntry(path)!;
+            XDocument sheet;
+            using (var input = entry.Open()) sheet = XDocument.Load(input);
+            var data = sheet.Root!.Element(ns + "sheetData")!;
+            foreach (var edit in edits)
+            {
+                var row = data.Elements(ns + "row").SingleOrDefault(item => (int?)item.Attribute("r") == edit.Row);
+                if (row is null)
+                {
+                    row = new XElement(ns + "row", new XAttribute("r", edit.Row));
+                    data.Add(row);
+                }
+                for (var column = 0; column < edit.Values.Length; column++)
+                {
+                    var value = edit.Values[column];
+                    if (value is null) continue;
+                    var name = $"{(char)('A' + column)}{edit.Row}";
+                    var cell = row.Elements(ns + "c").SingleOrDefault(item => (string?)item.Attribute("r") == name);
+                    if (cell is null)
+                    {
+                        cell = new XElement(ns + "c", new XAttribute("r", name));
+                        row.Add(cell);
+                    }
+                    cell.SetAttributeValue("t", value is string ? "inlineStr" : null);
+                    cell.ReplaceNodes(value is string text ? new XElement(ns + "is", new XElement(ns + "t", text))
+                        : new XElement(ns + "v", Convert.ToString(value, CultureInfo.InvariantCulture)));
+                }
+            }
+            entry.Delete();
+            using var output = zip.CreateEntry(path).Open();
+            sheet.Save(output);
+        }
+        return stream.ToArray();
+    }
 
     private static async Task<HttpResponseMessage> Command(HttpClient client, string path, object data)
     {

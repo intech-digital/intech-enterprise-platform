@@ -1,3 +1,4 @@
+using Intech.BuildingBlocks;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -77,7 +78,7 @@ internal static class ProcurementRegisterQueries
         });
         group.MapGet("/approvals/{roundId:guid}/my-step", CurrentStep);
         group.MapGet("/approval-inbox", async (Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
-            HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+            HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, CancellationToken ct) =>
         {
             if (projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
             var user = ProcurementAccess.Subject(http.User)!.Value;
@@ -88,11 +89,24 @@ internal static class ProcurementRegisterQueries
                 && (projectType == null || project.ProjectType == projectType)).Select(project => project.Id).ToArrayAsync(ct)).ToHashSet() : null;
             var targets = await Pending(db, user).OrderBy(row => row.Round.SubmittedAt).ThenBy(row => row.Round.Id).Take(501).ToArrayAsync(ct);
             if (targets.Length > 500) return Results.BadRequest(new { code = "approval_inbox_limit_exceeded" });
+            var submitters = targets.Select(entry => entry.Round.SubmittedBy).OfType<Guid>().Distinct().ToArray();
+            var submitterNames = submitters.Length == 0 ? new Dictionary<Guid, string>()
+                : await core.Users.Where(person => submitters.Contains(person.Id)).ToDictionaryAsync(person => person.Id, person => person.DisplayName, ct);
+            var stepIds = targets.Select(entry => entry.Step.Id).ToArray();
+            var waitingSince = await (from step in db.Set<ApprovalStep>()
+                                      join prior in db.Set<ApprovalStep>() on step.RoundId equals prior.RoundId
+                                      join decision in db.Set<ApprovalDecision>() on prior.Id equals decision.StepId
+                                      where stepIds.Contains(step.Id) && prior.Position < step.Position
+                                          && decision.Outcome == "approved" && decision.ActorId == prior.AssigneeId
+                                      group decision by step.Id into history
+                                      select new { Id = history.Key, At = history.Max(row => row.RecordedAt) })
+                .ToDictionaryAsync(row => row.Id, row => row.At, ct);
             var items = new List<ApprovalTask>();
             foreach (var entry in targets.GroupBy(row => row.Round.Id).Where(rows => rows.Count() == 1).Select(rows => rows.Single()))
             {
-                var item = await ResolveTask(entry.Round, entry.Step, user, db, scopes, ct);
-                if (item is not null && (matching is null || item.ProjectIds.Any(matching.Contains))) items.Add(item);
+                var item = await ResolveTask(entry.Round, entry.Step, user, db, scopes, submitterNames, ct);
+                if (item is not null && (matching is null || item.ProjectIds.Any(matching.Contains)))
+                    items.Add(item with { WaitingSince = waitingSince.GetValueOrDefault(item.StepId) ?? item.SubmittedAt });
             }
             return Results.Ok(new { count = items.Count, items });
         });
@@ -110,24 +124,42 @@ internal static class ProcurementRegisterQueries
         select new PendingApproval { Round = round, Step = step };
 
     private static async Task<IResult> CurrentStep(Guid roundId, HttpContext http, ProcurementAccess access,
-        ProcurementDbContext db, CancellationToken ct)
+        ProcurementDbContext db, FoundationDbContext core, CancellationToken ct)
     {
         var user = ProcurementAccess.Subject(http.User)!.Value;
         var target = await Pending(db, user).Where(row => row.Round.Id == roundId).Take(2).ToArrayAsync(ct);
         if (target.Length != 1) return Results.NotFound();
         var scopes = (await access.WorkspaceActions(user, ct)).Where(row => row.Reach == ProcurementReach.Project).ToLookup(row => row.Action, row => row.ProjectId);
-        var task = await ResolveTask(target[0].Round, target[0].Step, user, db, scopes, ct);
-        return task is null ? Results.NotFound() : Results.Ok(task);
+        var submitterNames = target[0].Round.SubmittedBy is Guid submitterId
+            ? await core.Users.Where(person => person.Id == submitterId).ToDictionaryAsync(person => person.Id, person => person.DisplayName, ct)
+            : new Dictionary<Guid, string>();
+        var task = await ResolveTask(target[0].Round, target[0].Step, user, db, scopes, submitterNames, ct);
+        if (task is null) return Results.NotFound();
+        var timeline = await ProcurementSigningTimeline.ReadSteps(db, [roundId], includeReasons: true, ct);
+        var names = await ProcurementSigningTimeline.ReadNames(core, timeline.Select(row => row.AssigneeId), ct);
+        return Results.Ok(task with
+        {
+            Timeline = ProcurementSigningTimeline.FormatSteps(timeline, names, task.Position, includeReasons: true)
+        });
     }
 
     private static async Task<ApprovalTask?> ResolveTask(ApprovalRound activeRound, ApprovalStep activeStep, Guid user,
-        ProcurementDbContext db, ILookup<ProcurementAction, Guid> scopes, CancellationToken ct)
+        ProcurementDbContext db, ILookup<ProcurementAction, Guid> scopes, Dictionary<Guid, string> submitterNames, CancellationToken ct)
     {
         Guid? revisionId;
         Guid? proposalId = null;
         Guid? evaluationId = null;
         Guid[] projects;
         ProcurementAction grant;
+        string? title = null;
+        string? proposalNumber = null;
+        string? supplierSummary = null;
+        string? engineerName = null;
+        string? engineerPhone = null;
+        string? deliveryAddress = null;
+        bool? urgent = null;
+        int? itemCount = null;
+        decimal? totalAmount = null;
         switch (activeRound.Workflow)
         {
             case ProcurementRounds.Norm:
@@ -136,41 +168,80 @@ internal static class ProcurementRegisterQueries
             case ProcurementRounds.NormSupplement:
                 revisionId = activeRound.NormRevisionId;
                 grant = ProcurementAction.NormApprove;
-                projects = await db.Set<NormRevision>().Where(row => row.Id == revisionId
+                var normInfo = await db.Set<NormRevision>().Where(row => row.Id == revisionId
                         && !db.Set<NormRevision>().Any(next => next.ProjectId == row.ProjectId && next.Revision > row.Revision))
-                    .Select(row => row.ProjectId).ToArrayAsync(ct);
+                    .Select(row => new { row.ProjectId, row.Revision, row.SourceNumber,
+                        Count = db.Set<NormLine>().Count(line => line.RevisionId == row.Id) })
+                    .SingleOrDefaultAsync(ct);
+                if (normInfo is null) return null;
+                projects = [normInfo.ProjectId];
+                title = normInfo.SourceNumber ?? $"ĐM v{normInfo.Revision}";
+                itemCount = normInfo.Count;
                 break;
             case ProcurementRounds.Catalog:
                 revisionId = activeRound.CodeRequestRevisionId;
                 grant = ProcurementAction.CatalogApprove;
-                projects = await db.Set<CodeRequestRevision>().Where(row => row.Id == revisionId && row.ProjectId.HasValue)
-                    .Select(row => row.ProjectId!.Value).ToArrayAsync(ct);
+                var codeInfo = await db.Set<CodeRequestRevision>().Where(row => row.Id == revisionId && row.ProjectId.HasValue)
+                    .Select(row => new { ProjectId = row.ProjectId!.Value, Anchor = row.BatchAnchorRevisionId ?? row.Id, row.ProposedCode, row.Description })
+                    .SingleOrDefaultAsync(ct);
+                if (codeInfo is null) return null;
+                projects = [codeInfo.ProjectId];
+                itemCount = await db.Set<CodeRequestRevision>().CountAsync(row => row.ProjectId == codeInfo.ProjectId
+                    && (row.Id == codeInfo.Anchor || row.BatchAnchorRevisionId == codeInfo.Anchor), ct);
+                title = itemCount > 1 ? $"{codeInfo.ProposedCode} (+{itemCount - 1} mã)" : codeInfo.ProposedCode;
                 break;
             case ProcurementRounds.Evaluation:
                 revisionId = activeRound.EvaluationRevisionId;
                 grant = ProcurementAction.EvaluationApprove;
                 var evaluationTask = await (from revision in db.Set<EvaluationRevision>()
+                                  join evaluation in db.Set<Evaluation>() on revision.EvaluationId equals evaluation.Id
                                   join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
+                                  join propRev in db.Set<ProposalRevision>() on revision.ProposalRevisionId equals propRev.Id
                                   where revision.Id == revisionId && proposal.RevokedAt == null && proposal.ArchivedAt == null
                                       && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision)
                                       && !db.Set<ProposalRevision>().Any(next => next.ProposalId == proposal.Id && next.Id != revision.ProposalRevisionId
                                           && !db.Set<ProposalRevision>().Any(latest => latest.ProposalId == proposal.Id && latest.Revision > next.Revision))
-                                  select new { proposal.Id, proposal.ProjectId, revision.EvaluationId }).SingleOrDefaultAsync(ct);
+                                  select new { proposal.Id, proposal.ProjectId, proposal.BusinessNumber, revision.EvaluationId,
+                                      EvalNumber = evaluation.BusinessNumber, revision.Revision,
+                                      propRev.EngineerName, propRev.EngineerPhone, propRev.DeliveryAddress, propRev.Urgent }).SingleOrDefaultAsync(ct);
                 if (evaluationTask is null) return null;
                 projects = [evaluationTask.ProjectId];
                 proposalId = evaluationTask.Id;
                 evaluationId = evaluationTask.EvaluationId;
+                proposalNumber = evaluationTask.BusinessNumber;
+                title = evaluationTask.EvalNumber ?? (proposalNumber is not null ? $"PDG-{proposalNumber}" : $"Bảng giá v{evaluationTask.Revision}");
+                engineerName = evaluationTask.EngineerName;
+                engineerPhone = evaluationTask.EngineerPhone;
+                deliveryAddress = evaluationTask.DeliveryAddress;
+                urgent = evaluationTask.Urgent;
+                var quotes = await db.Set<SupplierQuote>().Where(row => row.EvaluationRevisionId == revisionId)
+                    .OrderByDescending(row => row.Selected).ThenBy(row => row.Position)
+                    .Select(row => new { row.SupplierSnapshot, row.Selected, row.Total }).ToArrayAsync(ct);
+                itemCount = quotes.Length;
+                var chosen = quotes.FirstOrDefault(row => row.Selected);
+                supplierSummary = chosen?.SupplierSnapshot ?? (quotes.Length > 0 ? string.Join(", ", quotes.Select(q => q.SupplierSnapshot).Take(2)) : null);
+                if (chosen is not null && scopes[ProcurementAction.PriceRead].Contains(evaluationTask.ProjectId))
+                    totalAmount = chosen.Total;
                 break;
             case ProcurementRounds.Payment:
                 revisionId = activeRound.PaymentRequestRevisionId;
                 grant = ProcurementAction.PaymentApprove;
-                projects = await (from line in db.Set<PaymentRequestLine>()
+                var paymentLines = await (from line in db.Set<PaymentRequestLine>()
                                   join request in db.Set<PaymentRequestRevision>() on line.RevisionId equals request.Id
+                                  join reqHeader in db.Set<PaymentRequest>() on request.RequestId equals reqHeader.Id
                                   join evaluation in db.Set<EvaluationRevision>() on line.EvaluationRevisionId equals evaluation.Id
                                   join proposal in db.Set<Proposal>() on evaluation.ProposalId equals proposal.Id
                                   where request.Id == revisionId
                                       && !db.Set<PaymentRequestRevision>().Any(next => next.RequestId == request.RequestId && next.Revision > request.Revision)
-                                  select proposal.ProjectId).Distinct().ToArrayAsync(ct);
+                                  select new { proposal.ProjectId, reqHeader.BusinessNumber, request.Revision, line.Amount }).ToArrayAsync(ct);
+                projects = paymentLines.Select(row => row.ProjectId).Distinct().ToArray();
+                if (paymentLines.Length > 0)
+                {
+                    title = paymentLines[0].BusinessNumber ?? $"ĐNTT v{paymentLines[0].Revision}";
+                    itemCount = paymentLines.Length;
+                    if (projects.All(scopes[ProcurementAction.PriceRead].Contains))
+                        totalAmount = paymentLines.Sum(row => row.Amount);
+                }
                 break;
             case ProcurementApprovalAccess.ProposalWorkflow:
                 if (activeStep.Position < 0 || activeStep.Position >= ProcurementApprovalAccess.ProposalSteps.Length || activeRound.SubmittedBy == user)
@@ -182,17 +253,29 @@ internal static class ProcurementRegisterQueries
                                   where revision.Id == revisionId && proposal.RevokedAt == null && proposal.ArchivedAt == null
                                       && !db.Set<ProposalRevision>().Any(next => next.ProposalId == proposal.Id && next.Revision > revision.Revision)
                                       && !db.Set<Proposal>().Any(next => next.ReplacesProposalId == proposal.Id)
-                                  select new { proposal.Id, proposal.ProjectId }).SingleOrDefaultAsync(ct);
+                                  select new { proposal.Id, proposal.ProjectId, proposal.BusinessNumber, revision.Revision,
+                                      revision.EngineerName, revision.EngineerPhone, revision.DeliveryAddress, revision.Urgent,
+                                      Count = db.Set<ProposalLine>().Count(line => line.RevisionId == revision.Id) }).SingleOrDefaultAsync(ct);
                 if (proposalTask is null) return null;
                 projects = [proposalTask.ProjectId];
                 proposalId = proposalTask.Id;
+                proposalNumber = proposalTask.BusinessNumber;
+                title = proposalNumber ?? $"Đề xuất v{proposalTask.Revision}";
+                engineerName = proposalTask.EngineerName;
+                engineerPhone = proposalTask.EngineerPhone;
+                deliveryAddress = proposalTask.DeliveryAddress;
+                urgent = proposalTask.Urgent;
+                itemCount = proposalTask.Count;
                 break;
             default:
                 return null;
         }
         if (!revisionId.HasValue || projects.Length == 0 || !projects.All(scopes[grant].Contains)) return null;
+        var submittedByName = activeRound.SubmittedBy is Guid by ? submitterNames.GetValueOrDefault(by) : null;
         return new ApprovalTask(activeRound.Id, activeStep.Id, revisionId.Value, activeRound.Workflow, activeRound.Version, activeStep.Position,
-            activeStep.RoleSnapshot, activeRound.SubmittedAt, projects, proposalId, evaluationId);
+            activeStep.RoleSnapshot, activeRound.SubmittedAt, projects, proposalId, evaluationId,
+            title, proposalNumber, submittedByName, itemCount, supplierSummary, totalAmount,
+            engineerName, engineerPhone, deliveryAddress, urgent);
     }
 
     private sealed class PendingApproval
@@ -202,5 +285,8 @@ internal static class ProcurementRegisterQueries
     }
 
     private sealed record ApprovalTask(Guid RoundId, Guid StepId, Guid RevisionId, string Workflow, long Version, int Position,
-        string? RoleSnapshot, DateTimeOffset? SubmittedAt, Guid[] ProjectIds, Guid? ProposalId, Guid? EvaluationId);
+        string? RoleSnapshot, DateTimeOffset? SubmittedAt, Guid[] ProjectIds, Guid? ProposalId, Guid? EvaluationId,
+        string? Title, string? ProposalNumber, string? SubmittedByName, int? ItemCount, string? SupplierSummary, decimal? TotalAmount,
+        string? EngineerName, string? EngineerPhone, string? DeliveryAddress, bool? Urgent,
+        DateTimeOffset? WaitingSince = null, ProcurementSigningTimeline.TimelineStep[]? Timeline = null);
 }

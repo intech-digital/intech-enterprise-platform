@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Chip, Stack, Tab, Tabs, TextField } from '@mui/material';
 import { permits, query, useProcurement, type Page } from './api';
-import { choice, date, number, PageHeader, Pagination, Pending, Pick, Register } from './shared';
+import { choice, date, DetailDrawer, number, PageHeader, Pagination, Pending, Pick, Register } from './shared';
 import { useProcurementContext } from './Workspace';
 import SigningTimeline from './SigningTimeline';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
@@ -15,16 +15,22 @@ export default function Timeline() {
   const [offset, paginate] = useState(0);
   const [timelineView, setView] = useState('open');
   const [expanded, expand] = useState('');
+  const [surface, setSurface] = useState<'signing' | 'fulfillment'>('signing');
+  const canSignRead = (project ? [project] : projects).some(row => permits(row, 'report.read', true));
   const canRead = (project ? [project] : projects).some(row => permits(row, 'report.read', true) && permits(row, 'proposal.read'));
-  const result = useProcurement<Page<TimelineItem> & { asOf: string }>(canRead ? '/reports/dashboard' + query({
+  const result = useProcurement<Page<TimelineItem> & { asOf: string }>(canRead && surface === 'fulfillment' ? '/reports/dashboard' + query({
     timelineOnly: true, timelineStatus: status, projectId: project?.id, companyId: company, unitId: unit, projectType, timelineView, search: term, offset,
   }) : null);
 
   const selected = result.data?.items.find(row => row.id === expanded);
   return <Stack gap={2}>
-    <PageHeader title="Timeline">{result.data && 'Tiến độ tính đến ' + date(result.data.asOf)}</PageHeader>
-    {canRead ? <>
-      <SigningTimeline/>
+    <PageHeader title="Timeline">{surface === 'fulfillment' && result.data && 'Tiến độ tính đến ' + date(result.data.asOf)}</PageHeader>
+    {canSignRead && <Tabs value={surface} onChange={(_, value: typeof surface) => setSurface(value)} aria-label="Theo dõi mua hàng" variant="scrollable">
+      <Tab value="signing" label="Quy trình ký duyệt"/>
+      {canRead && <Tab value="fulfillment" label="Tiến độ mua hàng"/>}
+    </Tabs>}
+    {canSignRead && surface === 'signing' && <SigningTimeline/>}
+    {surface === 'fulfillment' && canRead && <>
       <Tabs value={timelineView} onChange={(_, value: string) => { setView(value); paginate(0); }} variant="scrollable" scrollButtons="auto" aria-label="Trạng thái xử lý">
         <Tab value="mine" label="Chờ tôi xử lý"/><Tab value="open" label="Đang xử lý"/><Tab value="receive" label="Chờ xác nhận nhận hàng"/>
         <Tab value="done" label="Hoàn thành"/><Tab value="all" label="Tất cả"/>
@@ -55,11 +61,12 @@ export default function Timeline() {
               <Chip key="status" size="small" label={state[0]} color={state[1]} variant="outlined"/>, number(row.deliveredCount) + '/' + number(row.lineCount), date(row.neededOn),
               <Button size="small" aria-expanded={expanded === row.id} onClick={() => expand(expanded === row.id ? '' : row.id)}>Dòng vật tư</Button>];
           }}/>
-        {selected && <Stack gap={1} aria-label={'Vật tư của ' + (selected.number ?? 'đề xuất')}>
-          <ProposalDeliveryLines key={selected.id} id={selected.id} revision={selected.revisionId}/>
-        </Stack>}
+        <DetailDrawer open={Boolean(selected)} title={'Vật tư của ' + (selected?.number ?? 'đề xuất')} close={() => expand('')} wide>
+          {selected && <ProposalDeliveryLines key={selected.id} id={selected.id} revision={selected.revisionId}/>}
+        </DetailDrawer>
         <Pagination count={result.data.count} offset={offset} change={paginate}/>
       </>}
-    </> : <Alert severity="info">Chưa có công trình được cấp quyền xem tiến độ.</Alert>}
+    </>}
+    {!canSignRead && <Alert severity="info">Chưa có công trình được cấp quyền xem tiến độ.</Alert>}
   </Stack>;
 }

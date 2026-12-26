@@ -37,7 +37,8 @@ internal static class ProcurementWorkflowQueries
                            && !db.Set<ProposalRevision>().Any(next => next.ProposalId == proposal.Id && next.Revision > rev.Revision)
                            && (string.IsNullOrEmpty(search) || proposal.BusinessNumber != null && proposal.BusinessNumber.Contains(search))
                         select new { proposal.Id, proposal.ProjectId, proposal.BusinessNumber, proposal.Version, proposal.RevokedAt,
-                            RevisionId = rev.Id, rev.Revision, rev.BusinessDate, rev.LegacyState };
+                            RevisionId = rev.Id, rev.Revision, rev.BusinessDate, rev.LegacyState,
+                            rev.EngineerName, rev.EngineerPhone, rev.DeliveryAddress };
             if (view is "control" or "quotes")
             {
                 var candidates = await query.Take(5001).ToArrayAsync(ct);
@@ -80,14 +81,17 @@ internal static class ProcurementWorkflowQueries
                                 join proposal in readable on revision.ProposalId equals proposal.Id
                                 join project in db.Set<Project>() on proposal.ProjectId equals project.Id
                                 where proposal.Id == id && revision.Id == revisionId && exportable.Any(row => row.Id == id)
-                                select new { project.Name, proposal.BusinessNumber, revision.BusinessDate, revision.Revision, revision.Note })
+                                select new { project.Name, proposal.BusinessNumber, revision.BusinessDate, revision.Revision, revision.Note,
+                                    revision.EngineerName, revision.EngineerPhone, revision.DeliveryAddress })
                 .SingleOrDefaultAsync(ct);
             if (header is null) return Results.NotFound();
             var lines = await db.Set<ProposalLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
                 .Take(501).ToArrayAsync(ct);
             if (lines.Length > 500) return Results.BadRequest();
             List<object?[]> cells = [["ĐỀ XUẤT MUA HÀNG"], ["Công trình", header.Name], ["Số đề xuất", header.BusinessNumber],
-                ["Ngày đề xuất", header.BusinessDate], ["Phiên bản", header.Revision], ["Ghi chú", header.Note],
+                ["Ngày đề xuất", header.BusinessDate], ["Phiên bản", header.Revision],
+                ["Kỹ sư liên hệ", header.EngineerName], ["Số ĐT kỹ sư", header.EngineerPhone], ["Địa chỉ giao hàng", header.DeliveryAddress],
+                ["Ghi chú", header.Note],
                 ["Nội dung", "Đơn vị", "Số lượng", "Định mức", "Lũy kế", "Ngày cần", "Lý do"]];
             cells.AddRange(lines.Select(line => new object?[] { line.Description, line.UnitSnapshot, line.RequestedQuantity,
                 line.NormQuantity, line.PriorQuantity, line.RequiredOn, line.VarianceReason }));
@@ -101,7 +105,8 @@ internal static class ProcurementWorkflowQueries
             var revision = await (from row in db.Set<ProposalRevision>()
                                   join proposal in scoped on row.ProposalId equals proposal.Id
                                   where proposal.Id == id && row.Id == revisionId
-                                  select new { row.Id, row.Revision, row.BusinessDate, row.RecordedAt, row.Note, row.LegacyState, row.Urgent, proposal.Version,
+                                  select new { row.Id, row.Revision, row.BusinessDate, row.RecordedAt, row.Note, row.LegacyState, row.Urgent,
+                                      row.EngineerName, row.EngineerPhone, row.DeliveryAddress, proposal.Version,
                                       proposal.ProjectId, proposal.BusinessNumber, proposal.RevokedAt, proposal.ArchivedAt })
                 .SingleOrDefaultAsync(ct);
             if (revision is null) return Results.NotFound();

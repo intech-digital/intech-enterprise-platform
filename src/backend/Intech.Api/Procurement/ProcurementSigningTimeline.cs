@@ -7,13 +7,23 @@ namespace Intech.Api.Procurement;
 
 internal static class ProcurementSigningTimeline
 {
+    private const int InboxPageSize = 100;
+
     internal static void MapSigningTimeline(this RouteGroupBuilder group) => group.MapGet("/reports/signing-timeline", Read);
 
     private static async Task<IResult> Read(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string? view,
-        string? workflow, int? offset, HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core,
+        string? workflow, int? offset, bool? inbox, bool? countOnly, Guid? roundId, bool? tracking,
+        string? search, string? handler, DateOnly? fromDate, DateOnly? toDate,
+        HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core,
         TimeProvider clock, CancellationToken ct)
     {
-        if (view is not (null or "open" or "mine" or "done" or "submitted" or "processed") || workflow?.Length > 40
+        var historyView = view is "submitted" or "processed";
+        var trackingView = tracking == true;
+        if (((inbox == true || countOnly == true || roundId.HasValue && !trackingView) && !historyView)
+            || view is not (null or "open" or "mine" or "done" or "submitted" or "processed")
+                && !(trackingView && view is "all" or "rejected" or "closed")
+            || workflow?.Length > 40 || search?.Length > 120 || handler?.Length > 120 || fromDate > toDate
+            || fromDate == DateOnly.MinValue || toDate == DateOnly.MaxValue
             || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
         var actor = ProcurementAccess.Subject(http.User)!.Value;
         var projects = await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct);
@@ -39,7 +49,8 @@ internal static class ProcurementSigningTimeline
                             select new { line.RevisionId, proposal.ProjectId };
         var query = rounds.Where(row => row.SubmittedAt.HasValue && row.SubmittedBy.HasValue && (workflow == null || row.Workflow == workflow)
             && !rounds.Any(next => next.PreviousRoundId == row.Id && next.Workflow == row.Workflow)
-            && (view == "submitted" || view == "processed" || (view == "done" ? row.ClosedAt >= recent : row.ClosedAt == null))
+            && (view == "submitted" || view == "processed" || view == "all"
+                || (view == "done" ? row.ClosedAt >= recent : view == "closed" || view == "rejected" ? row.ClosedAt != null : row.ClosedAt == null))
             && (row.ProposalRevisionId.HasValue && db.Set<ProposalRevision>().Any(rev => rev.Id == row.ProposalRevisionId && proposalAccess.Any(root => root.Id == rev.ProposalId))
                 || row.EvaluationRevisionId.HasValue && db.Set<EvaluationRevision>().Any(rev => rev.Id == row.EvaluationRevisionId && quoteAccess.Any(root => root.Id == rev.ProposalId))
                 || row.NormRevisionId.HasValue && db.Set<NormRevision>().Any(rev => rev.Id == row.NormRevisionId && shown.Contains(rev.ProjectId) && norms.Contains(rev.ProjectId))
@@ -57,10 +68,67 @@ internal static class ProcurementSigningTimeline
         if (view == "submitted") query = query.Where(round => round.SubmittedBy == actor);
         if (view == "processed") query = query.Where(round => steps.Any(step => step.RoundId == round.Id
             && decisions.Any(decision => decision.StepId == step.Id && decision.ActorId == actor)));
+        if (trackingView)
+        {
+            if (view is "rejected" or "closed")
+                query = query.Where(round => steps.Any(step => step.RoundId == round.Id
+                    && decisions.Any(decision => decision.StepId == step.Id && decision.Outcome == "rejected")) == (view == "rejected"));
+            var from = BusinessMidnight(fromDate);
+            var until = BusinessMidnight(toDate?.AddDays(1));
+            if (from.HasValue) query = query.Where(row => row.SubmittedAt >= from.Value);
+            if (until.HasValue) query = query.Where(row => row.SubmittedAt < until.Value);
+            if (!string.IsNullOrWhiteSpace(handler))
+            {
+                var term = handler.Trim().ToLowerInvariant();
+                var people = await core.Users.Where(row => row.DisplayName.ToLower().Contains(term)).Select(row => row.Id).ToArrayAsync(ct);
+                query = query.Where(row => row.ClosedAt == null
+                    && steps.Where(step => step.RoundId == row.Id && !decisions.Any(decision => decision.StepId == step.Id))
+                        .OrderBy(step => step.Position).Take(1).Any(step => (step.AssigneeId != null && people.Contains(step.AssigneeId.Value))
+                            || step.RoleSnapshot != null && step.RoleSnapshot.ToLower().Contains(term)));
+            }
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                var proposalIds = proposalAccess.Where(row => row.BusinessNumber != null && row.BusinessNumber.ToLower().Contains(term)).Select(row => row.Id);
+                query = query.Where(row =>
+                    db.Set<ProposalRevision>().Any(rev => rev.Id == row.ProposalRevisionId && proposalIds.Contains(rev.ProposalId))
+                    || db.Set<EvaluationRevision>().Any(rev => rev.Id == row.EvaluationRevisionId && db.Set<Evaluation>().Any(item =>
+                        item.Id == rev.EvaluationId && item.BusinessNumber != null && item.BusinessNumber.ToLower().Contains(term)))
+                    || db.Set<NormRevision>().Any(rev => rev.Id == row.NormRevisionId && rev.SourceNumber != null && rev.SourceNumber.ToLower().Contains(term))
+                    || db.Set<CodeRequestRevision>().Any(rev => rev.Id == row.CodeRequestRevisionId && rev.ProposedCode.ToLower().Contains(term))
+                    || db.Set<PaymentRequestRevision>().Any(rev => rev.Id == row.PaymentRequestRevisionId
+                        && db.Set<PaymentRequest>().Any(item => item.Id == rev.RequestId && item.BusinessNumber != null
+                            && item.BusinessNumber.ToLower().Contains(term))));
+            }
+        }
+        if (roundId.HasValue) query = query.Where(row => row.Id == roundId);
         var count = await query.CountAsync(ct);
+        if (countOnly == true) return Results.Ok(new { count });
         var active = await query.OrderBy(row => row.ClosedAt).ThenBy(row => row.SubmittedAt).ThenBy(row => row.Id)
-            .Skip(Math.Max(0, offset ?? 0)).Take(25).ToArrayAsync(ct);
+            .Skip(Math.Max(0, offset ?? 0)).Take(inbox == true ? InboxPageSize : 25).ToArrayAsync(ct);
         var ids = active.Select(row => row.Id).ToArray();
+        var signers = (await ReadSteps(db, ids, roundId.HasValue && inbox != true, ct)).ToLookup(row => row.RoundId);
+        if (inbox == true)
+        {
+            var records = await ProcurementApprovalHistory.ReadRecords(http, access, db, active, ct);
+            var authors = await ReadNames(core, active.Select(row => row.SubmittedBy), ct);
+            return Results.Ok(new { count, items = active.Select(row =>
+            {
+                var record = records[row.Id];
+                var history = signers[row.Id].ToArray();
+                var status = !row.ClosedAt.HasValue ? "pending"
+                    : history.Any(step => step.Outcome == "rejected") ? "rejected"
+                    : history.Length > 0 && history.All(step => step.Outcome == "approved") ? "approved" : "closed";
+                return new
+                {
+                    RoundId = row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt,
+                    SubmittedByName = FindName(authors, row.SubmittedBy), record.RevisionId, record.ProjectIds,
+                    record.ProposalId, record.EvaluationId, record.Title, record.ProposalNumber, record.TotalAmount,
+                    WaitingSince = row.ClosedAt.HasValue ? null : history.Select(step => step.At).Append(row.SubmittedAt).Max(),
+                    Status = status
+                };
+            }) });
+        }
         var signatureScope = await access.ProjectIds(http.User, ProcurementAction.SignatureRead, ct);
         var signatureProjects = shown.Where(id => signatureScope.Contains(id));
         var signatures = (await rounds.Where(row => ids.Contains(row.Id) && (row.SubmitterSignatureAssetId != null
@@ -84,34 +152,54 @@ internal static class ProcurementSigningTimeline
                 .OrderBy(line => line.ProjectId).Select(line => (Guid?)line.ProjectId).FirstOrDefault(),
         }).ToArrayAsync(ct)).ToDictionary(row => row.Id, row => row.ProposalProject ?? row.QuoteProject
             ?? row.NormProject ?? row.CatalogProject ?? row.PaymentProject);
-        var signers = (await (from step in steps
-                              join decision in decisions on step.Id equals decision.StepId into matches
-                              from decision in matches.DefaultIfEmpty()
-                              where ids.Contains(step.RoundId)
-                              orderby step.Position
-                              select new
-                              {
-                                  step.RoundId, step.AssigneeId, step.RoleSnapshot, step.Position,
-                                  Outcome = decision == null ? null : decision.Outcome,
-                                  At = decision == null ? null : decision.RecordedAt
-                              }).ToArrayAsync(ct)).ToLookup(row => row.RoundId);
-        var people = signers.SelectMany(row => row).Select(row => row.AssigneeId)
-            .Concat(active.Select(row => row.SubmittedBy)).OfType<Guid>().Distinct().ToArray();
-        var names = await core.Users.Where(row => people.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
-        string? Name(Guid? id) => id.HasValue ? names.GetValueOrDefault(id.Value) : null;
+        var names = await ReadNames(core, signers.SelectMany(row => row).Select(row => row.AssigneeId)
+            .Concat(active.Select(row => row.SubmittedBy)), ct);
+        var trackingRecords = trackingView ? await ProcurementApprovalHistory.ReadRecords(http, access, db, active, ct) : null;
 
         return Results.Ok(new { count, items = active.Select(row =>
         {
             var history = signers[row.Id].ToArray();
             var next = row.ClosedAt == null ? history.FirstOrDefault(step => step.Outcome is null) : null;
             var time = history.Select(step => step.At).Append(row.SubmittedAt).Max();
-            return new { row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt, author = Name(row.SubmittedBy),
+            var record = trackingRecords?.GetValueOrDefault(row.Id);
+            return new { row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt, author = FindName(names, row.SubmittedBy),
+                record, waitingSince = trackingView && next is not null ? time : null,
                 signatureProjectId = signatures.GetValueOrDefault(row.Id),
                 status = row.ClosedAt.HasValue ? history.Any(step => step.Outcome == "rejected") ? "rejected" : "closed"
                     : ProcurementOperationalReports.StepAge(now, time, false).ToString(),
                 mine = next?.AssigneeId == actor,
-                steps = history.Select(step => new { step.Position, role = step.RoleSnapshot, name = Name(step.AssigneeId), step.Outcome, step.At,
-                    current = next != null && next.Position == step.Position }) };
+                steps = FormatSteps(history, names, next?.Position, includeReasons: roundId.HasValue) };
         }) });
     }
+
+    private static DateTimeOffset? BusinessMidnight(DateOnly? day) => day.HasValue
+        ? new DateTimeOffset(day.Value.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime() : null;
+
+    internal sealed record RecordedStep(Guid RoundId, Guid? AssigneeId, string? RoleSnapshot, int Position,
+        string? Outcome, DateTimeOffset? At, string? Reason);
+
+    internal sealed record TimelineStep(int Position, string? Role, string? Name, string? Outcome,
+        DateTimeOffset? At, bool Current, string? Reason);
+
+    internal static Task<RecordedStep[]> ReadSteps(ProcurementDbContext db, Guid[] ids, bool includeReasons, CancellationToken ct) =>
+        (from step in db.Set<ApprovalStep>()
+         join decision in db.Set<ApprovalDecision>() on step.Id equals decision.StepId into matches
+         from decision in matches.DefaultIfEmpty()
+         where ids.Contains(step.RoundId)
+         orderby step.Position
+         select new RecordedStep(step.RoundId, step.AssigneeId, step.RoleSnapshot, step.Position,
+             decision == null ? null : decision.Outcome, decision == null ? null : decision.RecordedAt,
+             includeReasons && decision != null ? decision.Reason : null)).ToArrayAsync(ct);
+
+    internal static Task<Dictionary<Guid, string>> ReadNames(FoundationDbContext core, IEnumerable<Guid?> people, CancellationToken ct)
+    {
+        var ids = people.OfType<Guid>().Distinct().ToArray();
+        return core.Users.Where(row => ids.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
+    }
+
+    private static string? FindName(Dictionary<Guid, string> names, Guid? id) => id.HasValue ? names.GetValueOrDefault(id.Value) : null;
+
+    internal static TimelineStep[] FormatSteps(IEnumerable<RecordedStep> steps, Dictionary<Guid, string> names, int? current, bool includeReasons) =>
+        steps.Select(step => new TimelineStep(step.Position, step.RoleSnapshot, FindName(names, step.AssigneeId),
+            step.Outcome, step.At, step.Position == current, includeReasons ? step.Reason : null)).ToArray();
 }

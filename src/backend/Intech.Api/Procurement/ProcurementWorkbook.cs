@@ -23,7 +23,8 @@ internal static class ProcurementWorkbook
             ? cells.GetValueOrDefault(column) : null;
     }
 
-    internal sealed record ExportSheet(string Name, IEnumerable<object?[]> Rows);
+    internal sealed record ExportSheet(string Name, IEnumerable<object?[]> Rows, TemplateColumn[]? Columns = null, int HeaderRows = 0);
+    internal sealed record TemplateColumn(int Width, bool Text = false);
 
     internal static IReadOnlyList<Sheet> Read(byte[] bytes, bool readHighlights = false)
     {
@@ -140,36 +141,66 @@ internal static class ProcurementWorkbook
         using var stream = new MemoryStream();
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
         {
+            var styled = sheets.Any(sheet => sheet.Columns != null || sheet.HeaderRows > 0);
             Add(zip, "[Content_Types].xml", new XElement(Types + "Types",
                 new XElement(Types + "Default", new XAttribute("Extension", "rels"), new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
                 new XElement(Types + "Default", new XAttribute("Extension", "xml"), new XAttribute("ContentType", "application/xml")),
                 Override("/xl/workbook.xml", "sheet.main"),
+                styled ? Override("/xl/styles.xml", "styles") : null,
                 sheets.Select((_, i) => Override($"/xl/worksheets/sheet{i + 1}.xml", "worksheet"))));
             Add(zip, "_rels/.rels", new XElement(Package + "Relationships", Relationship("rId1", "officeDocument", "xl/workbook.xml")));
             var definitions = sheets.Select((sheet, i) => new XElement(Main + "sheet", new XAttribute("name", sheet.Name),
                 new XAttribute("sheetId", i + 1), new XAttribute(Office + "id", $"rId{i + 1}")));
             Add(zip, "xl/workbook.xml", new XElement(Main + "workbook", new XElement(Main + "sheets", definitions)));
             Add(zip, "xl/_rels/workbook.xml.rels", new XElement(Package + "Relationships", sheets.Select((_, i) =>
-                Relationship($"rId{i + 1}", "worksheet", $"worksheets/sheet{i + 1}.xml"))));
+                Relationship($"rId{i + 1}", "worksheet", $"worksheets/sheet{i + 1}.xml")),
+                styled ? Relationship($"rId{sheets.Count + 1}", "styles", "styles.xml") : null));
+            if (styled) Add(zip, "xl/styles.xml", TemplateStyles());
             for (var i = 0; i < sheets.Count; i++)
-                Add(zip, $"xl/worksheets/sheet{i + 1}.xml", new XElement(Main + "worksheet", new XElement(Main + "sheetData",
-                    sheets[i].Rows.Select((row, index) => new XElement(Main + "row", new XAttribute("r", index + 1),
-                        row.Select((value, column) => ExportCell(value, column, index + 1)))))));
+            {
+                var sheet = sheets[i];
+                var columns = sheet.Columns;
+                Add(zip, $"xl/worksheets/sheet{i + 1}.xml", new XElement(Main + "worksheet",
+                    columns is null ? null : new XElement(Main + "cols", columns.Select((column, index) =>
+                        new XElement(Main + "col", new XAttribute("min", index + 1), new XAttribute("max", index + 1),
+                            new XAttribute("width", column.Width), new XAttribute("customWidth", 1),
+                            column.Text ? new XAttribute("style", 1) : null))),
+                    new XElement(Main + "sheetData", sheet.Rows.Select((row, index) =>
+                        new XElement(Main + "row", new XAttribute("r", index + 1), row.Select((value, column) =>
+                            ExportCell(value, column, index + 1, index < sheet.HeaderRows ? 2
+                                : columns is not null && column < columns.Length && columns[column].Text ? 1 : 0)))))));
+            }
         }
         return stream.ToArray();
     }
 
-    private static XElement ExportCell(object? value, int column, int row)
+    private static XElement ExportCell(object? value, int column, int row, int style)
     {
         var letter = column < 26 ? ((char)('A' + column)).ToString() : $"{(char)('A' + column / 26 - 1)}{(char)('A' + column % 26)}";
         var address = new XAttribute("r", letter + row.ToString(CultureInfo.InvariantCulture));
+        var formatting = style == 0 ? null : new XAttribute("s", style);
         if (value is int or long or decimal)
-            return new XElement(Main + "c", address, new XElement(Main + "v", Convert.ToString(value, CultureInfo.InvariantCulture)));
+            return new XElement(Main + "c", address, formatting, new XElement(Main + "v", Convert.ToString(value, CultureInfo.InvariantCulture)));
         var text = value is DateOnly date ? date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : value?.ToString() ?? "";
         // Inline strings never become formulas, including values starting with =, +, - or @.
-        return new XElement(Main + "c", address, new XAttribute("t", "inlineStr"), new XElement(Main + "is",
+        return new XElement(Main + "c", address, formatting, new XAttribute("t", "inlineStr"), new XElement(Main + "is",
             new XElement(Main + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), CleanXml(text))));
     }
+
+    private static XElement TemplateStyles() => XElement.Parse("""
+        <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>
+            <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
+          <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+            <fill><patternFill patternType="solid"><fgColor rgb="FF0F6B5C"/><bgColor indexed="64"/></patternFill></fill></fills>
+          <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+          <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+          <cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+            <xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+            <xf numFmtId="49" fontId="1" fillId="2" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/></cellXfs>
+          <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+        </styleSheet>
+        """);
 
     private static string CleanXml(string text)
     {

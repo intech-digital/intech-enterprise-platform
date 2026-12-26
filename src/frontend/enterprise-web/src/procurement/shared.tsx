@@ -101,19 +101,25 @@ export function Pending({ loading, error, retry }: { loading?: boolean; error?: 
     : retry && <Button color="inherit" onClick={retry}>Tải lại</Button>}>{error.message}</Alert>;
 }
 
-export function Register<T>({ title, rows, headings, render, rowKey, sticky }: {
-  title: string; rows: T[]; headings: string[]; render: (row: T) => ReactNode[]; rowKey: (row: T) => string; sticky?: boolean;
+export function Register<T>({ title, rows, headings, render, rowKey, sticky, compact, editable }: {
+  title: string; rows: T[]; headings: string[]; render: (row: T, index: number) => ReactNode[]; rowKey: (row: T) => string;
+  sticky?: boolean; compact?: boolean; editable?: { widths: (number | undefined)[]; minWidth: number };
 }) {
   if (!rows.length) return <Alert severity="info" variant="outlined">Chưa có dữ liệu trong phạm vi này.</Alert>;
   const firstColumn = sticky ? { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider' } : {};
-  return <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, maxHeight: sticky ? '65vh' : undefined,
+  return <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, maxHeight: sticky ? '65vh' : undefined, minWidth: 0,
     '@media print': { maxHeight: 'none', overflow: 'visible', '& .MuiTableCell-stickyHeader, & th:first-of-type, & td:first-of-type': { position: 'static' } },
   }} tabIndex={0} role="region" aria-label={title}>
-    <Table stickyHeader={sticky} size="small" aria-label={title}><TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
+    <Table stickyHeader={sticky} size="small" aria-label={title}
+      sx={editable ? { minWidth: editable.minWidth, tableLayout: 'fixed' } : undefined}>
+      {editable && <colgroup>{editable.widths.map((width, index) => <col key={index} style={{ width }}/>)}</colgroup>}
+      <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
       {headings.map((label, index) => <TableCell key={index} sx={{ fontWeight: 750, whiteSpace: 'nowrap', ...(index === 0 && sticky ? { ...firstColumn, zIndex: 3 } : {}) }}>{label}</TableCell>)}
-    </TableRow></TableHead><TableBody>{rows.map(row => <TableRow key={rowKey(row)} onClick={openRecordDetails} sx={recordDetailsStyle}>
-      {render(row).map((cell, index) => <TableCell key={index} sx={{ py: .9, verticalAlign: 'middle',
-        '& > .MuiFormControl-root': { minWidth: '9rem', my: .5 },
+    </TableRow></TableHead><TableBody>{rows.map((row, rowIndex) => <TableRow key={rowKey(row)}
+      onClick={editable ? undefined : openRecordDetails} sx={editable ? undefined : recordDetailsStyle}>
+      {render(row, rowIndex).map((cell, index) => <TableCell key={index} sx={{ py: compact ? .5 : .9, verticalAlign: 'middle',
+        '& > .MuiFormControl-root': { minWidth: editable ? 0 : '9rem', width: editable ? '100%' : undefined, my: compact ? 0 : .5 },
+        ...(editable && { '& .MuiInputBase-root': { minHeight: 40 }, '& .MuiFormHelperText-root': { mx: 0 } }),
         ...(index === 0 ? firstColumn : {}) }}>
         {typeof cell === 'number' ? number(cell) : cell ?? '—'}
       </TableCell>)}
@@ -130,13 +136,15 @@ export function Pagination({ offset, count, change, size = 25 }: { offset: numbe
   </Stack>;
 }
 
-export function Pick({ label, value, set, choices, all, disabled, required }: {
+export function Pick({ label, value, set, choices, all, disabled, required, helperText, error, inCell }: {
   label: string; value: string; set: (id: string) => void; choices: Choice[]; all?: string; disabled?: boolean; required?: boolean;
+  helperText?: string; error?: boolean; inCell?: boolean;
 }) {
-  return <TextField select size="small" label={label} value={value} onChange={e => set(e.target.value)}
-    disabled={disabled} required={required} sx={{ minWidth: { xs: 0, sm: 'min(100%, 12rem)' }, maxWidth: '100%',
-      '& .MuiSelect-select': { minHeight: '1.5em' },
-    }} slotProps={{ select: { MenuProps: { slotProps: { paper: { sx: { maxHeight: 'min(24rem, 65vh)',
+  return <TextField select size="small" label={inCell ? undefined : label} value={value} onChange={e => set(e.target.value)}
+    disabled={disabled} required={required} helperText={helperText} error={error} fullWidth={inCell}
+    sx={{ minWidth: inCell ? 0 : { xs: 0, sm: 'min(100%, 12rem)' }, maxWidth: '100%', '& .MuiSelect-select': { minHeight: '1.5em' } }}
+    slotProps={{ input: inCell ? { notched: false } : undefined, select: {
+      ...(inCell && { SelectDisplayProps: { 'aria-label': label } }), MenuProps: { slotProps: { paper: { sx: { maxHeight: 'min(24rem, 65vh)',
       '& .MuiMenuItem-root': { whiteSpace: 'normal', minHeight: 40 } } } } } } }}>
     <MenuItem value="">{all ?? 'Chọn…'}</MenuItem>
     {choices.map(item => <MenuItem key={item.id} value={item.id}>{item.code && item.code !== item.name ? item.code + ' · ' : ''}{item.name}</MenuItem>)}
@@ -180,10 +188,10 @@ export function showDecimalInput(value: string | number): string {
 }
 
 type DecimalFieldProps = Omit<TextFieldProps, 'type' | 'value' | 'onChange' | 'slotProps'> & {
-  value: string | number; change: (value: string) => void; min?: number; max?: number; whole?: boolean;
+  value: string | number; change: (value: string) => void; min?: number; max?: number; whole?: boolean; inputLabel?: string;
 };
 
-export function DecimalField({ value, change, min, max, whole, ...props }: DecimalFieldProps) {
+export function DecimalField({ value, change, min, max, whole, inputLabel, ...props }: DecimalFieldProps) {
   const input = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const display = showDecimalInput(value);
@@ -207,7 +215,8 @@ export function DecimalField({ value, change, min, max, whole, ...props }: Decim
     caret.current = null;
   }, [display, edit, invalid]);
 
-  return <TextField {...props} inputRef={input} value={display} slotProps={{ htmlInput: { inputMode: whole ? 'numeric' : 'decimal' } }}
+  return <TextField {...props} inputRef={input} value={display} slotProps={{ input: inputLabel ? { notched: false } : undefined,
+    htmlInput: { inputMode: whole ? 'numeric' : 'decimal', 'aria-label': inputLabel } }}
     onPaste={event => {
       const field = input.current;
       if (!field) return;
@@ -253,7 +262,7 @@ export function CommandForm({ label, request, children, disabled, confirm, inlin
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || disabled) return;
+    if (cache.isMutating({ mutationKey: ['procurement', 'command'] }) > 0 || disabled) return;
     if (confirm && !asked) { setAsked(true); return; }
     const payload = request();
     const previous = intent.current;

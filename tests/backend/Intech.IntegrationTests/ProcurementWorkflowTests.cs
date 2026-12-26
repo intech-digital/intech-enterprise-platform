@@ -83,7 +83,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var director = await scenario.AddUser();
         await scenario.Grant(writer, project, ProcurementAction.ProjectConfigure, ProcurementAction.CatalogMaintain,
             ProcurementAction.CatalogRead, ProcurementAction.NormWrite, ProcurementAction.NormRead, ProcurementAction.ProposalWrite,
-            ProcurementAction.ProposalRead, ProcurementAction.ProposalArchive, ProcurementAction.BusinessConfigWrite);
+            ProcurementAction.ProposalRead, ProcurementAction.ProposalArchive, ProcurementAction.BusinessConfigWrite, ProcurementAction.ReportRead);
         await scenario.Grant(controller, project, ProcurementAction.NormApprove, ProcurementAction.ProposalSignController);
         await scenario.Grant(lead, project, ProcurementAction.ProposalSignSiteLead);
         await scenario.Grant(director, project, ProcurementAction.ProposalSignDirector);
@@ -106,7 +106,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Execute(controllerBrowser, HttpMethod.Post, $"/projects/{project.Id}/norms/{norm}/rounds/{normRound}/steps/{normStep}/decision",
             new { expectedVersion = 0, approve = true, signatureId = controllerSignature.Id });
 
-        var draft = new { lines = new[] { new { materialId = material, quantity = 12m, varianceReason = "Synthetic reason" } } };
+        var draft = new { engineerName = "Kỹ sư kiểm thử", engineerPhone = "0912345678", deliveryAddress = "Địa chỉ giao hàng kiểm thử",
+            lines = new[] { new { materialId = material, quantity = 12m, varianceReason = "Synthetic reason" } } };
         var reasonsPath = $"/projects/{project.Id}/configuration/reasons";
         await Execute(browser, HttpMethod.Post, reasonsPath, new { expectedRevision = 0, reasons = new[] { "Synthetic reason" },
             classification = new Dictionary<string, bool> { ["Synthetic reason"] = true } });
@@ -114,6 +115,13 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         Assert.Equal(norm, Assert.Single(register.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
         Assert.Equal(HttpStatusCode.NotFound, (await controllerBrowser.GetAsync($"/api/procurement/norm-register?projectId={project.Id}")).StatusCode);
         var createKey = Guid.NewGuid();
+        var missingContact = await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals",
+            new { lines = draft.lines }, expected: HttpStatusCode.BadRequest);
+        Assert.Equal("proposal_engineer_name_required", missingContact.GetProperty("code").GetString());
+        var badPhone = await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals",
+            new { engineerName = draft.engineerName, engineerPhone = "abc", deliveryAddress = draft.deliveryAddress, lines = draft.lines },
+            expected: HttpStatusCode.BadRequest);
+        Assert.Equal("proposal_engineer_phone_invalid", badPhone.GetProperty("code").GetString());
         var created = await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals", draft, createKey);
         var reasons = await browser.GetFromJsonAsync<JsonElement>("/api/procurement" + reasonsPath);
         Assert.Equal(1, reasons.GetProperty("usage")[0].GetProperty("count").GetInt32());
@@ -121,7 +129,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Execute(browser, HttpMethod.Post, reasonsPath, new { expectedRevision = 1, reasons = Array.Empty<string>() }, expected: HttpStatusCode.Conflict);
         var id = Id(created);
         Assert.Equal(id, Id(await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals", draft, createKey)));
-        await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals", new { lines = draft.lines, note = "Different" }, createKey, HttpStatusCode.Conflict);
+        await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals",
+            new { draft.engineerName, draft.engineerPhone, draft.deliveryAddress, lines = draft.lines, note = "Different" }, createKey, HttpStatusCode.Conflict);
 
         var draftId = Related(created);
         var signers = new[] { controller.Id, lead.Id, director.Id };
@@ -135,9 +144,31 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         Assert.Equal(3, steps.Length);
         var pending = await controllerBrowser.GetFromJsonAsync<JsonElement>("/api/procurement/approvals/mine");
         Assert.Equal(1, pending.GetProperty("count").GetInt32());
+        var inbox = await controllerBrowser.GetFromJsonAsync<JsonElement>($"/api/procurement/approval-inbox?projectId={project.Id}");
+        var inboxItem = Assert.Single(inbox.GetProperty("items").EnumerateArray());
+        Assert.Equal(draft.engineerName, inboxItem.GetProperty("engineerName").GetString());
+        Assert.Equal(draft.engineerPhone, inboxItem.GetProperty("engineerPhone").GetString());
+        Assert.Equal(draft.deliveryAddress, inboxItem.GetProperty("deliveryAddress").GetString());
+        var monitor = $"/api/procurement/reports/signing-timeline?tracking=true&projectId={project.Id}";
+        var tracking = await browser.GetFromJsonAsync<JsonElement>(monitor + "&view=open&search=" + Uri.EscapeDataString("ĐX-001")
+            + "&handler=" + Uri.EscapeDataString("Kiểm soát viên"));
+        var tracked = Assert.Single(tracking.GetProperty("items").EnumerateArray());
+        Assert.Equal(roundId, tracked.GetProperty("id").GetGuid());
+        Assert.Equal("ĐX-001", tracked.GetProperty("record").GetProperty("title").GetString());
+        Assert.Equal(3, tracked.GetProperty("steps").GetArrayLength());
+        var otherHandler = await browser.GetFromJsonAsync<JsonElement>(monitor + "&view=open&handler=" + Uri.EscapeDataString("Chỉ huy trưởng"));
+        Assert.Equal(0, otherHandler.GetProperty("count").GetInt32());
+        Assert.Equal(1, inboxItem.GetProperty("itemCount").GetInt32());
+        var detail = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/proposals/{id}/revisions/{revision}");
+        Assert.Equal(draft.engineerName, detail.GetProperty("revision").GetProperty("engineerName").GetString());
+        Assert.Equal(draft.engineerPhone, detail.GetProperty("revision").GetProperty("engineerPhone").GetString());
+        Assert.Equal(draft.deliveryAddress, detail.GetProperty("revision").GetProperty("deliveryAddress").GetString());
         await Decide(leadBrowser, id, revision, roundId, steps[1].Id, 0, leadSignature.Id, status: HttpStatusCode.Forbidden);
         await Decide(controllerBrowser, id, revision, roundId, steps[0].Id, 0, leadSignature.Id, status: HttpStatusCode.Forbidden);
         await Decide(controllerBrowser, id, revision, roundId, steps[0].Id, 0, controllerSignature.Id, approve: false);
+        var rejectedTimeline = await browser.GetFromJsonAsync<JsonElement>(monitor + $"&view=rejected&roundId={roundId}");
+        var rejectedRound = Assert.Single(rejectedTimeline.GetProperty("items").EnumerateArray());
+        Assert.Equal("Synthetic rejection", rejectedRound.GetProperty("steps")[0].GetProperty("reason").GetString());
         var edit = await Execute(browser, HttpMethod.Put, $"/proposals/{id}/draft", new { revisionId = revision, expectedVersion = 1, draft });
         submitted = await Execute(browser, HttpMethod.Post, $"/proposals/{id}/submit",
             new { revisionId = Related(edit), expectedVersion = 2, signers, signatureId = writerSignature.Id, confirmOverNorm = true });
@@ -170,6 +201,11 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await CoreFixture.Csrf(directorBrowser);
         var nextStep = await directorBrowser.GetFromJsonAsync<JsonElement>($"/api/procurement/approvals/{roundId}/my-step");
         Assert.Equal(steps[2].Id, nextStep.GetProperty("stepId").GetGuid());
+        var timeline = nextStep.GetProperty("timeline").EnumerateArray().ToArray();
+        Assert.Equal(3, timeline.Length);
+        Assert.Equal("approved", timeline[0].GetProperty("outcome").GetString());
+        Assert.Equal("approved", timeline[1].GetProperty("outcome").GetString());
+        Assert.True(timeline[2].GetProperty("current").GetBoolean());
         var approved = await Decide(directorBrowser, id, revision, roundId, steps[2].Id, 2, directorSignature.Id);
         Assert.Equal("approved", approved.GetProperty("state").GetString());
         Assert.Equal(5, await scenario.Db.Set<ApprovalDecision>().CountAsync());
@@ -233,6 +269,11 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         Assert.Equal(2107m, pricing[0].GetProperty("subtotal").GetDecimal());
         Assert.Equal(171m, pricing[0].GetProperty("tax").GetDecimal());
         Assert.Equal(2278m, pricing[0].GetProperty("total").GetDecimal());
+        var quoteHistory = await browser.GetFromJsonAsync<JsonElement>(
+            "/api/procurement/reports/signing-timeline?view=submitted&inbox=true&workflow=evaluation");
+        var historyQuote = Assert.Single(quoteHistory.GetProperty("items").EnumerateArray(), row => row.GetProperty("revisionId").GetGuid() == firstQuote);
+        Assert.Equal(first.ProposalId, historyQuote.GetProperty("proposalId").GetGuid());
+        Assert.Equal(2278m, historyQuote.GetProperty("totalAmount").GetDecimal());
         var comparison = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/evaluation-revisions/{firstQuote}/comparison");
         Assert.Equal(1003m, comparison.GetProperty("lines")[0].GetProperty("unitPrice").GetDecimal());
         using var hiddenComparison = await limitedBrowser.GetAsync($"/api/procurement/evaluation-revisions/{secondQuote}/comparison");
@@ -289,6 +330,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var evidenceRow = Assert.Single(evidenceRegister.EnumerateArray());
         Assert.Equal(3, evidenceRow.GetProperty("needed").GetInt32());
         Assert.Equal(3, evidenceRow.GetProperty("completed").GetInt32());
+        Assert.Equal(material.Code, evidenceRow.GetProperty("orders")[0].GetProperty("lines")[0].GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.Forbidden, (await limitedBrowser.GetAsync("/api/procurement/reports/dashboard?documentControl=true")).StatusCode);
         var month = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM", CultureInfo.InvariantCulture);
         var bonus = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/reports/order-bonus?month={month}");
@@ -331,9 +373,22 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         Assert.Equal(0, limitedPage.GetProperty("count").GetInt32());
         await Execute(browser, HttpMethod.Post, $"/payment-revisions/{payment}/post", post, expected: HttpStatusCode.Conflict);
         var paymentRound = await scenario.Db.Set<ApprovalRound>().Where(x => x.PaymentRequestRevisionId == payment).Select(x => x.Id).SingleAsync();
+        var paymentHistoryPath = $"/api/procurement/reports/signing-timeline?view=submitted&inbox=true&roundId={paymentRound}";
+        var paymentHistory = await browser.GetFromJsonAsync<JsonElement>(paymentHistoryPath);
+        var paymentItem = Assert.Single(paymentHistory.GetProperty("items").EnumerateArray());
+        Assert.Equal(1200m, paymentItem.GetProperty("totalAmount").GetDecimal());
+        Assert.Equal(new[] { project.Id, secondProject.Id }.Order(), paymentItem.GetProperty("projectIds").EnumerateArray().Select(row => row.GetGuid()).Order());
+        var restrictedHistory = await limitedBrowser.GetFromJsonAsync<JsonElement>(paymentHistoryPath);
+        Assert.Equal(0, restrictedHistory.GetProperty("count").GetInt32());
         var paymentStep = (await Steps(scenario, paymentRound))[0].Id;
         await Execute(approverBrowser, HttpMethod.Post, $"/payment-revisions/{payment}/rounds/{paymentRound}/steps/{paymentStep}/decision",
             new { expectedVersion = 0, approve = true, signatureId = signature.Id });
+        var processedPath = $"/api/procurement/reports/signing-timeline?view=processed&inbox=true&roundId={paymentRound}";
+        var partiallyAuthorized = await approverBrowser.GetFromJsonAsync<JsonElement>(processedPath);
+        Assert.Equal(0, partiallyAuthorized.GetProperty("count").GetInt32());
+        await scenario.Grant(approver, secondProject, ProcurementAction.PaymentRead);
+        var unpricedHistory = await approverBrowser.GetFromJsonAsync<JsonElement>(processedPath);
+        Assert.Equal(JsonValueKind.Null, Assert.Single(unpricedHistory.GetProperty("items").EnumerateArray()).GetProperty("totalAmount").ValueKind);
         await Execute(browser, HttpMethod.Post, $"/payment-revisions/{payment}/post",
             new { expectedVersion = 1, confirm = true }, expected: HttpStatusCode.PreconditionFailed);
 
@@ -691,7 +746,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             new { previousRevisionId = norm, signers, values = new[] { new { lineId = added, unitPrice = 300m } } });
 
         var draft = await Execute(applicant, HttpMethod.Post, $"/projects/{project.Id}/proposals",
-            new { lines = new[] { new { materialId = material, quantity = 8m } } });
+            new { engineerName = "Kỹ sư tổng hợp", engineerPhone = "0987654321", deliveryAddress = "Công trình tổng hợp",
+                lines = new[] { new { materialId = material, quantity = 8m } } });
         var submitted = await Execute(applicant, HttpMethod.Post, $"/proposals/{Id(draft)}/submit",
             new { expectedVersion = 0, revisionId = Related(draft), signers, signatureId = writerAsset.Id, confirmOverNorm = false });
         var submittedRevision = Related(submitted);
@@ -947,6 +1003,17 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Decide(pending[0], HttpStatusCode.OK);
         var overlap = await Decide(pending[1], HttpStatusCode.Conflict);
         Assert.Equal("approved_quote_overlap", overlap.GetProperty("code").GetString());
+        using var deniedTemplate = await other.GetAsync(path + "/template");
+        Assert.Equal(HttpStatusCode.NotFound, deniedTemplate.StatusCode);
+        var template = await client.GetByteArrayAsync(path + "/template");
+        var filled = ProcurementWorkbookTests.FillTemplate(template, (1, [null, null, null, null, null, null, "NCC test"]),
+            (3, [1, "P-01", "Vật tư test", "EA", 2m, 8m, 123m]), (4, [2, "P-01", "Vật tư test", "EA", 3m, 8m, 125m]));
+        using var templatePreview = await Upload(client, "preview", filled);
+        templatePreview.EnsureSuccessStatusCode();
+        var templateSheet = Assert.Single((await templatePreview.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sheets").EnumerateArray());
+        Assert.Empty(templateSheet.GetProperty("errors").EnumerateArray());
+        using var templateImport = await Upload(client, "import", filled, Guid.NewGuid());
+        templateImport.EnsureSuccessStatusCode();
     }
 
     private static async Task<(Guid ProposalId, Guid RevisionId, Guid LineId)> ApprovedProposal(

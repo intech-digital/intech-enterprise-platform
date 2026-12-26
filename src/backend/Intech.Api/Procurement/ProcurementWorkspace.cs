@@ -28,7 +28,7 @@ internal static class ProcurementWorkspace
         var created = (await access.CreatedProjectIds(actor, ct, creation)).ToHashSet();
         var ids = grants.Select(group => group.Key).Union(created).ToArray();
         var projects = await db.Set<Project>().Where(row => ids.Contains(row.Id)).OrderBy(row => row.Code).ThenBy(row => row.Id)
-            .Select(row => new { row.Id, row.Code, row.Name, row.CompanyId, row.BusinessUnitId, row.ProjectType }).ToArrayAsync(ct);
+            .Select(row => new { row.Id, row.Code, row.Name, row.CompanyId, row.BusinessUnitId, row.ProjectType, row.Address }).ToArrayAsync(ct);
         var companyIds = projects.Select(row => row.CompanyId).Distinct().ToArray();
         var unitIds = projects.Select(row => row.BusinessUnitId).OfType<Guid>().Distinct().ToArray();
         var companies = await core.Companies.Where(row => row.Active && companyIds.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.Name, ct);
@@ -36,7 +36,7 @@ internal static class ProcurementWorkspace
             .ToDictionaryAsync(row => row.Id, row => row.Name, ct);
         return Results.Ok(new { ProcurementOnly = await access.IsProcurementOnly(actor, ct), Creation = creation,
             NotificationsEnabled = http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Procurement:NotificationsEnabled"),
-            Projects = projects.Select(row => new { row.Id, row.Code, row.Name, row.CompanyId, row.BusinessUnitId, row.ProjectType,
+            Projects = projects.Select(row => new { row.Id, row.Code, row.Name, row.CompanyId, row.BusinessUnitId, row.ProjectType, row.Address,
                 Company = companies.GetValueOrDefault(row.CompanyId), Unit = row.BusinessUnitId is Guid unit ? units.GetValueOrDefault(unit) : null,
                 CreatedByMe = created.Contains(row.Id),
                 Grants = grants[row.Id].Select(grant => new { Key = Keys[grant.Action], Reach = grant.Reach.ToString() }).OrderBy(grant => grant.Key) }) });
