@@ -12,14 +12,14 @@ internal static class ProcurementSyntheticHost
 {
     internal static bool IsSyntheticTarget(string? connectionString) => ProcurementSyntheticTarget.Matches(connectionString);
 
-    internal static async Task VerifyUatSchema(string? connectionString, string? instance)
+    internal static async Task VerifyUatSchema(string? connectionString, string? instance, bool integrated)
     {
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(deadline.Token);
-            if (!await ProcurementUatTarget.HasReceipt(connection, instance, deadline.Token))
+            if (!await ProcurementUatTarget.HasReceipt(connection, instance, deadline.Token, integrated))
                 throw new InvalidOperationException("Procurement UAT receipt mismatch.");
             var expected = typeof(ProcurementDbContext).Assembly.GetTypes()
                 .Where(type => type.GetCustomAttribute<DbContextAttribute>()?.ContextType == typeof(ProcurementDbContext))

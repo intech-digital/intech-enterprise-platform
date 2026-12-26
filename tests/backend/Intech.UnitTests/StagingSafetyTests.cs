@@ -108,6 +108,23 @@ public sealed class StagingSafetyTests
     }
 
     [Fact]
+    public void Integrated_procurement_requires_explicit_staging_profile_and_owned_database()
+    {
+        var values = Lan();
+        values["ConnectionStrings:Postgres"] += ";Root Certificate=/run/secrets/project-ca.crt";
+        values["Procurement:AccessEnabled"] = "true";
+        Assert.False(ProcurementUatTarget.Matches(Config(values), "Staging"));
+        values["Procurement:IntegratedStaging"] = "true";
+        Assert.True(ProcurementUatTarget.Matches(Config(values), "Staging"));
+        Assert.False(ProcurementUatTarget.Matches(Config(values), "Production"));
+        Assert.False(ProcurementUatTarget.Matches(Config(values), "Staging", migration: true));
+        values["ConnectionStrings:Postgres"] = values["ConnectionStrings:Postgres"]!.Replace("Username=intech_app", "Username=intech_migration", StringComparison.Ordinal);
+        Assert.True(ProcurementUatTarget.Matches(Config(values), "Staging", migration: true));
+        values["Deployment:Database"] = "intech_staging_" + new string('d', 32);
+        Assert.False(ProcurementUatTarget.Matches(Config(values), "Staging", migration: true));
+    }
+
+    [Fact]
     public void Procurement_uat_separates_runtime_and_migration_roles_and_rejects_other_environments()
     {
         var values = ProcurementUat();

@@ -35,6 +35,12 @@ Operator `infrastructure/staging/procurement_uat.py` kiểm tra receipt máy ch�
 
 Luồng `--procurement-uat-identity-package` và `--procurement-uat-identity-import` chuyển verifier bằng gói mã hóa riêng, gắn với bản chụp nghiệp vụ đã nhập. Trình nhập dùng danh tính tập trung ERP và giới hạn quyền đã có căn cứ ở mức xem dự án, định mức, danh mục và đề xuất. Quyền ký, quyền xem giá và quyền nghiệp vụ ghi cần đối soát thêm. Các tài khoản thuộc riêng module Mua hàng. Trình nhập dừng khi đích đã có người dùng ngoài lô này, không ghi đè mật khẩu hoặc bổ sung vai trò quản trị. Người dùng chưa có verifier tương thích hoặc chưa xác định được dự án truy cập sẽ được giữ inactive.
 
+## ERP Staging tích hợp
+
+Đích phục vụ là database hiện có `intech_staging_<Deployment:Instance>`, với gateway và đăng nhập chung của ERP. Cờ `Procurement:IntegratedStaging` chỉ có hiệu lực trong profile Staging TLS đã xác minh. API kiểm tra receipt và danh sách migration trước khi bật module. Lệnh seed synthetic bị chặn khi cờ tích hợp bật. Tài khoản Legacy vẫn chỉ được vào Mua hàng theo các quyền đã đối soát.
+
+Operator `infrastructure/staging/integrated_procurement.py` thực hiện sao lưu mã hóa, chạy thử trên database phục hồi, xác minh dữ liệu ERP cũ bằng fingerprint, rồi triển khai khi kết quả khớp. Deployment timer giữ nguyên quyền đối với Production. Tác vụ bỏ chọn đích Staging trong cấu hình timer trong thời gian dùng image local của release thủ công. Phiên bản đang chạy được lưu trong receipt của release. Rollback tự động giữ lại dữ liệu nhập để đối soát và khóa tài khoản nhập trước khi phục hồi bản API cũ.
+
 ## Gate chuyển Production
 
 - Chốt mapping danh tính, tổ chức, dữ liệu nghiệp vụ và từng ngoại lệ. Dữ liệu có lịch sử duyệt, tệp, chữ ký hoặc khoản thanh toán cần kết quả theo bản ghi, không chỉ đối chiếu tổng.

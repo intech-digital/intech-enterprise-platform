@@ -25,7 +25,7 @@ public static class DeploymentCli
             if (command == "procurement-migrate") return await MigrateProcurementUat(config, environment);
             var productionLoopback = DeploymentSafety.IsProductionLoopback(config, environment);
             if (command != "migrate" && !DeploymentSafety.IsSynthetic(config, environment) && !productionLoopback) throw new ArgumentException();
-            if (command == "seed" && !DeploymentSafety.IsSynthetic(config, environment)) throw new ArgumentException();
+            if (command == "seed" && (!DeploymentSafety.IsSynthetic(config, environment) || config.GetValue<bool>("Procurement:IntegratedStaging"))) throw new ArgumentException();
             if (productionLoopback && new NpgsqlConnectionStringBuilder(config.GetConnectionString("Postgres")).Username != "intech_migration") throw new ArgumentException();
             await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres")); await connection.OpenAsync();
             // A DBA must provision this receipt separately during Phase 10.2. Never adopt an arbitrary database.
@@ -83,7 +83,8 @@ public static class DeploymentCli
         if (!ProcurementUatTarget.Matches(config, environment, migration: true)) throw new ArgumentException();
         await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres"));
         await connection.OpenAsync();
-        if (!await ProcurementUatTarget.HasReceipt(connection, config["Deployment:Instance"])) throw new ArgumentException();
+        if (!await ProcurementUatTarget.HasReceipt(connection, config["Deployment:Instance"],
+                integrated: config.GetValue<bool>("Procurement:IntegratedStaging"))) throw new ArgumentException();
         await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);
         if (!(await core.Database.GetAppliedMigrationsAsync()).SequenceEqual(core.Database.GetMigrations(), StringComparer.Ordinal))
             throw new ArgumentException();

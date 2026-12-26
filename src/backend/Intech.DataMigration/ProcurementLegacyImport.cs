@@ -31,11 +31,11 @@ public static class ProcurementLegacyImport
     }
 
     internal static async Task<Result> ApplyUat(byte[] input, string reviewedSha256, NpgsqlConnection connection,
-        Guid instance, CancellationToken ct = default)
+        Guid instance, bool integrated, CancellationToken ct = default)
     {
         var snapshot = Read(input);
         if (snapshot.Entries.Any(row => row.Collection == "auth") || snapshot.Sha256 != reviewedSha256 ||
-            !await ProcurementUatTarget.HasReceipt(connection, instance.ToString("N"), ct)) throw new InvalidDataException();
+            !await ProcurementUatTarget.HasReceipt(connection, instance.ToString("N"), ct, integrated)) throw new InvalidDataException();
         var options = new DbContextOptionsBuilder<ProcurementDbContext>().UseNpgsql(connection,
             pg => pg.MigrationsHistoryTable(ProcurementDbContext.HistoryTable, ProcurementDbContext.Schema));
         await using var db = new ProcurementDbContext(options.Options);

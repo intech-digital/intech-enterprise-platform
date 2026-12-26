@@ -17,11 +17,11 @@ internal static class ProcurementUatIdentity
     private const string Dataset = "legacy-procurement-uat";
     private static readonly Guid Operator = SnapshotValidator.StableId("procurement-uat/identity-import");
 
-    internal static async Task<Result> Apply(Package package, NpgsqlConnection connection, string instance, CancellationToken ct = default)
+    internal static async Task<Result> Apply(Package package, NpgsqlConnection connection, string instance, bool integrated, CancellationToken ct = default)
     {
         var snapshot = Read(package.Snapshot);
         if (snapshot.Sha256 != package.SourceSha256 || snapshot.Sha256 != package.Identity.SourceSha256 ||
-            !await ProcurementUatTarget.HasReceipt(connection, instance, ct)) throw new InvalidDataException();
+            !await ProcurementUatTarget.HasReceipt(connection, instance, ct, integrated)) throw new InvalidDataException();
 
         var organization = snapshot.Entries.SingleOrDefault(row => row is { Collection: "cfg", Key: "org" });
         var overrides = snapshot.Entries.SingleOrDefault(row => row is { Collection: "cfg", Key: "perms" });
@@ -69,14 +69,18 @@ internal static class ProcurementUatIdentity
         if (candidates.Select(row => row.Username.ToUpperInvariant()).Distinct(StringComparer.Ordinal).Count() != staff.Length ||
             candidates.Select(row => row.Key).Distinct(StringComparer.Ordinal).Count() != staff.Length ||
             verifiers.Keys.Except(candidates.Select(row => row.Key), StringComparer.Ordinal).Any()) throw new InvalidDataException();
-        var replay = false;
-        if (users.Length != 0)
+        var byId = candidates.ToDictionary(row => row.Id);
+        var usernames = candidates.Select(row => row.Username.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
+        var legacyKeys = candidates.Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
+        var overlaps = users.Where(row => byId.ContainsKey(row.Id) || usernames.Contains(row.NormalizedUsername) ||
+            row.LegacyKey is not null && legacyKeys.Contains(row.LegacyKey)).ToArray();
+        if (!integrated && users.Length != overlaps.Length) throw new MigrationFault("procurement_uat_identity_target_conflict");
+        var replay = overlaps.Length != 0;
+        if (replay)
         {
-            var imported = candidates.Select(row => row.Id).ToHashSet();
-            if (users.Length != candidates.Length || users.Any(row => !imported.Contains(row.Id) || row.LegacyKey is null ||
-                candidates.All(candidate => candidate.Id != row.Id || candidate.Key != row.LegacyKey || candidate.Username != row.Username)))
+            if (overlaps.Length != candidates.Length || overlaps.Any(row => !byId.TryGetValue(row.Id, out var candidate) ||
+                candidate.Key != row.LegacyKey || candidate.Username != row.Username || row.Role != "viewer"))
                 throw new MigrationFault("procurement_uat_identity_target_conflict");
-            replay = true;
         }
         else
         {

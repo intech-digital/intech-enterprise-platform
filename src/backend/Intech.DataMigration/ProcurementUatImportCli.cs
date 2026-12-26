@@ -54,17 +54,18 @@ internal static class ProcurementUatImportCli
             await using var connection = new NpgsqlConnection(config.GetConnectionString("Postgres"));
             await connection.OpenAsync();
             var instance = Guid.ParseExact(config["Deployment:Instance"]!, "N");
+            var integrated = config.GetValue<bool>("Procurement:IntegratedStaging");
             if (identityImport)
             {
                 var package = JsonSerializer.Deserialize<ProcurementUatIdentity.Package>(snapshot) ?? throw new InvalidDataException();
                 try
                 {
-                    Console.WriteLine(JsonSerializer.Serialize(await ProcurementUatIdentity.Apply(package, connection, instance.ToString("N"))));
+                    Console.WriteLine(JsonSerializer.Serialize(await ProcurementUatIdentity.Apply(package, connection, instance.ToString("N"), integrated)));
                 }
                 finally { CryptographicOperations.ZeroMemory(package.Snapshot); }
                 return 0;
             }
-            var result = await ProcurementLegacyImport.ApplyUat(snapshot, args[1], connection, instance);
+            var result = await ProcurementLegacyImport.ApplyUat(snapshot, args[1], connection, instance, integrated);
             WriteSummary(result, args[1]);
             return 0;
         }

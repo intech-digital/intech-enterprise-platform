@@ -127,7 +127,8 @@ var procurementDemo = procurementEnabled && app.Environment.IsEnvironment("Demo"
     await ProcurementSyntheticTarget.HasDemoReceipt(procurementConnection);
 var procurementUat = procurementEnabled && ProcurementUatTarget.Matches(app.Configuration, app.Environment.EnvironmentName);
 if (procurementUat)
-    await ProcurementSyntheticHost.VerifyUatSchema(procurementConnection, app.Configuration["Deployment:Instance"]);
+    await ProcurementSyntheticHost.VerifyUatSchema(procurementConnection, app.Configuration["Deployment:Instance"],
+        app.Configuration.GetValue<bool>("Procurement:IntegratedStaging"));
 if (app.Configuration.GetValue<bool>("Procurement:NotificationsEnabled") && (!procurementEnabled || !procurementTest && !procurementDemo))
     throw new InvalidOperationException("Procurement notifications require a verified synthetic Test or Demo target.");
 if (procurementEnabled && !procurementTest && !procurementDemo && !procurementUat)
