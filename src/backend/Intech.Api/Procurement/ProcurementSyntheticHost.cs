@@ -12,19 +12,20 @@ internal static class ProcurementSyntheticHost
 {
     internal static bool IsSyntheticTarget(string? connectionString) => ProcurementSyntheticTarget.Matches(connectionString);
 
-    internal static async Task<bool> HasUatSchema(string? connectionString, string? instance)
+    internal static async Task VerifyUatSchema(string? connectionString, string? instance)
     {
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             await using var connection = new NpgsqlConnection(connectionString);
             await connection.OpenAsync(deadline.Token);
-            if (!await ProcurementUatTarget.HasReceipt(connection, instance, deadline.Token)) return false;
+            if (!await ProcurementUatTarget.HasReceipt(connection, instance, deadline.Token))
+                throw new InvalidOperationException("Procurement UAT receipt mismatch.");
             var expected = typeof(ProcurementDbContext).Assembly.GetTypes()
                 .Where(type => type.GetCustomAttribute<DbContextAttribute>()?.ContextType == typeof(ProcurementDbContext))
                 .Select(type => type.GetCustomAttribute<MigrationAttribute>()?.Id).OfType<string>()
                 .Order(StringComparer.Ordinal).ToArray();
-            if (expected.Length == 0) return false;
+            if (expected.Length == 0) throw new InvalidOperationException("Procurement UAT compiled migration history is empty.");
 
             const string history = $"SELECT \"MigrationId\" FROM {ProcurementDbContext.Schema}.\"{ProcurementDbContext.HistoryTable}\"";
             await using var command = new NpgsqlCommand(history, connection) { CommandTimeout = 5 };
@@ -32,15 +33,20 @@ internal static class ProcurementSyntheticHost
             var applied = new List<string>(expected.Length);
             while (await reader.ReadAsync(deadline.Token))
             {
-                if (applied.Count == expected.Length) return false;
+                if (applied.Count == expected.Length) throw new InvalidOperationException("Procurement UAT contains unexpected migrations.");
                 applied.Add(reader.GetString(0));
             }
-            return applied.Order(StringComparer.Ordinal).SequenceEqual(expected, StringComparer.Ordinal);
+            if (!applied.Order(StringComparer.Ordinal).SequenceEqual(expected, StringComparer.Ordinal))
+                throw new InvalidOperationException("Procurement UAT migration history mismatch.");
         }
-        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or OperationCanceledException)
+        catch (PostgresException error)
         {
-            return false;
+            throw new InvalidOperationException("Procurement UAT PostgreSQL refused startup (" + error.SqlState + ").");
         }
+        catch (OperationCanceledException) { throw new InvalidOperationException("Procurement UAT database startup check timed out."); }
+        catch (NpgsqlException error) when (error.InnerException is System.Security.Authentication.AuthenticationException)
+        { throw new InvalidOperationException("Procurement UAT database TLS was refused."); }
+        catch (NpgsqlException) { throw new InvalidOperationException("Procurement UAT database connection could not be established."); }
     }
 
     internal static void UseProcurementIsolation(this WebApplication app)

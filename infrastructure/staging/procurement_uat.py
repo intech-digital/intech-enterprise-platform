@@ -357,6 +357,34 @@ def compare_identities(rows):
             'overlappingUsernames': len(identifiers[0] & identifiers[1])}
 
 
+def verify_app_database():
+    verify()
+    instance, database = identity()
+    private = UAT / 'private'
+    latest = max(private.glob('api-smoke-*.json'), key=lambda path: path.stat().st_mtime_ns)
+    require(latest.resolve() == latest and latest.stat().st_uid == 1654)
+    config = json.loads(latest.read_bytes())
+    require(config['Deployment']['Instance'] == instance and config['Deployment']['Database'] == database)
+    pairs = dict(part.split('=', 1) for part in config['ConnectionStrings']['Postgres'].split(';') if part)
+    require(pairs['Host'] == 'intech-postgres' and pairs['Database'] == database and pairs['Username'] == 'intech_app' and
+            re.fullmatch('[A-Za-z0-9_-]{30,64}', pairs['Password']))
+    line = f'intech-postgres:5432:{database}:intech_app:{pairs["Password"]}\n'
+    shell = ('set -eu; umask 077; f=$(mktemp /tmp/intech-app-probe.XXXXXX); trap \'rm -f "$f"\' EXIT; '
+             'cat > "$f"; PGPASSFILE="$f" PGSSLMODE=verify-full PGSSLROOTCERT=/run/secrets/ca.crt '
+             'psql -XwAt -v ON_ERROR_STOP=1 -h intech-postgres -U intech_app -d "$POSTGRES_DB" -c '
+             '\'SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid(); SELECT count(*) FROM procurement."__ProcurementMigrationsHistory";\'')
+    result = subprocess.run(['docker', 'exec', '-i', '-u', '70', DATABASE_CONTAINER, '/bin/sh', '-c', shell],
+                            input=line.encode(), capture_output=True, timeout=25, check=False)
+    if result.returncode != 0:
+        for marker in (b'password authentication failed', b'does not match host name', b'permission denied', b'no pg_hba.conf entry', b'certificate verify failed'):
+            if marker in result.stderr:
+                print(json.dumps({'appDatabaseFailure': marker.decode()}))
+        raise RuntimeError('app_database_connection_refused')
+    ssl, migrations = result.stdout.decode().splitlines()
+    require(ssl == 't' and migrations.isdecimal())
+    return {'appRoleTlsVerified': True, 'appRoleProcurementMigrations': int(migrations)}
+
+
 def api_smoke(revision, web_revision):
     verify()
     instance, database = identity()
@@ -408,12 +436,18 @@ def api_smoke(revision, web_revision):
                 print(json.dumps({'apiExit': outcome, 'errorType': failure.group(1) if failure else None,
                                   'diagnosticLines': len(output.splitlines())}))
                 for marker in ('Deployment security configuration is incomplete or unsafe', 'Procurement access requires a verified target',
-                               'Procurement UAT database receipt or schema could not be verified',
+                               'Procurement UAT receipt mismatch', 'Procurement UAT compiled migration history is empty',
+                               'Procurement UAT contains unexpected migrations', 'Procurement UAT migration history mismatch',
+                               'Procurement UAT database startup check timed out', 'Procurement UAT database TLS was refused',
+                               'Procurement UAT database connection could not be established',
                                'Data Protection certificate unavailable', 'reporting', 'notification', 'UnauthorizedAccessException',
                                'AddressInUseException', 'Permission denied', 'Read-only file system', 'Failed to create CoreCLR',
                                'Unsupported private configuration source', 'FileNotFoundException', 'CryptographicException'):
                     if marker.lower() in output.lower():
                         print(json.dumps({'startupFailure': marker}))
+                pg = re.search(r'Procurement UAT PostgreSQL refused startup \(([0-9A-Z]{5})\)', output)
+                if pg:
+                    print(json.dumps({'startupSqlState': pg.group(1)}))
                 raise RuntimeError('uat_api_stopped_during_startup')
             time.sleep(2)
         else:
@@ -464,6 +498,8 @@ def run_action(action):
         result = backup_restore()
     elif action == 'compare-identities':
         result = compare_identities(initial)
+    elif action == 'verify-app-database':
+        result = verify_app_database()
     else:
         raise RuntimeError('unknown_operation')
     baseline = preserved(initial)
