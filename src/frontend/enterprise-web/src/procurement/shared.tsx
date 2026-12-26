@@ -60,14 +60,16 @@ export function RecordFacts({ fields }: { fields: [string, ReactNode][] }) {
   </Box>;
 }
 
-export function DetailDrawer({ title, subtitle, open, close, wide, printable, footer, children }: {
-  title: string; subtitle?: string; open: boolean; close: () => void; wide?: boolean; printable?: boolean; footer?: ReactNode; children: ReactNode;
+export function DetailDrawer({ title, subtitle, badge, open, close, wide, printable, footer, navigation, children }: {
+  title: string; subtitle?: string; badge?: ReactNode; open: boolean; close: () => void; wide?: boolean; printable?: boolean;
+  footer?: ReactNode; navigation?: ReactNode; children: ReactNode;
 }) {
   const id = useId();
   return <Drawer anchor="right" open={open} onClose={close} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(15, 23, 42, .34)' } },
     root: { className: printable ? 'procurement-print-drawer' : undefined }, paper: {
-    role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, sx: { width: { xs: '100%', sm: wide ? 860 : 620 },
-      maxWidth: { sm: '92vw' }, bgcolor: 'background.default' },
+    role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, sx: { width: { xs: '100%', sm: navigation ? '100%' : wide ? 860 : 620,
+        md: navigation ? 1040 : wide ? 860 : 620 },
+      maxWidth: { sm: navigation ? '100vw' : '92vw', md: '94vw' }, bgcolor: 'background.default', ...(navigation && { overflow: 'hidden' }) },
   } }}>
     {printable && open && <GlobalStyles styles={{ '@media print': {
       'body': { overflow: 'visible !important' },
@@ -80,12 +82,19 @@ export function DetailDrawer({ title, subtitle, open, close, wide, printable, fo
     <Stack component="header" direction="row" gap={1} justifyContent="space-between" alignItems="flex-start"
       sx={{ position: 'sticky', top: 0, zIndex: 1, px: { xs: 2, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
       <Box>
-        <Typography component="h2" id={id} variant="h6" fontWeight={800}>{title}</Typography>
+        <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+          <Typography component="h2" id={id} variant="h6" fontWeight={800} sx={{ overflowWrap: 'anywhere' }}>{title}</Typography>{badge}
+        </Stack>
         {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
       </Box>
       <IconButton aria-label="Đóng chi tiết" onClick={close}><ProcurementIcon path="M6 6l12 12M18 6 6 18"/></IconButton>
     </Stack>
-    <Stack gap={2.5} sx={{ px: { xs: 2, md: 3 }, py: 2.5, minWidth: 0 }}>{children}</Stack>
+    {navigation ? <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: '214px minmax(0,1fr)' },
+      gridTemplateRows: { xs: 'auto minmax(0,1fr)', md: 'minmax(0,1fr)' }, flex: 1, minHeight: 0 }}>
+      <Box sx={{ overflow: 'auto', bgcolor: 'background.paper', borderColor: 'divider', borderBottom: { xs: 1, md: 0 },
+        borderRight: { md: 1 } }}>{navigation}</Box>
+      <Stack gap={2} sx={{ overflow: 'auto', p: { xs: 2, md: 3 }, minWidth: 0, minHeight: 0 }}>{children}</Stack>
+    </Box> : <Stack gap={2.5} sx={{ px: { xs: 2, md: 3 }, py: 2.5, minWidth: 0 }}>{children}</Stack>}
     {footer && <Stack component="footer" className="no-print" direction="row" flexWrap="wrap" gap={1.5} justifyContent="flex-end"
       sx={{ position: 'sticky', bottom: 0, mt: 'auto', px: { xs: 2, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
       {footer}
@@ -101,12 +110,12 @@ export function Pending({ loading, error, retry }: { loading?: boolean; error?: 
     : retry && <Button color="inherit" onClick={retry}>Tải lại</Button>}>{error.message}</Alert>;
 }
 
-export function Register<T>({ title, rows, headings, render, rowKey, sticky, compact, editable }: {
+export function Register<T>({ title, rows, headings, render, rowKey, sticky, stickyFirst = true, compact, editable }: {
   title: string; rows: T[]; headings: string[]; render: (row: T, index: number) => ReactNode[]; rowKey: (row: T) => string;
-  sticky?: boolean; compact?: boolean; editable?: { widths: (number | undefined)[]; minWidth: number };
+  sticky?: boolean; stickyFirst?: boolean; compact?: boolean; editable?: { widths: (number | undefined)[]; minWidth: number };
 }) {
   if (!rows.length) return <Alert severity="info" variant="outlined">Chưa có dữ liệu trong phạm vi này.</Alert>;
-  const firstColumn = sticky ? { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider' } : {};
+  const firstColumn = sticky && stickyFirst ? { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider' } : {};
   return <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, maxHeight: sticky ? '65vh' : undefined, minWidth: 0,
     '@media print': { maxHeight: 'none', overflow: 'visible', '& .MuiTableCell-stickyHeader, & th:first-of-type, & td:first-of-type': { position: 'static' } },
   }} tabIndex={0} role="region" aria-label={title}>

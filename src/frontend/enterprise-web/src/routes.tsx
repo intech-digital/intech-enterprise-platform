@@ -69,7 +69,7 @@ const router = createBrowserRouter([{ element: <Layout/>, hydrateFallbackElement
   ] },
   { element: <CoreGuard admin/>, children: [
     { path: '/sales/personnel-care', lazy: async () => ({ Component: (await import('./sales/assistance/Assistant')).PersonnelCare }) },
-    { path: '/users', lazy: async () => ({ Component: (await import('./CorePages')).UsersPage }) },
+    { path: '/users', lazy: async () => ({ Component: (await import('./accounts/UsersPage')).default }) },
     { path: '/organization', lazy: async () => ({ Component: (await import('./CorePages')).OrganizationPage }) },
     { path: '/audit', lazy: async () => ({ Component: (await import('./CorePages')).AuditPage }) },
     { path: '/settings', lazy: async () => ({ Component: (await import('./StoragePages')).SettingsPage }) },

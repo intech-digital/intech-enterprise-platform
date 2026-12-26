@@ -348,6 +348,52 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
     }
 
     [Fact]
+    public async Task Account_access_preview_uses_authoritative_grants_and_project_scope()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var director = await scenario.AddUser(role: "director");
+        var admin = await scenario.AddUser(role: "admin");
+        var manager = await scenario.AddUser(role: "manager");
+        var employee = await scenario.AddUser();
+        scenario.Core.Memberships.Add(new Membership { UserId = employee.Id, CompanyId = scenario.OtherCompanyProject.CompanyId });
+        await scenario.Core.SaveChangesAsync();
+        foreach (var actor in new[] { director, admin, manager })
+            await scenario.Grant(actor, scenario.Project, ProcurementAction.ProjectRead, ProcurementAction.ProjectAccessManage, ProcurementAction.ProposalAssign);
+        await scenario.Grant(director, scenario.OtherProject, ProcurementAction.ProjectRead);
+        await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalWrite, ProcurementReach.Owner);
+        await scenario.Grant(employee, scenario.OtherProject, ProcurementAction.ProjectRead);
+        await scenario.Grant(employee, scenario.OtherCompanyProject, ProcurementAction.PriceRead);
+        var target = $"/api/core/users/{employee.Id}/procurement-access";
+
+        using var directorClient = await scenario.Login(director);
+        var access = await directorClient.GetFromJsonAsync<JsonElement>(target);
+        Assert.True(access.GetProperty("enrolled").GetBoolean());
+        var projects = access.GetProperty("projects").EnumerateArray().ToArray();
+        Assert.Equal(2, projects.Length);
+        var project = Assert.Single(projects, row => row.GetProperty("id").GetGuid() == scenario.Project.Id);
+        var grant = Assert.Single(project.GetProperty("grants").EnumerateArray());
+        Assert.Equal("proposal.write", grant.GetProperty("key").GetString());
+        Assert.Equal("Owner", grant.GetProperty("reach").GetString());
+        Assert.True(grant.GetProperty("effective").GetBoolean());
+        Assert.False(grant.GetProperty("canRevoke").GetBoolean());
+        Assert.Contains(project.GetProperty("permissions").EnumerateArray(), row => row.GetString() == "proposal.assign");
+        Assert.DoesNotContain(project.GetProperty("permissions").EnumerateArray(), row => row.GetString() == "project.access.manage");
+        Assert.DoesNotContain(projects, row => row.GetProperty("id").GetGuid() == scenario.OtherCompanyProject.Id);
+
+        using var adminClient = await scenario.Login(admin);
+        Assert.Equal(HttpStatusCode.Forbidden, (await adminClient.GetAsync(target)).StatusCode);
+        var staff = await scenario.AddUser();
+        await scenario.Grant(staff, scenario.Project, ProcurementAction.ProjectRead);
+        var scoped = await adminClient.GetFromJsonAsync<JsonElement>($"/api/core/users/{staff.Id}/procurement-access");
+        Assert.Single(scoped.GetProperty("projects").EnumerateArray());
+        var options = await adminClient.GetFromJsonAsync<JsonElement>("/api/core/account-directory/options");
+        Assert.DoesNotContain(options.GetProperty("coreRoles").EnumerateArray(), role => role.GetString() is "admin" or "director");
+        using var managerClient = await scenario.Login(manager);
+        Assert.Equal(HttpStatusCode.Forbidden, (await managerClient.GetAsync(target)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await managerClient.GetAsync($"/api/procurement/projects/{scenario.Project.Id}/access")).StatusCode);
+    }
+
+    [Fact]
     public async Task Cross_company_bu_and_project_are_filtered_before_count_and_detail()
     {
         await using var scenario = await Scenario.Create(fixture);

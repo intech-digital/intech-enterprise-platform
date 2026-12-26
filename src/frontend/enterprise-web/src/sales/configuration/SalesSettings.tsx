@@ -44,6 +44,7 @@ export default function SalesSettings() {
   const caps = useCapabilities();
   const [search, setSearch] = useState('');
   const admin = ['director', 'admin'].includes(session.data?.salesRole ?? session.data?.user.role ?? '');
+  const accountAdmin = ['director', 'admin'].includes(session.data?.user.role ?? '');
   const automation: Destination[] = [['/sales/catalogs', 'Danh mục kinh doanh', 'Tra cứu loại dịch vụ, lĩnh vực và nguồn cơ hội.']];
   if (caps.data?.canManageTargets) automation.unshift(
     ['/sales/settings/alerts', 'Ngưỡng cảnh báo', 'Chọn thời gian sắp đến hạn, chậm cập nhật và đứng giai đoạn.'],
@@ -57,12 +58,13 @@ export default function SalesSettings() {
     ] },
     { title: 'Kinh doanh', icon: 'sales', destinations: automation },
   ];
-  if (admin) sections.push(
+  if (accountAdmin) sections.push(
     { title: 'Tài khoản & tổ chức', icon: 'organization', destinations: [
-          ['/users', 'Quản lý tài khoản', 'Tạo, khóa, đặt lại mật khẩu và phân quyền theo phạm vi.'],
+          ['/users?module=sales', 'Nhân viên Kinh doanh', 'Xem tài khoản và quyền Kinh doanh trong phạm vi quản lý.'],
           ['/organization', 'Công ty & đơn vị', 'Quản lý cơ cấu và đơn vị kinh doanh.'],
           ['/audit', 'Nhật ký kiểm toán', 'Tra cứu các thay đổi đã ghi nhận.'],
-    ] },
+    ] });
+  if (admin && accountAdmin) sections.push(
     { title: 'Dữ liệu & tệp', icon: 'data', destinations: [
           ['/sales/transfer', 'Xuất & nhập dữ liệu', 'Xuất dữ liệu trong phạm vi và xem trước tệp nhập mẫu.'],
           ['/settings', 'Chính sách tệp', 'Chọn loại và dung lượng tệp được phép tải lên.'],

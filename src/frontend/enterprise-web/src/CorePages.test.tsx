@@ -1,9 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CoreGuard } from './CorePages';
 import { coreApi, clearCsrf, CoreError } from './core-api';
+import UsersPage from './accounts/UsersPage';
 afterEach(() => { vi.unstubAllGlobals(); clearCsrf(); });
 test.each(['viewer', 'forced', 'expired'])('protected routes handle %s without trusting UI role input', async scenario => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ user: { role: 'viewer', mustChangePassword: scenario === 'forced' }, memberships: [] }), { status: scenario === 'expired' ? 401 : 200 })));
@@ -34,3 +35,35 @@ test.each(['unavailable', 'network'])('session %s preserves the protected URL an
   expect(await screen.findByText('Verified protected users')).toBeInTheDocument();
   expect(screen.getByTestId('location')).toHaveTextContent('/users');
 });
+
+test('account directory includes dual-module users in module filters and keeps the current page when closing a draft', async () => {
+  const records = Array.from({ length: 29 }, (_, index) => ({ id: `fixture-${index}`, username: `user-${index}`, displayName: `Synthetic user ${index}`,
+    role: 'viewer', active: true, mustChangePassword: false, version: 1, canEdit: true, locked: false, hasCredential: true,
+    employeeCode: `ID-${index}`, position: null, sales: true, procurement: index % 2 === 0, salesRole: 'sale', procurementRole: null,
+    linkedSales: false, linkedProcurement: false, memberships: [] }));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/auth/me') return Response.json({ user: { id: 'admin', role: 'director' }, memberships: [] });
+    if (path === '/api/core/account-directory') return Response.json(records);
+    if (path === '/api/core/account-directory/options') return Response.json({ coreRoles: ['viewer', 'director'], salesRoles: ['viewer', 'sale'] });
+    if (path.endsWith('/account-details')) return Response.json({ user: records[25], canEdit: true, memberships: [], sales: null, locked: false, links: [], events: [] });
+    return Response.json([]);
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <MemoryRouter initialEntries={['/users?username=user-28']}><UsersPage/></MemoryRouter></QueryClientProvider>);
+  expect(await screen.findByText('1 / 29 tài khoản')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Xóa tất cả bộ lọc' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Mua hàng · 15' }));
+  expect(screen.getByText('15 / 29 tài khoản')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Tổng tài khoản · 29' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sửa user-25' }));
+  await screen.findByLabelText(/Họ tên hiển thị/);
+  const drawer = screen.getByRole('dialog', { name: 'Synthetic user 25' });
+  expect(within(drawer).getByRole('button', { name: 'Lưu thay đổi' })).toBeDisabled();
+  fireEvent.change(within(drawer).getByLabelText(/Họ tên hiển thị/), { target: { value: 'Draft name' } });
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Hủy', exact: true }));
+  const confirm = await screen.findByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' });
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Bỏ thay đổi' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Sửa user-25' })).toBeVisible());
+  expect(screen.getByRole('button', { name: 'Trang sau' })).toBeDisabled();
+}, 18000);

@@ -1,10 +1,11 @@
-import { Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Box, Button, Chip, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useProcurement } from './api';
-import { PageHeader, Pending } from './shared';
+import { PageHeader, Pagination, Pending, Register } from './shared';
 import { useProcurementContext } from './Workspace';
 import { normalizeVietnamese } from '../sales/liveFilters';
+import { accountUrl, loginState, roleLabel, stateLabels } from '../accounts/model';
 
 type Employee = {
   id: string; username: string; displayName: string; coreRole: string; procurementRole: string | null;
@@ -13,21 +14,15 @@ type Employee = {
   scopes: { company: string; unit: string | null }[];
 };
 
-const roles: Record<string, string> = { director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', sale: 'Kinh doanh', viewer: 'Người dùng ERP' };
-
-function status(employee: Employee) {
-  if (!employee.active) return 'Chưa kích hoạt';
-  if (employee.locked) return 'Tạm khóa';
-  return 'Hoạt động';
-}
-
 export default function Employees() {
   const data = useProcurement<Employee[]>('/employees');
   const { workspace } = useProcurementContext();
   const [search, changeSearch] = useState('');
+  const [offset, setOffset] = useState(0);
   const records = data.data ?? [];
   const term = normalizeVietnamese(search.trim());
   const filtered = records.filter(row => normalizeVietnamese([row.username, row.displayName, row.procurementRole].join(' ')).includes(term));
+  const page = Math.min(offset, Math.max(0, Math.floor((filtered.length - 1) / 25) * 25));
   const canManageProjects = workspace.projects.some(project => project.grants.some(grant => grant.key === 'project.access.manage' && grant.reach === 'Project'));
   return <Stack gap={2}>
     <PageHeader title="Tài khoản nhân viên" actions={canManageProjects && <Button component={Link} to="/procurement/projects?view=access" variant="outlined">Phân quyền dự án</Button>}/>
@@ -37,27 +32,27 @@ export default function Employees() {
         <Chip variant="outlined" label={records.filter(row => row.active && row.enrolled && !row.locked).length + ' đang hoạt động'}/>
         <Chip variant="outlined" label={records.filter(row => !row.active).length + ' chưa kích hoạt'}/>
       </Stack>
-      <Paper variant="outlined" sx={{ p: 2, overflowX: 'auto' }}>
+      <Paper variant="outlined" sx={{ p: { xs: 1.25, md: 2 }, minWidth: 0 }}>
         <TextField label="Tìm tài khoản" placeholder="Họ tên, tên đăng nhập hoặc vai trò" type="search" value={search}
-          onChange={event => changeSearch(event.target.value)} sx={{ mb: 2, width: { xs: '100%', sm: 340 } }}/>
+          onChange={event => { changeSearch(event.target.value); setOffset(0); }} size="small" sx={{ mb: 2, width: { xs: '100%', sm: 340 } }}/>
         {filtered.length === 0 ? <Typography color="text.secondary" py={2}>Không có tài khoản phù hợp.</Typography> :
-          <Table aria-label="Tài khoản Mua hàng"><TableHead><TableRow>
-            {['Tài khoản', 'Vai trò Mua hàng', 'Vai trò ERP', 'Công ty và đơn vị', 'Trạng thái đăng nhập', 'Thao tác'].map(label => <TableCell key={label}>{label}</TableCell>)}
-          </TableRow></TableHead><TableBody>{filtered.map(employee => <TableRow key={employee.id}>
-            <TableCell>{employee.displayName}<Typography variant="caption" display="block">{employee.username}</Typography></TableCell>
-            <TableCell>{employee.procurementRole ?? (employee.enrolled ? 'Theo quyền dự án' : 'Chưa cấp')}</TableCell>
-            <TableCell>{roles[employee.coreRole] ?? employee.coreRole}</TableCell>
-            <TableCell>{employee.scopes.length === 0 ? 'Chưa cấp' : employee.scopes.map(scope =>
-              <Typography key={`${scope.company}/${scope.unit ?? ''}`} variant="body2">{scope.company}{scope.unit && ` · ${scope.unit}`}</Typography>)}
-              <Typography variant="caption" color="text.secondary" display="block">{employee.projectCount} dự án</Typography></TableCell>
-            <TableCell><Chip size="small" label={status(employee)} variant="outlined" color={employee.active && !employee.locked ? 'success' : 'default'}/>
-              {!employee.hasCredential && <Typography variant="caption" display="block">Chưa có mật khẩu ERP tương thích</Typography>}
-              {employee.mustChangePassword && <Typography variant="caption" display="block">Cần đổi mật khẩu</Typography>}
-              {!employee.enrolled && <Typography variant="caption" display="block">Chưa cấp quyền vào Mua hàng</Typography>}
-            </TableCell>
-            <TableCell><Button component={Link} to={'/users?' + new URLSearchParams({ username: employee.username })}>
-              {employee.canEdit ? 'Quản trị tài khoản' : 'Xem tài khoản'}</Button></TableCell>
-          </TableRow>)}</TableBody></Table>}
+          <Register title="Tài khoản Mua hàng" sticky stickyFirst={false} rows={filtered.slice(page, page + 25)} rowKey={row => row.id}
+            headings={['Nhân viên', 'Vai trò Mua hàng', 'Vai trò ERP', 'Tổ chức', 'Đăng nhập', 'Thao tác']}
+            render={employee => [<Stack key="person" sx={{ minWidth: 135 }}><Typography fontWeight={650}>{employee.displayName}</Typography>
+              <Typography variant="caption" color="text.secondary">{employee.username}</Typography></Stack>,
+            employee.procurementRole ?? (employee.enrolled ? <Button key="permissions" size="small" component={Link} to={accountUrl(employee.id, employee.username, 'procurement')}>Xem quyền đã cấp</Button> : 'Chưa cấp quyền'),
+            roleLabel(employee.coreRole), <Stack key="org" gap={.35} sx={{ minWidth: 150 }}>
+              {employee.scopes.length ? <Typography variant="body2">{employee.scopes[0].company}{employee.scopes[0].unit && ' · ' + employee.scopes[0].unit}</Typography> : 'Chưa cấp phạm vi'}
+              {employee.scopes.length > 1 && <Box component="details" sx={{ '& summary': { cursor: 'pointer', color: 'primary.main', fontSize: '0.82rem' } }}>
+                <summary>{employee.scopes.length - 1} phạm vi khác</summary>{employee.scopes.slice(1).map(scope => <Typography key={scope.company + '/' + scope.unit} variant="body2">
+                  {scope.company}{scope.unit && ' · ' + scope.unit}</Typography>)}</Box>}
+              <Typography variant="caption" color="text.secondary">{employee.projectCount} dự án</Typography>
+            </Stack>, <Stack key="status" alignItems="flex-start" gap={.35}>
+              <Chip size="small" label={stateLabels[loginState(employee)]} variant="outlined" color={loginState(employee) === 'active' ? 'success' : 'default'}/>
+              {!employee.enrolled && <Typography variant="caption">Chưa cấp quyền vào Mua hàng</Typography>}
+            </Stack>, <Button key="open" size="small" component={Link} to={accountUrl(employee.id, employee.username, 'procurement')}>
+              {employee.canEdit ? 'Quản trị tài khoản' : 'Xem tài khoản'}</Button>]}/>}
+        <Pagination offset={page} count={filtered.length} change={setOffset}/>
       </Paper>
     </>}
   </Stack>;

@@ -2,8 +2,10 @@ using System.Text.Json;
 using Intech.Api.Procurement;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
+using Intech.Procurement;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
+using Intech.Sales.Application;
 using Microsoft.EntityFrameworkCore;
 using static Intech.Api.Core.CoreAdminEndpoints;
 using static Intech.Api.Core.CoreAuthEndpoints;
@@ -12,15 +14,24 @@ namespace Intech.Api.Core;
 
 internal static class AccountAdministration
 {
+    private static readonly string[] SalesRoles = ["viewer", "sale", "manager", "admin"];
     internal sealed record SalesInput(bool Enabled, string Role, GrantInput[] Scopes);
 
     internal static void MapAccountAdministration(this RouteGroupBuilder core)
     {
         core.MapGet("/account-directory", List).RequireAuthorization("Admin");
+        core.MapGet("/account-directory/options", Options).RequireAuthorization("Admin");
         core.MapGet("/users/{id:guid}/account-details", Details).RequireAuthorization("Admin");
+        core.MapGet("/users/{id:guid}/procurement-access", AccountProcurementAccess.Read).RequireAuthorization("Admin");
         core.MapPut("/users/{id:guid}/sales-access", UpdateSales).RequireAuthorization("Admin");
         core.MapPost("/users/{id:guid}/revoke-sessions", RevokeSessions).RequireAuthorization("Admin");
     }
+
+    private static IResult Options(HttpContext http) => Results.Ok(new
+    {
+        CoreRoles = CorePolicy.Roles.Where(role => http.User.IsInRole("director") || role is not ("director" or "admin")),
+        SalesRoles
+    });
 
     private static async Task<IResult> List(HttpContext http, FoundationDbContext db, ProcurementDbContext procurement,
         IConfiguration config, TimeProvider clock, CancellationToken ct)
@@ -64,6 +75,7 @@ internal static class AccountAdministration
                 row.Id, row.Username, row.DisplayName, row.Role, row.Active, row.MustChangePassword, row.Version,
                 Locked = row.LockedUntil > now, HasCredential = hasPassword,
                 Position = profiles.GetValueOrDefault(row.Id)?.Position,
+                EmployeeCode = profiles.GetValueOrDefault(row.Id)?.EmployeeCode,
                 Memberships = all[row.Id].Select(m => new { m.CompanyId, m.BusinessUnitId,
                     Company = names.GetValueOrDefault(m.CompanyId), Unit = m.BusinessUnitId is Guid unit ? units.GetValueOrDefault(unit) : null }),
                 Sales = access is null ? purchase?.ProcurementOnly != true && (row.Role == "director" || all[row.Id].Any()) : access.Enabled && salesIds.Contains(row.Id),
@@ -76,7 +88,8 @@ internal static class AccountAdministration
         }));
     }
 
-    private static async Task<IResult> Details(Guid id, HttpContext http, FoundationDbContext db, CancellationToken ct)
+    private static async Task<IResult> Details(Guid id, HttpContext http, FoundationDbContext db, ProcurementAccess procurement,
+        IConfiguration config, CancellationToken ct)
     {
         var actor = await Current(db, http);
         var target = await DirectoryAccount(db, id);
@@ -86,6 +99,19 @@ internal static class AccountAdministration
         var scopes = await db.SalesScopes.Where(row => row.UserId == id).Select(row => new GrantInput(row.CompanyId, row.BusinessUnitId)).ToArrayAsync(ct);
         var mayViewSales = scopes.All(scope => CorePolicy.InScope(actor, actorGrants, scope.CompanyId, scope.BusinessUnitId));
         var sales = mayViewSales ? await db.SalesAccess.AsNoTracking().SingleOrDefaultAsync(row => row.UserId == id, ct) : null;
+        var redactSales = !mayViewSales || (sales is null && !membership.All(scope => CorePolicy.InScope(actor, actorGrants,
+            scope.CompanyId, scope.BusinessUnitId)));
+        var effectiveSales = redactSales ? null : await SalesIdentity.Resolve(db, target, http.TraceIdentifier,
+            !config.GetValue<bool>("Procurement:AccessEnabled") || !await procurement.IsProcurementOnly(id, ct), ct);
+        var scope = effectiveSales?.Grants.FirstOrDefault();
+        var salesSummary = effectiveSales is null ? null : new { effectiveSales.User.Role,
+            Source = sales is null ? "core" : "direct",
+            Scope = effectiveSales.Grants.Select(row => new GrantInput(row.CompanyId, row.BusinessUnitId)),
+            CompanyWide = effectiveSales.User.Role == "director",
+            CanWriteOwned = CorePolicy.CanResource(effectiveSales.User, effectiveSales.Grants, scope?.CompanyId ?? id,
+                scope?.BusinessUnitId, id, true),
+            CanWriteOthers = CorePolicy.CanResource(effectiveSales.User, effectiveSales.Grants, scope?.CompanyId ?? id,
+                scope?.BusinessUnitId, null, true) };
         var profile = await db.EmployeeProfiles.Where(row => row.UserId == id)
             .Select(row => new EmployeeProfileInput(row.EmployeeCode, row.Email, row.Phone, row.Position)).SingleOrDefaultAsync(ct);
         var links = await db.LegacyLogins.Where(row => row.UserId == id).Select(row => new { row.NormalizedUsername, row.Source }).ToArrayAsync(ct);
@@ -100,7 +126,8 @@ internal static class AccountAdministration
                                 Details = actor.Role == "director" && change.Action == "identity.sales_access_updated" ? change.Details : null })
             .Take(30).ToArrayAsync(ct);
         return Results.Ok(new { user = UserView(target), memberships = membership.Select(row => new GrantInput(row.CompanyId, row.BusinessUnitId)),
-            profile, links, events, sales = sales is null ? null : new { sales.Enabled, sales.Role, Scopes = scopes },
+            profile, links, events, sales = sales is null ? null : new { sales.Enabled, sales.Role, Scopes = scopes }, salesSummary, redactSales,
+            Locked = target.LockedUntil > DateTimeOffset.UtcNow,
             CanEdit = CorePolicy.CanManage(actor, target), CanManageSales = actor.Role == "director" && CorePolicy.CanManage(actor, target),
             ProcurementRole = await ProcurementEmployees.RoleLabel(db, id, ct) });
     }
@@ -112,7 +139,7 @@ internal static class AccountAdministration
         var target = await DirectoryAccount(db, id);
         Demand(actor.Role == "director" && CorePolicy.CanManage(actor, target));
         Match(http, target.Version);
-        if (input.Role is not ("viewer" or "sale" or "manager" or "admin") || input.Scopes is null
+        if (!SalesRoles.Contains(input.Role) || input.Scopes is null
             || input.Scopes.Length > 50 || input.Enabled && input.Scopes.Length == 0 || input.Scopes.Any(row => row is null)
             || input.Scopes.Distinct().Count() != input.Scopes.Length)
             throw new CoreFault(400, "Vai trò hoặc phạm vi Kinh doanh không hợp lệ");
