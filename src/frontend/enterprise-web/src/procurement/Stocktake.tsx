@@ -6,6 +6,7 @@ import { Documents } from './Documents';
 import { EvidenceField } from './forms';
 import { DetailDrawer, DetailButton, DecimalField, CommandForm, PageHeader, Pending, Pick, Register, Section, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
+import { RequiredProject } from './scope';
 import { ImagePreview, isPreviewImage } from '../ImagePreview';
 
 const conditions = [choice('tot', 'Còn tốt, dùng được'), choice('cu', 'Đã qua sử dụng'), choice('hong', 'Hỏng / không dùng được')];
@@ -20,11 +21,14 @@ interface StocktakeProject { id: string; code: string; name: string; state: keyo
   counted: number; recovery: number; disposal: number }
 
 export function StocktakeProjects() {
-  const { company, unit, projectType } = useProcurementContext();
+  const { company, unit, projectType, projects, recentProjects, chooseProject } = useProcurementContext();
   const [params] = useSearchParams();
   const list = useProcurement<StocktakeProject[]>('/stocktake-register' + query({ companyId: company, unitId: unit, projectType }));
   return <Stack gap={2}>
     <PageHeader title="Kiểm kê kho"/>
+    <RequiredProject projects={projects.filter(row => ['inventory.read', 'inspection.write', 'inspection.approve']
+      .some(action => permits(row, action, true)))} recent={recentProjects} choose={chooseProject}
+      description="Mỗi phiếu kiểm kê thuộc một công trình. Chọn dự án để xem hoặc cập nhật phiếu."/>
     <Section title="Kiểm kê kho cuối dự án · tất cả dự án">
       <Pending loading={list.isPending} error={list.error} retry={() => { void list.refetch(); }}/>
       {list.data && <Register title="Kiểm kê kho cuối dự án" rows={list.data} rowKey={row => row.id}
@@ -71,7 +75,10 @@ export default function Stocktake({ project }: { project: Project }) {
   const headings = ['Mã hàng', 'Nội dung', 'ĐVT', 'Hệ thống tính', 'SL thực tế', 'Chênh lệch', 'Tình trạng', 'Đề xuất xử lý', 'Ghi chú'];
   const countTreatment = (...values: string[]) => complete.filter(row => (row.physical ?? 0) > 0 && row.treatment && values.includes(row.treatment)).length;
   return <Stack gap={2}>
-    <PageHeader title="Kiểm kê kho">{project.name}</PageHeader>
+    <PageHeader title="Kiểm kê kho" actions={canAdd &&
+      <Button variant="contained" onClick={() => { add(true); setExtra(''); setSelected(''); }}>
+        Thêm vật tư ngoài danh sách kiểm kê
+      </Button>}>{project.name}</PageHeader>
     <Pending loading={inspection.isPending} error={inspection.error} retry={() => { void inspection.refetch(); }}/>
     {sheet && <Section title="Kiểm kê kho cuối dự án">
       <Typography>{project.code} · {project.name} · {labels[sheet.state]}</Typography>
@@ -94,9 +101,6 @@ export default function Stocktake({ project }: { project: Project }) {
         <Tab value="all" label="Tất cả"/><Tab value="todo" label="Chưa kiểm xong"/><Tab value="diff" label="Lệch so với hệ thống"/>
       </Tabs>
       <TextField size="small" type="search" label="Tìm mã, tên vật tư" value={search} onChange={event => setSearch(event.target.value)}/>
-      {canAdd && <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} onClick={() => { add(true); setExtra(''); setSelected(''); }}>
-        Thêm vật tư ngoài danh sách kiểm kê
-      </Button>}
       {lines.length ? <Register sticky title="Danh sách kiểm kê" rows={rows} rowKey={row => row.materialId}
         headings={[...headings, 'Ảnh', '']}
         render={row => [...cells(row), canOpenPhotos ? <DetailButton key="photos" rowAction={!editing} onClick={() => setPhotoTarget(row.materialId)}>

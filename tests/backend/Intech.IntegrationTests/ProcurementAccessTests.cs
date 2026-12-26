@@ -25,11 +25,13 @@ namespace Intech.IntegrationTests;
 [Trait("Category", "Docker")]
 public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
 {
-    [Fact]
-    public async Task Scoped_proposal_author_can_create_draft_without_permission_to_edit_other_proposals()
+    [Theory]
+    [InlineData("viewer")]
+    [InlineData("director")]
+    public async Task Scoped_proposal_author_can_create_draft_without_permission_to_edit_other_proposals(string role)
     {
         await using var scenario = await Scenario.Create(fixture);
-        var employee = await scenario.AddUser();
+        var employee = await scenario.AddUser(role: role);
         var other = await scenario.AddUser();
         await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalWrite, ProcurementReach.Owner);
         await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalRead);
@@ -50,6 +52,55 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         Assert.Equal(HttpStatusCode.NotFound, await Execute(HttpMethod.Put, $"/proposals/{existing.Proposal.Id}/draft",
             new { revisionId = existing.Revision.Id, expectedVersion = 0, draft }));
         Assert.True(await scenario.Db.Set<ProposalRevision>().AnyAsync(row => row.RecordedBy == employee.Id));
+    }
+
+    [Fact]
+    public async Task Procurement_overview_uses_proposal_scope_without_administrative_reports_or_prices()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var employee = await scenario.AddUser();
+        var other = await scenario.AddUser();
+        await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalRead, ProcurementReach.Owner);
+        await scenario.Purchase(scenario.Project, employee.Id);
+        await scenario.Purchase(scenario.Project, other.Id);
+        await scenario.Purchase(scenario.OtherCompanyProject, other.Id);
+        using var client = await scenario.Login(employee);
+
+        var overview = await client.GetFromJsonAsync<JsonElement>("/api/procurement/overview");
+        Assert.Equal(1, overview.GetProperty("workflow").EnumerateArray().Sum(row => row.GetProperty("count").GetInt32()));
+        var project = Assert.Single(overview.GetProperty("summary").GetProperty("projects").EnumerateArray());
+        Assert.Equal(scenario.Project.Id, project.GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, project.GetProperty("contract").ValueKind);
+        Assert.Equal(JsonValueKind.Null, project.GetProperty("budget").ValueKind);
+        Assert.Equal(JsonValueKind.Null, project.GetProperty("committed").ValueKind);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/procurement/overview?projectId={scenario.OtherCompanyProject.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/procurement/reports/dashboard")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/procurement/legacy-material-catalog")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Verified_catalog_matches_are_visible_without_changing_read_only_norm_history()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var reader = await scenario.AddUser();
+        await scenario.Grant(reader, scenario.Project, ProcurementAction.NormRead, ProcurementAction.CatalogRead);
+        var norm = new NormRevision { Id = Guid.NewGuid(), Revision = 1, ProjectId = scenario.Project.Id };
+        var line = new NormLine { Id = Guid.NewGuid(), RevisionId = norm.Id, Position = 1, MaterialCode = "SYN-CODE" };
+        var catalog = new LegacyMaterialCatalogRow { SourceRevision = 1937, Ordinal = 1, Code = line.MaterialCode,
+            NormalizedCode = line.MaterialCode, SourceRow = "[]" };
+        scenario.Db.AddRange(norm, line, catalog,
+            new LegacyNormCatalogMatch { NormLineId = line.Id, SourceRevision = catalog.SourceRevision, CatalogOrdinal = catalog.Ordinal });
+        await scenario.Db.SaveChangesAsync();
+        using var client = await scenario.Login(reader);
+        var catalogData = await client.GetFromJsonAsync<JsonElement>("/api/procurement/legacy-material-catalog?search=syn");
+        Assert.Equal(1, catalogData.GetProperty("allCodes").GetInt32());
+        Assert.Equal(line.MaterialCode, Assert.Single(catalogData.GetProperty("items").EnumerateArray()).GetProperty("code").GetString());
+        var normData = await client.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{scenario.Project.Id}/norms/{norm.Id}");
+        var normLine = Assert.Single(normData.GetProperty("lines").EnumerateArray());
+        Assert.Equal(line.MaterialCode, normLine.GetProperty("legacyCatalogCode").GetString());
+        Assert.Equal(JsonValueKind.Null, normLine.GetProperty("materialId").ValueKind);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.GetAsync($"/api/procurement/legacy-material-catalog?projectId={scenario.OtherProject.Id}")).StatusCode);
     }
 
     [Fact]

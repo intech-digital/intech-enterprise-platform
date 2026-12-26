@@ -11,6 +11,27 @@ internal static class ProcurementCatalogCommands
     internal const string ReasonClassificationKey = "proposal.reason-classification";
     internal static void MapCatalogCommands(this RouteGroupBuilder group)
     {
+        group.MapGet("/legacy-material-catalog", async (Guid? projectId, string? search, int? offset,
+            HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (search?.Length > 200) return Results.BadRequest();
+            var readable = await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct);
+            if (readable.Length == 0) return Results.Forbid();
+            if (projectId.HasValue && !readable.Contains(projectId.Value)) return Results.NotFound();
+            var catalog = db.Set<LegacyMaterialCatalogRow>();
+            var revision = await catalog.MaxAsync(row => (long?)row.SourceRevision, ct);
+            var rows = catalog.Where(row => row.SourceRevision == revision);
+            var allCodes = await rows.Select(row => row.NormalizedCode).Distinct().CountAsync(ct);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToUpperInvariant();
+                rows = rows.Where(row => row.NormalizedCode.Contains(term) || row.Name != null && row.Name.ToUpper().Contains(term));
+            }
+            var count = await rows.CountAsync(ct);
+            var items = await rows.OrderBy(row => row.NormalizedCode).ThenBy(row => row.Ordinal)
+                .Skip(Math.Max(0, offset ?? 0)).Take(25).Select(row => new { row.Ordinal, row.Code, row.Name, row.Unit }).ToArrayAsync(ct);
+            return Results.Ok(new { revision, allCodes, count, items });
+        });
         group.MapPut("/projects/{id:guid}/configuration", (Guid id, ProjectConfigurationInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "project.configure", id, input, c => c.ProjectPermission(id, ProcurementAction.ProjectConfigure), async c =>
             {

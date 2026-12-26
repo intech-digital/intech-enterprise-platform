@@ -1,4 +1,5 @@
 ﻿import type { Workspace } from './api';
+import { canCreateProposal } from './api';
 
 const icons = {
   grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
@@ -85,6 +86,7 @@ export const procurementScreens = menu.flatMap(section => section.items.flatMap(
 
 export function screenAllowed(item: ProcurementScreen, workspace: Workspace, admin: boolean) {
   if (item.coreAdmin) return admin;
+  if (item.id === 'lap-de-xuat') return workspace.projects.some(canCreateProposal);
   return !item.actions.length || Boolean(item.creation && workspace.creation.length)
     || workspace.projects.some(project => project.grants.some(grant => item.actions.includes(grant.key)));
 }
@@ -116,7 +118,7 @@ export function procurementTarget(item: ProcurementScreen, params: URLSearchPara
   const search = new URLSearchParams();
   for (const key of ['company', 'unit', 'project', 'projectType']) {
     const value = params.get(key);
-    if (value && item.id !== 'cai-dat' && item.id !== 'ky-duyet') search.set(key, value);
+    if (value && !item.coreAdmin && !['cai-dat', 'ky-duyet', 'mat-khau'].includes(item.id)) search.set(key, value);
   }
   if (item.view) search.set('view', item.view);
   return { pathname: item.to, search: search.toString() };

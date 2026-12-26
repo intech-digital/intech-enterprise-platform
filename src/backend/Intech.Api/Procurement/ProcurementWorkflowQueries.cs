@@ -163,7 +163,14 @@ internal static class ProcurementWorkflowQueries
                 .Select(row => row.BuyerId).ToArrayAsync(ct);
             var names = await core.Users.Where(row => row.Id == authorId || buyerIds.Contains(row.Id))
                 .ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
+            var mayRevise = state is "draft" or "rejected" && revision.LegacyState is null
+                && await access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalWrite, ct))
+                    .AnyAsync(row => row.Id == id, ct);
+            var mayAssign = state == "approved" && revision.LegacyState is null
+                && await access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalAssign, ct))
+                    .AnyAsync(row => row.Id == id, ct);
             return Results.Ok(new { revision, lines, state,
+                mayRevise, mayAssign,
                 requester = attribution?.RequestedByName ?? (authorId.HasValue ? names.GetValueOrDefault(authorId.Value) : null),
                 buyers = buyerIds.Select(buyer => names.GetValueOrDefault(buyer)).OfType<string>(),
                 rounds = rounds.Select(row => new { row.Id, row.SubmittedAt, row.ClosedAt, row.Version,

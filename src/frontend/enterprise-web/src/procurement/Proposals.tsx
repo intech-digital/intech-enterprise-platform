@@ -2,10 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useIsMutating } from '@tanstack/react-query';
 import { useBlocker, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
+import { canCreateProposal, permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
 import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
+import { ProjectPickerDialog } from './scope';
 import { Quotations, Tracking } from './Fulfillment';
 import { Documents, SignatureEvidence } from './Documents';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
@@ -19,7 +20,7 @@ export interface ProposalLine { id: string; materialId: string; code: string | n
 export interface ProposalDetail {
   revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
     engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null };
-  lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[];
+  lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[]; mayRevise?: boolean; mayAssign?: boolean;
   rounds: { id: string; submittedAt: string; closedAt: string | null; version: number;
     steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[];
 }
@@ -49,8 +50,8 @@ export function ProposalContactFacts({ engineerName, engineerPhone, deliveryAddr
 
 export default function Proposals() {
   const [params] = useSearchParams();
-  const { projects } = useProcurementContext();
-  const view = params.get('view') ?? (projects.some(row => permits(row, 'proposal.write')) ? 'mine' : 'control');
+  const { availableProjects } = useProcurementContext();
+  const view = params.get('view') ?? (availableProjects.some(canCreateProposal) ? 'mine' : 'control');
   return <ProposalRegister key={view} view={view}/>;
 }
 
@@ -59,11 +60,8 @@ const worklistStates: Record<string, string> = {
   late: 'Trễ hạn giao', rejected: 'Bị trả lại, cần sửa', pending: 'Đang trình ký', risk: 'Nguy cơ chậm', active: 'Đang mua hoặc chờ phân công',
 };
 
-const canCreateProposal = (project: Project | undefined) => project?.grants.some(grant =>
-  grant.key === 'proposal.write' && (grant.reach === 'Project' || grant.reach === 'Owner')) === true;
-
 function ProposalRegister({ view }: { view: string }) {
-  const { project, projects, company, unit, projectType } = useProcurementContext();
+  const { project, projects, availableProjects, recentProjects, chooseProject, company, unit, projectType } = useProcurementContext();
   const [params, setParams] = useSearchParams();
   const stock = (useLocation().state as { stock?: StockDraft } | null)?.stock;
   const initial = view === 'mine' && stock && project?.id === stock.projectId && permits(project, 'proposal.write', true) ? stock : undefined;
@@ -73,6 +71,7 @@ function ProposalRegister({ view }: { view: string }) {
   const [mine, setMine] = useState(false);
   const [worklistState, setWorklistState] = useState('');
   const [open, setOpen] = useState('');
+  const [projectPicker, showProjectPicker] = useState(false);
   const [selected, selectProposal] = useState<{ id: string; projectId: string; title: string; revision?: string }>();
   const [revoked, showRevoked] = useState(false);
   const title = view === 'quotes' ? 'So sánh nhà cung cấp' : view === 'control' ? 'Kiểm soát đề xuất MH'
@@ -88,6 +87,7 @@ function ProposalRegister({ view }: { view: string }) {
   const name = new Map(projects.map(item => [item.id, item.name]));
   const [stockDismissed, dismissStock] = useState(false);
   const canDraft = view === 'mine' && canCreateProposal(project);
+  const draftProjects = availableProjects.filter(canCreateProposal);
   const canImport = view === 'mine' && permits(project, 'proposal.write', true);
   const draft = canDraft && (params.get('draft') === '1' || Boolean(initial && !stockDismissed));
   function showDraft(show: boolean) {
@@ -102,17 +102,31 @@ function ProposalRegister({ view }: { view: string }) {
     if (draft) showDraft(false);
     selectProposal({ id: result.id, projectId: project.id, title: 'Đề xuất mới', revision: result.relatedId ?? undefined });
   }
+  function startDraft() {
+    if (canDraft) showDraft(true);
+    else if (draftProjects.length === 1) chooseProject(draftProjects[0].id, { draft: '1' });
+    else showProjectPicker(true);
+  }
+  const picker = projectPicker && <ProjectPickerDialog title="Chọn dự án lập đề xuất" projects={draftProjects} selected={project?.id}
+    recent={recentProjects} close={() => showProjectPicker(false)} choose={id => {
+      showProjectPicker(false);
+      if (id !== project?.id) chooseProject(id, { draft: '1' });
+      else showDraft(true);
+    }}/>;
 
   const tab = view === 'quotes' ? 'quote' : 'overview';
   const active = selected && projects.some(item => item.id === selected.projectId) && (!project || project.id === selected.projectId) ? selected : undefined;
   if (project && draft) return <Stack gap={2}>
-    <PageHeader title="Lập đề xuất vật tư">{project.name}</PageHeader>
+    <PageHeader title="Lập đề xuất vật tư" actions={draftProjects.length > 1 &&
+      <Button variant="outlined" onClick={() => showProjectPicker(true)}>Đổi dự án lập đề xuất</Button>}>{project.name}</PageHeader>
     <ProposalDraft key={project.id} project={project} stock={stockDismissed ? undefined : initial} done={toDetail} cancel={() => showDraft(false)}/>
+    {picker}
   </Stack>;
-  return <Stack gap={2}><PageHeader title={title} actions={canDraft && <>
-    <Button variant="contained" onClick={() => showDraft(true)}>Lập đề xuất</Button>
+  return <Stack gap={2}><PageHeader title={title} actions={view === 'mine' && draftProjects.length > 0 && <>
+    <Button variant="contained" startIcon={<span aria-hidden="true">+</span>} onClick={startDraft}>Lập đề xuất</Button>
     {canImport && <Button variant="outlined" onClick={() => setOpen(open === 'xlsx' ? '' : 'xlsx')}>Nhập XLSX</Button>}
-  </>}>{project?.name ?? (view === 'mine' ? 'Chọn dự án để lập đề xuất.' : undefined)}</PageHeader>
+  </>}>{project?.name}</PageHeader>
+    {picker}
     <DetailDrawer open={Boolean(project && open === 'xlsx' && canImport)} close={() => setOpen('')} wide title="Nhập lệnh đề xuất" subtitle={project?.name}>
       {project && open === 'xlsx' && canImport && <WorkbookForm key={project.id} id={project.id} kind="proposal" done={toDetail}/>}
     </DetailDrawer>
@@ -145,7 +159,8 @@ function ProposalRegister({ view }: { view: string }) {
             const [label, color] = timelineStatuses[row.status];
             return [<DetailButton key="proposal" onClick={() => selectProposal({
               id: row.id, projectId: row.projectId, title: row.number ?? 'Đề xuất vật tư', revision: row.revisionId,
-            })}>{row.number ?? 'Đề xuất vật tư'}</DetailButton>, [row.projectCode, row.projectName].filter(Boolean).join(' · '), row.author,
+            })}><Box component="span" sx={{ whiteSpace: 'nowrap' }}>{row.number ?? 'Đề xuất vật tư'}</Box></DetailButton>,
+            [row.projectCode, row.projectName].filter(Boolean).join(' · '), row.author,
             [row.engineerName, row.engineerPhone].filter(Boolean).join(' · ') || '—',
             row.deliveryAddress || '—',
             row.buyers?.join(', ') || '—', date(row.businessDate),
@@ -170,13 +185,6 @@ function ProposalRegister({ view }: { view: string }) {
           date(row.businessDate), row.revision, row.revokedAt || row.legacyState ? <Status key="state" value={row.revokedAt ? 'revoked' : row.legacyState!}/> : '']}/>
         <Pagination count={register.data.count} offset={offset} change={setOffset}/></>}
     </Section>
-    {view === 'mine' && !project && projects.some(canCreateProposal) && <Section title="Lập đề xuất mới">
-      <Stack direction="row" gap={1} flexWrap="wrap">{projects.filter(canCreateProposal).map(row =>
-        <Button key={row.id} variant="outlined" onClick={() => {
-          const next = new URLSearchParams(params);
-          next.set('project', row.id); next.set('draft', '1'); setParams(next);
-        }}>{row.code} · {row.name}</Button>)}</Stack>
-    </Section>}
     <DetailDrawer open={Boolean(active)} close={() => selectProposal(undefined)} wide printable title={active?.title ?? 'Chi tiết đề xuất'}
       subtitle={active && name.get(active.projectId)}>
       {active && <ProposalDetailView key={active.id} id={active.id} initialTab={tab} initialRevision={active.revision} drawer/>}
@@ -308,11 +316,11 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
   const [reason, setReason] = useState('');
   const [showEdit, edit] = useState(false);
   const [action, setAction] = useState('revoke');
-  const writable = permits(project, 'proposal.write');
+  const writable = data.mayRevise === true;
   const lifecycle = permits(project, 'proposal.archive');
   const canDraft = writable && ['draft', 'rejected'].includes(data.state);
   const refs = { revisionId: data.revision.id, expectedVersion: data.revision.version };
-  if (!canDraft && !lifecycle && !(data.state === 'approved' && permits(project, 'proposal.assign'))) return null;
+  if (!canDraft && !lifecycle && !data.mayAssign) return null;
   return <Section title="Xử lý đề xuất">
     {canDraft && <>
       <Button sx={{ alignSelf: 'flex-start' }} onClick={() => edit(true)}>Sửa đề xuất</Button>
@@ -332,7 +340,7 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
           <FormControlLabel control={<Checkbox checked={over} onChange={e => setOver(e.target.checked)}/>} label="Xác nhận có dòng vượt định mức"/>
       </CommandForm>
     </>}
-    {data.state === 'approved' && permits(project, 'proposal.assign') && <CommandForm label="Phân công mua hàng" disabled={!buyer} inline
+    {data.mayAssign && <CommandForm label="Phân công mua hàng" disabled={!buyer} inline
       request={() => ({ path: '/proposals/' + id + '/buyers', method: 'PUT', body: { ...refs, buyers: [buyer] } })}>
       <Participant project={project.id} kind="buyer" proposalId={id} label="Người mua phụ trách" value={buyer} set={setBuyer}/>
     </CommandForm>}
@@ -380,7 +388,7 @@ export function ProposalDeliveryLines({ id, revision }: { id: string; revision: 
 function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
   id: string; initialTab?: string; initialRevision?: string; drawer?: boolean;
 }) {
-  const { workspace } = useProcurementContext();
+  const { workspace, chooseProject, projectId } = useProcurementContext();
   const [params, change] = useSearchParams();
   const [details, setDetails] = useState({ revision: initialRevision ?? '', tab: initialTab ?? 'overview' });
   const history = useProcurement<Page<{ id: string; revision: number; recordedAt: string }>>(id ? '/proposals/' + id + '/revisions' : null);
@@ -389,6 +397,10 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
   const detail = useProcurement<ProposalDetail>(revision ? '/proposals/' + id + '/revisions/' + revision : null);
   const data = detail.data;
   const project = workspace.projects.find(row => row.id === data?.revision.projectId);
+  const canonicalProjectId = project?.id;
+  useEffect(() => {
+    if (!drawer && canonicalProjectId && canonicalProjectId !== projectId) chooseProject(canonicalProjectId, {}, true);
+  }, [drawer, canonicalProjectId, chooseProject, projectId]);
   const chosenTab = drawer ? details.tab : params.get('tab');
   const canQuote = ['evaluation.read', 'evaluation.write'].some(p => permits(project, p));
   const canTrack = ['proposal.read', 'tracking.write', 'delivery.confirm', 'receipt.confirm'].some(p => permits(project, p));

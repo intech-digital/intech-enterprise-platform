@@ -98,6 +98,8 @@ export async function readProcurement<T>(path: string, signal: AbortSignal): Pro
 export const useWorkspace = () => useProcurement<Workspace>('/workspace');
 export const permits = (project: Project | undefined, action: string, projectOnly = false) =>
   Boolean(project?.grants.some(grant => grant.key === action && (!projectOnly || grant.reach === 'Project')));
+export const canCreateProposal = (project: Project | undefined) => project?.grants.some(grant =>
+  grant.key === 'proposal.write' && (grant.reach === 'Project' || grant.reach === 'Owner')) === true;
 
 export async function command(request: Request, key: string): Promise<Outcome> {
   return (await call(request.path, request.method ?? 'POST', request.body, key)).json() as Promise<Outcome>;

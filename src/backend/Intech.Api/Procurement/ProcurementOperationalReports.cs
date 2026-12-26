@@ -10,11 +10,20 @@ internal static partial class ProcurementOperationalReports
 {
     internal static void MapOperationalReports(this RouteGroupBuilder group)
     {
+        group.MapGet("/overview", ReadOverview);
         group.MapGet("/reports/dashboard", Read);
         group.MapGet("/reports/dashboard/proposals/export", Export);
         group.MapGet("/reports/construction/export", ExportConstruction);
         group.MapGet("/proposals/worklist", ReadWorklist);
     }
+
+    private static Task<IResult> ReadOverview(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
+        DateOnly? month, DateOnly? fromDate, DateOnly? toDate, Guid? buyerId, string? progress, int? offset,
+        HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, TimeProvider time,
+        CancellationToken ct) =>
+        ReadDashboard(projectId, companyId, unitId, projectType, month, fromDate, toDate, buyerId, progress,
+            offset, null, null, null, null, null, null, null, false, null, http, access, db, core, time, ct,
+            operationalOverview: true);
 
     private static Task<IResult> ReadWorklist(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
         string? state, bool? related, string? search, int? offset, HttpContext http, ProcurementAccess access,
@@ -43,14 +52,14 @@ internal static partial class ProcurementOperationalReports
         int? offset, int? limit, bool? timelineOnly, string? timelineStatus, string? timelineView, bool? construction, bool? documentControl,
         string? search, bool exportConstruction, Guid? urgentAuthorId, HttpContext http, ProcurementAccess access,
         ProcurementDbContext db, FoundationDbContext core, TimeProvider time, CancellationToken ct,
-        bool proposalWorklist = false, string? worklistState = null)
+        bool proposalWorklist = false, string? worklistState = null, bool operationalOverview = false)
     {
         if (fromDate > toDate || progress is not (null or "empty" or "done" or "late" or "risk" or "open")) return Results.BadRequest();
         if (timelineStatus is not (null or "OnTime" or "Risk" or "Late") || timelineView is not (null or "mine" or "open" or "open-mine" or "receive" or "done" or "all")
             || search?.Length > 120) return Results.BadRequest();
         if (worklistState is not (null or "late" or "rejected" or "pending" or "risk" or "active")) return Results.BadRequest();
         var proposalScope = await access.Scope(http.User, ProcurementAction.ProposalRead, ct);
-        var reportIds = proposalWorklist ? proposalScope.Select(scope => scope.ProjectId).Distinct().ToArray()
+        var reportIds = proposalWorklist || operationalOverview ? proposalScope.Select(scope => scope.ProjectId).Distinct().ToArray()
             : await access.ProjectIds(http.User, documentControl == true ? ProcurementAction.AttachmentRead : ProcurementAction.ReportRead, ct);
         if (exportConstruction)
             reportIds = reportIds.Intersect(await access.ProjectIds(http.User, ProcurementAction.ReportExport, ct)).ToArray();
@@ -185,7 +194,15 @@ internal static partial class ProcurementOperationalReports
         if (summary is null) return Limit();
         if (exportConstruction && summary.Construction is { } report)
             return ConstructionWorkbook(report, today, fromDate, toDate, urgentAuthorId);
-        return Results.Ok(new { asOf = today, workflow, fulfillment, available, count = filtered.Length, items, summary = summary.Dashboard });
+        var work = operationalOverview ? new
+        {
+            active = timelineOrders.Count(row => states[row.RevisionId].Status != "rejected"
+                && timelineRows[row.Id].Stage != TimelineStage.Complete),
+            assigned = orders.Count(row => assigned.Contains(row.Id) && row.Status != "done"),
+            rejected = proposals.Count(row => states[row.RevisionId].Status == "rejected"),
+            late = orders.Count(row => row.Overdue > 0)
+        } : null;
+        return Results.Ok(new { asOf = today, workflow, fulfillment, available, count = filtered.Length, items, summary = summary.Dashboard, work });
     }
 
     private static ReportOrder Progress(ProposalRow order, IEnumerable<TrackingLine> source, DateOnly today,

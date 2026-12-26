@@ -25,3 +25,21 @@ public sealed class LegacyEvaluationEvidence
     public DateOnly? DueOn { get; init; }
     public string SourceRevision { get; init; } = "";
 }
+
+public sealed class LegacyMaterialCatalogRow
+{
+    public long SourceRevision { get; init; }
+    public int Ordinal { get; init; }
+    public required string Code { get; init; }
+    public required string NormalizedCode { get; init; }
+    public string? Name { get; init; }
+    public string? Unit { get; init; }
+    public required string SourceRow { get; init; }
+}
+
+public sealed class LegacyNormCatalogMatch
+{
+    public Guid NormLineId { get; init; }
+    public long SourceRevision { get; init; }
+    public int CatalogOrdinal { get; init; }
+}

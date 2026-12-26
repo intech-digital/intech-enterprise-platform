@@ -6,6 +6,7 @@ import { permits, previewCode, ProcurementError, query, useProcurement, type Cho
 import { emptyLine, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, QuotationWorkbook, validMaterialLines, WorkbookForm, WorkbookTemplate, workbookSizeLimit, type EditLine } from './forms';
 import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, money, number, procLink, statusLabel } from './shared';
 import { useProcurementContext } from './Workspace';
+import { ProjectPickerDialog, RequiredProject } from './scope';
 import { projectTypes } from './scope';
 import Administration, { AccessMatrix } from './Administration';
 import { procurementPage, procurementScreens } from './navigation';
@@ -21,7 +22,8 @@ interface Norm { id: string; revision: number; previousRevisionId: string | null
 interface NormPricingLine { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice?: number | null }
 interface NormDetail {
   revision: { recordedAt: string | null };
-  lines: (NormPricingLine & { materialId: string | null; descriptionSnapshot?: string | null; amountSnapshot?: number | null })[];
+  lines: (NormPricingLine & { materialId: string | null; legacyCatalogCode?: string | null;
+    descriptionSnapshot?: string | null; amountSnapshot?: number | null })[];
   signedRounds?: string[];
   signedBy?: string[];
 }
@@ -244,6 +246,26 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
   </Stack>;
 }
 
+function LegacyCatalog({ project }: { project?: Project }) {
+  const [params] = useSearchParams();
+  const [search, find] = useState(params.get('code') ?? '');
+  const [offset, page] = useState(0);
+  const catalog = useProcurement<Page<{ ordinal: number; code: string; name: string | null; unit: string | null }> &
+    { allCodes: number }>('/legacy-material-catalog' + query({ projectId: project?.id, search, offset }));
+  return <Section title="Danh mục vật tư Legacy">
+    <TextField size="small" type="search" label="Tìm mã hoặc tên vật tư Legacy" value={search}
+      slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => { find(event.target.value); page(0); }}/>
+    <Pending loading={catalog.isPending} error={catalog.error} retry={() => void catalog.refetch()}/>
+    {catalog.data && <>
+      <Typography variant="body2" color="text.secondary">{number(catalog.data.allCodes)} mã trong thư viện nguồn</Typography>
+      <Register sticky title="Mã vật tư nguồn" rows={catalog.data.items} rowKey={row => row.ordinal.toString()}
+        headings={['Mã vật tư', 'Nội dung', 'Đơn vị tính']}
+        render={row => [row.code, row.name || 'Chưa có tên', row.unit || 'Chưa có đơn vị']}/>
+      <Pagination count={catalog.data.count} offset={offset} change={page}/>
+    </>}
+  </Section>;
+}
+
 function Catalog({ project }: { project: Project }) {
   const path = '/projects/' + project.id;
   const [search, find] = useState('');
@@ -266,7 +288,8 @@ function Catalog({ project }: { project: Project }) {
   const policy = useProcurement<ConventionPolicy>(permits(project, 'catalog.read', true) ? path + '/configuration/code-conventions' : null);
   const detail = useProcurement<{ material: Choice & { version: number }; aliases: string[]; shared: boolean }>(selected ? path + '/materials/' + selected : null);
   const pairs = policy.data?.settings.pairs ?? [];
-  return <Section title="Thư viện mã hạng mục">
+  return <Stack gap={2}>{permits(project, 'catalog.read', true) && <LegacyCatalog project={project}/>}
+    <Section title="Thư viện mã hạng mục">
     {canRead && <><Stack direction={{ xs: 'column', md: 'row' }} gap={2} flexWrap="wrap">
       <TextField size="small" label="Tìm mã, tên hoặc mã thay thế" value={search} onChange={e => { find(e.target.value); page(0); }}/>
       {pairs.length > 0 && <Pick label="Lọc hạng mục" value={category} set={value => { setCategory(value); setType(''); page(0); }} all="Tất cả"
@@ -306,7 +329,7 @@ function Catalog({ project }: { project: Project }) {
         {detail.data.shared && <Typography variant="body2">Mã này được dùng ở nhiều dự án. Hồ sơ chỉ cho xem tại đây.</Typography>}
       </>}
     </DetailDrawer>
-  </Section>;
+  </Section></Stack>;
 }
 
 function MaterialName({ path, material }: { path: string; material: Choice & { version: number } }) {
@@ -582,12 +605,13 @@ interface NormRecord extends Norm {
 }
 function NormRegister() {
   const navigate = useNavigate();
-  const { project, projects, company, unit, projectType } = useProcurementContext();
+  const { project, projects, availableProjects, recentProjects, chooseProject, company, unit, projectType } = useProcurementContext();
   const [params] = useSearchParams();
   const [search, setSearch] = useState('');
   const [state, setState] = useState('');
   const [offset, page] = useState(0);
   const [detail, select] = useState<NormRecord>();
+  const [choosing, showProjects] = useState(false);
   const readable = (project ? [project] : projects).some(row => permits(row, 'norm.read', true));
   const register = useProcurement<Page<NormRecord> & { summary: { state: string; count: number }[] }>(readable
     ? '/norm-register' + query({ projectId: project?.id, companyId: company, unitId: unit, projectType, search, state, offset }) : null);
@@ -600,12 +624,18 @@ function NormRegister() {
     if (revision) next.set('revision', revision);
     return '/procurement/projects?' + next;
   };
-  const writers = (project ? [project] : projects).filter(row => permits(row, 'norm.write', true));
+  const writers = availableProjects.filter(row => permits(row, 'norm.write', true));
   const pricers = (project ? [project] : projects).filter(row => permits(row, 'norm.price', true));
-  return <Section title="Sổ hồ sơ định mức">
-    {writers.length > 0 && <Pick label="Lập đề xuất định mức cho dự án" value="" set={id => {
-      if (id) navigate(link(id));
-    }} choices={writers.map(row => choice(row.id, row.code + ' · ' + row.name))}/>}
+  const start = () => {
+    if (project && permits(project, 'norm.write', true)) chooseProject(project.id, { view: 'norm-request', edit: '1' });
+    else if (writers.length === 1) chooseProject(writers[0].id, { view: 'norm-request', edit: '1' });
+    else showProjects(true);
+  };
+  return <Stack gap={2}><PageHeader title="Đề xuất định mức" actions={writers.length > 0 &&
+    <Button variant="contained" onClick={start}>Lập đề xuất định mức</Button>}>{project?.name}</PageHeader>
+    {choosing && <ProjectPickerDialog title="Chọn dự án lập đề xuất định mức" projects={writers} recent={recentProjects}
+      close={() => showProjects(false)} choose={id => { showProjects(false); chooseProject(id, { view: 'norm-request', edit: '1' }); }}/>}
+    <Section title="Sổ hồ sơ định mức">
     {pricers.length > 0 && <Pick label="Mở trang áp giá của dự án" value="" set={id => {
       if (id) navigate(link(id) + '&pricing=1');
     }} choices={pricers.map(row => choice(row.id, row.code + ' · ' + row.name))}/>}
@@ -632,7 +662,7 @@ function NormRegister() {
         render={row => [row.materialCode, row.unitSnapshot, number(row.quantity), money(row.referencePrice)]}/>}
       {detail && rows.data?.signedRounds?.map(round => <SignatureEvidence key={round} project={detail.projectId} round={round}/>)}
     </DetailDrawer>
-  </Section>;
+  </Section></Stack>;
 }
 
 function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'norm' | 'norm-request' }) {
@@ -727,7 +757,11 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
       <Pending loading={Boolean(revision) && detail.isPending} error={detail.error}/>
       {detail.data && <Register sticky title="Dòng định mức" rows={matches} rowKey={row => row.id}
         headings={['Mã hàng', 'Nội dung', 'ĐVT', 'Định mức', ...(canSeePrice ? ['Đơn giá', 'Thành tiền'] : [])]}
-        render={row => [row.materialId ? row.materialCode : (row.materialCode || '—') + ' · Chưa liên kết danh mục',
+        render={row => [row.materialId ? row.materialCode : row.legacyCatalogCode
+          ? permits(project, 'catalog.read', true)
+            ? procLink('/procurement/projects' + query({ view: 'catalog', code: row.legacyCatalogCode, project: project.id }), row.legacyCatalogCode, true)
+            : row.legacyCatalogCode
+          : (row.materialCode || '—') + ' · Chưa liên kết danh mục',
           row.descriptionSnapshot, row.unitSnapshot, row.quantity == null ? '—' : normQuantity.format(row.quantity),
           ...(canSeePrice ? [money(row.referencePrice), money(row.amountSnapshot)] : [])]}/>}
     </Section>}
@@ -819,7 +853,7 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
 }
 
 export default function Projects() {
-  const { workspace, projects, project } = useProcurementContext();
+  const { workspace, projects, project, recentProjects, chooseProject } = useProcurementContext();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const screen = procurementPage(location.pathname, params);
@@ -839,7 +873,7 @@ export default function Projects() {
   }
   if (mode === 'access' && !project) return <Stack gap={2}><PageHeader title="Phân quyền dự án"/><AccessMatrix/></Stack>;
   if (mode === 'norm-request' && (!project || params.get('edit') !== '1'))
-    return <Stack gap={2}><PageHeader title="Đề xuất định mức">{project?.name}</PageHeader><NormRegister/></Stack>;
+    return <NormRegister/>;
   return <Stack gap={2}><PageHeader title={screen?.label ?? 'Dự án triển khai'}
     actions={!project && mode === 'detail' && workspace.creation.length > 0 &&
       <Button variant="contained" onClick={() => showCreate(true)}>Tạo dự án</Button>}>{project?.name}</PageHeader>
@@ -847,7 +881,12 @@ export default function Projects() {
       action={<Button color="inherit" onClick={() => select({ mode, id: createdProject.id })}>Xem dự án</Button>}>
       Đã tạo dự án {createdProject.code}.
     </Alert>}
-    {!project && <><Section title={mode === 'detail' ? 'Danh sách dự án' : 'Chọn dự án'}>
+    {!project && mode !== 'detail' && <RequiredProject projects={projects.filter(row => screen?.actions.some(action => permits(row, action)))}
+      recent={recentProjects} choose={chooseProject} description={mode === 'catalog'
+        ? 'Chọn dự án để mở danh mục đang sử dụng cho nghiệp vụ của dự án.'
+        : 'Chọn dự án để tải dữ liệu và các thao tác phù hợp với quyền của bạn.'}/>}
+    {!project && mode === 'catalog' && projects.some(row => permits(row, 'catalog.read', true)) && <LegacyCatalog/>}
+    {!project && <><Section title={mode === 'detail' ? 'Danh sách dự án' : 'Dự án trong phạm vi'}>
       <Register title="Dự án triển khai" headings={['Mã dự án', 'Tên dự án', 'Công ty', 'Đơn vị', ...(mode === 'detail' ? ['Định mức'] : [])]}
         rows={mode === 'detail' ? projects : projects.filter(row => screen?.actions.some(action => permits(row, action)))}
         rowKey={row => row.id} render={row => [row.code,

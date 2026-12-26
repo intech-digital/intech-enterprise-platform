@@ -42,6 +42,21 @@ public sealed class ProcurementDbContext(DbContextOptions<ProcurementDbContext> 
             table.Property(row => row.Steps).HasColumnType("jsonb");
             table.Property(row => row.SourceRevision).HasMaxLength(40);
         });
+        model.Entity<LegacyMaterialCatalogRow>(table =>
+        {
+            table.ToTable("legacy_material_catalog_rows");
+            table.HasKey(row => new { row.SourceRevision, row.Ordinal });
+            table.HasIndex(row => new { row.SourceRevision, row.NormalizedCode });
+            table.Property(row => row.SourceRow).HasColumnType("jsonb");
+        });
+        model.Entity<LegacyNormCatalogMatch>(table =>
+        {
+            table.ToTable("legacy_norm_catalog_matches");
+            table.HasKey(row => row.NormLineId);
+            table.HasOne<NormLine>().WithOne().HasForeignKey<LegacyNormCatalogMatch>(row => row.NormLineId).OnDelete(DeleteBehavior.Restrict);
+            table.HasOne<LegacyMaterialCatalogRow>().WithMany().HasForeignKey(row => new { row.SourceRevision, Ordinal = row.CatalogOrdinal })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)

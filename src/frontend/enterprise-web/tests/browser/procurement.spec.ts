@@ -25,6 +25,28 @@ async function pick(page: Page, label: string, name: string | RegExp) {
   await page.getByRole('option', { name }).first().click();
 }
 
+test('operational overview and proposal entry reuse the authorized project scope', async ({ page }) => {
+  await login(page, fixture.entryWriter);
+  await page.goto('/procurement');
+  await expect(page.getByRole('region', { name: 'Công việc cần theo dõi' })).toBeVisible();
+  await expect(page.getByText('Dự án · 1', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Lập đề xuất', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Lập đề xuất mới', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Lập đề xuất', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp('project=' + fixture.entryProjectId));
+  await expect(page.getByRole('heading', { name: 'Lập đề xuất vật tư', exact: true })).toBeVisible();
+  await page.getByLabel('Tên kỹ sư').fill('Kỹ sư đang nhập');
+  await page.getByRole('link', { name: 'Định mức dự án', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Đề xuất chưa lưu' })).toBeVisible();
+  await page.getByRole('button', { name: 'Tiếp tục nhập' }).click();
+  await expect(page.getByLabel('Tên kỹ sư')).toHaveValue('Kỹ sư đang nhập');
+  await page.getByRole('button', { name: 'Quay lại danh sách' }).click();
+  await page.getByRole('button', { name: 'Rời màn hình' }).click();
+  await page.goto('/procurement/projects?view=norm');
+  await expect(page.getByRole('heading', { name: 'Chọn dự án để tiếp tục' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Chọn dự án', exact: true })).toBeVisible();
+});
+
 test('material entry uses responsive editable columns and stages Excel before saving', async ({ page }, info) => {
   await login(page, fixture.entryWriter);
   const entryScope = '?project=' + fixture.entryProjectId;

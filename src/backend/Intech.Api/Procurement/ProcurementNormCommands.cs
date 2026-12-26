@@ -55,6 +55,11 @@ internal static class ProcurementNormCommands
             var prices = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
             var lines = await db.Set<NormLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
                 .Select(row => new { row.Id, row.MaterialId, row.MaterialCode, row.DescriptionSnapshot, row.UnitSnapshot, row.Quantity,
+                    LegacyCatalogCode = (from match in db.Set<LegacyNormCatalogMatch>()
+                                         join catalog in db.Set<LegacyMaterialCatalogRow>()
+                                             on new { match.SourceRevision, Ordinal = match.CatalogOrdinal } equals new { catalog.SourceRevision, catalog.Ordinal }
+                                         where match.NormLineId == row.Id
+                                         select catalog.Code).FirstOrDefault(),
                     ReferencePrice = prices ? row.ReferencePrice : null,
                     AmountSnapshot = prices ? row.AmountSnapshot ?? row.Quantity * row.ReferencePrice : null }).ToArrayAsync(ct);
             var canReadSignatures = (await access.ProjectIds(http.User, ProcurementAction.SignatureRead, ct)).Contains(id);

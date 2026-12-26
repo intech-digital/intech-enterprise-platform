@@ -511,6 +511,57 @@ namespace Intech.Procurement.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyMaterialCatalogRow", b =>
+                {
+                    b.Property<long>("SourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("text");
+
+                    b.Property<string>("NormalizedCode")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceRow")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Unit")
+                        .HasColumnType("text");
+
+                    b.HasKey("SourceRevision", "Ordinal");
+
+                    b.HasIndex("SourceRevision", "NormalizedCode");
+
+                    b.ToTable("legacy_material_catalog_rows", "procurement");
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyNormCatalogMatch", b =>
+                {
+                    b.Property<Guid>("NormLineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("CatalogOrdinal")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("SourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("NormLineId");
+
+                    b.HasIndex("SourceRevision", "CatalogOrdinal");
+
+                    b.ToTable("legacy_norm_catalog_matches", "procurement");
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.LegacyProposalAttribution", b =>
                 {
                     b.Property<Guid>("ProposalRevisionId")
@@ -2163,6 +2214,21 @@ namespace Intech.Procurement.Migrations
                     b.HasOne("Intech.Procurement.Domain.SourceRecord", null)
                         .WithMany()
                         .HasForeignKey("SourceRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.LegacyNormCatalogMatch", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.NormLine", null)
+                        .WithOne()
+                        .HasForeignKey("Intech.Procurement.Domain.LegacyNormCatalogMatch", "NormLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.Procurement.Domain.LegacyMaterialCatalogRow", null)
+                        .WithMany()
+                        .HasForeignKey("SourceRevision", "CatalogOrdinal")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
