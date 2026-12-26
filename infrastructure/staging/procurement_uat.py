@@ -64,7 +64,7 @@ def project_state(rows):
     existing = [row for row in rows if row['project'] == 'intech-staging']
     require(len(existing) == 7 and all(row['instance'] == state['instance'] and row['health'] == 'healthy' for row in existing))
     require(sum(row['limits']['nanoCpus'] for row in existing) + 300_000_000 <= BUDGET['cpu'] * 10**9)
-    require(sum(row['limits']['memory'] for row in existing) + 832 * 1024**2 <= BUDGET['memoryGiB'] * 1024**3)
+    require(sum(row['limits']['memory'] for row in existing) + 1216 * 1024**2 <= BUDGET['memoryGiB'] * 1024**3)
     available = int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:')))
     disk = os.statvfs(STAGING)
     require(available >= 4 * 1024**2 and disk.f_bavail * disk.f_frsize >= 8 * 1024**3)
@@ -358,9 +358,10 @@ def api_smoke(revision):
                                                          else 'Password=' + password if value.startswith('Password=') else value for value in pg)
         config_name = 'api-smoke-' + secrets.token_hex(8) + '.json'
         write(UAT / 'private' / config_name, json.dumps(config), 0o400, 1654)
-        api_id = docker('run', '--rm', '-d', '--name', PROJECT + '-api-proof', '--network-alias', 'intech-uat-api',
-                        *bounds, '--cpus', '0.15', '--memory', '384m', '--tmpfs', '/var/intech/keys:rw,noexec,nosuid,size=16m,uid=1654,gid=1654,mode=0700',
+        api_id = docker('run', '-d', '--name', PROJECT + '-api-proof', '--network-alias', 'intech-uat-api',
+                        *bounds, '--cpus', '0.15', '--memory', '768m', '--tmpfs', '/var/intech/keys:rw,noexec,nosuid,size=16m,uid=1654,gid=1654,mode=0700',
                         '--env', 'DOTNET_ENVIRONMENT=Staging', '--env', 'ASPNETCORE_ENVIRONMENT=Staging',
+                        '--env', 'DOTNET_gcServer=0',
                         '--env', 'INTECH_HEALTH_HOST=intech-erp-staging.pages.dev',
                         *bind(config_name, '/run/secrets/config.json'), *bind('ca.crt', '/run/secrets/project-ca.crt'),
                         *bind('protection.pfx', '/run/secrets/protection.pfx'), api).decode().strip()
@@ -376,6 +377,15 @@ def api_smoke(revision):
                 break
             running = docker('inspect', '--format', '{{.State.Running}}', api_id).decode().strip()
             if running != 'true':
+                output = docker('logs', '--tail', '25', api_id).decode(errors='replace')
+                outcome = docker('inspect', '--format', '{{.State.ExitCode}} {{.State.OOMKilled}}', api_id).decode().strip()
+                failure = re.search(r'Unhandled exception\. ([A-Za-z0-9_.]+):', output)
+                print(json.dumps({'apiExit': outcome, 'errorType': failure.group(1) if failure else None}))
+                for marker in ('Deployment security configuration is incomplete or unsafe', 'Procurement access requires a verified target',
+                               'Data Protection certificate unavailable', 'reporting', 'notification', 'UnauthorizedAccessException',
+                               'AddressInUseException', 'Permission denied', 'Read-only file system', 'Failed to create CoreCLR'):
+                    if marker.lower() in output.lower():
+                        print(json.dumps({'startupFailure': marker}))
                 raise RuntimeError('uat_api_stopped_during_startup')
             time.sleep(2)
         else:
@@ -387,10 +397,13 @@ def api_smoke(revision):
     finally:
         for container in (api_id, probe):
             if container is not None:
-                labels = docker('ps', '--no-trunc', '--filter', 'label=com.docker.compose.project=' + PROJECT,
+                labels = docker('ps', '-a', '--no-trunc', '--filter', 'label=com.docker.compose.project=' + PROJECT,
                                 '--filter', 'label=com.intech.instance=' + instance, '--format', '{{.ID}}').decode().splitlines()
                 if container in labels:
-                    docker('stop', '--time', '3', container)
+                    if docker('inspect', '--format', '{{.State.Running}}', container).decode().strip() == 'true':
+                        docker('stop', '--time', '3', container)
+                    if container == api_id:
+                        docker('rm', container)
 
 
 def main():

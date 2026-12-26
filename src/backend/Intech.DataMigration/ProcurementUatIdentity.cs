@@ -91,7 +91,8 @@ internal static class ProcurementUatIdentity
                 db.Add(new ProcurementEnrollment { UserId = row.Id, ProcurementOnly = true, GrantedBy = Operator, GrantedAt = snapshot.ExportedAt });
                 foreach (var (_, project, _) in row.Access)
                 foreach (var action in new[] { ProcurementAction.ProjectRead, ProcurementAction.ProposalRead, ProcurementAction.NormRead, ProcurementAction.CatalogRead })
-                    db.Add(new ProcurementProjectGrant { UserId = row.Id, ProjectId = project.Id, CompanyId = project.CompanyId, BusinessUnitId = project.BusinessUnitId,
+                    db.Add(new ProcurementProjectGrant { Id = SnapshotValidator.StableId($"procurement-uat/grant/{row.Id:N}/{project.Id:N}/{action}"),
+                        UserId = row.Id, ProjectId = project.Id, CompanyId = project.CompanyId, BusinessUnitId = project.BusinessUnitId,
                         Action = action, Reach = ProcurementReach.Project, GrantedBy = Operator, GrantedAt = snapshot.ExportedAt });
             }
             await core.SaveChangesAsync(ct);
