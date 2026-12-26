@@ -41,6 +41,8 @@ Luồng `--procurement-uat-identity-package` và `--procurement-uat-identity-imp
 
 Operator `infrastructure/staging/integrated_procurement.py` thực hiện sao lưu mã hóa, chạy thử trên database phục hồi, xác minh dữ liệu ERP cũ bằng fingerprint, rồi triển khai khi kết quả khớp. Deployment timer giữ nguyên quyền đối với Production. Tác vụ bỏ chọn đích Staging trong cấu hình timer trong thời gian dùng image local của release thủ công. Phiên bản đang chạy được lưu trong receipt của release. Rollback tự động giữ lại dữ liệu nhập để đối soát và khóa tài khoản nhập trước khi phục hồi bản API cũ.
 
+Operator lưu Compose override cùng receipt trong thư mục release riêng trên máy chủ. Khi phải tái tạo API hoặc web trong thời gian release thủ công, dùng đúng override đó. Lệnh `rollback <release-id>` kiểm tra các image hiện hành khớp receipt, phục hồi cấu hình và image trước đó, rồi trả lại trạng thái nhận deploy tự động của Staging. Migrations có tính bổ sung được giữ để tránh ghi đè giao dịch sau thời điểm backup.
+
 ## Gate chuyển Production
 
 - Chốt mapping danh tính, tổ chức, dữ liệu nghiệp vụ và từng ngoại lệ. Dữ liệu có lịch sử duyệt, tệp, chữ ký hoặc khoản thanh toán cần kết quả theo bản ghi, không chỉ đối chiếu tổng.

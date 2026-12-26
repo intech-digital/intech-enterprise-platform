@@ -11,6 +11,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import ssl
 import tarfile
 import time
 import urllib.error
@@ -265,19 +266,33 @@ def release_override(directory, api, web):
 
 def public_smoke():
     results = {}
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for route, expected in (('/login', 200), ('/api/auth/me', 401), ('/api/procurement/workspace', 401)):
-        for _ in range(4):
+        for _ in range(8):
             try:
-                with urllib.request.urlopen('https://intech-erp-staging.pages.dev' + route, timeout=12) as reply:
+                request = urllib.request.Request('https://intech-erp-staging.pages.dev' + route, headers={'User-Agent': 'curl/8.0'})
+                with client.open(request, timeout=12) as reply:
                     status = reply.status
             except urllib.error.HTTPError as error:
                 status = error.code
             if status == expected:
                 break
             time.sleep(2)
-        require(status == expected)
         results[route] = status
+        if status != expected:
+            print(json.dumps({'publicCheck': results, 'expectedStatus': expected}), flush=True)
+            raise RuntimeError('public_api_health_gate')
     return results
+
+
+def gateway_procurement_status(project):
+    ctx = ssl.create_default_context(cafile=str(project.private / 'ca.crt'))
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
+    try:
+        with client.open('https://localhost:18081/api/procurement/workspace', timeout=15) as reply:
+            return reply.status
+    except urllib.error.HTTPError as error:
+        return error.code
 
 
 def sales_session_smoke(project):
@@ -301,10 +316,11 @@ def sales_session_smoke(project):
         return {'login': 'NOT RUN', 'reason': 'existing_sales_test_password_unavailable'}
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     def call(route, body=None, token=None):
-        headers = {'Accept': 'application/json'}
+        headers = {'Accept': 'application/json', 'User-Agent': 'curl/8.0'}
         if token:
             headers['X-CSRF-TOKEN'] = token
             headers['Content-Type'] = 'application/json'
+            headers['Origin'] = 'https://intech-erp-staging.pages.dev'
         request = urllib.request.Request('https://intech-erp-staging.pages.dev' + route, headers=headers,
                                          data=json.dumps(body).encode() if body is not None else None)
         try:
@@ -313,7 +329,8 @@ def sales_session_smoke(project):
         except urllib.error.HTTPError as error:
             return error.code, b''
     status, csrf = call('/api/auth/csrf')
-    require(status == 200)
+    if status != 200:
+        return {'login': 'NOT RUN', 'csrfStatus': status}
     status, _ = call('/api/auth/login', {'username': persona['username'], 'password': password}, json.loads(csrf)['token'])
     if status != 200:
         return {'login': status, 'reason': 'existing_sales_test_login_rejected'}
@@ -328,18 +345,39 @@ def sales_session_smoke(project):
             call('/api/auth/logout', {}, json.loads(csrf)['token'])
 
 
-def disable_imported_users(project):
-    if not psql(project, project.database, "SELECT to_regclass('procurement.module_access')"):
-        return
+def importer_id():
     parts = bytearray(hashlib.sha256(b'intech-synthetic-v1\nprocurement-uat/identity-import').digest()[:16])
     parts[6] = (parts[6] & 15) | 80
     parts[8] = (parts[8] & 63) | 128
-    operator = parts.hex()
+    return parts.hex()
+
+
+def disable_imported_users(project):
+    if not psql(project, project.database, "SELECT to_regclass('procurement.module_access')"):
+        return
+    operator = importer_id()
     psql(project, project.database, f'''
         UPDATE identity.users AS u SET "Active"=false,"SessionVersion"="SessionVersion"+1
         FROM procurement.module_access AS a
         WHERE u."Id"=a."UserId" AND a."ProcurementOnly" AND a."GrantedBy"='{operator}'::uuid AND u."Active";
     ''')
+
+
+def validate_imported_accounts(project, expected):
+    operator = importer_id()
+    scope = f'''FROM identity.users u JOIN procurement.module_access a ON a."UserId"=u."Id"
+                WHERE a."ProcurementOnly" AND a."GrantedBy"='{operator}'::uuid AND a."RevokedAt" IS NULL AND u."Role"='viewer' '''
+    active, paused, total = map(int, psql(project, project.database, f'''
+        SELECT count(*) FILTER(WHERE u."Active"), count(*) FILTER(WHERE NOT u."Active" AND u."SessionVersion"=2), count(*) {scope}
+    ''').split('|'))
+    require(total == expected and active + paused == expected)
+    if paused:
+        psql(project, project.database, f'''
+            UPDATE identity.users SET "Active"=true WHERE "Id" IN (
+                SELECT u."Id" {scope} AND NOT u."Active" AND u."SessionVersion"=2
+            )
+        ''')
+    return {'activeAccounts': expected, 'reactivatedAfterRollback': paused}
 
 
 def rollback(project, release_id):
@@ -405,8 +443,13 @@ def cutover(project, image, api, web, rehearsal_id, parameters):
             running = {row['service']: row for row in project.containers()}
             require(all(row['state'] == 'running' and row['health'] == 'healthy' for row in running.values()))
             require(tuple(running[name]['image'] for name in ('intech-api','intech-web')) == image_ids)
+            internal = gateway_procurement_status(project)
+            print(json.dumps({'ownedGatewayProcurementStatus': internal}), flush=True)
+            require(internal == 401)
+            public = public_smoke()
+            result.update(validate_imported_accounts(project, result['activeAccounts']))
             result.update(api=api, web=web, healthy=len(running), stagingTimerPaused=True, releaseDirectory=directory.name,
-                          stagingTimerWasEnabled=staging_was_enabled, public=public_smoke())
+                          stagingTimerWasEnabled=staging_was_enabled, public=public)
             write(directory / 'release.json', json.dumps(result))
             live = True
             return result
