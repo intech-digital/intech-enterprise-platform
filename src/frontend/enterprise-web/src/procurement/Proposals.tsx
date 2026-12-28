@@ -3,7 +3,7 @@ import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chec
 import { useIsMutating } from '@tanstack/react-query';
 import { useBlocker, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { canCreateProposal, permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
-import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
+import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, useEvidence, useParticipants, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
 import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 import { ProjectPickerDialog } from './scope';
@@ -22,7 +22,8 @@ export interface ProposalDetail {
   revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
     engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null };
   lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[]; mayRevise?: boolean; mayAssign?: boolean;
-  buyerAssignments?: Choice[]; mayEvaluate?: boolean; mayReadEvaluation?: boolean; mayTrack?: boolean; mayDeliver?: boolean;
+  buyerAssignments?: Choice[]; mayEvaluate?: boolean; mayDraftEvaluation?: boolean; mayReadEvaluation?: boolean; mayReadPrice?: boolean;
+  mayTrack?: boolean; mayDeliver?: boolean;
   mayUpdateDocuments?: boolean; mayReadDocuments?: boolean; mayLifecycle?: boolean; mayWithdraw?: boolean; businessDate?: string; hasNorm?: boolean;
   control?: { id: string; mayQuote: boolean; quoteBlock?: string | null; mayTrack: boolean; hasSelection: boolean; evaluationRevisionId: string | null;
     supplier: string | null; normPrice: number | null; unitPrice: number | null; quantity: number | null }[];
@@ -295,7 +296,8 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
         </Typography>
       </Section>
     </CommandForm>
-    <MaterialEntryFooter status={saving ? 'Đang lưu…' : dirty ? 'Có thay đổi chưa lưu' : 'Điền thông tin liên hệ và danh sách vật tư.'}>
+    <MaterialEntryFooter status={saving ? 'Đang lưu…' : !contactValid ? 'Điền tên kỹ sư, số điện thoại hợp lệ và địa chỉ giao hàng để lưu.'
+      : !valid ? 'Kiểm tra vật tư và số lượng trước khi lưu.' : dirty ? 'Có thay đổi chưa lưu' : 'Thông tin đề xuất đã đầy đủ.'}>
       <Button type="button" onClick={close} disabled={saving}>{existing ? 'Hủy' : 'Quay lại danh sách'}</Button>
       <Button variant="contained" type="submit" form={formId} disabled={!valid || saving}>{label}</Button>
     </MaterialEntryFooter>
@@ -325,6 +327,14 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
   const writable = data.mayRevise === true;
   const lifecycle = data.mayLifecycle === true;
   const canDraft = writable && ['draft', 'rejected', 'closed'].includes(data.state);
+  const controllers = useParticipants(project.id, 'controller', id, canDraft);
+  const leads = useParticipants(project.id, 'site-lead', id, canDraft);
+  const directors = useParticipants(project.id, 'director', id, canDraft);
+  const signatures = useEvidence(project.id, 'signature', canDraft);
+  const canSubmit = signatures.data?.some(asset => asset.id === signature)
+    && controllers.data?.some(person => person.id === controller) && leads.data?.some(person => person.id === lead)
+    && directors.data?.some(person => person.id === director) && new Set([controller, lead, director]).size === 3;
+  const emptySignerHint = 'Chưa có người duyệt khác đủ quyền trong dự án.';
   const withdrawal = data.mayWithdraw ? data.rounds.find(round => !round.closedAt) : undefined;
   const refs = { revisionId: data.revision.id, expectedVersion: data.revision.version };
   if (!canDraft && !lifecycle && !data.mayAssign && !withdrawal) return null;
@@ -334,14 +344,17 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
       <DetailDrawer open={showEdit} close={() => edit(false)} title="Sửa đề xuất" subtitle={data.revision.businessNumber ?? project.name} wide>
         {showEdit && <ProposalDraft project={project} proposal={id} existing={data} cancel={() => edit(false)} done={outcome => { edit(false); done(outcome); }}/>}
       </DetailDrawer>
-      <CommandForm label="Trình ký đề xuất" disabled={!signature || new Set([controller, lead, director].filter(Boolean)).size !== 3 || !data.lines.length
+      <CommandForm label="Trình ký đề xuất" disabled={!canSubmit || !data.lines.length
           || !data.revision.engineerName?.trim() || !isValidPhone(data.revision.engineerPhone ?? '') || !data.revision.deliveryAddress?.trim()}
           request={() => ({ path: '/proposals/' + id + '/submit', body: { ...refs, signers: [controller, lead, director], signatureId: signature, confirmOverNorm: over } })}
           onDone={done}>
           <FormGrid>
-            <Participant project={project.id} kind="controller" proposalId={id} label="Kiểm soát viên" value={controller} set={setController}/>
-            <Participant project={project.id} kind="site-lead" proposalId={id} label="Chỉ huy trưởng" value={lead} set={setLead}/>
-            <Participant project={project.id} kind="director" proposalId={id} label="Giám đốc" value={director} set={setDirector}/>
+            <Participant project={project.id} kind="controller" proposalId={id} label="Kiểm soát viên" value={controller} set={setController}
+              exclude={[lead, director]} emptyHint={emptySignerHint}/>
+            <Participant project={project.id} kind="site-lead" proposalId={id} label="Chỉ huy trưởng" value={lead} set={setLead}
+              exclude={[controller, director]} emptyHint={emptySignerHint}/>
+            <Participant project={project.id} kind="director" proposalId={id} label="Giám đốc" value={director} set={setDirector}
+              exclude={[controller, lead]} emptyHint={emptySignerHint}/>
           </FormGrid>
           <EvidenceField project={project.id} kind="signature" label="Chữ ký người trình" value={signature} set={setSignature}/>
           <FormControlLabel control={<Checkbox checked={over} onChange={e => setOver(e.target.checked)}/>} label="Xác nhận có dòng vượt định mức"/>
@@ -421,7 +434,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
     if (!drawer && canonicalProjectId && canonicalProjectId !== projectId) chooseProject(canonicalProjectId, {}, true);
   }, [drawer, canonicalProjectId, chooseProject, projectId]);
   const chosenTab = drawer ? details.tab : params.get('tab');
-  const canQuote = ['evaluation.read', 'evaluation.write'].some(p => permits(project, p));
+  const canQuote = data?.mayDraftEvaluation === true || ['evaluation.read', 'evaluation.write'].some(p => permits(project, p));
   const canTrack = ['proposal.read', 'tracking.write', 'delivery.confirm', 'receipt.confirm'].some(p => permits(project, p));
   const view = params.get('view');
   const control = !drawer && (view === 'control' || view === 'quotes');

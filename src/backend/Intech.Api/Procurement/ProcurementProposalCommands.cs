@@ -141,7 +141,9 @@ internal static partial class ProcurementProposalCommands
         var latest = await Latest(c, id, input.RevisionId);
         Require((await ProcurementRounds.Current(c, latest.Id, Workflow)).State is "draft" or "closed", "proposal_not_draft", 409);
         var roles = ProcurementApprovalAccess.ProposalSteps;
-        await ProcurementRounds.RequireSigners(c, proposal.ProjectId, input.Signers, roles.Select(step => step.Action).ToArray(), true);
+        var signers = input.Signers ?? [];
+        Require(!signers.Contains(c.UserId), "proposal_self_sign");
+        await ProcurementRounds.RequireSigners(c, proposal.ProjectId, signers, roles.Select(step => step.Action).ToArray(), true);
         await ProcurementRounds.VerifySignature(c, proposal.ProjectId, input.SignatureId);
         var items = await c.Db.Set<ProposalLine>().Where(row => row.RevisionId == latest.Id).OrderBy(row => row.Position).ToArrayAsync(c.Ct);
         Require(items.Length > 0 && items.All(row => row.MaterialId.HasValue && row.RequestedQuantity.HasValue), "invalid_proposal_lines");
@@ -160,7 +162,7 @@ internal static partial class ProcurementProposalCommands
             await AssignBusinessNumber(c, proposal);
         c.Db.Add(revision);
         AddLines(c, revision.Id, rows, catalog, norm);
-        var round = ProcurementRounds.Start(c, Workflow, revision.Id, input.Signers, [proposal.ProjectId], roles.Select(step => step.Label).ToArray());
+        var round = ProcurementRounds.Start(c, Workflow, revision.Id, signers, [proposal.ProjectId], roles.Select(step => step.Label).ToArray());
         round.SubmitterSignatureAssetId = input.SignatureId;
         return new(round.Id, revision.Id, c.Advance(proposal, input.ExpectedVersion), "pending");
     }
@@ -273,7 +275,7 @@ internal static partial class ProcurementProposalCommands
             c.Db.Add(new ProposalLine
             {
                 Id = Guid.NewGuid(), RevisionId = revisionId, Position = i, MaterialId = row.MaterialId, Description = material.Name,
-                UnitSnapshot = material.Unit, RequestedQuantity = Quantity(row.Quantity), RequiredOn = row.RequiredOn,
+                UnitSnapshot = material.UnitName, RequestedQuantity = Quantity(row.Quantity), RequiredOn = row.RequiredOn,
                 NormQuantity = values?.Planned, PriorQuantity = values?.Prior, VarianceReason = OptionalText(row.VarianceReason, 1200)
             });
         }
@@ -325,7 +327,7 @@ internal static partial class ProcurementProposalCommands
             var prior = committed.GetValueOrDefault(line.MaterialId) + pending.GetValueOrDefault(line.MaterialId) + inProposal;
             if (planned == 0 || line.Quantity > planned - prior + 0.000000001m)
             {
-                Text(line.VarianceReason, 1200);
+                Require(!string.IsNullOrWhiteSpace(line.VarianceReason), "proposal_variance_reason_required");
                 Require(planned == 0 || confirm, "confirm_over_norm");
             }
             result[i] = (planned, prior);

@@ -20,7 +20,11 @@ internal static class ProcurementQuotationRegisters
     private static async Task<IResult> Comparison(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
     {
         var visible = await Visible(db, http, access, ct);
-        var data = await ReadComparison(id, visible, db, ct);
+        var actor = ProcurementAccess.Subject(http.User)!.Value;
+        var draftScope = await ProcurementControl.DraftQuoteProposals(access, http.User, ct);
+        var ownDrafts = ProcurementControl.OwnQuoteDrafts(db, actor)
+            .Where(row => draftScope.Any(proposal => proposal.Id == row.ProposalId));
+        var data = await ReadComparison(id, visible.Union(ownDrafts), db, ct);
         if (data is null) return Results.NotFound();
         var legacy = await db.Set<LegacyEvaluationEvidence>().SingleOrDefaultAsync(row => row.EvaluationRevisionId == id, ct);
         var rounds = await db.Set<ApprovalRound>().Where(row => row.Workflow == ProcurementRounds.Evaluation && row.EvaluationRevisionId == id)
@@ -53,7 +57,6 @@ internal static class ProcurementQuotationRegisters
             .SingleOrDefaultAsync(ct);
         var legacyApproval = legacy is null ? null : new { legacy.SubmittedByName, legacy.SubmittedAt, legacy.ApprovedAt,
             Steps = JsonSerializer.Deserialize<JsonElement>(legacy.Steps) };
-        var actor = ProcurementAccess.Subject(http.User)!.Value;
         var writable = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationWrite, ct));
         var currentEvaluation = await (from row in db.Set<EvaluationRevision>()
                                        join root in writable on row.ProposalId equals root.Id
@@ -65,7 +68,11 @@ internal static class ProcurementQuotationRegisters
         var withdrawal = currentEvaluation != null && state == "pending" && current.Length == 1 && current[0].SubmittedBy == actor
             && !steps.Any(step => step.RoundId == current[0].Id && step.Outcome != null)
             ? new { roundId = current[0].Id, expectedVersion = current[0].Version } : null;
-        return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating, legacyApproval, mayContinue, withdrawal,
+        var lineIds = data.Lines.Select(row => row.ProposalLineId).Distinct().ToArray();
+        var completedLines = await ProcurementControl.ClosedQuoteLines(db).AnyAsync(row => lineIds.Contains(row), ct);
+        var mayEditOwnDraft = await ownDrafts.AnyAsync(row => row.Id == id, ct);
+        return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating,
+            legacyApproval, mayContinue, withdrawal, mayEditOwnDraft, completedLines,
             rounds = rounds.Select(round => new { round.Id, round.SubmittedAt, steps = steps.Where(step => step.RoundId == round.Id)
                 .Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
     }
@@ -116,7 +123,11 @@ internal static class ProcurementQuotationRegisters
                                 join line in db.Set<ProposalLine>() on price.ProposalLineId equals line.Id
                                 where ids.Contains(price.QuoteId) && line.RevisionId == target.ProposalRevisionId
                                 orderby line.Position, price.QuoteId
-                                select new ComparisonLine(price.QuoteId, price.ProposalLineId, line.Description, line.UnitSnapshot, price.Quantity,
+                                select new ComparisonLine(price.QuoteId, price.ProposalLineId, line.Description,
+                                    (from material in db.Set<Material>()
+                                     join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
+                                     where material.Id == line.MaterialId && unit.Code == line.UnitSnapshot
+                                     select unit.Name).FirstOrDefault() ?? line.UnitSnapshot, price.Quantity,
                                     price.UnitPrice, price.TaxRate, price.QuantityChangeReason)).ToArrayAsync(ct);
         var fees = await db.Set<QuoteFee>().Where(row => ids.Contains(row.QuoteId)).OrderBy(row => row.Position).ThenBy(row => row.QuoteId).ToArrayAsync(ct);
         return new(target, evalNumber, quotes, linePrices, fees);

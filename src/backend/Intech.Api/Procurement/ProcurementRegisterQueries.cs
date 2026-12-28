@@ -15,12 +15,17 @@ internal static class ProcurementRegisterQueries
         {
             var actor = ProcurementAccess.Subject(http.User)!.Value;
             var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
-            if (!await scoped.AnyAsync(row => row.Id == id, ct)) return Results.NotFound();
+            var canRead = await scoped.AnyAsync(row => row.Id == id, ct);
+            var draftScope = await ProcurementControl.DraftQuoteProposals(access, http.User, ct);
+            var canDraft = await draftScope.AnyAsync(row => row.Id == id, ct);
+            if (!canRead && !canDraft) return Results.NotFound();
+            var drafts = ProcurementControl.OwnQuoteDrafts(db, actor);
             var query = from evaluation in db.Set<Evaluation>()
                         join rev in db.Set<EvaluationRevision>() on evaluation.Id equals rev.EvaluationId
-                        where evaluation.ProposalId == id
+                        where evaluation.ProposalId == id && (canRead || drafts.Any(row => row.Id == rev.Id))
                             && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == evaluation.Id && next.Revision > rev.Revision)
-                        select new { evaluation.Id, evaluation.BusinessNumber, evaluation.Version, RevisionId = rev.Id, rev.Revision, rev.RecordedAt };
+                        select new { evaluation.Id, evaluation.BusinessNumber, evaluation.Version, RevisionId = rev.Id, rev.Revision, rev.RecordedAt,
+                            MayReadDraft = canDraft && drafts.Any(row => row.Id == rev.Id) };
             var count = await query.CountAsync(ct);
             var items = await query.OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id).Skip(Math.Max(0, offset ?? 0))
                 .Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +7,29 @@ namespace Intech.Api.Procurement;
 
 internal static class ProcurementControl
 {
+    internal const string CreateEvaluation = "evaluation.create";
+
+    internal static async Task<IQueryable<Proposal>> DraftQuoteProposals(ProcurementAccess access, ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var actor = ProcurementAccess.Subject(principal)!.Value;
+        var buying = access.Proposals(actor, await access.Scope(principal, ProcurementAction.EvaluationWrite, ct));
+        var readable = access.Proposals(actor, await access.Scope(principal, ProcurementAction.ProposalRead, ct));
+        var proposal = await access.Scope(principal, ProcurementAction.ProposalWrite, ct);
+        var assignment = await access.Scope(principal, ProcurementAction.ProposalAssign, ct);
+        return buying.Union(access.Proposals(actor, [.. proposal, .. assignment])
+            .Where(row => readable.Any(item => item.Id == row.Id)));
+    }
+
+    internal static IQueryable<EvaluationRevision> OwnQuoteDrafts(ProcurementDbContext db, Guid actor) =>
+        db.Set<EvaluationRevision>().Where(row => row.RecordedBy == actor
+            && db.Set<CommandReceipt>().Any(receipt => receipt.ActorId == actor && receipt.Action == CreateEvaluation
+                && receipt.TargetId == row.ProposalId && receipt.ResultId == row.EvaluationId)
+            && !db.Set<ApprovalRound>().Any(round => round.EvaluationRevisionId == row.Id));
+
+    internal static IQueryable<Guid> ClosedQuoteLines(ProcurementDbContext db) =>
+        db.Set<PurchaseTracking>().Where(row => row.LegacyCancelled || row.DeliveredOn != null).Select(row => row.ProposalLineId)
+            .Union(db.Set<ReceiptLine>().Select(row => row.ProposalLineId));
+
     internal sealed record Line(Guid Id, bool MayQuote, string? QuoteBlock, bool MayTrack, bool HasSelection,
         Guid? EvaluationRevisionId, string? Supplier, decimal? NormPrice, decimal? UnitPrice, decimal? Quantity);
 
@@ -50,9 +74,7 @@ internal static class ProcurementControl
                            from tracking in matches.DefaultIfEmpty()
                            where line.RevisionId == revisionId
                            select new { line.Id, line.MaterialId, line.RequestedQuantity,
-                               Cancelled = tracking != null && tracking.LegacyCancelled,
-                               Started = tracking != null && (tracking.OrderedOn != null || tracking.DeliveredOn != null)
-                                    || db.Set<ReceiptLine>().Any(row => row.ProposalLineId == line.Id) }).ToArrayAsync(ct);
+                               Cancelled = tracking != null && tracking.LegacyCancelled }).ToArrayAsync(ct);
         var normPrices = new Dictionary<Guid, decimal?>();
         if (maySeePrice)
         {
@@ -74,7 +96,7 @@ internal static class ProcurementControl
                 && (approved.Contains(row.Evaluation) || historicApproved.GetValueOrDefault(row.Evaluation) == row.Id)).Take(2).ToArray();
             var selected = candidates.Length == 1 ? candidates[0] : null;
             var financial = maySeePrice && selected?.Currency == "VND";
-            var quoteBlock = line.Cancelled ? "cancelled" : line.Started ? "started" : byLine[line.Id].Any() ? "compared"
+            var quoteBlock = line.Cancelled ? "cancelled" : byLine[line.Id].Any() ? "compared"
                 : !line.MaterialId.HasValue || line.RequestedQuantity is not > 0 ? "invalid_material" : null;
             return new Line(line.Id,
                 mayQuote && quoteBlock is null, mayQuote ? quoteBlock : null,

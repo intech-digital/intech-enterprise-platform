@@ -49,6 +49,12 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var signature = await scenario.File(signer.Id, "procurement-signature");
         var root = $"/proposals/{proposal.ProposalId}";
         var details = $"/api/procurement{root}/revisions/{proposal.RevisionId}";
+        var displayed = await write.GetFromJsonAsync<JsonElement>(details);
+        Assert.Equal("Synthetic", displayed.GetProperty("lines")[0].GetProperty("unitSnapshot").GetString());
+        await scenario.Grant(buyer, project, ProcurementAction.CatalogRead);
+        var catalog = await write.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/materials");
+        Assert.Equal("Synthetic", catalog.GetProperty("items")[0].GetProperty("unit").GetString());
+        Assert.Equal("EA", catalog.GetProperty("items")[0].GetProperty("unitCode").GetString());
         var signList = "/api/procurement/reports/signing-timeline?view=scope&inbox=true";
         var own = await read.GetFromJsonAsync<JsonElement>(signList);
         Assert.Equal(proposal.ProposalId, Assert.Single(own.GetProperty("items").EnumerateArray()).GetProperty("proposalId").GetGuid());
@@ -95,11 +101,17 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var project = scenario.Project;
         var buyer = await scenario.AddUser();
         var signer = await scenario.AddUser();
+        var coordinator = await scenario.AddUser();
+        var reader = await scenario.AddUser();
         await scenario.Grant(buyer, project, ProcurementAction.ProposalRead, ProcurementAction.EvaluationRead,
             ProcurementAction.EvaluationWrite, ProcurementAction.SupplierWrite, ProcurementAction.PriceRead, ProcurementAction.TrackingWrite);
         await scenario.Grant(signer, project, ProcurementAction.EvaluationApprove, ProcurementAction.EvaluationRead);
+        await scenario.Grant(coordinator, project, ProcurementAction.ProposalRead, ProcurementAction.ProposalAssign);
+        await scenario.Grant(reader, project, ProcurementAction.ProposalRead);
         using var write = await Session(scenario, buyer);
         using var review = await Session(scenario, signer);
+        using var draftWriter = await Session(scenario, coordinator);
+        using var readOnly = await Session(scenario, reader);
         var unit = new MaterialUnit { Id = Guid.NewGuid(), Code = "EA", Name = "Synthetic unit" };
         var material = new Material { Id = Guid.NewGuid(), Code = "QA-LEGACY", Name = "Synthetic material", UnitId = unit.Id };
         scenario.Db.AddRange(unit, material, new ProjectMaterial { ProjectId = project.Id, MaterialId = material.Id });
@@ -139,12 +151,28 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var control = (await write.GetFromJsonAsync<JsonElement>(controlPath)).GetProperty("control").EnumerateArray()
             .ToDictionary(row => row.GetProperty("id").GetGuid());
         Assert.True(control[unquoted.Id].GetProperty("mayQuote").GetBoolean());
-        Assert.Equal("started", control[delivered.Id].GetProperty("quoteBlock").GetString());
+        Assert.True(control[delivered.Id].GetProperty("mayQuote").GetBoolean());
         Assert.Equal("compared", control[eligible.Line].GetProperty("quoteBlock").GetString());
         object NewQuote(Guid lineId) => new { proposalRevisionId = eligible.ProposalRevision, options = new[] { new { supplierId = supplier,
             deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty",
             lines = new[] { new { proposalLineId = lineId, quantity = 2, unitPrice = 85m } } } } };
-        await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(delivered.Id), expected: HttpStatusCode.Conflict);
+        var draftInfo = await draftWriter.GetFromJsonAsync<JsonElement>(controlPath);
+        Assert.True(draftInfo.GetProperty("mayDraftEvaluation").GetBoolean());
+        Assert.False(draftInfo.GetProperty("mayEvaluate").GetBoolean());
+        await Execute(readOnly, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(delivered.Id), expected: HttpStatusCode.NotFound);
+        var supplierChoices = (await draftWriter.GetFromJsonAsync<JsonElement>($"/api/procurement{proposalPath}/evaluations/suppliers")).GetProperty("items");
+        Assert.False(supplierChoices[0].TryGetProperty("bankAccount", out _));
+        var retrospectiveDraft = await Execute(draftWriter, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(delivered.Id));
+        var draftPath = $"{proposalPath}/evaluations/{Id(retrospectiveDraft)}";
+        var ownList = await draftWriter.GetFromJsonAsync<JsonElement>($"/api/procurement{proposalPath}/evaluations");
+        Assert.Equal(Id(retrospectiveDraft), Assert.Single(ownList.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var ownDetails = await draftWriter.GetFromJsonAsync<JsonElement>($"/api/procurement/evaluation-revisions/{Related(retrospectiveDraft)}/comparison");
+        Assert.True(ownDetails.GetProperty("completedLines").GetBoolean());
+        Assert.False(ownDetails.GetProperty("quotes")[0].GetProperty("selected").GetBoolean());
+        var draftSubmit = new { revisionId = Related(retrospectiveDraft), expectedVersion = 0, signers = new[] { signer.Id } };
+        await Execute(draftWriter, HttpMethod.Post, draftPath + "/submit", draftSubmit, expected: HttpStatusCode.NotFound);
+        var refusedSubmit = await Execute(write, HttpMethod.Post, draftPath + "/submit", draftSubmit, expected: HttpStatusCode.Conflict);
+        Assert.Equal("completed_lines_draft_only", refusedSubmit.GetProperty("code").GetString());
         await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(eligible.Line), expected: HttpStatusCode.Conflict);
         var created = await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(unquoted.Id));
         var newPath = proposalPath + $"/evaluations/{Id(created)}";
@@ -258,7 +286,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var director = await scenario.AddUser();
         await scenario.Grant(writer, project, ProcurementAction.ProjectConfigure, ProcurementAction.CatalogMaintain,
             ProcurementAction.CatalogRead, ProcurementAction.NormWrite, ProcurementAction.NormRead, ProcurementAction.ProposalWrite,
-            ProcurementAction.ProposalRead, ProcurementAction.ProposalArchive, ProcurementAction.BusinessConfigWrite, ProcurementAction.ReportRead);
+            ProcurementAction.ProposalRead, ProcurementAction.ProposalArchive, ProcurementAction.BusinessConfigWrite, ProcurementAction.ReportRead,
+            ProcurementAction.ProposalSignDirector);
         await scenario.Grant(controller, project, ProcurementAction.NormApprove, ProcurementAction.ProposalSignController);
         await scenario.Grant(lead, project, ProcurementAction.ProposalSignSiteLead);
         await scenario.Grant(director, project, ProcurementAction.ProposalSignDirector);
@@ -309,7 +338,15 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
 
         var draftId = Related(created);
         var signers = new[] { controller.Id, lead.Id, director.Id };
+        var draftView = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/proposals/{id}/revisions/{draftId}");
+        Assert.Equal("Cái", draftView.GetProperty("lines")[0].GetProperty("unitSnapshot").GetString());
+        var directorChoices = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/participants?kind=director&proposalId={id}");
+        Assert.Equal(director.Id, Assert.Single(directorChoices.EnumerateArray()).GetProperty("id").GetGuid());
         var submittedDto = new { revisionId = draftId, expectedVersion = 0, signers, signatureId = writerSignature.Id, confirmOverNorm = true };
+        var selfSign = await Execute(browser, HttpMethod.Post, $"/proposals/{id}/submit",
+            new { revisionId = draftId, expectedVersion = 0, signers = new[] { controller.Id, lead.Id, writer.Id },
+                signatureId = writerSignature.Id, confirmOverNorm = true }, expected: HttpStatusCode.BadRequest);
+        Assert.Equal("proposal_self_sign", selfSign.GetProperty("code").GetString());
         await Execute(browser, HttpMethod.Post, $"/proposals/{id}/submit",
             new { revisionId = draftId, expectedVersion = 0, signers, signatureId = writerSignature.Id, confirmOverNorm = false }, expected: HttpStatusCode.BadRequest);
         var submitted = await Execute(browser, HttpMethod.Post, $"/proposals/{id}/submit", submittedDto);

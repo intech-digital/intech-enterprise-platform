@@ -88,6 +88,9 @@ export const procurementScreens = menu.flatMap(section => section.items.flatMap(
 export function screenAllowed(item: ProcurementScreen, workspace: Workspace, admin: boolean) {
   if (item.coreAdmin) return admin;
   if (item.id === 'lap-de-xuat') return workspace.projects.some(canCreateProposal);
+  if (item.id === 'ncc' && workspace.projects.some(project =>
+    project.grants.some(grant => grant.key === 'proposal.read')
+      && project.grants.some(grant => grant.key === 'proposal.write' || grant.key === 'proposal.assign'))) return true;
   return !item.actions.length || Boolean(item.creation && workspace.creation.length)
     || workspace.projects.some(project => project.grants.some(grant => item.actions.includes(grant.key)));
 }

@@ -47,7 +47,7 @@ Tài khoản Mua hàng Legacy đã nhập có thể giữ mật khẩu cũ trên
 
 ## Tiếp tục xử lý bảng so sánh Legacy
 
-Bộ phận Mua hàng có thể lập bảng so sánh mới cho dòng vật tư thuộc đề xuất Legacy đã duyệt còn hiệu lực. Dòng cần có liên kết vật tư và số lượng hợp lệ, chưa hủy, chưa nằm trong bảng giá khác và chưa đặt, giao hoặc nhận hàng. Bảng mới sử dụng vòng ký ERP và vẫn liên kết đến phiên bản đề xuất gốc.
+Người có quyền lập bảng so sánh, lập đề xuất hoặc phân công mua hàng theo phạm vi được cấp có thể tạo nháp bảng so sánh cho đề xuất Legacy đã duyệt còn hiệu lực. Dòng cần có liên kết vật tư và số lượng hợp lệ, chưa hủy và chưa nằm trong bảng giá khác. Với dòng đã giao hoặc đã nhận, bản nháp dùng để đối chiếu và chưa được chốt NCC hay trình ký. Các bảng đủ điều kiện trình ký dùng quy trình ERP và liên kết đến phiên bản đề xuất gốc.
 
 Bản ghi Legacy được giữ để xem lịch sử. Người trình đã ghép với tài khoản ERP và có quyền sửa bảng giá có thể tạo phiên bản ERP từ bảng Legacy bị trả lại hoặc đang chờ ký mà chưa có quyết định. Đề xuất phải đã duyệt và còn hiệu lực. Bảng cần có NCC được chọn đã ghép và các dòng vật tư khớp cùng phiên bản đề xuất, chưa có giao dịch hoặc bảng giá khác trùng dòng. Phiên bản ERP giữ tập dòng đã đối soát, yêu cầu trình ký mới và ghi quyết định theo quyền ký hiện hành.
 

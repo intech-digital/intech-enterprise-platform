@@ -18,7 +18,6 @@ const fields: Record<string, string> = {
   quoteStamped: 'Báo giá có dấu', invoiceReceived: 'Hóa đơn', handover: 'Biên bản bàn giao',
 };
 const quoteBlocks: Record<string, string> = {
-  started: 'Đã đặt, đã giao hoặc đã nhận',
   compared: 'Đã có trong bảng so sánh',
   cancelled: 'Dòng đã hủy',
   invalid_material: 'Thiếu liên kết vật tư hoặc số lượng',
@@ -71,9 +70,9 @@ export default function ProposalControl({ id, data, project, current, createQuot
   const bulkFields = Object.keys(fields).filter(field => checked.length > 0 && checked.every(row => row.allowed.includes(field)));
   const eligible = rows.filter(row => current && row.control?.mayQuote);
   const unavailable = !current ? 'Đang xem phiên bản cũ.' : data.state !== 'approved' ? 'Đề xuất cần được duyệt trước khi lập bảng so sánh.'
-    : !data.mayEvaluate ? 'Bạn chưa có quyền lập bảng so sánh cho đề xuất này.'
-    : !eligible.length ? rows.length > 0 && rows.every(row => row.control?.quoteBlock === 'started')
-      ? 'Các dòng đã đặt, đã giao hoặc đã nhận.' : 'Các dòng đã xử lý, đã có bảng so sánh hoặc cần đối soát vật tư.'
+    : !data.mayDraftEvaluation ? 'Bạn chưa có quyền lập bảng so sánh cho đề xuất này.'
+    : !eligible.length ? rows.length > 0 && rows.every(row => row.control?.quoteBlock === 'compared')
+      ? 'Tất cả các dòng đã có trong bảng so sánh.' : 'Các dòng đã có bảng so sánh, đã hủy hoặc cần đối soát vật tư.'
       : null;
   const selectionBlocked = checked.some(row => !row.control?.mayQuote);
   const hasAssessment = rows.some(row => row.control?.supplier || row.control?.unitPrice != null);

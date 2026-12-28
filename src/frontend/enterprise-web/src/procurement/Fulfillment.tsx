@@ -8,7 +8,7 @@ import { DecimalField, CommandForm, DetailDrawer, ExportButton, FormGrid, Pendin
 import type { ProposalDetail, ProposalLine } from './Proposals';
 import { ProposalContactFacts } from './Proposals';
 
-interface Evaluation { id: string; businessNumber: string | null; revisionId: string; revision: number; version: number }
+interface Evaluation { id: string; businessNumber: string | null; revisionId: string; revision: number; version: number; mayReadDraft?: boolean }
 interface QuoteCell { quoteId: string; proposalLineId: string; description: string; unitPrice: number | null; taxRate: number | null; quantity: number; quantityChangeReason: string | null }
 interface QuoteOption { id: string; supplierId: string | null; supplierSnapshot: string; selected: boolean; subtotal: number; tax: number; total: number;
   shipping: number | null; shippingTaxRate: number | null; termsSnapshot: string | null }
@@ -16,6 +16,7 @@ interface Fee { id?: string; quoteId?: string; description: string; unit: string
 type FeeInput = Omit<Fee, 'quantity' | 'unitPrice' | 'taxRate'> & { quantity: string; unitPrice: string; taxRate: string };
 interface Comparison { quotes: QuoteOption[]; lines: QuoteCell[]; fees: Fee[]; state: string;
   mayContinue?: boolean; withdrawal?: { roundId: string; expectedVersion: number } | null;
+  mayEditOwnDraft?: boolean; completedLines?: boolean;
   legacyApproval?: { submittedByName: string | null; submittedAt: string | null; approvedAt: string | null;
     steps: { position: number; role: string | null; name: string | null; outcome: string | null; recordedAt: string | null; reason: string | null }[] } | null;
   rating: { quality: number; schedule: number; note: string | null } | null;
@@ -25,10 +26,10 @@ interface FormOption { supplierId: string; shipping: string; vat: string; delive
 interface TrackingEvent { id: string; action: string; recordedAt: string; orderedOn: string | null; promisedOn: string | null; deliveredOn: string | null }
 const blankOption = (): FormOption => ({ supplierId: '', shipping: '', vat: '8', delivery: '', payment: '', warranty: '', prices: {}, rates: {}, fees: [] });
 
-function QuoteEditor({ id, project, detail, existing, comparison, draftLines, done }: {
-  id: string; project: Project; detail: ProposalDetail; existing?: Evaluation; comparison?: Comparison; draftLines?: string[]; done: (outcome: Outcome) => void;
+function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
+  id: string; detail: ProposalDetail; existing?: Evaluation; comparison?: Comparison; draftLines?: string[]; done: (outcome: Outcome) => void;
 }) {
-  const suppliers = useProcurement<Page<Choice>>('/projects/' + project.id + '/suppliers?limit=100');
+  const suppliers = useProcurement<Page<Choice>>('/proposals/' + id + '/evaluations/suppliers');
   const [options, setOptions] = useState<FormOption[]>(comparison?.quotes.length ? comparison.quotes.map(quote => {
     const [delivery = '', payment = '', warranty = ''] = quote.termsSnapshot?.split(' | ') ?? [];
     const prices = Object.fromEntries(comparison.lines.filter(line => line.quoteId === quote.id)
@@ -47,13 +48,14 @@ function QuoteEditor({ id, project, detail, existing, comparison, draftLines, do
   const [quantities, setQuantities] = useState<Record<string, string>>(() => Object.fromEntries((comparison?.lines ?? []).map(line => [line.proposalLineId, String(line.quantity)])));
   const [reasons, setReasons] = useState<Record<string, string>>(() => Object.fromEntries((comparison?.lines ?? []).map(line => [line.proposalLineId, line.quantityChangeReason ?? ''])));
   const chosenLines = detail.lines.filter(line => lineIds.includes(line.id));
+  const forReference = chosenLines.some(line => line.deliveredOn || line.received);
   const path = '/proposals/' + id + '/evaluations';
   function change(index: number, patch: Partial<FormOption>) {
     setOptions(options.map((option, i) => index === i ? { ...option, ...patch } : option));
   }
   function request() {
     const quote = {
-      proposalRevisionId: detail.revision.id, selectedSupplierId: selected || null,
+      proposalRevisionId: detail.revision.id, selectedSupplierId: forReference ? null : selected || null,
       options: options.map(row => ({
         supplierId: row.supplierId, shipping: row.shipping ? Number(row.shipping) : null, shippingVat: Number(row.vat),
         deliveryTerms: row.delivery, paymentTerms: row.payment, warrantyTerms: row.warranty,
@@ -119,8 +121,9 @@ function QuoteEditor({ id, project, detail, existing, comparison, draftLines, do
             change={value => change(index, { rates: { ...option.rates, [line.id]: value } })} min={0} max={100}/>
         </Stack>;
       })]}/>
-    <Pick label="Nhà cung cấp được chọn" value={selected} set={choose}
-      choices={(suppliers.data?.items ?? []).filter(row => options.some(option => option.supplierId === row.id))} all="Chưa quyết định"/>
+    {forReference ? <Alert severity="info">Các dòng đã giao hoặc đã nhận chỉ lưu bảng giá để đối chiếu.</Alert>
+      : <Pick label="Nhà cung cấp được chọn" value={selected} set={choose}
+        choices={(suppliers.data?.items ?? []).filter(row => options.some(option => option.supplierId === row.id))} all="Chưa quyết định"/>}
   </CommandForm>;
 }
 
@@ -149,11 +152,11 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
   id: string; data: ProposalDetail; project: Project; current: boolean; draftLines?: string[]; clearDraft: () => void;
 }) {
   const path = '/proposals/' + id + '/evaluations';
-  const canRead = permits(project, 'evaluation.read') && permits(project, 'price.read');
+  const canRead = data.mayReadEvaluation === true && data.mayReadPrice === true;
   const canWrite = current && data.mayEvaluate === true;
   const legacy = Boolean(data.revision.legacyState);
-  const canStart = canWrite && Boolean(data.control?.some(row => row.mayQuote));
-  const register = useProcurement<Page<Evaluation>>(permits(project, 'evaluation.read') ? path : null);
+  const canStart = current && data.mayDraftEvaluation === true && Boolean(data.control?.some(row => row.mayQuote));
+  const register = useProcurement<Page<Evaluation>>(data.mayReadEvaluation || data.mayDraftEvaluation ? path : null);
   const [params] = useSearchParams();
   const [selected, setSelected] = useState('');
   const [revisionChoice, setHistorical] = useState<string>();
@@ -167,14 +170,15 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
   const revisions = useProcurement<{ id: string; revision: number; recordedAt: string }[]>(evaluation && canRead ? path + '/' + evaluation.id + '/revisions' : null);
   const historical = revisionChoice ?? (requested && requested !== evaluation?.revisionId && revisions.data?.some(row => row.id === requested) ? requested : '');
   const viewed = historical || evaluation?.revisionId;
-  const compare = useProcurement<Comparison>(viewed && canRead ? '/evaluation-revisions/' + viewed + '/comparison' : null);
+  const compare = useProcurement<Comparison>(viewed && (canRead || evaluation?.mayReadDraft) ? '/evaluation-revisions/' + viewed + '/comparison' : null);
   const selectedQuote = compare.data?.quotes.find(row => row.selected);
   const purchased = compare.data?.lines.filter(line => line.quoteId === selectedQuote?.id) ?? [];
   const canRate = current && !legacy && !historical && permits(project, 'receipt.confirm') && compare.data?.state === 'approved'
     && purchased.length > 0 && purchased.every(line => data.lines.some(item => item.id === line.proposalLineId && item.received));
   const canContinue = canWrite && !historical && compare.data?.mayContinue === true;
-  const canEdit = canWrite && !historical && !compare.data?.legacyApproval && ['draft', 'rejected', 'closed'].includes(compare.data?.state ?? '');
-  const canSubmit = canEdit && Boolean(selectedQuote);
+  const canEdit = current && (canWrite || compare.data?.mayEditOwnDraft) && !historical && !compare.data?.legacyApproval
+    && ['draft', 'rejected', 'closed'].includes(compare.data?.state ?? '');
+  const canSubmit = canWrite && canEdit && Boolean(selectedQuote) && !compare.data?.completedLines;
   function closeEditor() {
     show('');
     clearDraft();
@@ -203,7 +207,7 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
           render={row => [row.description, compare.data?.quotes.find(quote => quote.id === row.quoteId)?.supplierSnapshot,
             number(row.quantity), money(row.unitPrice), number(row.taxRate), row.sourceRow]}/>}
         <Button variant="outlined" sx={{ alignSelf: 'flex-start', '@media print': { display: 'none' } }} onClick={() => window.print()}>In bảng so sánh</Button>
-        {viewed && permits(project, 'report.export') && <ExportButton path={'/evaluation-revisions/' + viewed + '/comparison/export'}
+        {viewed && canRead && permits(project, 'report.export') && <ExportButton path={'/evaluation-revisions/' + viewed + '/comparison/export'}
           name="Bang so sanh gia.xlsx">Xuất bảng so sánh</ExportButton>}
         {compare.data.legacyApproval && <Section title="Ký duyệt từ Legacy">
           <Typography variant="body2">Người trình {compare.data.legacyApproval.submittedByName ?? 'Chưa đối soát'} · {date(compare.data.legacyApproval.submittedAt)}</Typography>
@@ -224,14 +228,16 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
         </Stack>)}
         {compare.data.rating && <Typography>Chất lượng {compare.data.rating.quality}/5 · Tiến độ {compare.data.rating.schedule}/5 · {compare.data.rating.note}</Typography>}
         {evaluation && canRate && !compare.data.rating && <SupplierRating key={'rating:' + evaluation.revisionId} evaluation={evaluation} path={path}/>}
-        {viewed && <Documents key={'documents:' + viewed} project={project.id} targetId={viewed} kind="quotation"
+        {viewed && canRead && <Documents key={'documents:' + viewed} project={project.id} targetId={viewed} kind="quotation"
           readOnly={Boolean(historical || compare.data.legacyApproval)}/>}
       </>}
-      {canWrite && <Stack direction="row" flexWrap="wrap" gap={1}>
+      {(canStart || canWrite || canEdit) && <Stack direction="row" flexWrap="wrap" gap={1}>
         {canStart && <Button variant="contained" onClick={() => show('new')}>Lập bảng giá</Button>}
-        {canRead && !legacy && <Button variant="outlined" onClick={() => show('import')}>Nhập XLSX bảng giá</Button>}
+        {canWrite && canRead && !legacy && <Button variant="outlined" onClick={() => show('import')}>Nhập XLSX bảng giá</Button>}
         {evaluation && (canEdit || canContinue) && <Button variant="outlined" onClick={() => show('edit')}>{canContinue ? 'Tạo phiên bản ERP' : 'Sửa bảng giá'}</Button>}
       </Stack>}
+      {canEdit && compare.data?.completedLines && <Alert severity="info">Bảng có dòng đã giao hoặc đã nhận. Có thể lưu nháp để đối chiếu.</Alert>}
+      {canEdit && !canWrite && !compare.data?.completedLines && <Alert severity="info">Người có quyền trình ký bảng giá sẽ tiếp tục từ bản nháp.</Alert>}
       {canWrite && !historical && evaluation && compare.data?.withdrawal && <CommandForm label="Thu hồi lượt trình bảng giá" inline
         disabled={!withdrawReason.trim()} request={() => ({ path: path + '/' + evaluation.id + '/withdraw', body: {
           ...compare.data!.withdrawal, revisionId: evaluation.revisionId, reason: withdrawReason,
@@ -250,12 +256,13 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
         {signers.length < 3 && <Button onClick={() => setSigners(previous => [...previous, ''])}>Thêm bước duyệt</Button>}
       </CommandForm>}
     </Section>
-    <DetailDrawer open={Boolean(canWrite && (editor === 'new' && canStart || editor === 'edit' && (canEdit || canContinue) || editor === 'import' && canRead && !legacy))}
+    <DetailDrawer open={Boolean(editor === 'new' && canStart || editor === 'edit' && (canEdit || canContinue)
+      || editor === 'import' && canWrite && canRead && !legacy)}
       close={closeEditor} wide title={editor === 'import' ? 'Nhập XLSX bảng giá' : editor === 'edit' ? canContinue ? 'Tạo phiên bản ERP' : 'Sửa bảng giá' : 'Lập bảng giá'}>
       {editor === 'import' && canRead && <QuotationWorkbook path={'/proposals/' + id + '/revisions/' + data.revision.id + '/workbooks/quotation'}
         done={result => { setSelected(result.id); show(''); }}/>}
       {(editor === 'new' && canStart || editor === 'edit' && (canEdit || canContinue)) && <QuoteEditor key={editor + (editor === 'edit' ? evaluation?.revisionId : '')}
-        id={id} project={project} detail={data} draftLines={draftLines} existing={editor === 'edit' ? evaluation : undefined}
+        id={id} detail={data} draftLines={draftLines} existing={editor === 'edit' ? evaluation : undefined}
         comparison={editor === 'edit' ? compare.data : undefined} done={result => { setSelected(result.id); setHistorical(''); closeEditor(); }}/>}
     </DetailDrawer>
   </Stack>;

@@ -203,7 +203,7 @@ internal static class ProcurementCatalogCommands
                         join material in db.Set<Material>() on location.MaterialId equals material.Id
                         join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
                         where location.ProjectId == id
-                        select new { material.Id, material.Code, material.Name, material.UnitId, Unit = unit.Code };
+                        select new { material.Id, material.Code, material.Name, material.UnitId, Unit = unit.Name, UnitCode = unit.Code };
             if (unitId.HasValue) query = query.Where(row => row.UnitId == unitId);
             if (category != null)
             {

@@ -21,7 +21,7 @@ internal static class ProcurementWorkflowQueries
             if (view == "quotes")
             {
                 var evaluation = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
-                var edit = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationWrite, ct));
+                var edit = await ProcurementControl.DraftQuoteProposals(access, http.User, ct);
                 scoped = scoped.Where(row => evaluation.Any(match => match.Id == row.Id) || edit.Any(match => match.Id == row.Id));
             }
             var query = from proposal in scoped
@@ -88,7 +88,14 @@ internal static class ProcurementWorkflowQueries
                                     revision.EngineerName, revision.EngineerPhone, revision.DeliveryAddress })
                 .SingleOrDefaultAsync(ct);
             if (header is null) return Results.NotFound();
-            var lines = await db.Set<ProposalLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
+            var lines = await (from line in db.Set<ProposalLine>()
+                               where line.RevisionId == revisionId
+                               orderby line.Position
+                               select new { line.Description, UnitSnapshot = (from material in db.Set<Material>()
+                                   join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
+                                   where material.Id == line.MaterialId && unit.Code == line.UnitSnapshot
+                                   select unit.Name).FirstOrDefault() ?? line.UnitSnapshot,
+                                   line.RequestedQuantity, line.NormQuantity, line.PriorQuantity, line.RequiredOn, line.VarianceReason })
                 .Take(501).ToArrayAsync(ct);
             if (lines.Length > 500) return Results.BadRequest();
             List<object?[]> cells = [["ĐỀ XUẤT MUA HÀNG"], ["Công trình", header.Name], ["Số đề xuất", header.BusinessNumber],
@@ -120,7 +127,11 @@ internal static class ProcurementWorkflowQueries
                                from tracking in matches.DefaultIfEmpty()
                                where row.RevisionId == revisionId
                                orderby row.Position
-                               select new { row.Id, row.MaterialId, row.Description, row.RequestedQuantity, row.UnitSnapshot,
+                               select new { row.Id, row.MaterialId, row.Description, row.RequestedQuantity,
+                                   UnitSnapshot = (from material in db.Set<Material>()
+                                       join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
+                                       where material.Id == row.MaterialId && unit.Code == row.UnitSnapshot
+                                       select unit.Name).FirstOrDefault() ?? row.UnitSnapshot,
                                    Code = db.Set<Material>().Where(material => material.Id == row.MaterialId).Select(material => material.Code).FirstOrDefault(),
                                    row.NormQuantity, row.PriorQuantity, row.RequiredOn, row.VarianceReason,
                                    RequestedOn = tracking == null ? null : tracking.RequestedOn,
@@ -173,19 +184,23 @@ internal static class ProcurementWorkflowQueries
             var active = latest && state == "approved";
             var mayAssign = active && revision.LegacyState is null && await Can(ProcurementAction.ProposalAssign);
             var mayEvaluate = active && await Can(ProcurementAction.EvaluationWrite);
+            var mayDraftEvaluation = mayEvaluate || active && await (await ProcurementControl.DraftQuoteProposals(access, http.User, ct))
+                .AnyAsync(row => row.Id == id, ct);
             var mayReadEvaluation = await Can(ProcurementAction.EvaluationRead);
+            var mayReadPrice = await Can(ProcurementAction.PriceRead);
             var mayTrack = active && await Can(ProcurementAction.TrackingWrite);
             var mayDeliver = active && await Can(ProcurementAction.DeliveryConfirm);
             var mayUpdateDocuments = mayTrack && canReadDocuments && await Can(ProcurementAction.AttachmentWrite);
             var mayLifecycle = latest && revision.LegacyState is null && await Can(ProcurementAction.ProposalArchive);
             var control = await ProcurementControl.Read(db, revisionId, revision.ProjectId,
-                mayEvaluate, mayTrack || mayDeliver, mayReadEvaluation, await Can(ProcurementAction.PriceRead), ct);
+                mayDraftEvaluation, mayTrack || mayDeliver, mayReadEvaluation, mayReadPrice, ct);
             var mayWithdraw = latest && state == "pending" && revision.LegacyState is null && current.Length == 1
                 && current[0].SubmittedBy == actor && !steps.Any(step => step.RoundId == current[0].Id && step.Outcome != null)
                 && await Can(ProcurementAction.ProposalWrite);
             var hasNorm = await db.Set<Project>().Where(row => row.Id == revision.ProjectId).Select(row => row.HasNorm).SingleAsync(ct);
             return Results.Ok(new { revision, lines, state,
-                mayRevise, mayAssign, mayEvaluate, mayReadEvaluation, mayTrack, mayDeliver, mayUpdateDocuments, mayLifecycle, mayWithdraw, control,
+                mayRevise, mayAssign, mayEvaluate, mayDraftEvaluation, mayReadEvaluation, mayReadPrice, mayTrack, mayDeliver,
+                mayUpdateDocuments, mayLifecycle, mayWithdraw, control,
                 hasNorm, mayReadDocuments = canReadDocuments,
                 businessDate = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)).DateTime),
                 requester = attribution?.RequestedByName ?? (authorId.HasValue ? names.GetValueOrDefault(authorId.Value) : null),

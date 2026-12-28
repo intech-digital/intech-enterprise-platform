@@ -22,7 +22,8 @@ export function EvidenceField({ project, kind, value, set, label, required = tru
   const asset = value ? evidence.data?.find(row => row.id === value) : evidence.data?.length === 1 ? evidence.data[0] : undefined;
   return <>
     <Pending loading={evidence.isPending} error={evidence.error} retry={compact ? () => void evidence.refetch() : undefined}/>
-    <Pick label={label} value={value} set={set} choices={evidence.data ?? []} required={required} disabled={disabled}/>
+    <Pick label={label} value={evidence.data?.some(row => row.id === value) ? value : ''} set={set}
+      choices={evidence.data ?? []} required={required} disabled={disabled}/>
     {asset && isPreviewImage(asset.contentType) && <ImagePreview compact={compact} alt={label + ' · ' + asset.name}
       src={'/api/procurement/projects/' + project + '/my-evidence/' + asset.id + '/image' + query({ kind, targetId })}/>}
     {evidence.isSuccess && !evidence.data.length && <Alert severity="info">Chưa có tệp sẵn sàng trong phạm vi này.</Alert>}
@@ -34,12 +35,15 @@ export function EvidenceField({ project, kind, value, set, label, required = tru
   </>;
 }
 
-export function Participant({ project, kind, proposalId, value, set, label }: {
+export function Participant({ project, kind, proposalId, value, set, label, exclude = [], emptyHint }: {
   project: string; kind: string; proposalId?: string; value: string; set: (id: string) => void; label: string;
+  exclude?: string[]; emptyHint?: string;
 }) {
   const people = useParticipants(project, kind, proposalId);
+  const choices = (people.data ?? []).filter(person => !exclude.includes(person.id)).map(person => choice(person.id, person.displayName));
   return <>
-    <Pick label={label} value={value} set={set} choices={(people.data ?? []).map(person => choice(person.id, person.displayName))}/>
+    <Pick label={label} value={choices.some(person => person.id === value) ? value : ''} set={set}
+      choices={choices} helperText={people.isSuccess && !choices.length ? emptyHint : undefined}/>
     <Pending error={people.error}/>
   </>;
 }

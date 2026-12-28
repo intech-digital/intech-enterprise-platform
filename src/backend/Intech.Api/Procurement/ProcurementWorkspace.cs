@@ -83,8 +83,9 @@ internal static class ProcurementWorkspace
                                    && role.Permissions.Contains(permission) && enrollments.Contains(assignment.UserId)
                                select assignment.UserId).Distinct().ToArrayAsync(ct);
         var candidates = direct.Concat(delegated).Distinct().ToArray();
+        var independentSigner = kind is "controller" or "site-lead" or "director" or "quotation";
         var people = await core.Users.Where(user => candidates.Contains(user.Id) && user.Active && !user.MustChangePassword
-                && (kind != "quotation" || user.Id != actor)
+                && (!independentSigner || user.Id != actor)
                 && core.Memberships.Any(member => member.UserId == user.Id && member.CompanyId == project.CompanyId
                     && (member.BusinessUnitId == null || member.BusinessUnitId == project.BusinessUnitId)))
             .OrderBy(user => user.DisplayName).ThenBy(user => user.Id).Take(200).Select(user => new { user.Id, user.DisplayName }).ToArrayAsync(ct);

@@ -169,12 +169,12 @@ internal static class ProcurementNormCommands
                           join material in c.Db.Set<Material>() on link.MaterialId equals material.Id
                           join unit in c.Db.Set<MaterialUnit>() on material.UnitId equals unit.Id
                           where link.ProjectId == projectId && ids.Contains(material.Id)
-                          select new { material.Id, material.Code, material.Name, Unit = unit.Code }).ToArrayAsync(c.Ct);
+                          select new { material.Id, material.Code, material.Name, Unit = unit.Code, UnitName = unit.Name }).ToArrayAsync(c.Ct);
         Require(rows.Length == ids.Distinct().Count(), "material_outside_project");
-        return rows.ToDictionary(row => row.Id, row => new CatalogItem(row.Code, row.Name, row.Unit));
+        return rows.ToDictionary(row => row.Id, row => new CatalogItem(row.Code, row.Name, row.Unit, row.UnitName));
     }
 
-    internal sealed record CatalogItem(string Code, string Name, string Unit);
+    internal sealed record CatalogItem(string Code, string Name, string Unit, string UnitName);
     internal sealed record NormInput(Guid? PreviousRevisionId, string? SourceNumber, NormLineInput[] Lines);
     internal sealed record NormLineInput(Guid MaterialId, decimal Quantity, decimal? ReferencePrice);
     private sealed record NormSubmitInput(Guid[] Signers);
