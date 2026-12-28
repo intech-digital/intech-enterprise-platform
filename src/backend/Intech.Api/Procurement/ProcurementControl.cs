@@ -24,7 +24,7 @@ internal static class ProcurementControl
         var buying = access.Proposals(actor, actions[ProcurementAction.EvaluationWrite].ToArray());
         var readable = access.Proposals(actor, actions[ProcurementAction.ProposalRead].ToArray());
         var managed = access.Proposals(actor, [.. actions[ProcurementAction.ProposalWrite], .. actions[ProcurementAction.ProposalAssign]]);
-        return buying.Union(managed.Where(row => readable.Any(item => item.Id == row.Id)));
+        return buying.Union(managed).Where(row => readable.Any(item => item.Id == row.Id));
     }
 
     internal sealed record QuoteReadScope(IQueryable<Proposal> Proposals, IQueryable<EvaluationRevision> Listed,

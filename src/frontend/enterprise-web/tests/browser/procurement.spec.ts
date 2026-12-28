@@ -134,7 +134,7 @@ test('proposal readers can open shared supplier comparisons', async ({ page }, i
   await page.getByRole('tab', { name: 'So sánh nhà cung cấp' }).click();
   const main = page.getByRole('main');
   const comparison = main.getByRole('table', { name: 'So sánh nhà cung cấp' });
-  await expect(comparison.getByText('NCC bảng giá kiểm thử', { exact: true })).toBeVisible();
+  await expect(comparison.getByRole('columnheader', { name: /NCC bảng giá kiểm thử/ })).toBeVisible();
   await expect(comparison.getByText('100 ₫', { exact: true }).first()).toBeVisible();
   await expect(main.getByRole('button', { name: 'Lập bảng giá', exact: true })).toHaveCount(0);
   await expect(main.getByRole('button', { name: 'Xuất bảng so sánh', exact: true })).toHaveCount(0);
