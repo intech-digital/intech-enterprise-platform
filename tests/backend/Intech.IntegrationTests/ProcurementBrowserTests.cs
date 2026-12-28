@@ -68,6 +68,21 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
         foreach (var person in new[] { author, controller, site, director }) await scenario.File(person.Id, "procurement-signature");
         await scenario.File(author.Id, "procurement-receipt");
         var document = await scenario.Purchase(project, author.Id);
+        var quoteMaterial = new Material { Id = Guid.NewGuid(), Code = "QA-QUOTE-GRID", Name = "Vật tư bảng giá kiểm thử" };
+        var quoteSupplier = new Supplier { Id = Guid.NewGuid(), Name = "NCC bảng giá kiểm thử" };
+        var quoteProposals = new Dictionary<string, Guid>();
+        scenario.Db.AddRange(quoteMaterial, quoteSupplier, new ProjectSupplier { ProjectId = project.Id, SupplierId = quoteSupplier.Id });
+        foreach (var viewport in new[] { "desktop", "mobile" })
+        {
+            var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = project.Id, BusinessNumber = "QA-QUOTE-" + viewport };
+            var revision = new ProposalRevision { Id = Guid.NewGuid(), ProposalId = proposal.Id, Revision = 1, RecordedBy = author.Id, LegacyState = "approved" };
+            scenario.Db.AddRange(proposal, revision);
+            for (var i = 1; i <= 16; i++)
+                scenario.Db.Add(new ProposalLine { Id = Guid.NewGuid(), RevisionId = revision.Id, Position = i, MaterialId = quoteMaterial.Id,
+                    Description = $"Vật tư bảng giá {i}", UnitSnapshot = "Cái", RequestedQuantity = 2 });
+            quoteProposals.Add(viewport, proposal.Id);
+        }
+        await scenario.Db.SaveChangesAsync();
         var signing = await scenario.Purchase(project, author.Id);
         var otherSigning = await scenario.Purchase(inboxProject, author.Id);
         var firstDecision = await scenario.Purchase(project, author.Id);
@@ -141,6 +156,7 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
         {
             projectId = project.Id, projectCode = project.Code, outsideProjectId = scenario.OtherProject.Id,
             documentProposal = document.Proposal.Id, documentRevision = document.Revision.Id,
+            quoteProposals,
             signingRound, otherRound, rejectRound, inboxProjectCode = inboxProject.Code, inboxReviewer = inboxReviewer.Username,
             entryProjectId = entryProject.Id, entryWriter = entryWriter.Username,
             entryNormWorkbook = Convert.ToBase64String(normSheet), entryProposalWorkbook = Convert.ToBase64String(proposalSheet),

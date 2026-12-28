@@ -57,6 +57,7 @@ export function Layout() {
   const navigation = useNavigation();
   const changingPage = navigation.state !== 'idle' && navigation.location?.pathname !== location.pathname;
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [quoteSidebarCollapsed, setQuoteSidebarCollapsed] = useState(false);
   const [assistantOwner, setAssistantOwner] = useState<string | null>(null);
   const assistantTrigger = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -76,8 +77,11 @@ export function Layout() {
   const compatibilityPath = /^\/(?:sales|procurement)\/(?:employees|password)$/.test(location.pathname) || location.pathname === '/procurement/companies';
   const deniedModule = user && !user.mustChangePassword && !compatibilityPath &&
     ((salesPage && moduleAccess?.sales !== true) || (procurementPath && moduleAccess?.procurement !== true));
-  const fullQuotation = canUseProcurement && Boolean(quotationWorkspace(location.pathname, location.search));
-  const hasSidebar = !fullQuotation && (canUseSales || canUseProcurement || canUseAdmin);
+  const quoteWorkspace = canUseProcurement && Boolean(quotationWorkspace(location.pathname, location.search));
+  const compactSidebar = quoteWorkspace && quoteSidebarCollapsed;
+  const confirmQuoteLogout = quoteWorkspace ? () =>
+    !document.querySelector('[data-quote-dirty], [data-quote-invalid-formula]') || window.confirm('Đăng xuất sẽ bỏ các thay đổi bảng so sánh chưa lưu. Tiếp tục?') : undefined;
+  const hasSidebar = canUseSales || canUseProcurement || canUseAdmin;
   const procurementGroups = procurementMenu(procurement.data, administration?.users === true);
   const procurementParams = new URLSearchParams(location.search);
   const procurementActive = procurementPage(location.pathname, procurementParams);
@@ -130,36 +134,46 @@ export function Layout() {
     <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
     <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Kinh doanh</Typography>
   </Stack>;
-  function procurementLink(item: ProcurementScreen, nested = false) {
+  function procurementLink(item: ProcurementScreen, nested = false, compact = false) {
     const selected = item === procurementActive;
     return <ListItemButton key={item.id} component={RouterLink} to={procurementTarget(item, procurementParams)}
       onClick={() => setMobileOpen(false)} selected={selected} aria-current={selected ? 'page' : undefined}
-      sx={{ borderRadius: 1, px: 1.25, py: .3, gap: .75, minHeight: 34, ml: nested ? 2.2 : 0,
+      aria-label={compact ? item.label : undefined} title={compact ? item.label : undefined}
+      sx={{ borderRadius: 1, px: compact ? .5 : 1.25, py: .3, gap: .75, minHeight: compact ? 38 : 34, ml: nested ? 2.2 : 0,
+        justifyContent: compact ? 'center' : undefined,
         '&:hover': { bgcolor: '#192a32', color: 'white' },
         '&.Mui-selected, &.Mui-selected:hover': { bgcolor: '#14312e', color: 'white', boxShadow: 'inset 3px 0 #2dd4bf', '& svg': { color: '#2dd4bf' } } }}>
-      <OutlineIcon path={item.icon}/><ListItemText primary={item.label} slotProps={{ primary: { fontSize: nested ? 12 : 13, fontWeight: 600 } }}/>
-      {item.id === 'ky-duyet' && pendingApprovals > 0 && <Chip size="small" color="error"
+      <OutlineIcon path={item.icon}/>{!compact && <ListItemText primary={item.label} slotProps={{ primary: { fontSize: nested ? 12 : 13, fontWeight: 600 } }}/>}
+      {!compact && item.id === 'ky-duyet' && pendingApprovals > 0 && <Chip size="small" color="error"
         label={pendingApprovals} aria-label={pendingApprovals + ' hồ sơ đến lượt ký'} sx={{ height: 20 }}/>}
     </ListItemButton>;
   }
-  const marketNav = (surface: string) => <Stack minHeight="100%" sx={{ p: 1, color: '#d0dade' }}>
+  function marketNav(surface: string) {
+    const compact = surface === 'desktop' && compactSidebar;
+    return <Stack minHeight="100%" sx={{ p: 1, color: '#d0dade' }}>
     <Box textAlign="center" sx={{ py: 1.5, borderBottom: '1px solid #233139' }}>
       <Box component={RouterLink} to="/procurement" onClick={() => setMobileOpen(false)} aria-label="Tổng quan">
         <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: 158, maxWidth: '100%', height: 'auto', mb: .5 }}/>
       </Box>
-      <Typography fontSize={13} fontWeight={800} color="white">QUẢN LÝ MUA HÀNG</Typography>
-      <Typography variant="caption" color="#a4b3ba">Định mức · Mua hàng · Thanh toán</Typography>
+      {!compact && <>
+        <Typography fontSize={13} fontWeight={800} color="white">QUẢN LÝ MUA HÀNG</Typography>
+        <Typography variant="caption" color="#a4b3ba">Định mức · Mua hàng · Thanh toán</Typography>
+      </>}
     </Box>
     <List component="div" sx={{ flex: 1 }}>
-      <ListItemButton component={RouterLink} to="/" onClick={() => setMobileOpen(false)} sx={{ borderRadius: 1, px: 1.25, py: .35, gap: .75 }}>
-        <OutlineIcon path="M3 10l9-7 9 7v10H3zM9 20v-6h6v6"/><ListItemText primary="Trang chủ ERP" slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
+      <ListItemButton component={RouterLink} to="/" onClick={() => setMobileOpen(false)}
+        aria-label={compact ? 'Trang chủ ERP' : undefined} title={compact ? 'Trang chủ ERP' : undefined}
+        sx={{ borderRadius: 1, px: 1.25, py: .35, gap: .75, justifyContent: compact ? 'center' : undefined }}>
+        <OutlineIcon path="M3 10l9-7 9 7v10H3zM9 20v-6h6v6"/>
+        {!compact && <ListItemText primary="Trang chủ ERP" slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>}
       </ListItemButton>
-      {procurementGroups.map(section => <Box key={section.title}>
-        <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.07em', color: '#b6c5ce', px: 1.25, pt: 1.5, pb: .6, textTransform: 'uppercase' }}>
+      {procurementGroups.map(section => <Box key={section.title} sx={compact ? { borderTop: '1px solid #233139', mt: .5, pt: .5 } : undefined}>
+        {!compact && <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.07em', color: '#b6c5ce', px: 1.25, pt: 1.5, pb: .6, textTransform: 'uppercase' }}>
           {section.title}
-        </Typography>
+        </Typography>}
         {section.items.map((item, index) => {
-          if ('id' in item) return procurementLink(item);
+          if ('id' in item) return procurementLink(item, false, compact);
+          if (compact) return item.children.map(child => procurementLink(child, false, true));
           const key = section.title + '/' + item.label;
           const open = !collapsedProcurementGroups.includes(key);
           const menuId = 'proc-' + surface + '-' + item.children[0].id + '-' + index;
@@ -177,9 +191,10 @@ export function Layout() {
         })}
       </Box>)}
     </List>
-    <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
-    <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Mua hàng</Typography>
+    <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks beforeLogout={confirmQuoteLogout}/></Box>
+    {!compact && <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Mua hàng</Typography>}
   </Stack>;
+  }
 
   const administrationNav = () => <Stack minHeight="100%" sx={{ p: 1.25, color: '#d0dade' }}>
     <Box textAlign="center" sx={{ py: 1.75, borderBottom: '1px solid #233139' }}>
@@ -202,22 +217,35 @@ export function Layout() {
   </Stack>;
   const sidebar = (surface: string) => canUseAdmin ? administrationNav() : canUseProcurement ? marketNav(surface) : salesNav;
 
-  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: hasSidebar ? '238px minmax(0,1fr)' : 'minmax(0,1fr)' },
+  return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: {
+    xs: 'minmax(0,1fr)', md: hasSidebar ? (compactSidebar ? '60px' : '238px') + ' minmax(0,1fr)' : 'minmax(0,1fr)',
+  },
     ...(canUseProcurement && { '@media print': { display: 'block', '& > nav, & .erp-header, & .no-print, & button': { display: 'none' },
       '& main': { padding: 0 }, '& table': { fontSize: '10pt' }, '& thead': { display: 'table-header-group' }, '& img': { breakInside: 'avoid' } } }) }}>
     <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
-    {hasSidebar && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{sidebar('desktop')}</Box>}
+    {hasSidebar && <Box component="nav" id="erp-desktop-navigation" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{sidebar('desktop')}</Box>}
     {hasSidebar && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{sidebar('mobile')}</Drawer>}
-    <Box sx={{ minWidth: 0, ...(approvalInbox && { display: { lg: 'flex' }, flexDirection: 'column', height: { lg: '100dvh' } }) }}>
-      {!fullQuotation && <Box component="header" className="erp-header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
+    <Box sx={{ minWidth: 0,
+      ...(approvalInbox && { display: { lg: 'flex' }, flexDirection: 'column', height: { lg: '100dvh' } }),
+      ...(quoteWorkspace && { display: 'flex', flexDirection: 'column', height: '100dvh', '@media print': { display: 'block', height: 'auto' } }),
+    }}>
+      <Box component="header" className="erp-header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
           {hasSidebar && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
+          {quoteWorkspace && <Button size="small" onClick={() => setQuoteSidebarCollapsed(previous => !previous)}
+            aria-label={compactSidebar ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
+            title={compactSidebar ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
+            aria-controls="erp-desktop-navigation" aria-expanded={!compactSidebar}
+            sx={{ display: { xs: 'none', md: 'inline-flex' }, minWidth: 36 }}>
+            <OutlineIcon path={compactSidebar ? 'M3 5h18v14H3zM8 5v14m5-10 3 3-3 3' : 'M3 5h18v14H3zM8 5v14m8-10-3 3 3 3'}/>
+          </Button>}
           {!hasSidebar ? <Link component={RouterLink} to="/" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, textDecoration: 'none', color: 'text.primary' }}>
             <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: { xs: 105, sm: 136 }, height: 'auto' }}/>
             <Typography component="span" variant="body2" fontWeight={700}>ERP</Typography>
           </Link> : <Typography fontSize={14} color="text.secondary">
             <Link component={RouterLink} to="/" underline="hover" color="inherit" onClick={() => setMobileOpen(false)}>Trang chủ</Link> /{' '}
-            <Box component="strong" color="text.primary">{canUseProcurement ? procurementActive?.label || 'Kiểm soát mua hàng' : active?.[1] || 'Quản lý kinh doanh'}</Box>
+            <Box component="strong" color="text.primary">{quoteWorkspace ? 'Mua hàng / So sánh nhà cung cấp'
+              : canUseProcurement ? procurementActive?.label || 'Kiểm soát mua hàng' : active?.[1] || 'Quản lý kinh doanh'}</Box>
           </Typography>}
           {canUseSales && supportsSalesScope(location.pathname) && <SalesScope onlySales={location.pathname === '/sales/targets'}/>}
           <Stack direction="row" alignItems="center" justifyContent="flex-end" flexWrap="wrap" gap={.75} sx={{ ml: 'auto', minWidth: 0 }}>
@@ -232,7 +260,9 @@ export function Layout() {
               onClick={event => toggleAssistant(event.currentTarget)} sx={{ gap: .75 }}>
               <OutlineIcon path="M4 5h16v11H9l-5 4zM9 10h6"/>Trợ lý
             </Button>}
-            {!gate && <Box sx={{ display: { xs: hasSidebar ? 'none' : 'flex', md: 'flex' } }}><SessionLinks/></Box>}
+            {!gate && <Box sx={{ display: { xs: hasSidebar ? 'none' : 'flex', md: 'flex' } }}>
+              <SessionLinks beforeLogout={confirmQuoteLogout}/>
+            </Box>}
           </Stack>
         </Stack>
         {changingPage && <Box role="progressbar" aria-label="Đang mở trang" sx={{
@@ -241,11 +271,14 @@ export function Layout() {
           '&::after': { content: '""', display: 'block', width: '30%', height: '100%', bgcolor: 'primary.main', animation: 'navigationProgress 900ms ease-in-out infinite' },
           '@media (prefers-reduced-motion: reduce)': { '&::after': { width: '100%', animation: 'none' } },
         }}/>}
-      </Box>}
-      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: fullQuotation ? 0 : { xs: 1.25, md: 2 },
-        pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: approvalInbox || fullQuotation ? 'none' : canUseProcurement ? 1920 : 1500,
+      </Box>
+      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 },
+        pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: approvalInbox || quoteWorkspace ? 'none' : canUseProcurement ? 1920 : 1500,
         width: '100%', mx: 'auto', minWidth: 0, ...(approvalInbox && {
           display: { lg: 'flex' }, flexDirection: 'column', flex: 1, minHeight: 0, overflowY: { lg: 'auto' },
+        }), ...(quoteWorkspace && {
+          display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0,
+          '@media print': { display: 'block' },
         }) }}>{deniedModule ? <Alert severity="error">Tài khoản chưa được cấp quyền vào phân hệ này.</Alert> : <Outlet/>}</Box>
     </Box>
     {assistantOpen && <Suspense fallback={<Box sx={{ position: 'fixed', top: 76, right: 16, zIndex: 12, px: 2, bgcolor: 'background.paper',

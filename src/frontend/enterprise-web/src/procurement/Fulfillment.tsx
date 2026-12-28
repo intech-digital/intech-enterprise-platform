@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { useIsMutating } from '@tanstack/react-query';
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Autocomplete, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
@@ -72,9 +72,11 @@ function QuotePriceField({ label, value, change, placeholder = 'Đơn giá', col
   label: string; value: string; change: (value: string) => void; placeholder?: string; column?: number; row?: number;
 }) {
   const [formula, setFormula] = useState('');
+  const invalidFormula = Boolean(formula && !Number.isFinite(quoteFormula(formula)));
   return <TextField size="small" fullWidth value={formula || showDecimalInput(value)} placeholder={placeholder}
-    slotProps={{ htmlInput: { 'aria-label': label, maxLength: 96, 'data-quote-row': row, 'data-quote-column': column } }}
-    error={Boolean(formula && !Number.isFinite(quoteFormula(formula)))}
+    slotProps={{ htmlInput: { 'aria-label': label, maxLength: 96, 'data-quote-row': row, 'data-quote-column': column,
+      'data-quote-invalid-formula': invalidFormula || undefined } }}
+    error={invalidFormula}
     onChange={event => {
       const raw = event.target.value;
       if (raw.startsWith('=')) {
@@ -131,6 +133,8 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
   const draftForm = useId();
   const submitForm = useId();
+  const discardTitle = useId();
+  const allowExit = useRef(false);
   const [showSigners, setShowSigners] = useState(false);
   const [options, setOptions] = useState<FormOption[]>(comparison?.quotes.length ? comparison.quotes.map(quote => {
     const [delivery = '', payment = '', warranty = ''] = quote.termsSnapshot?.split(' | ') ?? [];
@@ -200,8 +204,21 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   });
   const completeTotals = totals.filter(row => row.complete);
   const best = completeTotals.length > 1 ? Math.min(...completeTotals.map(row => row.total)) : null;
-  const initial = useRef(JSON.stringify(request().body));
-  const dirty = JSON.stringify(request().body) !== initial.current;
+  const draftState = JSON.stringify([title, note, selected, lineIds, quantities, reasons, lineNotes, activeOptions]);
+  const [initialDraft] = useState(draftState);
+  const dirty = draftState !== initialDraft;
+  const hasUnsavedChanges = () => dirty || Boolean(document.getElementById(draftForm)?.querySelector('[data-quote-invalid-formula]'));
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => !allowExit.current && nextLocation.pathname !== '/login' && hasUnsavedChanges() &&
+    (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
+  useEffect(() => {
+    function warn(event: BeforeUnloadEvent) {
+      if (allowExit.current || !dirty && !document.getElementById(draftForm)?.querySelector('[data-quote-invalid-formula]')) return;
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, draftForm]);
   const selectedName = supplierChoices.find(row => row.id === selected)?.name;
   const optionName = (option: FormOption, i: number) => supplierChoices.find(row => row.id === option.supplierId)?.name ?? 'Phương án ' + (i + 1);
   const chosen = (option: FormOption) => Boolean(!forReference && option.supplierId && (selected === option.supplierId || activeOptions.length === 1));
@@ -215,13 +232,18 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   const ready = canSubmit && !dirty && winner && totals[selectedIndex]?.complete &&
     [winner.delivery, winner.payment, winner.warranty].every(value => value.trim());
 
-  return <Stack sx={{ height: '100dvh', '@media print': { height: 'auto' } }}>
-    <Stack component="header" className="no-print" gap={.25} sx={{ px: { xs: 1.5, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
+  return <Stack data-quote-dirty={dirty || undefined} sx={{ flex: 1, minHeight: 0, minWidth: 0, border: 1, borderColor: 'divider',
+    borderRadius: 1.5, bgcolor: 'background.paper', '@media print': { display: 'block', border: 0 } }}>
+    <Stack component="header" className="no-print" gap={.25} sx={{ px: { xs: 1.25, md: 2 }, py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
       <Typography component="h1" variant="h5" fontWeight={800}>{existing ? 'Bảng so sánh nhà cung cấp' : 'Lập bảng so sánh nhà cung cấp'}</Typography>
       <Typography variant="body2" color="text.secondary">{detail.revision.businessNumber ?? 'Đề xuất vật tư'} · {chosenLines.length} dòng · {activeOptions.filter(row => row.supplierId).length} NCC</Typography>
     </Stack>
-    <Box sx={{ px: { xs: 1.5, md: 3 }, py: 2, flex: 1, minHeight: 0, overflowY: 'auto', '@media print': { overflow: 'visible' } }}>
-      <CommandForm label="Lưu nháp" formId={draftForm} request={request} disabled={cannotSave} onDone={done}>
+    <Box sx={{ px: { xs: 1.25, md: 2 }, py: 1.25, flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', '@media print': { overflow: 'visible' } }}>
+      <CommandForm label="Lưu nháp" formId={draftForm} request={request} disabled={cannotSave} onDone={result => {
+        allowExit.current = true;
+        blocker.reset?.();
+        done(result);
+      }}>
     <Pending loading={suppliers.isLoading} error={suppliers.error} retry={() => void suppliers.refetch()}/>
     <Stack className="no-print" gap={2}>
       {suppliers.data?.count === 0 && <Alert severity="warning">Dự án chưa có nhà cung cấp trong danh mục.</Alert>}
@@ -256,12 +278,13 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
         </Stack>
       </Stack>
       <Box onKeyDown={navigatePriceGrid}>
-        <QuoteGrid label="Nhập đơn giá và VAT" widths={[100, 108, 115, ...options.map(() => 188), 155]} editing>
+        <QuoteGrid label="Nhập đơn giá và VAT" widths={[86, 88, 94, ...options.flatMap(() => [90, 60, 100]), 116]} editing>
           <TableHead><TableRow data-quote-line="">
-            <TableCell scope="col">Mã và tên vật tư</TableCell><TableCell scope="col">ĐVT</TableCell>
-            <TableCell scope="col">SL đề xuất</TableCell><TableCell scope="col">SL mua</TableCell>
-            <TableCell scope="col">Giá định mức</TableCell><TableCell scope="col">Giá LS thấp nhất</TableCell>
-            {options.map((option, i) => <TableCell scope="col" key={i} sx={{ bgcolor: chosen(option) ? quoteSelected + ' !important' : undefined }}>
+            <TableCell scope="col" rowSpan={2}>Mã và tên vật tư</TableCell><TableCell scope="col" rowSpan={2}>ĐVT</TableCell>
+            <TableCell scope="col" rowSpan={2} align="right">SL đề xuất</TableCell><TableCell scope="col" rowSpan={2}>SL mua</TableCell>
+            <TableCell scope="col" rowSpan={2} align="right">Giá định mức</TableCell><TableCell scope="col" rowSpan={2} align="right">Giá LS thấp nhất</TableCell>
+            {options.map((option, i) => <TableCell scope="colgroup" colSpan={3} key={i}
+              sx={{ borderLeft: 1, borderColor: 'divider', bgcolor: chosen(option) ? quoteSelected + ' !important' : undefined }}>
               <Stack gap={.75}>
                 <Autocomplete size="small" options={supplierChoices.filter(row => row.id === option.supplierId || !options.some(item => item.supplierId === row.id))}
                   value={supplierChoices.find(row => row.id === option.supplierId) ?? null} getOptionLabel={row => row.name}
@@ -282,8 +305,14 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
                 </Stack>
               </Stack>
             </TableCell>)}
-            <TableCell scope="col">Ghi chú vật tư</TableCell>
-          </TableRow></TableHead>
+            <TableCell scope="col" rowSpan={2}>Ghi chú vật tư</TableCell>
+          </TableRow>
+            <TableRow>{options.map((option, i) => <Fragment key={i}>
+              {['Đơn giá', 'VAT (%)', 'Thành tiền'].map(label => <TableCell key={label} scope="col" align="right"
+                sx={{ whiteSpace: 'nowrap', bgcolor: chosen(option) ? quoteSelected + ' !important' : undefined,
+                  ...(label === 'Đơn giá' && { borderLeft: 1, borderColor: 'divider' }) }}>{label}</TableCell>)}
+            </Fragment>)}</TableRow>
+          </TableHead>
           <TableBody>
             {chosenLines.map((line, row) => {
               const offered = options.map(option => Number(option.prices[line.id])).filter(value => value > 0);
@@ -311,18 +340,26 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
                   const price = Number(option.prices[line.id]);
                   const rate = option.rates[line.id] ?? '8';
                   const aboveNorm = norm != null && price > norm;
-                  return <TableCell key={i} sx={{ bgcolor: chosen(option) ? quoteSelected : undefined,
-                    ...(price === lowest && { '& input': { color: 'success.dark', fontWeight: 750 } }) }}>
-                    <Stack direction="row" gap={.75}>
+                  const background = chosen(option) ? quoteSelected : undefined;
+                  return <Fragment key={i}>
+                    <TableCell sx={{ bgcolor: background, borderLeft: 1, borderColor: 'divider',
+                      '& input': { textAlign: 'right', ...(price === lowest && { color: 'success.dark', fontWeight: 750 }) } }}>
                       <QuotePriceField label={'Đơn giá · ' + field} value={option.prices[line.id] ?? ''} row={row} column={i * 2 + 1}
                         change={value => change(i, { prices: { ...option.prices, [line.id]: value } })}/>
-                      <DecimalField size="small" inputLabel={'VAT % · ' + field} value={rate} min={0} max={100} gridCell={{ row, column: i * 2 + 2 }} sx={{ width: 49, flexShrink: 0 }}
+                    </TableCell>
+                    <TableCell sx={{ bgcolor: background, '& input': { textAlign: 'right' } }}>
+                      <DecimalField fullWidth size="small" inputLabel={'VAT % · ' + field} value={rate} min={0} max={100} gridCell={{ row, column: i * 2 + 2 }}
                         change={value => change(i, { rates: { ...option.rates, [line.id]: value } })}/>
-                    </Stack>
-                    <Typography variant="caption" color={aboveNorm ? 'error.main' : price === lowest ? 'success.dark' : 'text.secondary'} fontWeight={price === lowest || aboveNorm ? 750 : 400}>
-                      {price > 0 ? money(quantity(line) * price) : '—'}{aboveNorm ? ' · Vượt giá ĐM' : price === lowest ? ' · Thấp nhất' : ''}
-                    </Typography>
-                  </TableCell>;
+                    </TableCell>
+                    <TableCell align="right" sx={{ bgcolor: background, fontVariantNumeric: 'tabular-nums' }}>
+                      <Typography variant="body2" color={price === lowest ? 'success.dark' : 'text.primary'} fontWeight={price === lowest ? 750 : 400}>
+                        {price > 0 ? money(quantity(line) * price) : '—'}
+                      </Typography>
+                      {(aboveNorm || price === lowest) && <Typography variant="caption" color={aboveNorm ? 'error.main' : 'success.dark'}>
+                        {aboveNorm ? 'Vượt giá ĐM' : 'Thấp nhất'}
+                      </Typography>}
+                    </TableCell>
+                  </Fragment>;
                 })}
                 <TableCell><TextField fullWidth size="small" placeholder="Ghi chú" value={lineNotes[line.id] ?? ''}
                   onChange={event => setLineNotes({ ...lineNotes, [line.id]: event.target.value })}
@@ -332,7 +369,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
             })}
             <TableRow>
               <TableCell component="th" scope="row" colSpan={6}>Vận chuyển <Typography variant="caption" display="block" color="text.secondary">Chi phí cả đơn</Typography></TableCell>
-              {options.map((option, i) => <TableCell key={i}><Stack direction="row" gap={.75}>
+              {options.map((option, i) => <TableCell key={i} colSpan={3}><Stack direction="row" gap={.75}>
                 <QuotePriceField label={'Vận chuyển · ' + optionName(option, i)} placeholder="0" value={option.shipping}
                   change={shipping => change(i, { shipping })}/>
                 <DecimalField size="small" inputLabel={'VAT % vận chuyển · ' + optionName(option, i)} value={option.vat} min={0} max={100}
@@ -341,7 +378,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
             </TableRow>
             {(['subtotal', 'tax', 'total'] as const).map((key, index) => <TableRow key={key} sx={{ bgcolor: key === 'total' ? 'action.selected' : 'action.hover' }}>
               <TableCell component="th" scope="row" colSpan={6} sx={{ fontWeight: 750 }}>{['Cộng trước thuế', 'Thuế GTGT', 'Tổng sau thuế'][index]}</TableCell>
-              {totals.map((result, i) => <TableCell key={i} align="right" sx={{ fontWeight: key === 'total' ? 800 : 500,
+              {totals.map((result, i) => <TableCell key={i} colSpan={3} align="right" sx={{ fontWeight: key === 'total' ? 800 : 500,
                 bgcolor: chosen(options[i]) ? quoteSelected : undefined }}>{hasQuoteInput(options[i]) ? money(result[key]) : '—'}
                 {key === 'total' && <Typography display="block" variant="caption" color={result.total === best && result.complete ? 'success.dark' : 'text.secondary'}>
                   {result.complete ? result.total === best ? 'Tổng thấp nhất' : '' : 'Báo giá chưa đủ'}
@@ -351,7 +388,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
               const term = ['Thời gian giao hàng', 'Điều kiện thanh toán', 'Thời gian bảo hành'][index];
               return <TableRow key={key}>
                 <TableCell component="th" scope="row" colSpan={6}>{term}</TableCell>
-                {options.map((option, i) => <TableCell key={i}><TextField size="small" fullWidth value={option[key]}
+                {options.map((option, i) => <TableCell key={i} colSpan={3}><TextField size="small" fullWidth value={option[key]}
                   placeholder={['Ví dụ 5 ngày', 'Ví dụ 30 ngày sau giao', 'Ví dụ 12 tháng'][index]}
                   onChange={event => change(i, { [key]: event.target.value })}
                   slotProps={{ htmlInput: { 'aria-label': term + ' · ' + optionName(option, i), maxLength: 400 } }}/></TableCell>)}<TableCell/>
@@ -410,16 +447,24 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
         <Button variant="contained" type="submit" form={submitForm} disabled={saving || signDisabled}>Trình ký giá</Button>
       </DialogActions>
     </Dialog>}
-    <Stack component="footer" className="no-print" direction="row" alignItems="center" flexWrap="wrap" gap={1}
-      sx={{ px: { xs: 1.5, md: 3 }, py: 1.25, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
+    <Dialog open={blocker.state === 'blocked'} onClose={() => blocker.reset?.()} aria-labelledby={discardTitle}>
+      <DialogTitle id={discardTitle}>Bảng so sánh chưa lưu</DialogTitle>
+      <DialogContent>Rời màn hình sẽ bỏ các thay đổi chưa lưu.</DialogContent>
+      <DialogActions>
+        <Button onClick={() => blocker.reset?.()}>Tiếp tục nhập</Button>
+        <Button color="error" disabled={saving} onClick={() => blocker.proceed?.()}>Rời màn hình</Button>
+      </DialogActions>
+    </Dialog>
+    <Stack component="footer" aria-label="Thao tác bảng so sánh" className="no-print" direction="row" alignItems="center" flexWrap="wrap" gap={1}
+      sx={{ px: { xs: 1.25, md: 2 }, py: 1, flexShrink: 0, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
       <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 180px' }}>
         {dirty ? 'Có thay đổi chưa lưu' : existing ? 'Đã lưu bảng so sánh' : 'Bản nháp mới'}
         {canSubmit && !dirty && !ready && ' · Hoàn tất báo giá và điều khoản của NCC đề nghị để trình ký.'}
       </Typography>
-      <Button disabled={saving} onClick={() => { if (!dirty || window.confirm('Hủy các thay đổi chưa lưu?')) close(); }}>Hủy</Button>
+      <Button disabled={saving} onClick={close}>Hủy</Button>
       <Button variant="outlined" disabled={!chosenLines.length} onClick={() => window.print()}>Xem / In PDF</Button>
       <Button variant={canSubmit ? 'outlined' : 'contained'} type="submit" form={draftForm} disabled={cannotSave || saving || Boolean(existing && !dirty)}>Lưu nháp</Button>
-      {canSubmit && <Button variant="contained" disabled={!ready || saving} onClick={() => setShowSigners(true)}>Trình ký</Button>}
+      {canSubmit && <Button variant="contained" disabled={!ready || saving} onClick={() => { if (!hasUnsavedChanges()) setShowSigners(true); }}>Trình ký</Button>}
     </Stack>
   </Stack>;
 }

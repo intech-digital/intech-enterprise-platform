@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 interface Fixture {
   projectId: string; projectCode: string; outsideProjectId: string; author: string; controller: string; site: string; director: string;
   documentProposal: string; documentRevision: string;
+  quoteProposals: Record<string, string>;
   signingRound: string; otherRound: string; rejectRound: string; inboxProjectCode: string; inboxReviewer: string;
   entryProjectId: string; entryWriter: string; entryNormWorkbook: string; entryProposalWorkbook: string;
   outside: string; organizationAdmin: string; password: string;
@@ -24,6 +25,77 @@ async function pick(page: Page, label: string, name: string | RegExp) {
   await page.getByRole('combobox', { name: labelled }).click();
   await page.getByRole('option', { name }).first().click();
 }
+
+test('quotation workspace keeps ERP navigation and protects unsaved changes', async ({ page }, info) => {
+  const desktop = info.project.name === 'desktop';
+  await login(page, fixture.author);
+  await page.goto('/procurement/proposals/' + fixture.quoteProposals[info.project.name] + scope + '&view=control&tab=quote');
+  await page.getByRole('button', { name: 'Lập bảng giá', exact: true }).click();
+  const main = page.getByRole('main');
+  const header = page.getByRole('banner');
+  const sidebar = page.getByRole('navigation', { name: 'Điều hướng chính' });
+  const grid = main.getByRole('region', { name: 'Nhập đơn giá và VAT' });
+  const title = main.getByLabel('Tên bảng so sánh');
+  const cancel = main.getByRole('button', { name: 'Hủy', exact: true });
+  const discard = page.getByRole('dialog', { name: 'Bảng so sánh chưa lưu' });
+  await expect(header.getByText('Mua hàng / So sánh nhà cung cấp', { exact: true })).toBeVisible();
+  await expect(grid.getByRole('columnheader', { name: 'Đơn giá', exact: true })).toHaveCount(3);
+  await expect(grid.getByRole('columnheader', { name: 'VAT (%)', exact: true })).toHaveCount(3);
+  await expect(grid.getByRole('columnheader', { name: 'Thành tiền', exact: true })).toHaveCount(3);
+  if (desktop) {
+    await expect(sidebar.getByText('QUẢN LÝ MUA HÀNG', { exact: true })).toBeVisible();
+    const width = (await main.boundingBox())!.width;
+    await header.getByRole('button', { name: 'Thu gọn thanh điều hướng' }).click();
+    await expect(sidebar).toBeVisible();
+    await expect.poll(async () => (await main.boundingBox())!.width).toBeGreaterThan(width + 150);
+    await expect(sidebar.getByRole('link', { name: 'Ký duyệt', exact: true })).toBeVisible();
+    await header.getByRole('button', { name: 'Mở rộng thanh điều hướng' }).click();
+    await expect(sidebar.getByText('QUẢN LÝ MUA HÀNG', { exact: true })).toBeVisible();
+  }
+  await main.getByRole('button', { name: 'Thêm nhà cung cấp' }).click();
+  await main.getByRole('button', { name: 'Thêm nhà cung cấp' }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(await page.evaluate(() => innerWidth));
+  const pinnedHeader = grid.getByRole('columnheader', { name: 'Mã và tên vật tư' });
+  const pinnedBody = grid.getByRole('rowheader', { name: /Vật tư bảng giá 1 QA-QUOTE-GRID/ });
+  const beforeHead = (await pinnedHeader.boundingBox())!;
+  const beforeBody = (await pinnedBody.boundingBox())!;
+  const fixedFooter = (await cancel.boundingBox())!;
+  await grid.evaluate(element => { element.scrollLeft = 280; element.scrollTop = 180; });
+  expect(await grid.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  expect(await grid.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(async () => (await pinnedHeader.boundingBox())!.y).toBeCloseTo(beforeHead.y, 0);
+  expect((await pinnedBody.boundingBox())!.x).toBeCloseTo(beforeBody.x, 0);
+  expect((await cancel.boundingBox())!.y).toBeCloseTo(fixedFooter.y, 0);
+  await title.fill('Bảng đang nhập');
+  if (!desktop) await header.getByRole('button', { name: 'Mở điều hướng' }).click();
+  await (desktop ? sidebar : page).getByRole('link', { name: 'Ký duyệt', exact: true }).click();
+  await expect(discard).toBeVisible();
+  await discard.getByRole('button', { name: 'Tiếp tục nhập' }).click();
+  await expect(title).toHaveValue('Bảng đang nhập');
+  await cancel.click();
+  await expect(discard).toBeVisible();
+  await discard.getByRole('button', { name: 'Tiếp tục nhập' }).click();
+  const warning = page.waitForEvent('dialog', { timeout: 8000 });
+  await page.evaluate(() => { window.setTimeout(() => window.location.reload(), 0); });
+  const browserPrompt = await warning;
+  expect(browserPrompt.type()).toBe('beforeunload');
+  await browserPrompt.dismiss();
+  await expect(title).toHaveValue('Bảng đang nhập');
+  if (desktop) {
+    await main.getByRole('combobox', { name: 'Nhà cung cấp 1' }).fill('NCC bảng giá kiểm thử');
+    await page.getByRole('option', { name: 'NCC bảng giá kiểm thử', exact: true }).click();
+    await clickWrite(page, 'Lưu nháp', '/evaluations');
+    await expect(page).toHaveURL(/quoteEditor=edit/);
+    await expect(title).toHaveValue('Bảng đang nhập');
+    await cancel.click();
+    await expect(page).not.toHaveURL(/quoteEditor=/);
+    await expect(discard).toHaveCount(0);
+  } else {
+    await cancel.click();
+    await discard.getByRole('button', { name: 'Rời màn hình' }).click();
+    await expect(page).not.toHaveURL(/quoteEditor=/);
+  }
+});
 
 test('operational overview and proposal entry reuse the authorized project scope', async ({ page }, info) => {
   await login(page, fixture.entryWriter);
