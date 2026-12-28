@@ -280,7 +280,7 @@ internal static class ProcurementQuotationCommands
     private static async Task<CommandOutcome> SaveQuote(ProcurementCommandContext c, Guid id, QuoteInput input, Guid? evaluationId,
         QuoteRevisionInput? edit, bool preventDuplicate = false)
     {
-        Require(input is not null && input.Options is { Length: > 0 and <= 3 } && input.Options.All(row => row is not null)
+        Require(input is not null && input.Options is { Length: > 0 and <= 5 } && input.Options.All(row => row is not null)
             && input.Options.Select(row => row.SupplierId).Distinct().Count() == input.Options.Length, "invalid_supplier_options");
         var allowLegacy = edit is not null || preventDuplicate;
         var proposal = allowLegacy ? await DraftPermission(c, id, edit?.PreviousRevisionId)
@@ -300,6 +300,8 @@ internal static class ProcurementQuotationCommands
         var root = new Evaluation { Id = Guid.NewGuid(), ProposalId = id };
         var number = 1;
         var version = 0L;
+        string? previousTitle = null;
+        string? previousNote = null;
         var inputLines = input.Options.SelectMany(row => row.Lines ?? []).Where(row => row != null)
             .Select(row => row.ProposalLineId).Distinct().ToArray();
         var webComparison = preventDuplicate || evaluationId.HasValue && await c.Db.Set<CommandReceipt>().AnyAsync(row =>
@@ -339,13 +341,17 @@ internal static class ProcurementQuotationCommands
             root = await c.Db.Set<Evaluation>().SingleAsync(row => row.Id == evaluationId.Value, c.Ct);
             version = c.Advance(root, edit.ExpectedVersion);
             number = prior.Revision + 1;
+            previousTitle = prior.Title;
+            previousNote = prior.Note;
         }
         else
         {
             c.Db.Add(root);
         }
         var revision = new EvaluationRevision { Id = Guid.NewGuid(), EvaluationId = root.Id, ProposalId = id,
-            ProposalRevisionId = input.ProposalRevisionId, Revision = number, RecordedBy = c.UserId, RecordedAt = c.Now };
+            ProposalRevisionId = input.ProposalRevisionId, Revision = number, RecordedBy = c.UserId, RecordedAt = c.Now,
+            Title = input.Title is null ? previousTitle : OptionalText(input.Title, 160),
+            Note = input.Note is null ? previousNote : OptionalText(input.Note, 1200) };
         c.Db.Add(revision);
         Dictionary<Guid, decimal>? quantities = null;
         Guid[]? lineSet = null;
@@ -376,7 +382,7 @@ internal static class ProcurementQuotationCommands
                 subtotal += extended;
                 tax += extended * rate / 100m;
                 c.Db.Add(new QuoteLine { QuoteId = quoteId, ProposalRevisionId = input.ProposalRevisionId, ProposalLineId = item.ProposalLineId,
-                    Quantity = qty, UnitPrice = price, TaxRate = rate, QuantityChangeReason = reason });
+                    Quantity = qty, UnitPrice = price, TaxRate = rate, QuantityChangeReason = reason, Note = OptionalText(item.Note, 400) });
             }
             var fees = option.Fees ?? [];
             Require(fees.Length <= 100 && fees.All(fee => fee is not null), "invalid_quote_fees");
@@ -478,11 +484,13 @@ internal static class ProcurementQuotationCommands
     internal static Task<CommandOutcome> ImportQuote(ProcurementCommandContext c, Guid proposal, QuoteInput quote) =>
         SaveQuote(c, proposal, quote, null, null);
 
-    internal sealed record QuoteInput(Guid ProposalRevisionId, Guid? SelectedSupplierId, QuoteOptionInput[] Options);
+    internal sealed record QuoteInput(Guid ProposalRevisionId, Guid? SelectedSupplierId, QuoteOptionInput[] Options,
+        string? Title = null, string? Note = null);
     internal sealed record QuoteOptionInput(Guid SupplierId, decimal? Shipping, decimal? ShippingVat, string? DeliveryTerms,
         string? PaymentTerms, string? WarrantyTerms, QuoteLineInput[] Lines, QuoteFeeInput[]? Fees = null);
     internal sealed record QuoteFeeInput(string Description, string? Unit, decimal Quantity, decimal? UnitPrice, decimal? Vat, int? SourceRow = null);
-    internal sealed record QuoteLineInput(Guid ProposalLineId, decimal Quantity, decimal? UnitPrice, decimal? Vat, string? QuantityChangeReason);
+    internal sealed record QuoteLineInput(Guid ProposalLineId, decimal Quantity, decimal? UnitPrice, decimal? Vat,
+        string? QuantityChangeReason, string? Note = null);
     private sealed record QuoteRevisionInput(Guid PreviousRevisionId, long ExpectedVersion, QuoteInput Quote);
     private sealed record QuoteSubmitInput(Guid RevisionId, long ExpectedVersion, Guid[] Signers);
     private sealed record QuoteDecisionInput(Guid RevisionId, DecisionInput Decision);

@@ -153,9 +153,10 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         Assert.True(control[unquoted.Id].GetProperty("mayQuote").GetBoolean());
         Assert.True(control[delivered.Id].GetProperty("mayQuote").GetBoolean());
         Assert.Equal("compared", control[eligible.Line].GetProperty("quoteBlock").GetString());
-        object NewQuote(Guid lineId) => new { proposalRevisionId = eligible.ProposalRevision, options = new[] { new { supplierId = supplier,
+        object NewQuote(Guid lineId) => new { proposalRevisionId = eligible.ProposalRevision, title = "Synthetic comparison", note = "Synthetic approval note",
+            options = new[] { new { supplierId = supplier,
             deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty",
-            lines = new[] { new { proposalLineId = lineId, quantity = 2, unitPrice = 85m } } } } };
+            lines = new[] { new { proposalLineId = lineId, quantity = 2, unitPrice = 85m, note = "Synthetic material note" } } } } };
         var draftInfo = await draftWriter.GetFromJsonAsync<JsonElement>(controlPath);
         Assert.True(draftInfo.GetProperty("mayDraftEvaluation").GetBoolean());
         Assert.False(draftInfo.GetProperty("mayEvaluate").GetBoolean());
@@ -165,8 +166,20 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var retrospectiveDraft = await Execute(draftWriter, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(delivered.Id));
         var draftPath = $"{proposalPath}/evaluations/{Id(retrospectiveDraft)}";
         var ownList = await draftWriter.GetFromJsonAsync<JsonElement>($"/api/procurement{proposalPath}/evaluations");
-        Assert.Equal(Id(retrospectiveDraft), Assert.Single(ownList.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var listed = ownList.GetProperty("items").EnumerateArray().ToDictionary(row => row.GetProperty("id").GetGuid());
+        Assert.Equal(2, listed.Count);
+        Assert.True(listed[Id(retrospectiveDraft)].GetProperty("mayReadComparison").GetBoolean());
+        Assert.Equal("pending", listed[eligible.Evaluation].GetProperty("legacyState").GetString());
+        Assert.False(listed[eligible.Evaluation].GetProperty("mayReadComparison").GetBoolean());
+        Assert.False(listed[eligible.Evaluation].TryGetProperty("quotes", out _));
+        using var restricted = await draftWriter.GetAsync($"/api/procurement/evaluation-revisions/{eligible.EvaluationRevision}/comparison");
+        Assert.Equal(HttpStatusCode.NotFound, restricted.StatusCode);
+        using var inaccessible = await readOnly.GetAsync($"/api/procurement{proposalPath}/evaluations");
+        Assert.Equal(HttpStatusCode.NotFound, inaccessible.StatusCode);
         var ownDetails = await draftWriter.GetFromJsonAsync<JsonElement>($"/api/procurement/evaluation-revisions/{Related(retrospectiveDraft)}/comparison");
+        Assert.Equal("Synthetic comparison", ownDetails.GetProperty("revision").GetProperty("title").GetString());
+        Assert.Equal("Synthetic approval note", ownDetails.GetProperty("revision").GetProperty("note").GetString());
+        Assert.Equal("Synthetic material note", ownDetails.GetProperty("lines")[0].GetProperty("note").GetString());
         Assert.True(ownDetails.GetProperty("completedLines").GetBoolean());
         Assert.False(ownDetails.GetProperty("quotes")[0].GetProperty("selected").GetBoolean());
         var draftSubmit = new { revisionId = Related(retrospectiveDraft), expectedVersion = 0, signers = new[] { signer.Id } };

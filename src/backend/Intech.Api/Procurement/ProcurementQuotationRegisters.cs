@@ -90,10 +90,12 @@ internal static class ProcurementQuotationRegisters
             "Trước thuế", "Thuế", "Sau thuế", "Điều khoản", "Phiên bản" } };
         suppliers.AddRange(data.Quotes.Select(quote => new object?[] { quote.SupplierSnapshot, quote.Selected ? "Có" : "", quote.Currency,
             quote.Shipping, quote.ShippingTaxRate, quote.Subtotal, quote.Tax, quote.Total, quote.TermsSnapshot, data.Revision.Revision }));
-        var lines = new List<object?[]> { new object?[] { "Nhà cung cấp", "Nội dung", "Đơn vị", "Số lượng", "Đơn giá", "VAT (%)", "Lý do đổi lượng" } };
+        var lines = new List<object?[]> { new object?[] { "Nhà cung cấp", "Nội dung", "Đơn vị", "Số lượng", "Đơn giá", "VAT (%)", "Lý do đổi lượng", "Ghi chú" } };
         lines.AddRange(data.Lines.Select(line => new object?[] { names[line.QuoteId], line.Description, line.UnitSnapshot,
-            line.Quantity, line.UnitPrice, line.TaxRate, line.QuantityChangeReason }));
+            line.Quantity, line.UnitPrice, line.TaxRate, line.QuantityChangeReason, line.Note }));
         var sheets = new List<ProcurementWorkbook.ExportSheet> { new("Bảng so sánh", suppliers), new("Chi tiết vật tư", lines) };
+        if (data.Revision.Title != null || data.Revision.Note != null)
+            sheets.Add(new("Ghi chú", [new object?[] { "Tên bảng", data.Revision.Title }, new object?[] { "Ghi chú trình ký", data.Revision.Note }]));
         if (data.Fees.Length > 0)
         {
             var fees = new List<object?[]> { new object?[] { "Nhà cung cấp", "Chi phí đi kèm", "Đơn vị", "Số lượng", "Đơn giá", "VAT (%)", "Dòng nguồn" } };
@@ -108,7 +110,7 @@ internal static class ProcurementQuotationRegisters
     private static async Task<QuoteComparison?> ReadComparison(Guid id, IQueryable<EvaluationRevision> visible, ProcurementDbContext db, CancellationToken ct)
     {
         var target = await visible.Where(row => row.Id == id)
-            .Select(row => new ComparisonRevision(row.Id, row.ProposalRevisionId, row.Revision, row.RecordedAt))
+            .Select(row => new ComparisonRevision(row.Id, row.ProposalRevisionId, row.Revision, row.RecordedAt, row.Title, row.Note))
             .SingleOrDefaultAsync(ct);
         if (target is null) return null;
         var evalNumber = await (from rev in db.Set<EvaluationRevision>()
@@ -128,7 +130,8 @@ internal static class ProcurementQuotationRegisters
                                      join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
                                      where material.Id == line.MaterialId && unit.Code == line.UnitSnapshot
                                      select unit.Name).FirstOrDefault() ?? line.UnitSnapshot, price.Quantity,
-                                    price.UnitPrice, price.TaxRate, price.QuantityChangeReason)).ToArrayAsync(ct);
+                                    price.UnitPrice, price.TaxRate, price.QuantityChangeReason, price.Note, line.RequestedQuantity,
+                                    db.Set<Material>().Where(material => material.Id == line.MaterialId).Select(material => material.Code).FirstOrDefault())).ToArrayAsync(ct);
         var fees = await db.Set<QuoteFee>().Where(row => ids.Contains(row.QuoteId)).OrderBy(row => row.Position).ThenBy(row => row.QuoteId).ToArrayAsync(ct);
         return new(target, evalNumber, quotes, linePrices, fees);
     }
@@ -321,11 +324,11 @@ internal static class ProcurementQuotationRegisters
         return Results.Ok(new { supplier, aliases, ratings });
     }
 
-    private sealed record ComparisonRevision(Guid Id, Guid ProposalRevisionId, int Revision, DateTimeOffset? RecordedAt);
+    private sealed record ComparisonRevision(Guid Id, Guid ProposalRevisionId, int Revision, DateTimeOffset? RecordedAt, string? Title, string? Note);
     private sealed record ComparisonQuote(Guid Id, int Position, Guid? SupplierId, string SupplierSnapshot, bool Selected,
         string? TermsSnapshot, string? Currency, decimal? Shipping, decimal? ShippingTaxRate, decimal? Subtotal, decimal? Tax, decimal? Total);
     private sealed record ComparisonLine(Guid QuoteId, Guid ProposalLineId, string Description, string? UnitSnapshot,
-        decimal? Quantity, decimal? UnitPrice, decimal? TaxRate, string? QuantityChangeReason);
+        decimal? Quantity, decimal? UnitPrice, decimal? TaxRate, string? QuantityChangeReason, string? Note, decimal? RequestedQuantity, string? MaterialCode);
     private sealed record QuoteComparison(ComparisonRevision Revision, string? BusinessNumber, ComparisonQuote[] Quotes, ComparisonLine[] Lines, QuoteFee[] Fees);
 
     private static async Task<IQueryable<EvaluationRevision>> Visible(ProcurementDbContext db, HttpContext http, ProcurementAccess access,

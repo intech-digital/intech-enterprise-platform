@@ -60,15 +60,15 @@ export function RecordFacts({ fields }: { fields: [string, ReactNode][] }) {
   </Box>;
 }
 
-export function DetailDrawer({ title, subtitle, badge, open, close, wide, printable, footer, navigation, children }: {
-  title: string; subtitle?: string; badge?: ReactNode; open: boolean; close: () => void; wide?: boolean; printable?: boolean;
+export function DetailDrawer({ title, subtitle, badge, open, close, wide, workspace, printable, footer, navigation, children }: {
+  title: string; subtitle?: string; badge?: ReactNode; open: boolean; close: () => void; wide?: boolean; workspace?: boolean; printable?: boolean;
   footer?: ReactNode; navigation?: ReactNode; children: ReactNode;
 }) {
   const id = useId();
   return <Drawer anchor="right" open={open} onClose={close} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(15, 23, 42, .34)' } },
     root: { className: printable ? 'procurement-print-drawer' : undefined }, paper: {
-    role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, sx: { width: { xs: '100%', sm: navigation ? '100%' : wide ? 860 : 620,
-        md: navigation ? 1040 : wide ? 860 : 620 },
+    role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, sx: { width: { xs: '100%', sm: navigation || workspace ? '100%' : wide ? 860 : 620,
+        md: workspace ? 1360 : navigation ? 1040 : wide ? 860 : 620 },
       maxWidth: { sm: navigation ? '100vw' : '92vw', md: '94vw' }, bgcolor: 'background.default', ...(navigation && { overflow: 'hidden' }) },
   } }}>
     {printable && open && <GlobalStyles styles={{ '@media print': {

@@ -91,6 +91,8 @@ public sealed class EvaluationRevision
     public Guid ProposalId { get; init; }
     public Guid ProposalRevisionId { get; init; }
     public int Revision { get; init; }
+    public string? Title { get; init; }
+    public string? Note { get; init; }
     public Guid? RecordedBy { get; init; }
     public DateTimeOffset? RecordedAt { get; init; }
 }
@@ -122,6 +124,7 @@ public sealed class QuoteLine
     public decimal? UnitPrice { get; init; }
     public decimal? TaxRate { get; init; }
     public string? QuantityChangeReason { get; init; }
+    public string? Note { get; init; }
 }
 
 public sealed class CodeRequestRevision

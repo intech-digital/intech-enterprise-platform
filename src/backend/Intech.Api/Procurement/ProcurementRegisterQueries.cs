@@ -19,17 +19,28 @@ internal static class ProcurementRegisterQueries
             var draftScope = await ProcurementControl.DraftQuoteProposals(access, http.User, ct);
             var canDraft = await draftScope.AnyAsync(row => row.Id == id, ct);
             if (!canRead && !canDraft) return Results.NotFound();
+            var priced = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.PriceRead, ct));
+            var canReadPrices = canRead && await priced.AnyAsync(row => row.Id == id, ct);
             var drafts = ProcurementControl.OwnQuoteDrafts(db, actor);
+            var sharedRevisions = db.Set<LegacyEvaluationEvidence>().Select(row => row.EvaluationRevisionId)
+                .Union(db.Set<ApprovalRound>().Where(row => row.Workflow == ProcurementRounds.Evaluation && row.EvaluationRevisionId.HasValue)
+                    .Select(row => row.EvaluationRevisionId!.Value));
             var query = from evaluation in db.Set<Evaluation>()
                         join rev in db.Set<EvaluationRevision>() on evaluation.Id equals rev.EvaluationId
-                        where evaluation.ProposalId == id && (canRead || drafts.Any(row => row.Id == rev.Id))
+                        where evaluation.ProposalId == id
+                            && (canRead || canDraft && (drafts.Any(row => row.Id == rev.Id) || sharedRevisions.Contains(rev.Id)))
                             && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == evaluation.Id && next.Revision > rev.Revision)
-                        select new { evaluation.Id, evaluation.BusinessNumber, evaluation.Version, RevisionId = rev.Id, rev.Revision, rev.RecordedAt,
-                            MayReadDraft = canDraft && drafts.Any(row => row.Id == rev.Id) };
+                        select new { evaluation.Id, evaluation.BusinessNumber, evaluation.Version, RevisionId = rev.Id, rev.ProposalRevisionId,
+                            rev.Revision, rev.RecordedAt, rev.Title, MayReadDraft = canDraft && drafts.Any(row => row.Id == rev.Id) };
             var count = await query.CountAsync(ct);
             var items = await query.OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id).Skip(Math.Max(0, offset ?? 0))
                 .Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
-            return Results.Ok(new { count, items });
+            var ids = items.Select(row => row.RevisionId).ToArray();
+            var legacyStates = await db.Set<LegacyEvaluationEvidence>().Where(row => ids.Contains(row.EvaluationRevisionId))
+                .ToDictionaryAsync(row => row.EvaluationRevisionId, row => row.State, ct);
+            return Results.Ok(new { count, items = items.Select(row => new { row.Id, row.BusinessNumber, row.Version, row.RevisionId,
+                row.ProposalRevisionId, row.Revision, row.RecordedAt, Title = canReadPrices || row.MayReadDraft ? row.Title : null,
+                LegacyState = legacyStates.GetValueOrDefault(row.RevisionId), row.MayReadDraft, MayReadComparison = canReadPrices || row.MayReadDraft }) });
         });
         group.MapGet("/proposals/{id:guid}/evaluations/{evaluationId:guid}/revisions", async (Guid id, Guid evaluationId,
             HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>

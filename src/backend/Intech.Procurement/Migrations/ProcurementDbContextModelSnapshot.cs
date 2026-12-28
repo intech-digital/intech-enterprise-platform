@@ -322,6 +322,10 @@ namespace Intech.Procurement.Migrations
                     b.Property<Guid>("EvaluationId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
                     b.Property<Guid>("ProposalId")
                         .HasColumnType("uuid");
 
@@ -336,6 +340,10 @@ namespace Intech.Procurement.Migrations
 
                     b.Property<int>("Revision")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
 
                     b.HasKey("Id");
 
@@ -1588,6 +1596,10 @@ namespace Intech.Procurement.Migrations
 
                     b.Property<Guid>("ProposalLineId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
 
                     b.Property<Guid>("ProposalRevisionId")
                         .HasColumnType("uuid");

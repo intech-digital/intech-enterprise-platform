@@ -156,6 +156,8 @@ internal static partial class ProcurementModel
         Version(evaluation);
 
         var revision = Table<EvaluationRevision>(model, "evaluation_revisions");
+        revision.Property(x => x.Title).HasMaxLength(160);
+        revision.Property(x => x.Note).HasMaxLength(1200);
         revision.HasAlternateKey(x => new { x.Id, x.ProposalRevisionId });
         revision.HasIndex(x => new { x.EvaluationId, x.Revision }).IsUnique();
         revision.HasOne<Evaluation>().WithMany().HasForeignKey(x => new { x.EvaluationId, x.ProposalId })
@@ -176,6 +178,7 @@ internal static partial class ProcurementModel
         var quoteLine = Table<QuoteLine>(model, "quote_lines");
         quoteLine.HasKey(x => new { x.QuoteId, x.ProposalLineId });
         quoteLine.Property(x => x.TaxRate).HasPrecision(9, 6);
+        quoteLine.Property(x => x.Note).HasMaxLength(400);
         quoteLine.HasOne<SupplierQuote>().WithMany().HasForeignKey(x => new { x.QuoteId, x.ProposalRevisionId })
             .HasPrincipalKey(x => new { x.Id, x.ProposalRevisionId }).OnDelete(DeleteBehavior.Restrict);
         quoteLine.HasOne<ProposalLine>().WithMany().HasForeignKey(x => new { x.ProposalLineId, x.ProposalRevisionId })
