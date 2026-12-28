@@ -101,7 +101,7 @@ internal static class ProcurementWorkflowQueries
             return Results.File(ProcurementWorkbook.Write([new("Đề xuất", cells)]), ProcurementWorkbook.ContentType, "Chi tiet de xuat.xlsx");
         });
         group.MapGet("/proposals/{id:guid}/revisions/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http,
-            ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, CancellationToken ct) =>
+            ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, TimeProvider clock, CancellationToken ct) =>
         {
             var actor = ProcurementAccess.Subject(http.User)!.Value;
             var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
@@ -123,6 +123,7 @@ internal static class ProcurementWorkflowQueries
                                select new { row.Id, row.MaterialId, row.Description, row.RequestedQuantity, row.UnitSnapshot,
                                    Code = db.Set<Material>().Where(material => material.Id == row.MaterialId).Select(material => material.Code).FirstOrDefault(),
                                    row.NormQuantity, row.PriorQuantity, row.RequiredOn, row.VarianceReason,
+                                   RequestedOn = tracking == null ? null : tracking.RequestedOn,
                                    TrackingVersion = tracking == null ? (long?)null : tracking.Version,
                                    OrderedOn = tracking == null ? null : tracking.OrderedOn,
                                    PromisedOn = tracking == null ? null : tracking.PromisedOn,
@@ -163,16 +164,33 @@ internal static class ProcurementWorkflowQueries
                 .Select(row => row.BuyerId).ToArrayAsync(ct);
             var names = await core.Users.Where(row => row.Id == authorId || buyerIds.Contains(row.Id))
                 .ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
-            var mayRevise = state is "draft" or "rejected" && revision.LegacyState is null
-                && await access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalWrite, ct))
-                    .AnyAsync(row => row.Id == id, ct);
-            var mayAssign = state == "approved" && revision.LegacyState is null
-                && await access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalAssign, ct))
-                    .AnyAsync(row => row.Id == id, ct);
+            var latest = !await db.Set<ProposalRevision>().AnyAsync(row => row.ProposalId == id && row.Revision > revision.Revision, ct)
+                && !await db.Set<Proposal>().AnyAsync(row => row.ReplacesProposalId == id, ct);
+            async Task<bool> Can(ProcurementAction action) => await access.Proposals(actor, await access.Scope(http.User, action, ct))
+                .AnyAsync(row => row.Id == id, ct);
+            var mayRevise = latest && state is ("draft" or "rejected" or "closed") && revision.LegacyState is null
+                && await Can(ProcurementAction.ProposalWrite);
+            var active = latest && state == "approved";
+            var mayAssign = active && revision.LegacyState is null && await Can(ProcurementAction.ProposalAssign);
+            var mayEvaluate = active && await Can(ProcurementAction.EvaluationWrite);
+            var mayReadEvaluation = await Can(ProcurementAction.EvaluationRead);
+            var mayTrack = active && await Can(ProcurementAction.TrackingWrite);
+            var mayDeliver = active && await Can(ProcurementAction.DeliveryConfirm);
+            var mayUpdateDocuments = mayTrack && canReadDocuments && await Can(ProcurementAction.AttachmentWrite);
+            var mayLifecycle = latest && revision.LegacyState is null && await Can(ProcurementAction.ProposalArchive);
+            var control = await ProcurementControl.Read(db, revisionId, revision.ProjectId,
+                mayEvaluate && revision.LegacyState is null && mayReadEvaluation, mayTrack || mayDeliver, mayReadEvaluation, await Can(ProcurementAction.PriceRead), ct);
+            var mayWithdraw = latest && state == "pending" && revision.LegacyState is null && current.Length == 1
+                && current[0].SubmittedBy == actor && !steps.Any(step => step.RoundId == current[0].Id && step.Outcome != null)
+                && await Can(ProcurementAction.ProposalWrite);
+            var hasNorm = await db.Set<Project>().Where(row => row.Id == revision.ProjectId).Select(row => row.HasNorm).SingleAsync(ct);
             return Results.Ok(new { revision, lines, state,
-                mayRevise, mayAssign,
+                mayRevise, mayAssign, mayEvaluate, mayReadEvaluation, mayTrack, mayDeliver, mayUpdateDocuments, mayLifecycle, mayWithdraw, control,
+                hasNorm, mayReadDocuments = canReadDocuments,
+                businessDate = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)).DateTime),
                 requester = attribution?.RequestedByName ?? (authorId.HasValue ? names.GetValueOrDefault(authorId.Value) : null),
                 buyers = buyerIds.Select(buyer => names.GetValueOrDefault(buyer)).OfType<string>(),
+                buyerAssignments = mayAssign ? buyerIds.Where(names.ContainsKey).Select(buyer => new { id = buyer, name = names[buyer] }).ToArray() : null,
                 rounds = rounds.Select(row => new { row.Id, row.SubmittedAt, row.ClosedAt, row.Version,
                     Steps = steps.Where(step => step.RoundId == row.Id).Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
         });

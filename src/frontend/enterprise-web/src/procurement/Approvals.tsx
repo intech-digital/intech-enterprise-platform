@@ -11,12 +11,14 @@ import {
   type ApprovalRecord, type Filters, type InboxTab, type SortField, type ViewMode,
 } from './approvalInbox';
 import { permits, query, useProcurement, type Page, type Project } from './api';
+import { approvalReadActions, approvalSignActions } from './navigation';
 import { projectTypes, type WorkspaceScope } from './scope';
 import { PageHeader, Pagination, Pending, Pick, ProcurementIcon, Status, choice, money, number } from './shared';
 import { useProcurementContext } from './Workspace';
 
 const tabs: Record<InboxTab, string> = {
-  pending: 'Cần tôi ký', submitted: 'Tôi đã trình', processed: 'Đã xử lý',
+  pending: 'Chờ tôi duyệt', submitted: 'Hồ sơ của tôi', active: 'Đang trình duyệt',
+  approved: 'Đã duyệt', returned: 'Trả lại/Từ chối', scope: 'Tất cả hồ sơ', processed: 'Đã xử lý',
 };
 const sortOptions: Record<SortField, string> = {
   waiting: 'Thời gian chờ', submitted: 'Ngày trình', amount: 'Giá trị', project: 'Dự án',
@@ -171,19 +173,23 @@ export default function Approvals() {
   const listScroll = useRef<HTMLDivElement>(null);
   const allProjects = scope.workspace.projects.filter(row => row.grants.length > 0);
   const projects = new Map(allProjects.map(row => [row.id, row]));
-  const canReadHistory = allProjects.some(row => permits(row, 'report.read', true));
+  const canReadHistory = allProjects.some(row => approvalReadActions.some(action => permits(row, action)));
+  const canSign = allProjects.some(row => approvalSignActions.some(action => permits(row, action, true)));
+  const defaultTab = canReadHistory && !canSign ? 'scope' : 'pending';
   const requestedTab = params.get('approvalTab');
-  const tab = canReadHistory && (requestedTab === 'submitted' || requestedTab === 'processed') ? requestedTab : 'pending';
+  const tab = requestedTab === 'pending' ? 'pending'
+    : canReadHistory && requestedTab && Object.hasOwn(tabs, requestedTab) ? requestedTab as InboxTab : defaultTab;
   const selected = params.get('round');
 
   const pending = useProcurement<Page<ApprovalRecord>>(inboxPath);
   const history = useApprovalHistory(tab, canReadHistory);
   const submittedCount = useProcurement<{ count: number }>(canReadHistory && tab !== 'submitted' ? countPath('submitted') : null);
   const processedCount = useProcurement<{ count: number }>(canReadHistory && tab !== 'processed' ? countPath('processed') : null);
-  const counts = {
+  const counts: Partial<Record<InboxTab, number>> = {
     pending: pending.data?.count,
     submitted: (tab === 'submitted' ? history : submittedCount).data?.count,
     processed: (tab === 'processed' ? history : processedCount).data?.count,
+    [tab]: (tab === 'pending' ? pending : history).data?.count,
   };
   const result = tab === 'pending' ? pending : history;
   const items = result.data?.items ?? [];
@@ -229,7 +235,7 @@ export default function Approvals() {
   }
   function changeTab(value: InboxTab) {
     const next = new URLSearchParams(params);
-    if (value === 'pending') next.delete('approvalTab'); else next.set('approvalTab', value);
+    if (value === defaultTab) next.delete('approvalTab'); else next.set('approvalTab', value);
     next.delete('round');
     setSuccess(null);
     setFilters(current => ({ ...current, author: '' }));
@@ -314,7 +320,7 @@ export default function Approvals() {
             projects={projects} groupScope={groupScope} selected={activeId} select={selectRound} now={now} busy={busy}/> :
             <Box sx={{ p: 1.25 }}><Alert severity="info" variant="outlined">
               {hasFilters ? 'Không có hồ sơ phù hợp với bộ lọc.' : tab === 'pending' ? 'Hiện không có hồ sơ nào đến lượt bạn ký.'
-                : tab === 'submitted' ? 'Bạn chưa trình hồ sơ nào trong phạm vi được cấp quyền.' : 'Bạn chưa xử lý hồ sơ nào trong phạm vi được cấp quyền.'}
+              : 'Chưa có hồ sơ trong nhóm này.'}
             </Alert></Box>)}
         </Box>
         {rows.length > pageSize && <Box sx={{ p: .75, borderTop: 1, borderColor: 'divider', pointerEvents: busy ? 'none' : undefined }}>

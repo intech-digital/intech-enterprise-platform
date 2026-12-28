@@ -9,8 +9,11 @@ internal static class ProcurementFulfillmentCommands
 {
     internal static void MapFulfillmentCommands(this RouteGroupBuilder group)
     {
+        group.MapPut("/proposals/{id:guid}/lines/bulk-tracking",
+            (Guid id, BulkTrackingInput input, HttpContext http, ProcurementCommands commands) =>
+                commands.Run(http, "tracking.bulk", id, input, c => AuthorizeBulk(c, id, input.Field), c => UpdateBulk(c, id, input)));
         group.MapPut("/proposals/{id:guid}/lines/{lineId:guid}/order", (Guid id, Guid lineId, OrderInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "tracking.order", lineId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.TrackingWrite), async c =>
+            commands.Run(http, "tracking.order", lineId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.TrackingWrite, allowLegacy: true), async c =>
             {
                 await FulfillableLine(c, id, input.RevisionId, lineId, ProcurementAction.TrackingWrite);
                 var row = await Tracking(c, lineId, input.ExpectedVersion);
@@ -22,7 +25,7 @@ internal static class ProcurementFulfillmentCommands
                 return new(lineId, Version: input.ExpectedVersion + 1);
             }));
         group.MapPut("/proposals/{id:guid}/lines/{lineId:guid}/delivery", (Guid id, Guid lineId, DeliveryInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "tracking.delivery", lineId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.DeliveryConfirm), async c =>
+            commands.Run(http, "tracking.delivery", lineId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.DeliveryConfirm, allowLegacy: true), async c =>
             {
                 await FulfillableLine(c, id, input.RevisionId, lineId, ProcurementAction.DeliveryConfirm);
                 Require(input.DeliveredOn <= c.BusinessDate, "invalid_delivery_date");
@@ -37,8 +40,8 @@ internal static class ProcurementFulfillmentCommands
                 commands.Run(http, "tracking.document_status", lineId, new { id, input },
                     async c =>
                     {
-                        await c.ProposalPermission(id, ProcurementAction.AttachmentWrite);
-                        await c.ProposalPermission(id, ProcurementAction.TrackingWrite);
+                        await c.ProposalPermission(id, ProcurementAction.AttachmentWrite, allowLegacy: true);
+                        await c.ProposalPermission(id, ProcurementAction.TrackingWrite, allowLegacy: true);
                     }, async c =>
                     {
                         await FulfillableLine(c, id, input.RevisionId, lineId, ProcurementAction.TrackingWrite);
@@ -149,6 +152,70 @@ internal static class ProcurementFulfillmentCommands
         });
     }
 
+    private static async Task AuthorizeBulk(ProcurementCommandContext c, Guid id, string? field)
+    {
+        var permission = field switch
+        {
+            "deliveredOn" => ProcurementAction.DeliveryConfirm,
+            "requestedOn" or "orderedOn" or "committedOn" or "promisedOn" or "quoteStamped" or "invoiceReceived" or "handover"
+                => ProcurementAction.TrackingWrite,
+            _ => throw new ProcurementCommandFault(400, "invalid_tracking_field")
+        };
+        await c.ProposalPermission(id, permission, allowLegacy: true);
+        if (field is "quoteStamped" or "invoiceReceived" or "handover")
+            await c.ProposalPermission(id, ProcurementAction.AttachmentWrite, allowLegacy: true);
+    }
+
+    private static async Task<CommandOutcome> UpdateBulk(ProcurementCommandContext c, Guid id, BulkTrackingInput input)
+    {
+        var lines = input.Lines;
+        Require(lines is { Length: > 0 and <= 500 } && lines.All(line => line != null && line.ExpectedVersion >= 0)
+            && lines.Select(line => line.Id).Distinct().Count() == lines.Length, "invalid_tracking_lines");
+        var document = input.Field is "quoteStamped" or "invoiceReceived" or "handover";
+        Require(document ? input.Flag.HasValue && !input.Date.HasValue : !input.Flag.HasValue, "invalid_tracking_value");
+        if (input.Field == "deliveredOn")
+            Require(input.Date.HasValue && input.Date <= c.BusinessDate, "invalid_delivery_date");
+
+        var legacy = await ProcurementQuotationCommands.RequireApprovedProposal(c, id, input.RevisionId, allowLegacy: true);
+        var ids = lines!.Select(line => line.Id).ToArray();
+        Require(await c.Db.Set<ProposalLine>().CountAsync(row => ids.Contains(row.Id) && row.RevisionId == input.RevisionId, c.Ct) == ids.Length,
+            "resource_not_found", 404);
+        if (legacy || input.Field is not ("requestedOn" or "committedOn"))
+            await RequireApprovedLines(c, input.RevisionId, ids);
+        var tracking = await c.Db.Set<PurchaseTracking>().Where(row => ids.Contains(row.ProposalLineId)).ToDictionaryAsync(row => row.ProposalLineId, c.Ct);
+        var received = (await c.Db.Set<ReceiptLine>().Where(row => ids.Contains(row.ProposalLineId))
+            .Select(row => row.ProposalLineId).ToArrayAsync(c.Ct)).ToHashSet();
+        foreach (var line in lines!)
+        {
+            if (!tracking.TryGetValue(line.Id, out var row))
+            {
+                Require(line.ExpectedVersion == 0, "stale_version", 412);
+                row = new PurchaseTracking { ProposalLineId = line.Id, Version = 1 };
+                c.Db.Add(row);
+            }
+            else
+            {
+                c.Advance(row, line.ExpectedVersion);
+            }
+            Require(!row.LegacyCancelled && !received.Contains(line.Id), "line_tracking_closed", 409);
+            Require(row.DeliveredOn.HasValue || input.Field is not ("invoiceReceived" or "handover") || input.Flag == false,
+                "documents_require_delivery", 409);
+            switch (input.Field)
+            {
+                case "requestedOn": row.RequestedOn = input.Date; break;
+                case "orderedOn": row.OrderedOn = input.Date; break;
+                case "committedOn": row.CommittedOn = input.Date; break;
+                case "promisedOn": row.PromisedOn = input.Date; break;
+                case "deliveredOn": row.DeliveredOn = input.Date; break;
+                case "quoteStamped": row.QuoteStamped = input.Flag; break;
+                case "invoiceReceived": row.InvoiceReceived = input.Flag; break;
+                case "handover": row.HandedOverAt = input.Flag == true ? row.HandedOverAt ?? c.Now : null; break;
+            }
+            RecordTracking(c, row, document ? "documents" : input.Field == "deliveredOn" ? "delivery" : "order", line.ExpectedVersion + 1);
+        }
+        return new(id, input.RevisionId);
+    }
+
     private static async Task<CommandOutcome> Receive(ProcurementCommandContext c, Guid proposalId, ReceiveInput input)
     {
         var proposal = await c.ProposalPermission(proposalId, ProcurementAction.ReceiptConfirm);
@@ -193,9 +260,9 @@ internal static class ProcurementFulfillmentCommands
 
     private static async Task FulfillableLine(ProcurementCommandContext c, Guid id, Guid revisionId, Guid lineId, ProcurementAction action)
     {
-        var proposal = await c.ProposalPermission(id, action);
+        var proposal = await c.ProposalPermission(id, action, allowLegacy: true);
         ProcurementProposalCommands.Active(proposal);
-        await ProcurementQuotationCommands.RequireApprovedProposal(c, id, revisionId);
+        await ProcurementQuotationCommands.RequireApprovedProposal(c, id, revisionId, allowLegacy: true);
         Require(await c.Db.Set<ProposalLine>().AnyAsync(row => row.Id == lineId && row.RevisionId == revisionId, c.Ct),
             "resource_not_found", 404);
         await RequireApprovedLines(c, revisionId, [lineId]);
@@ -217,6 +284,9 @@ internal static class ProcurementFulfillmentCommands
         Require(lineIds.All(line => eligible[line].Count() == 1), "approved_quote_unresolved", 409);
     }
 
+    private sealed record BulkTrackingInput(Guid RevisionId, string Field, DateOnly? Date, bool? Flag, BulkTrackingLine[] Lines);
+    private sealed record BulkTrackingLine(Guid Id, long ExpectedVersion);
+
     private static async Task<PurchaseTracking> Tracking(ProcurementCommandContext c, Guid lineId, long expectedVersion)
     {
         var row = await c.Db.Set<PurchaseTracking>().SingleOrDefaultAsync(row => row.ProposalLineId == lineId, c.Ct);
@@ -228,6 +298,7 @@ internal static class ProcurementFulfillmentCommands
         }
         else
         {
+            Require(!row.LegacyCancelled, "line_tracking_closed", 409);
             c.Advance(row, expectedVersion);
         }
         return row;

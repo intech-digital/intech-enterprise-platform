@@ -31,8 +31,9 @@ const screen = (id: string, label: string, path: string, icon: string, actions: 
   ({ id, label, to: '/procurement' + path, icon, actions, ...options });
 const group = (label: string, icon: string, ...children: ProcurementScreen[]): MenuGroup => ({ label, icon, children });
 
-const approvals = ['proposal.sign.controller', 'proposal.sign.site_lead', 'proposal.sign.director',
+export const approvalSignActions = ['proposal.sign.controller', 'proposal.sign.site_lead', 'proposal.sign.director',
   'norm.approve', 'evaluation.approve', 'payment.approve', 'catalog.approve'];
+export const approvalReadActions = ['proposal.read', 'evaluation.read', 'norm.read', 'payment.read', 'catalog.read'];
 const menu: { title: string; items: Entry[] }[] = [
   { title: 'Tổng quan', items: [screen('tong-quan', 'Tổng quan', '', icons.grid)] },
   { title: 'Dự án & định mức', items: [
@@ -49,7 +50,7 @@ const menu: { title: string; items: Entry[] }[] = [
     group('Mua hàng', icons.list,
       screen('de-xuat', 'Kiểm soát đề xuất MH', '/proposals', icons.list, ['proposal.read'], { view: 'control' }),
       screen('ncc', 'So sánh nhà cung cấp', '/proposals', icons.compare, ['evaluation.read', 'evaluation.write'], { view: 'quotes' })),
-    screen('ky-duyet', 'Ký duyệt', '/approvals', icons.check, approvals),
+    screen('ky-duyet', 'Ký duyệt', '/approvals', icons.check, [...approvalReadActions, ...approvalSignActions]),
     screen('timeline', 'Timeline', '/timeline', icons.timeline, ['report.read']),
     screen('chung-tu', 'Chứng từ', '/documents', icons.document, ['attachment.read']),
   ] },

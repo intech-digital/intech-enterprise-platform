@@ -60,6 +60,22 @@ internal static class ProcurementRounds
             round.ClosedAt != null ? "closed" : "pending";
     }
 
+    internal static async Task<CommandOutcome> Withdraw(ProcurementCommandContext c, Guid revisionId, string workflow, WithdrawInput input)
+    {
+        var current = await Current(c, revisionId, workflow);
+        var round = current.Round;
+        Require(round?.SubmittedBy == c.UserId, "approval_withdraw_denied", 403);
+        Require(current.State == "pending" && round!.Id == input.RoundId
+            && !await (from step in c.Db.Set<ApprovalStep>()
+                       join decision in c.Db.Set<ApprovalDecision>() on step.Id equals decision.StepId
+                       where step.RoundId == round.Id
+                       select step.Id).AnyAsync(c.Ct), "approval_withdraw_requires_unprocessed_round", 409);
+        var reason = Text(input.Reason, 1200);
+        var version = c.Advance(round!, input.ExpectedVersion);
+        round!.ClosedAt = c.Now;
+        return new(round.Id, revisionId, version, "closed", reason);
+    }
+
     public static async Task RequireSigners(ProcurementCommandContext c, Guid projectId, Guid[]? signers, ProcurementAction[] actions, bool separateSubmitter)
     {
         Require(signers is { Length: > 0 } && signers.Length == actions.Length && signers.All(x => x != Guid.Empty)
@@ -166,3 +182,4 @@ internal static class ProcurementRounds
 }
 
 internal sealed record DecisionInput(long ExpectedVersion, bool Approve, Guid? SignatureId, string? Reason);
+internal sealed record WithdrawInput(Guid RevisionId, Guid RoundId, long ExpectedVersion, string Reason);

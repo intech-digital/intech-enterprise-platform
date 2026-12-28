@@ -53,7 +53,19 @@ internal static class ProcurementQuotationRegisters
             .SingleOrDefaultAsync(ct);
         var legacyApproval = legacy is null ? null : new { legacy.SubmittedByName, legacy.SubmittedAt, legacy.ApprovedAt,
             Steps = JsonSerializer.Deserialize<JsonElement>(legacy.Steps) };
-        return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating, legacyApproval,
+        var actor = ProcurementAccess.Subject(http.User)!.Value;
+        var writable = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationWrite, ct));
+        var currentEvaluation = await (from row in db.Set<EvaluationRevision>()
+                                       join root in writable on row.ProposalId equals root.Id
+                                       where row.Id == id && root.ArchivedAt == null && root.RevokedAt == null
+                                           && ProcurementControl.LatestEvaluations(db, data.Revision.ProposalRevisionId).Any(next => next.Id == id)
+                                       select row).SingleOrDefaultAsync(ct);
+        var mayContinue = legacy != null && currentEvaluation != null
+            && await ProcurementQuotationCommands.CanContinueLegacy(db, currentEvaluation, actor, ct);
+        var withdrawal = currentEvaluation != null && state == "pending" && current.Length == 1 && current[0].SubmittedBy == actor
+            && !steps.Any(step => step.RoundId == current[0].Id && step.Outcome != null)
+            ? new { roundId = current[0].Id, expectedVersion = current[0].Version } : null;
+        return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating, legacyApproval, mayContinue, withdrawal,
             rounds = rounds.Select(round => new { round.Id, round.SubmittedAt, steps = steps.Where(step => step.RoundId == round.Id)
                 .Select(step => new { step.Position, step.RoleSnapshot, step.Outcome, step.Reason, step.RecordedAt }) }) });
     }

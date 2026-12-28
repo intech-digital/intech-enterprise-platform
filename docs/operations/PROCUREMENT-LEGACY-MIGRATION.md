@@ -45,6 +45,12 @@ Operator lưu Compose override cùng receipt trong thư mục release riêng tr�
 
 Tài khoản Mua hàng Legacy đã nhập có thể giữ mật khẩu cũ trên ERP Staging tích hợp. ERP vẫn xác minh mật khẩu và nâng cấp hash qua luồng đăng nhập chung. Thao tác `legacy-password-hotfix` cùng với image API mới gỡ cờ đổi mật khẩu phát sinh từ lần nhập hoặc lần nâng cấp hash trước đó. Tài khoản đã được quản trị viên đặt lại mật khẩu vẫn phải tuân theo yêu cầu đổi mật khẩu đã áp dụng.
 
+## Tiếp tục xử lý bảng so sánh Legacy
+
+Bản ghi Legacy được giữ để xem lịch sử. Người trình đã ghép với tài khoản ERP và có quyền sửa bảng giá có thể tạo phiên bản ERP từ bảng Legacy bị trả lại hoặc đang chờ ký mà chưa có quyết định. Đề xuất phải đã duyệt và còn hiệu lực. Bảng cần có NCC được chọn đã ghép và các dòng vật tư khớp cùng phiên bản đề xuất, chưa có giao dịch hoặc bảng giá khác trùng dòng. Phiên bản ERP giữ tập dòng đã đối soát, yêu cầu trình ký mới và ghi quyết định theo quyền ký hiện hành.
+
+Đối soát chỉ đọc trên Staging ghi nhận 41 đề xuất Legacy, gồm 35 đã duyệt, 5 bị từ chối và 1 đã thu hồi. Có bằng chứng của 72 bảng giá, gồm 70 đã duyệt và 2 chờ ký. Một bảng chờ ký đạt điều kiện dữ liệu để tạo phiên bản ERP, thao tác vẫn phụ thuộc quyền của người trình. Bảng còn lại đã có quyết định và cần đối soát danh tính, bước duyệt trước khi tiếp tục.
+
 ## Gate chuyển Production
 
 - Chốt mapping danh tính, tổ chức, dữ liệu nghiệp vụ và từng ngoại lệ. Dữ liệu có lịch sử duyệt, tệp, chữ ký hoặc khoản thanh toán cần kết quả theo bản ghi, không chỉ đối chiếu tổng.

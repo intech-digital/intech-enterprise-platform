@@ -16,6 +16,152 @@ namespace Intech.IntegrationTests;
 public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
 {
     [Fact]
+    public async Task Control_projects_approved_price_and_applies_bulk_tracking_with_scope_and_atomic_versions()
+    {
+        await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
+        var project = scenario.Project;
+        var buyer = await scenario.AddUser();
+        var signer = await scenario.AddUser();
+        var employee = await scenario.AddUser();
+        var outsider = await scenario.AddUser();
+        await scenario.Grant(buyer, project, ProcurementAction.ProposalRead, ProcurementAction.EvaluationRead, ProcurementAction.EvaluationWrite,
+            ProcurementAction.SupplierWrite, ProcurementAction.PriceRead, ProcurementAction.TrackingWrite);
+        await scenario.Grant(signer, project, ProcurementAction.EvaluationApprove);
+        await scenario.Grant(employee, project, ProcurementAction.ProposalRead, ProcurementReach.Owner);
+        await scenario.Grant(employee, project, ProcurementAction.EvaluationRead, ProcurementReach.Owner);
+        await scenario.Grant(outsider, scenario.OtherProject, ProcurementAction.ProposalRead);
+        using var write = await Session(scenario, buyer);
+        using var review = await Session(scenario, signer);
+        using var read = await Session(scenario, employee);
+        using var outside = await Session(scenario, outsider);
+        var materialUnit = new MaterialUnit { Id = Guid.NewGuid(), Code = "EA", Name = "Synthetic" };
+        var material = new Material { Id = Guid.NewGuid(), Code = "QA-CONTROL", Name = "Synthetic material", UnitId = materialUnit.Id };
+        scenario.Db.AddRange(materialUnit, material, new ProjectMaterial { ProjectId = project.Id, MaterialId = material.Id });
+        await scenario.Db.SaveChangesAsync();
+        var proposal = await ApprovedProposal(scenario, project, material, employee, signer);
+        var unrelated = await ApprovedProposal(scenario, project, material, buyer, signer);
+        var secondLine = new ProposalLine { Id = Guid.NewGuid(), RevisionId = proposal.RevisionId, MaterialId = material.Id,
+            Position = 1, Description = "Synthetic second line", UnitSnapshot = "EA", RequestedQuantity = 3 };
+        scenario.Db.Add(secondLine);
+        await scenario.Db.SaveChangesAsync();
+        var supplier = Id(await Execute(write, HttpMethod.Post, $"/projects/{project.Id}/suppliers",
+            new { name = "Synthetic supplier", bank = "Synthetic bank", bankAccount = "Synthetic QA" }));
+        var signature = await scenario.File(signer.Id, "procurement-signature");
+        var root = $"/proposals/{proposal.ProposalId}";
+        var details = $"/api/procurement{root}/revisions/{proposal.RevisionId}";
+        var signList = "/api/procurement/reports/signing-timeline?view=scope&inbox=true";
+        var own = await read.GetFromJsonAsync<JsonElement>(signList);
+        Assert.Equal(proposal.ProposalId, Assert.Single(own.GetProperty("items").EnumerateArray()).GetProperty("proposalId").GetGuid());
+        Assert.Empty((await outside.GetFromJsonAsync<JsonElement>(signList)).GetProperty("items").EnumerateArray());
+        var lines = new[] { new { proposalLineId = proposal.LineId, quantity = 2, unitPrice = 75m },
+            new { proposalLineId = secondLine.Id, quantity = 3, unitPrice = 90m } };
+        var payload = new { proposalRevisionId = proposal.RevisionId, options = new[] { new { supplierId = supplier, lines,
+            deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty" } } };
+        var created = await Execute(write, HttpMethod.Post, root + "/evaluations", payload);
+        var duplicate = await Execute(write, HttpMethod.Post, root + "/evaluations", payload, expected: HttpStatusCode.Conflict);
+        Assert.Equal("quote_lines_already_compared", duplicate.GetProperty("code").GetString());
+        var evaluation = root + $"/evaluations/{Id(created)}";
+        var revisionId = Related(created);
+        var round = Id(await Execute(write, HttpMethod.Post, evaluation + "/submit", new { revisionId, expectedVersion = 0, signers = new[] { signer.Id } }));
+        var step = Assert.Single(await Steps(scenario, round));
+        var decision = new { revisionId, decision = new { approve = true, expectedVersion = 0, signatureId = signature.Id } };
+        await Execute(read, HttpMethod.Post, $"{evaluation}/rounds/{round}/steps/{step.Id}/decision", decision, expected: HttpStatusCode.NotFound);
+        Assert.Empty((await read.GetFromJsonAsync<JsonElement>("/api/procurement/approval-inbox")).GetProperty("items").EnumerateArray());
+        await Execute(review, HttpMethod.Post, $"{evaluation}/rounds/{round}/steps/{step.Id}/decision", decision);
+        var priced = (await write.GetFromJsonAsync<JsonElement>(details)).GetProperty("control").EnumerateArray().Single(line =>
+            line.GetProperty("id").GetGuid() == proposal.LineId);
+        Assert.Equal(75m, priced.GetProperty("unitPrice").GetDecimal());
+        Assert.Equal(revisionId, priced.GetProperty("evaluationRevisionId").GetGuid());
+        var unpriced = (await read.GetFromJsonAsync<JsonElement>(details)).GetProperty("control")[0];
+        Assert.Equal(JsonValueKind.Null, unpriced.GetProperty("unitPrice").ValueKind);
+        var day = new DateOnly(2026, 12, 20);
+        var tracking = root + "/lines/bulk-tracking";
+        object Patch(Guid id, long expectedVersion) => new { revisionId = proposal.RevisionId, field = "orderedOn", date = day,
+            lines = new[] { new { id = proposal.LineId, expectedVersion = 0L }, new { id, expectedVersion } } };
+        await Execute(write, HttpMethod.Put, tracking, Patch(unrelated.LineId, 0), expected: HttpStatusCode.NotFound);
+        await Execute(read, HttpMethod.Put, tracking, Patch(secondLine.Id, 0), expected: HttpStatusCode.NotFound);
+        await Execute(write, HttpMethod.Put, tracking, Patch(secondLine.Id, 2), expected: HttpStatusCode.PreconditionFailed);
+        Assert.Empty(await scenario.Db.Set<PurchaseTracking>().ToArrayAsync());
+        var intent = Guid.NewGuid();
+        await Execute(write, HttpMethod.Put, tracking, Patch(secondLine.Id, 0), intent);
+        await Execute(write, HttpMethod.Put, tracking, Patch(secondLine.Id, 0), intent);
+        Assert.Equal(2, await scenario.Db.Set<PurchaseTracking>().CountAsync(row => row.OrderedOn == day));
+    }
+
+    [Fact]
+    public async Task Only_reconciled_legacy_quotation_can_start_an_erp_version_without_rewriting_its_history()
+    {
+        await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
+        var project = scenario.Project;
+        var buyer = await scenario.AddUser();
+        var signer = await scenario.AddUser();
+        await scenario.Grant(buyer, project, ProcurementAction.ProposalRead, ProcurementAction.EvaluationRead,
+            ProcurementAction.EvaluationWrite, ProcurementAction.SupplierWrite, ProcurementAction.PriceRead, ProcurementAction.TrackingWrite);
+        await scenario.Grant(signer, project, ProcurementAction.EvaluationApprove, ProcurementAction.EvaluationRead);
+        using var write = await Session(scenario, buyer);
+        using var review = await Session(scenario, signer);
+        var unit = new MaterialUnit { Id = Guid.NewGuid(), Code = "EA", Name = "Synthetic unit" };
+        var material = new Material { Id = Guid.NewGuid(), Code = "QA-LEGACY", Name = "Synthetic material", UnitId = unit.Id };
+        scenario.Db.AddRange(unit, material, new ProjectMaterial { ProjectId = project.Id, MaterialId = material.Id });
+        await scenario.Db.SaveChangesAsync();
+        var supplier = Id(await Execute(write, HttpMethod.Post, $"/projects/{project.Id}/suppliers",
+            new { name = "Synthetic supplier", bank = "Synthetic bank", bankAccount = "Synthetic QA" }));
+        const string pending = """[{"position":0,"role":null,"name":"Synthetic","outcome":null,"recordedAt":null,"reason":null}]""";
+        const string partial = """[{"position":0,"role":null,"name":"Synthetic","outcome":"approved","recordedAt":null,"reason":null}]""";
+        async Task<(Guid Proposal, Guid ProposalRevision, Guid Line, Guid Evaluation, Guid EvaluationRevision)> Seed(string steps)
+        {
+            var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = project.Id };
+            var revision = new ProposalRevision { Id = Guid.NewGuid(), ProposalId = proposal.Id, Revision = 1, LegacyState = "approved" };
+            var line = new ProposalLine { Id = Guid.NewGuid(), RevisionId = revision.Id, Position = 1, Description = "Synthetic",
+                MaterialId = material.Id, RequestedQuantity = 2, UnitSnapshot = "EA" };
+            var root = new Evaluation { Id = Guid.NewGuid(), ProposalId = proposal.Id };
+            var evaluation = new EvaluationRevision { Id = Guid.NewGuid(), ProposalRevisionId = revision.Id, ProposalId = proposal.Id,
+                EvaluationId = root.Id, Revision = 1 };
+            var quote = new SupplierQuote { Id = Guid.NewGuid(), SupplierId = supplier, ProposalRevisionId = revision.Id, EvaluationRevisionId = evaluation.Id,
+                Selected = true, SupplierSnapshot = "Synthetic supplier", Total = 210 };
+            scenario.Db.AddRange(proposal, revision, line, root, evaluation, quote,
+                new QuoteLine { QuoteId = quote.Id, ProposalRevisionId = revision.Id, ProposalLineId = line.Id, Quantity = 2, UnitPrice = 100 },
+                new LegacyEvaluationEvidence { EvaluationRevisionId = evaluation.Id, State = "pending", SubmittedById = buyer.Id,
+                    SubmittedAt = DateTimeOffset.UtcNow, Steps = steps, SelectedQuoteId = quote.Id, SourceRevision = "synthetic-1" });
+            await scenario.Db.SaveChangesAsync();
+            return (proposal.Id, revision.Id, line.Id, root.Id, evaluation.Id);
+        }
+        var eligible = await Seed(pending);
+        var blocked = await Seed(partial);
+        var original = $"/api/procurement/evaluation-revisions/{eligible.EvaluationRevision}/comparison";
+        Assert.True((await write.GetFromJsonAsync<JsonElement>(original)).GetProperty("mayContinue").GetBoolean());
+        var history = await write.GetFromJsonAsync<JsonElement>(
+            $"/api/procurement/reports/signing-timeline/legacy-quotations?view=all&inbox=true&revisionId={eligible.EvaluationRevision}");
+        Assert.True(history.GetProperty("items")[0].GetProperty("steps")[0].GetProperty("current").GetBoolean());
+        object Edit((Guid Proposal, Guid ProposalRevision, Guid Line, Guid Evaluation, Guid EvaluationRevision) item) => new
+        {
+            previousRevisionId = item.EvaluationRevision, expectedVersion = 0,
+            quote = new { proposalRevisionId = item.ProposalRevision, options = new[] { new { supplierId = supplier,
+                deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty",
+                lines = new[] { new { proposalLineId = item.Line, quantity = 2, unitPrice = 95m } } } } }
+        };
+        var path = $"/proposals/{eligible.Proposal}/evaluations/{eligible.Evaluation}";
+        await Execute(write, HttpMethod.Post, path + "/submit",
+            new { revisionId = eligible.EvaluationRevision, expectedVersion = 0, signers = new[] { signer.Id } }, expected: HttpStatusCode.Conflict);
+        var denied = await Execute(write, HttpMethod.Put, $"/proposals/{blocked.Proposal}/evaluations/{blocked.Evaluation}",
+            Edit(blocked), expected: HttpStatusCode.Conflict);
+        Assert.Equal("legacy_quotation_reconciliation_required", denied.GetProperty("code").GetString());
+        var revisionId = Related(await Execute(write, HttpMethod.Put, path, Edit(eligible)));
+        var round = Id(await Execute(write, HttpMethod.Post, path + "/submit", new { revisionId, expectedVersion = 1, signers = new[] { signer.Id } }));
+        await Execute(write, HttpMethod.Post, path + "/withdraw", new { revisionId, roundId = round, expectedVersion = 0, reason = "Synthetic correction" });
+        var next = Id(await Execute(write, HttpMethod.Post, path + "/submit", new { revisionId, expectedVersion = 2, signers = new[] { signer.Id } }));
+        var step = Assert.Single(await Steps(scenario, next));
+        var signature = await scenario.File(signer.Id, "procurement-signature");
+        await Execute(review, HttpMethod.Post, $"{path}/rounds/{next}/steps/{step.Id}/decision",
+            new { revisionId, decision = new { approve = true, expectedVersion = 0, signatureId = signature.Id } });
+        var source = await scenario.Db.Set<LegacyEvaluationEvidence>().SingleAsync(row => row.EvaluationRevisionId == eligible.EvaluationRevision);
+        Assert.Equal("pending", source.State);
+        Assert.Equal(1, (await scenario.Db.Set<EvaluationRevision>().SingleAsync(row => row.Id == eligible.EvaluationRevision)).Revision);
+        Assert.True((await write.GetFromJsonAsync<JsonElement>($"/api/procurement/proposals/{eligible.Proposal}/revisions/{eligible.ProposalRevision}"))
+            .GetProperty("control")[0].GetProperty("mayTrack").GetBoolean());
+    }
+
+    [Fact]
     public async Task Stocktake_requires_photo_and_independent_signature_without_changing_stock()
     {
         await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
