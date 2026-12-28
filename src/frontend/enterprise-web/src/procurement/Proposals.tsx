@@ -82,13 +82,20 @@ function ProposalRegister({ view }: { view: string }) {
   const [projectPicker, showProjectPicker] = useState(false);
   const [selected, selectProposal] = useState<{ id: string; projectId: string; title: string; revision?: string }>();
   const [revoked, showRevoked] = useState(false);
+  const [importProject, setImportProject] = useState('');
+  const [exportId, setExportId] = useState('');
   const title = view === 'quotes' ? 'So sánh nhà cung cấp' : view === 'control' ? 'Kiểm soát đề xuất MH'
     : view === 'project' ? 'Đề xuất của dự án' : 'Lập đề xuất';
   const canSeeActive = view === 'mine' && (project ? [project] : projects).some(item => permits(item, 'proposal.read'));
   const activeList = canSeeActive && list === 'open';
   const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
-  const register = useProcurement<Page<Proposal>>(activeList ? null : '/proposals' + query({ ...scope,
-    offset, search, view: revoked ? 'revoked' : view === 'project' ? undefined : view }));
+  const filters = { ...scope, search, view: revoked ? 'revoked' : view === 'project' ? undefined : view };
+  const register = useProcurement<Page<Proposal>>(activeList ? null : '/proposals' + query({ ...filters, offset }));
+  const scopedProjects = project ? [project] : projects;
+  const imports = scopedProjects.filter(item => permits(item, 'proposal.write', true));
+  const target = imports.find(item => item.id === importProject) ?? (imports.length === 1 ? imports[0] : undefined);
+  const exportable = register.data?.items.filter(row => permits(projects.find(item => item.id === row.projectId), 'report.export')) ?? [];
+  const selectedId = exportable.find(row => row.id === exportId)?.id;
   const processing = useProcurement<Page<TimelineItem> & { worklistCounts: { state: string; count: number }[] }>(activeList ? '/proposals/worklist' + query({
     ...scope, state: worklistState, related: mine, offset, search,
   }) : null);
@@ -153,7 +160,28 @@ function ProposalRegister({ view }: { view: string }) {
           slotProps={{ htmlInput: { maxLength: 120 } }} value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }}/>
         {activeList && <FormControlLabel label="Chỉ liên quan đến tôi"
           control={<Checkbox checked={mine} onChange={e => { setMine(e.target.checked); setOffset(0); }}/>}/>}
+        {view === 'control' && <>
+          {!revoked && imports.length > 0 && <>
+            {imports.length > 1 && <Pick label="Dự án nhập Excel" choices={imports.map(item => choice(item.id, item.name))}
+              value={target?.id ?? ''} set={setImportProject}/>}
+            <WorkbookTemplate project={target?.id ?? imports[0].id} kind="proposal" label="Tải file mẫu"/>
+            <Button variant="outlined" disabled={!target} onClick={() => setOpen('control-xlsx')}>Nhập Excel</Button>
+          </>}
+          {scopedProjects.some(item => permits(item, 'report.export')) && <>
+            <Pick label="Phạm vi xuất" value={selectedId ?? ''} set={setExportId} all="Theo bộ lọc"
+              choices={exportable.map(row => choice(row.id, (row.businessNumber ?? '—') + ' · ' + name.get(row.projectId)))}/>
+            <ExportButton path={'/proposals' + query({ ...filters, export: true, selectedId })} name="Kiem soat de xuat.xlsx"
+              disabled={!register.data?.count}>Xuất Excel</ExportButton>
+          </>}
+        </>}
       </Stack>
+      {target && open === 'control-xlsx' && <DetailDrawer open wide title="Nhập Excel · Tạo đề xuất nháp" subtitle={target.name} close={() => setOpen('')}>
+        <Alert severity="info">Nhập mã vật tư, ĐVT, số lượng và ngày cần. Kiểm tra từng dòng trước khi tạo bản nháp mới.</Alert>
+        <WorkbookForm control key={target.id} id={target.id} kind="proposal" done={result => {
+          setOpen('');
+          selectProposal({ id: result.id, projectId: target.id, title: 'Đề xuất mới', revision: result.relatedId ?? undefined });
+        }}/>
+      </DetailDrawer>}
       {activeList && <>
         <Pending loading={processing.isPending} error={processing.error} retry={() => void processing.refetch()}/>
         {processing.data && <>

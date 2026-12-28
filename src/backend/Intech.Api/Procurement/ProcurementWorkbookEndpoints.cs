@@ -80,11 +80,12 @@ internal static partial class ProcurementWorkbookEndpoints
             return Results.BadRequest(new { code = "invalid_legacy_workbook" });
         }
 
+        var allowRepeatedMaterial = kind == "proposal" && http.Request.Query["control"] != "1";
         var hasPrice = input.Rows.Any(row => row.Price.HasValue) || input.Issues.Any(issue => issue.Code == "invalid_price");
         if (hasPrice && !(await access.ProjectIds(http.User, ProcurementAction.NormPrice, ct)).Contains(id)) return Results.NotFound();
         if (!persist)
         {
-            var mapped = await Resolve(db, id, input, ct, allowRepeatedMaterial: kind == "proposal");
+            var mapped = await Resolve(db, id, input, ct, allowRepeatedMaterial);
             var latest = kind == "norm" ? await db.Set<NormRevision>().Where(row => row.ProjectId == id).OrderByDescending(row => row.Revision)
                 .Select(row => (Guid?)row.Id).FirstOrDefaultAsync(ct) : null;
             return Results.Ok(new { input.Sheet, input.SourceNumber, input.Date, previousRevisionId = latest, items = mapped.Items, errors = mapped.Issues });
@@ -101,7 +102,7 @@ internal static partial class ProcurementWorkbookEndpoints
             Require(!await c.Db.Set<SourceRecord>().AnyAsync(row => row.SourceSystem == "legacy-xlsx" && row.SourceDataset == origin
                 && row.Collection == kind && row.Generation == "backend-import-v1" && row.ExternalId == digest && row.SourceVersion == "1", c.Ct),
                 "workbook_already_imported", 409);
-            var mapped = await Resolve(c.Db, id, input, c.Ct, allowRepeatedMaterial: kind == "proposal");
+            var mapped = await Resolve(c.Db, id, input, c.Ct, allowRepeatedMaterial);
             Require(mapped.Issues.Length == 0, "workbook_validation_failed");
             var items = mapped.Items;
             var outcome = kind == "norm"
@@ -125,9 +126,10 @@ internal static partial class ProcurementWorkbookEndpoints
         if (!persist)
         {
             var policy = await ProcurementCatalogConventions.Current(db, id, ct);
-            if (policy is null) return Results.Conflict(new { code = "catalog_policy_not_configured" });
-            var candidates = await ProcurementCatalogConventions.Resolve(db, id, ProcurementCatalogConventions.Deserialize(policy), input.Parts, ct);
-            return Results.Ok(new { input.Sheet, policyRevision = policy.Revision,
+            var settings = policy is null ? await ProcurementCatalogConventions.LegacyPolicy(db, ct) : ProcurementCatalogConventions.Deserialize(policy);
+            if (settings is null) return Results.Conflict(new { code = "catalog_policy_not_configured" });
+            var candidates = await ProcurementCatalogConventions.Resolve(db, id, settings, input.Parts, ct);
+            return Results.Ok(new { input.Sheet, policyRevision = policy?.Revision ?? 0,
                 items = candidates.Select((candidate, index) => new { row = input.Rows[index], candidate.Code, candidate.Name, candidate.UnitId, candidate.Error }) });
         }
         var values = http.Request.Query["signer"];

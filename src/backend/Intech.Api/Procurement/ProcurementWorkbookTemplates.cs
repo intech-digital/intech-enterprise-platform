@@ -36,6 +36,7 @@ internal static partial class ProcurementWorkbookMapping
                     [values, codes, description, codes, values, codes], 2),
                 new[] { "Phải điền Mã hàng, Đơn vị và số lượng Lần này lớn hơn 0.",
                     "Dòng 3 trở đi là dữ liệu. Ghi ngày giao theo ngày/tháng/năm nếu có.",
+                    "Ví dụ dòng 3: 1 | VT-001 | Cáp điện | m | 25 | 15/01/2027. Thay mã bằng mã thực tế của dự án.",
                     "Đề xuất được lưu nháp. Bổ sung thông tin giao hàng và trình ký trên ERP." }),
             "catalog" => ("Mau thu vien ma.xlsx",
                 new ExportSheet("Thư viện mã", [[CatalogCategoryHeading, "Mã vật tư", SpecificationHeading, "Hãng sản xuất", "Xuất xứ", UnitHeading, "Tên"]],

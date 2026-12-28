@@ -13,7 +13,7 @@ import {
 import { permits, useProcurement, type Page, type Project } from './api';
 import { approvalReadActions, approvalSignActions } from './navigation';
 import { projectTypes, type WorkspaceScope } from './scope';
-import { PageHeader, Pagination, Pending, Pick, ProcurementIcon, Status, choice, money, number } from './shared';
+import { Pagination, Pending, Pick, ProcurementIcon, Status, choice, number } from './shared';
 import { useProcurementContext } from './Workspace';
 
 const tabs: Record<InboxTab, string> = {
@@ -48,7 +48,7 @@ function ApprovalFilters({ scope, allProjects, filters, authors, setFilter, setS
   const controlStyle = { minWidth: 0, '& .MuiInputBase-root': { width: '100%' } };
   return <Stack component="section" aria-label="Bộ lọc hồ sơ ký duyệt" gap={expanded ? 1 : 0} sx={{ p: 1.25 }}>
     <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: {
-      xs: 'repeat(2, minmax(0, 1fr))', sm: 'minmax(12rem, 1.5fr) repeat(3, minmax(0, 1fr))', xl: 'minmax(16rem, 2fr) repeat(3, minmax(0, 1fr))',
+      xs: 'repeat(2, minmax(0, 1fr))', sm: 'minmax(12rem, 1.5fr) repeat(3, minmax(0, 1fr)) auto',
     }, '& > *': controlStyle }}>
       <TextField type="search" size="small" label="Tìm hồ sơ" placeholder="Mã hồ sơ, dự án, người trình…" value={filters.search}
         onChange={e => setFilter('search', e.target.value)} disabled={busy} sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}/>
@@ -66,12 +66,12 @@ function ApprovalFilters({ scope, allProjects, filters, authors, setFilter, setS
           <ProcurementIcon path={desc ? 'M12 5v14m-5-5 5 5 5-5' : 'M12 19V5m-5 5 5-5 5 5'}/>
         </Button>
       </Stack>
-    </Box>
-    <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
+      <Stack direction="row" gap={.5} alignItems="center" sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}>
       <Button variant="outlined" size="small" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-controls="approval-more-filters"
         startIcon={<ProcurementIcon path="M4 6h16M7 12h10m-7 6h4"/>}>Bộ lọc{moreFilters ? ' (' + moreFilters + ')' : ''}</Button>
       {hasFilters && <Button size="small" onClick={clear} disabled={busy}>Xóa bộ lọc</Button>}
-    </Stack>
+      </Stack>
+    </Box>
     <Collapse id="approval-more-filters" in={expanded} unmountOnExit>
       <Box sx={{ display: 'grid', gap: 1, pt: .5, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 11rem), 1fr))',
         '& > *': controlStyle }}>
@@ -118,25 +118,22 @@ function RecordList({ rows, mode, projects, groupScope, selected, select, now, b
     {records.map(row => <ListItem key={row.roundId} disablePadding divider>
       <ListItemButton component="button" type="button" selected={row.roundId === selected} aria-pressed={row.roundId === selected}
         onClick={() => select(row.roundId)} disabled={busy} aria-label={'Xem bước ký · ' + approvalTitle(row) + ' · ' + workflowLabel(row.workflow)}
-        sx={{ py: 1.25, px: 1.5, width: '100%', textAlign: 'left', borderLeft: 3, borderColor: 'transparent',
+        sx={{ py: .75, px: 1.25, minHeight: 74, width: '100%', textAlign: 'left', borderLeft: 3, borderColor: 'transparent',
           '&.Mui-selected': { borderColor: 'primary.main' } }}>
-        <Stack gap={.4} sx={{ width: '100%', minWidth: 0, overflowWrap: 'anywhere' }}>
-          <Stack direction="row" alignItems="flex-start" justifyContent="space-between" flexWrap="wrap" gap={.75}>
-            <Typography variant="body2" fontWeight={800}>{approvalTitle(row)}</Typography>
+        <Stack sx={{ width: '100%', minWidth: 0 }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" gap={.5}>
+            <Typography noWrap title={approvalTitle(row)} variant="body2" fontWeight={750}>{approvalTitle(row)}</Typography>
             <Status value={row.status ?? 'Đến lượt ký'}/>
           </Stack>
-          <Stack direction="row" flexWrap="wrap" gap={.75} alignItems="center">
-            <Typography variant="caption" color="text.secondary">{workflowLabel(row.workflow)}</Typography>
-            {row.urgent && <Chip size="small" label="Gấp" color="error" variant="outlined"/>}
-          </Stack>
-          <Typography variant="body2">
-            {row.projectIds.flatMap(id => { const project = projects.get(id); return project ? [projectLabel(project)] : []; }).join(' · ') || '—'}
+          <Typography variant="caption" noWrap color="text.secondary">
+            {row.projectIds.map(id => projects.get(id)?.name).filter(Boolean).join(' · ') || '—'} · {workflowLabel(row.workflow)}
           </Typography>
-          <Stack direction="row" gap={.5} justifyContent="space-between" flexWrap="wrap">
-            <Typography variant="caption" color="text.secondary">{row.submittedByName ?? '—'} · {approvalDate(row.submittedAt)}</Typography>
-            {row.totalAmount != null && <Typography variant="body2" fontWeight={700}>{money(row.totalAmount)}</Typography>}
+          <Stack direction="row" gap={.5} justifyContent="space-between">
+            <Typography variant="caption" noWrap color="text.secondary">{row.submittedByName || approvalDate(row.submittedAt)}</Typography>
+            <Typography variant="caption" sx={{ whiteSpace: 'nowrap' }} color={row.urgent ? 'error.main' : 'text.secondary'}>
+              {row.urgent && 'Gấp · '}{row.waitingSince ? 'Chờ ' + waitLabel(row, now).toLocaleLowerCase('vi') : row.submittedByName && approvalDate(row.submittedAt)}
+            </Typography>
           </Stack>
-          {row.waitingSince && <Typography variant="caption" color="text.secondary">Chờ {waitLabel(row, now).toLocaleLowerCase('vi')}</Typography>}
         </Stack>
       </ListItemButton>
     </ListItem>)}
@@ -158,6 +155,9 @@ export default function Approvals() {
   const scope = useProcurementContext();
   const [params, setParams] = useSearchParams();
   const [mode, setMode] = useState<ViewMode>('record');
+  const [collapsed, setCollapsed] = useState(false);
+  const [width, setWidth] = useState(27);
+  const panel = useRef<HTMLDivElement>(null);
   const [filters, setFilters] = useState(emptyFilters);
   const [sort, setSort] = useState<SortField>('waiting');
   const [desc, setDesc] = useState(true);
@@ -264,9 +264,11 @@ export default function Approvals() {
   }
 
   return <Stack gap={1.25} sx={{ flex: 1, minWidth: 0, minHeight: { lg: '34rem' } }}>
-    <Box sx={{ display: { xs: mobileDetail ? 'none' : 'block', lg: 'block' } }}>
-      <PageHeader title="Ký duyệt"/>
-    </Box>
+    <Stack direction="row" alignItems="center" gap={1} sx={{ display: { xs: mobileDetail ? 'none' : 'flex', lg: 'flex' } }}>
+      <Typography component="h1" variant="h5" fontWeight={750}>Ký duyệt</Typography>
+      <Button size="small" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed}
+        sx={{ display: { xs: 'none', lg: 'inline-flex' } }}>{collapsed ? 'Mở hộp thư' : 'Thu gọn hộp thư'}</Button>
+    </Stack>
     {summary.error && <Pending error={summary.error} retry={() => void summary.refetch()}/>}
     {success && <Alert severity="success" role="status" action={nextTask &&
       <Button color="inherit" size="small" onClick={() => selectRound(nextTask.roundId)}>Hồ sơ tiếp theo</Button>}>
@@ -288,13 +290,29 @@ export default function Approvals() {
           setSort(value); setDesc(['waiting', 'submitted', 'amount'].includes(value)); setOffset(0);
         }} toggleDirection={() => { setDesc(value => !value); setOffset(0); }} hasFilters={hasFilters} busy={busy}/>
     </Paper>
-    <Box id="approval-panel" role={mobileDetail ? undefined : 'tabpanel'} aria-labelledby={mobileDetail ? undefined : 'approval-tab-' + tab}
+    <Box ref={panel} id="approval-panel" role={mobileDetail ? undefined : 'tabpanel'} aria-labelledby={mobileDetail ? undefined : 'approval-tab-' + tab}
       sx={{ display: 'grid', flex: 1, minWidth: 0, minHeight: { lg: '22rem' }, gap: 1.25,
-        gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, .37fr) minmax(0, .63fr)' },
+        gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: collapsed ? 'minmax(0, 1fr)' : 'minmax(270px, ' + width + '%) minmax(0, 1fr)' },
         gridTemplateRows: { lg: 'minmax(0, 1fr)' } }}>
       <Paper component="section" aria-labelledby="approval-master-title" variant="outlined"
-        sx={{ display: { xs: mobileDetail ? 'none' : 'flex', lg: 'flex' }, flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
-        <Stack gap={.75} sx={{ p: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+        sx={{ display: { xs: mobileDetail ? 'none' : 'flex', lg: collapsed ? 'none' : 'flex' }, position: 'relative', flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
+        <Box role="separator" aria-label="Chiều rộng hộp thư" aria-orientation="vertical" tabIndex={0}
+          aria-valuemin={22} aria-valuemax={45} aria-valuenow={width}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              setWidth(value => Math.min(45, Math.max(22, value + (event.key === 'ArrowLeft' ? -1 : 1))));
+            }
+          }}
+          onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+          onPointerMove={event => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId) || !panel.current) return;
+            const bounds = panel.current.getBoundingClientRect();
+            setWidth(Math.min(45, Math.max(22, Math.round(100 * (event.clientX - bounds.left) / bounds.width))));
+          }}
+          sx={{ display: { xs: 'none', lg: 'block' }, position: 'absolute', zIndex: 1, right: -10, top: 0, bottom: 0,
+            width: 10, cursor: 'col-resize', touchAction: 'none', '&:hover, &:focus-visible': { bgcolor: 'primary.light' } }}/>
+        <Stack gap={.5} sx={{ p: 1, borderBottom: 1, borderColor: 'divider' }}>
           <Stack direction="row" gap={.75} flexWrap="wrap" alignItems="center" justifyContent="space-between">
             <Typography component="h2" id="approval-master-title" variant="subtitle1" fontWeight={800} tabIndex={-1} ref={masterTitle}>
               Hộp thư ký duyệt
@@ -305,7 +323,7 @@ export default function Approvals() {
           </Stack>
           <ToggleButtonGroup exclusive size="small" value={mode} disabled={busy} onChange={(_, value: ViewMode | null) => {
             if (value) setMode(value);
-          }} aria-label="Cách hiển thị hồ sơ" sx={{ alignSelf: 'flex-start' }}>
+          }} aria-label="Cách hiển thị hồ sơ" sx={{ alignSelf: 'flex-start', '& button': { py: .4, fontSize: 12 } }}>
             <ToggleButton value="record">Theo hồ sơ</ToggleButton>
             <ToggleButton value="project">Theo dự án</ToggleButton>
           </ToggleButtonGroup>

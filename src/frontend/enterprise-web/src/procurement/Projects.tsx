@@ -1,11 +1,12 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, Tab, Tabs, TextField, Typography } from '@mui/material';
-import { useIsMutating, useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQueries, useQuery } from '@tanstack/react-query';
 import { Link as RouterLink, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { permits, previewCode, ProcurementError, query, useProcurement, type Choice, type Creation, type Outcome, type Page, type Project } from './api';
+import { permits, previewCode, ProcurementError, query, readProcurement, useProcurement, type Choice, type Creation, type Outcome, type Page, type Project } from './api';
 import { emptyLine, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, QuotationWorkbook, validMaterialLines, WorkbookForm, WorkbookTemplate, workbookSizeLimit, type EditLine } from './forms';
 import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, money, number, procLink, statusLabel } from './shared';
 import { useProcurementContext } from './Workspace';
+import { useSession } from '../session';
 import { ProjectPickerDialog, RequiredProject } from './scope';
 import { projectTypes } from './scope';
 import Administration, { AccessMatrix } from './Administration';
@@ -27,7 +28,10 @@ interface NormDetail {
   signedRounds?: string[];
   signedBy?: string[];
 }
-interface CodeRequest { id: string; proposedCode: string; description: string; batchAnchorRevisionId: string | null }
+interface CodeRequest {
+  id: string; proposedCode: string; description: string; unit: string; recordedAt: string; requester: string;
+  state: string; roundId: string; projectId: string; signers: { name: string; outcome: string | null }[];
+}
 
 const taxCodePattern = /^[0-9]{10}(?:-[0-9]{3})?$/;
 const normQuantity = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 16 });
@@ -252,10 +256,19 @@ function LegacyCatalog({ project }: { project?: Project }) {
   const [offset, page] = useState(0);
   const catalog = useProcurement<Page<{ ordinal: number; code: string; name: string | null; unit: string | null }> &
     { allCodes: number }>('/legacy-material-catalog' + query({ projectId: project?.id, search, offset }));
-  return <Section title="Danh mục vật tư Legacy">
+  const { company, unit, projectType } = useProcurementContext();
+  const [approvedOffset, approvedPage] = useState(0);
+  const approved = useProcurement<Page<CodeRequest>>('/code-requests' + query({ id: project?.id, approved: true, search,
+    companyId: company, unitId: unit, projectType, offset: approvedOffset }));
+  return <Section title="Thư viện mã hạng mục">
     <TextField size="small" type="search" label="Tìm mã hoặc tên vật tư Legacy" value={search}
-      slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => { find(event.target.value); page(0); }}/>
-    <Pending loading={catalog.isPending} error={catalog.error} retry={() => void catalog.refetch()}/>
+      slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => { find(event.target.value); page(0); approvedPage(0); }}/>
+    <Pending loading={catalog.isPending || approved.isPending} error={catalog.error ?? approved.error} retry={() => void catalog.refetch()}/>
+    {approved.data && approved.data.count > 0 && <>
+      <Register title="Mã đã duyệt trên ERP" rows={approved.data.items}
+        rowKey={row => row.id} headings={['Mã vật tư', 'Nội dung', 'ĐVT']} render={row => [row.proposedCode, row.description, row.unit]}/>
+      <Pagination offset={approvedOffset} count={approved.data.count} change={approvedPage}/>
+    </>}
     {catalog.data && <>
       <Typography variant="body2" color="text.secondary">{number(catalog.data.allCodes)} mã trong thư viện nguồn</Typography>
       <Register sticky title="Mã vật tư nguồn" rows={catalog.data.items} rowKey={row => row.ordinal.toString()}
@@ -342,18 +355,70 @@ function MaterialName({ path, material }: { path: string; material: Choice & { v
 }
 
 type ConventionPolicy = { revision: number; settings: { pairs: { category: string; type: string }[]; brands: string[]; origins: string[] } };
-function NewMaterialCode({ project }: { project: Project }) {
-  const root = '/projects/' + project.id;
-  const canRequest = permits(project, 'catalog.request', true);
-  const [form, setForm] = useState({ category: '', type: '', specification: '', brand: '', origin: '', unit: '', name: '' });
-  const [pasted, paste] = useState('');
-  const [batch, setBatch] = useState<typeof form[]>([]);
-  const [pasteError, setPasteError] = useState('');
+function CodeWorkspace() {
+  const user = useSession().data?.user.id;
+  const { project, projects, company, unit, projectType } = useProcurementContext();
+  const scoped = project ? [project] : projects;
+  const allowed = scoped.filter(row => permits(row, 'catalog.request', true));
+  const readable = scoped.some(row => permits(row, 'catalog.read', true));
+  const [offset, page] = useState(0);
+  const requests = useProcurement<Page<CodeRequest>>(readable ? (project ? '/projects/' + project.id : '') + '/code-requests' +
+    query({ offset, companyId: company, unitId: unit, projectType }) : null);
   const [signer, setSigner] = useState('');
   const [second, setSecond] = useState('');
+  const people = useQueries({ queries: allowed.map(item => ({
+    queryKey: ['procurement', user, 'catalog-participants', item.id],
+    queryFn: ({ signal }: { signal: AbortSignal }) => readProcurement<{ id: string; displayName: string }[]>(
+      '/projects/' + item.id + '/participants?kind=catalog', signal),
+    retry: false,
+  })) });
+  const candidates = people.flatMap((result, index) => (result.data ?? []).map(person => ({ ...person, project: allowed[index] })));
+  const first = candidates.filter(person => !signer || person.id === signer);
+  const compatible = first.filter(person => !second || candidates.some(other => other.id === second && person.project.id === other.project.id));
+  const anchor = compatible[0]?.project ?? allowed[0];
+  const choices = (items: typeof candidates) => [...new Map(items.map(person => [person.id, choice(person.id, person.displayName)])).values()];
+  return <Stack gap={2}>
+    {anchor && <NewMaterialCode project={anchor} signer={signer} second={second}>
+      <Pending loading={people.some(item => item.isPending)} error={people.find(item => item.error)?.error}/>
+      <FormGrid>
+        <Pick label="Người ký 1" value={signer} choices={choices(candidates)} set={value => { setSigner(value); setSecond(''); }}/>
+        <Pick label="Người ký 2" value={second} all="Không bắt buộc" disabled={!signer} set={setSecond}
+          choices={choices(candidates.filter(person => person.id !== signer && first.some(item => item.project.id === person.project.id)))}/>
+      </FormGrid>
+      {!project && signer && <Typography variant="body2" color="text.secondary">Phạm vi ký duyệt · {anchor.name}</Typography>}
+    </NewMaterialCode>}
+    {readable && <Section title="Phiếu tạo mã mới" anchor="project-code-requests">
+      <Pending loading={requests.isPending} error={requests.error}/>
+      {requests.data && <>
+        <Register title="Yêu cầu cấp mã" rows={requests.data.items} rowKey={row => row.id}
+          headings={['Ngày', 'Mã đề nghị', 'Nội dung', 'ĐVT', 'Người lập', 'Người ký', 'Tình trạng']}
+          render={row => [date(row.recordedAt), row.proposedCode, row.description, row.unit, row.requester,
+            row.signers.map(step => step.name + (step.outcome === 'approved' ? ' ✓' : '')).join(' · '),
+            row.roundId ? procLink('/procurement/approvals' + query({ round: row.roundId }), statusLabel(row.state)) : <Status value={row.state}/>]}/>
+        <Pagination offset={offset} count={requests.data.count} change={page}/>
+      </>}
+    </Section>}
+  </Stack>;
+}
+
+function NewMaterialCode({ project, signer, second, children }: { project: Project; signer: string; second: string; children: ReactNode }) {
+  const root = '/projects/' + project.id;
+  const canRequest = permits(project, 'catalog.request', true);
+  const [draft, setDraft] = useState({ category: '', type: '', specification: '', brand: '', origin: '', unit: '', name: '' });
+  const [active, select] = useState(0);
+  const [image, setImage] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => () => { if (image) URL.revokeObjectURL(image); }, [image]);
+  const [pasted, paste] = useState('');
+  const [batch, setBatch] = useState<typeof draft[]>([]);
+  const form = batch[active] ?? draft;
+  function setForm(value: typeof draft) {
+    if (batch.length) setBatch(batch.map((row, index) => index === active ? value : row));
+    else setDraft(value);
+  }
+  const [pasteError, setPasteError] = useState('');
   const rules = useProcurement<ConventionPolicy>(canRequest ? root + '/configuration/code-conventions' : null);
   const units = useProcurement<Choice[]>(canRequest ? root + '/material-units' : null);
-  const requests = useProcurement<Page<CodeRequest>>(permits(project, 'catalog.read', true) ? root + '/code-requests' : null);
   const settings = rules.data?.settings;
   const [debounced, setDebounced] = useState({ form, batch });
   useEffect(() => {
@@ -373,14 +438,56 @@ function NewMaterialCode({ project }: { project: Project }) {
   const similar = useProcurement<Page<Material>>(candidates && !batch.length && permits(project, 'catalog.read', true)
     ? root + '/materials' + query({ search: form.category + '_' + form.type + '_', limit: 5 }) : null);
   const choices = (keys: string[]) => [...new Set(keys)].map(key => choice(key, key));
-  function parseBatch() {
+  async function parseBatch() {
     const rows = pasted.split(/\r?\n/).filter(line => line.trim()).map(line => line.split('\t').map(value => value.trim()));
-    if (!rows.length || rows.length > 50 || rows.some(row => row.length !== 7 || row.some((value, index) => !value && index !== 3))) {
-      setPasteError('Cần từ 1 đến 50 dòng, mỗi dòng đủ 7 cột. Có thể để trống cột hãng sản xuất.');
+    if (!rows.length || rows.length > 50 || rows.some(row => row.length !== 1 && row.length !== 7)) {
+      setPasteError('Nhập 1–50 dòng, mỗi dòng một tên vật tư hoặc đủ 7 cột.');
       return;
     }
     setPasteError('');
-    setBatch(rows.map(([category, type, specification, brand, origin, unit, name]) => ({ category, type, specification, brand, origin, unit, name })));
+    select(0);
+    if (rows.every(row => row.length === 7)) {
+      setBatch(rows.map(([category, type, specification, brand, origin, unit, name]) => ({ category, type, specification, brand, origin, unit, name })));
+      return;
+    }
+    setBusy(true);
+    try {
+      const suggestions = await previewCode<typeof draft[]>(root + '/code-requests/suggest', rows.map(row => row[0]), AbortSignal.timeout(20000));
+      setBatch(suggestions.map((row, index) => {
+        const [category, type, specification, brand, origin, unit, name] = rows[index];
+        if (name !== undefined) return { category, type, specification, brand, origin, unit, name };
+        const matched = units.data?.find(item => [item.code, item.name].some(value => value?.toLowerCase() === row.unit.toLowerCase()));
+        return { ...row, unit: matched?.code ?? '', origin: settings?.origins.includes(row.origin) ? row.origin : '' };
+      }));
+    } catch {
+      setPasteError('Không lấy được gợi ý. Kiểm tra độ dài mô tả và thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function readImage(file: File) {
+    if (!file.type.startsWith('image/') || file.size > 10 * 1024 * 1024) {
+      setPasteError('Chọn ảnh tối đa 10 MB.');
+      return;
+    }
+    setImage(URL.createObjectURL(file));
+    const Detector = (window as Window & { TextDetector?: new () => { detect: (bitmap: ImageBitmap) => Promise<{ rawValue: string }[]> } }).TextDetector;
+    setPasteError('Đọc ảnh bên dưới và nhập mỗi tên vật tư trên một dòng.');
+    if (!Detector) return;
+    setBusy(true);
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        const detected = await new Detector().detect(bitmap);
+        if (detected.length) {
+          paste(detected.map(item => item.rawValue).join('\n'));
+          setBatch([]);
+          setPasteError('Kiểm tra nội dung nhận dạng trước khi tạo mã.');
+        }
+      } finally { bitmap.close(); }
+    } catch {
+      setPasteError('Không đọc được chữ tự động. Nhập nội dung theo ảnh bên dưới.');
+    } finally { setBusy(false); }
   }
   return <Stack gap={2}>
     {canRequest && <Section title="Lập phiếu tạo mã mới">
@@ -392,21 +499,30 @@ function NewMaterialCode({ project }: { project: Project }) {
         || candidates.length !== lines.length || candidates.some(row => row.error)}
         request={() => ({ path: root + '/code-requests/batch',
           body: { policyRevision: rules.data?.revision, lines, signers: [signer, second].filter(Boolean) } })}
-        onDone={() => { setBatch([]); paste(''); setForm({ category: '', type: '', specification: '', brand: '', origin: '', unit: '', name: '' }); }}>
-        <details open={batch.length > 0}>
-          <summary>Dán nhiều dòng từ Excel hoặc bảng Word</summary>
-          <Stack gap={2} mt={2}>
-            <Typography variant="body2">Thứ tự cột là hạng mục, loại, thông số, hãng, xuất xứ, đơn vị tính, tên vật tư. Dán dữ liệu cách nhau bằng tab, bỏ dòng tiêu đề.</Typography>
-            <TextField size="small" multiline minRows={3} maxRows={8} label="Dữ liệu vật tư" value={pasted}
+        onDone={() => { setBatch([]); paste(''); setImage(''); setDraft({ category: '', type: '', specification: '', brand: '', origin: '', unit: '', name: '' }); }}>
+          <Stack gap={1}>
+            <TextField size="small" multiline minRows={2} maxRows={6} label="Mô tả vật tư · mỗi dòng một tên" value={pasted} disabled={busy}
+              placeholder="Dán từ Excel, Word hoặc dán ảnh"
+              onPaste={event => {
+                const file = event.clipboardData.files[0];
+                if (file) { event.preventDefault(); void readImage(file); }
+              }}
               onChange={event => { paste(event.target.value); setBatch([]); setPasteError(''); }} slotProps={{ htmlInput: { maxLength: 40000 } }}/>
             <Stack direction="row" gap={1.5} flexWrap="wrap">
-              <Button variant="outlined" type="button" disabled={!pasted.trim()} onClick={parseBatch}>Kiểm tra lô mã</Button>
-              <Button type="button" onClick={() => { setBatch([]); paste(''); setPasteError(''); }}>Xóa dữ liệu đã dán</Button>
+              <Button variant="outlined" type="button" disabled={busy || !pasted.trim()} onClick={() => void parseBatch()}>Gợi ý mã</Button>
+              <Button component="label" disabled={busy}>Chọn ảnh<input hidden type="file" accept="image/*" onChange={event => {
+                const file = event.target.files?.[0];
+                if (file) void readImage(file);
+                event.target.value = '';
+              }}/></Button>
+              <Button type="button" disabled={busy} onClick={() => { setBatch([]); paste(''); setImage(''); setPasteError(''); }}>Xóa dữ liệu đã dán</Button>
             </Stack>
+            {image && <Box component="img" alt="Ảnh vật tư" src={image} sx={{ maxHeight: 300, maxWidth: '100%', objectFit: 'contain' }}/>}
+            {batch.length > 1 && <Pick label="Dòng đang sửa" value={String(active)} set={value => select(Number(value))}
+              choices={batch.map((row, index) => choice(String(index), (index + 1) + ' · ' + row.name))}/>}
             {pasteError && <Alert severity="warning">{pasteError}</Alert>}
           </Stack>
-        </details>
-        {!pasted.trim() && <>
+        {(!pasted.trim() || batch.length > 0) && <>
           <FormGrid>
             <Pick label="Hạng mục" value={form.category} set={category => setForm({ ...form, category, type: '' })}
               choices={choices(settings.pairs.map(row => row.category))}/>
@@ -428,17 +544,9 @@ function NewMaterialCode({ project }: { project: Project }) {
             : row.error ? 'Kiểm tra thành phần mã và đơn vị tính' : 'Hợp lệ']}/>}
         {similar.data && similar.data.items.length > 0 && <Register title="Mã cùng hạng mục và loại" rows={similar.data.items}
           rowKey={row => row.id} headings={['Mã cùng loại', 'Tên vật tư', 'ĐVT']} render={row => [row.code, row.name, row.unit]}/>}
-        <FormGrid>
-          <Participant label="Người ký 1" project={project.id} kind="catalog" value={signer} set={setSigner}/>
-          <Participant label="Người ký 2" project={project.id} kind="catalog" value={second} set={setSecond}/>
-        </FormGrid>
+        {children}
       </CommandForm>}
     </Section>}
-    <Section title="Phiếu tạo mã mới" anchor="project-code-requests">
-    <Pending loading={permits(project, 'catalog.read', true) && requests.isPending} error={requests.error}/>
-    {requests.data && <Register title="Yêu cầu cấp mã" rows={requests.data.items} rowKey={row => row.id}
-      headings={['Mã đề nghị', 'Nội dung', 'Nhóm']} render={row => [row.proposedCode, row.description, row.batchAnchorRevisionId ? 'Lô mã' : 'Phiếu chính']}/>}
-    </Section>
   </Stack>;
 }
 
@@ -485,10 +593,10 @@ function Reasons({ path, policy }: { path: string; policy: ReasonList }) {
   </CommandForm>;
 }
 
-function Convention({ project }: { project: Project }) {
+function Convention({ project, shared = false }: { project: Project; shared?: boolean }) {
   const root = '/projects/' + project.id;
-  const path = root + '/configuration/code-conventions';
-  const write = permits(project, 'business_config.write', true);
+  const path = shared ? '/catalog/code-conventions' : root + '/configuration/code-conventions';
+  const write = !shared && permits(project, 'business_config.write', true);
   const current = useProcurement<ConventionPolicy>(path);
   const units = useProcurement<Choice[]>(root + '/material-units');
   const [tab, setTab] = useState('cats');
@@ -513,14 +621,15 @@ function Convention({ project }: { project: Project }) {
     units: (units.data ?? []).map(unit => [unit.code ?? '', unit.name]),
   };
   const rows = rowsByTab[tab].filter(row => row.join(' ').toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
-  const writable = write && Boolean(settings) && ['catmap', 'brands', 'countries'].includes(tab) && !current.isPending;
+  const writable = write && Boolean(current.data?.revision) && ['catmap', 'brands', 'countries'].includes(tab) && !current.isPending;
   return <Section title="Thư viện quy ước đặt mã">
     <Alert severity="info" icon={false}>
       <Typography variant="subtitle2" fontWeight={750}>Cấu trúc mã vật tư</Typography>
       <Typography variant="body2">Hạng mục _ Loại _ Thông số _ Hãng _ Xuất xứ</Typography>
       <Typography variant="body2">Dùng dấu gạch ngang giữa các thông số. Viết 0,58 thành 0c58.</Typography>
     </Alert>
-    {write && !settings && !current.isPending && <ConventionInitialize path={path}/>}
+    {current.data?.revision === 0 && <Typography variant="body2">Quy ước chung từ thư viện mã Legacy.</Typography>}
+    {write && !current.data?.revision && !current.isPending && <ConventionInitialize path={path}/>}
     <Tabs value={tab} onChange={(_, value: string) => { setTab(value); setSearch(''); page(0); }} variant="scrollable" scrollButtons="auto" aria-label="Thư viện quy ước">
       {definitions.map(([id, label]) => <Tab key={id} value={id} label={label + ' (' + rowsByTab[id].length + ')'}/>)}
     </Tabs>
@@ -881,12 +990,15 @@ export default function Projects() {
       action={<Button color="inherit" onClick={() => select({ mode, id: createdProject.id })}>Xem dự án</Button>}>
       Đã tạo dự án {createdProject.code}.
     </Alert>}
-    {!project && mode !== 'detail' && <RequiredProject projects={projects.filter(row => screen?.actions.some(action => permits(row, action)))}
+    {!project && mode === 'code-request' && <CodeWorkspace/>}
+    {!project && mode === 'conventions' && projects.filter(row => permits(row, 'catalog.read', true) || permits(row, 'catalog.request', true))
+      .slice(0, 1).map(row => <Convention key={row.id} project={row} shared/>)}
+    {!project && !['detail', 'code-request', 'conventions'].includes(mode) && <RequiredProject projects={projects.filter(row => screen?.actions.some(action => permits(row, action)))}
       recent={recentProjects} choose={chooseProject} description={mode === 'catalog'
         ? 'Chọn dự án để mở danh mục đang sử dụng cho nghiệp vụ của dự án.'
         : 'Chọn dự án để tải dữ liệu và các thao tác phù hợp với quyền của bạn.'}/>}
     {!project && mode === 'catalog' && projects.some(row => permits(row, 'catalog.read', true)) && <LegacyCatalog/>}
-    {!project && <><Section title={mode === 'detail' ? 'Danh sách dự án' : 'Dự án trong phạm vi'}>
+    {!project && !['code-request', 'conventions'].includes(mode) && <><Section title={mode === 'detail' ? 'Danh sách dự án' : 'Dự án trong phạm vi'}>
       <Register title="Dự án triển khai" headings={['Mã dự án', 'Tên dự án', 'Công ty', 'Đơn vị', ...(mode === 'detail' ? ['Định mức'] : [])]}
         rows={mode === 'detail' ? projects : projects.filter(row => screen?.actions.some(action => permits(row, action)))}
         rowKey={row => row.id} render={row => [row.code,
@@ -913,7 +1025,7 @@ function ProjectScreen({ mode, project }: { mode: string; project: Project }) {
   switch (mode) {
     case 'detail': return <><Pending loading={config && detail.isPending} error={detail.error}/><ProjectConfiguration key={detail.data?.version} project={project} value={detail.data}/></>;
     case 'catalog': return <Catalog project={project}/>;
-    case 'code-request': return <NewMaterialCode project={project}/>;
+    case 'code-request': return <CodeWorkspace/>;
     case 'conventions': return <Convention project={project}/>;
     case 'reasons': return <ReasonPolicy project={project}/>;
     case 'norm': return <Norms project={project} view="norm"/>;

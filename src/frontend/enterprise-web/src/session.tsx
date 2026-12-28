@@ -1,7 +1,8 @@
 import {clearNotificationClient} from './notifications/pwa';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
-import { Alert, Button } from '@mui/material';
+import { useState } from 'react';
+import { Alert, Button, Menu, MenuItem } from '@mui/material';
 import { coreApi, clearCsrf, CoreError, type AdministrationAccess, type Session } from './core-api';
 import LoadingState from './LoadingState';
 export const useSession = () => useQuery({ queryKey: ['session'], queryFn: async () => {
@@ -12,11 +13,23 @@ export const useSession = () => useQuery({ queryKey: ['session'], queryFn: async
   }
 }, retry: false, staleTime: 0, refetchOnWindowFocus: true });
 export function SessionLinks({ beforeLogout }: { beforeLogout?: () => boolean } = {}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = () => setAnchor(null);
   const session = useSession(); const cache = useQueryClient(); const navigate = useNavigate();
   const cleared = () => { clearCsrf(); cache.clear(); navigate('/login'); };
   const logout = useMutation({ mutationFn: async () => { await clearNotificationClient(); return coreApi('/api/auth/logout', 'POST'); }, onSuccess: cleared, onError: e => { if (e instanceof CoreError && e.status === 401) cleared(); } });
-  return session.data ? <><Button color="inherit" component={RouterLink} to="/account">{session.data.user.displayName}</Button><Button color="inherit" disabled={logout.isPending}
-    onClick={() => { if (beforeLogout?.() !== false) logout.mutate(); }}>Đăng xuất</Button>{logout.isError && <Alert severity="error">{errorText(logout.error)}</Alert>}</> : <Button color="inherit" component={RouterLink} to="/login">Đăng nhập</Button>;
+  if (!session.data) return <Button color="inherit" component={RouterLink} to="/login">Đăng nhập</Button>;
+  return <>
+    <Button color="inherit" aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={event => setAnchor(event.currentTarget)}
+      endIcon={<span aria-hidden="true">⌄</span>}>{session.data.user.displayName}</Button>
+    <Menu open={Boolean(anchor)} anchorEl={anchor} onClose={close} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      transformOrigin={{ vertical: 'top', horizontal: 'right' }} slotProps={{ list: { 'aria-label': 'Tài khoản' } }}>
+      {!session.data.user.mustChangePassword && <MenuItem component={RouterLink} to="/account" onClick={close}>Hồ sơ của tôi</MenuItem>}
+      <MenuItem component={RouterLink} to="/account/password" onClick={close}>Đổi mật khẩu</MenuItem>
+      <MenuItem divider disabled={logout.isPending} onClick={() => { close(); if (beforeLogout?.() !== false) logout.mutate(); }}>Đăng xuất</MenuItem>
+    </Menu>
+    {logout.isError && <Alert severity="error">{errorText(logout.error)}</Alert>}
+  </>;
 }
 export function CoreGuard({ admin = false, capability }: { admin?: boolean; capability?: keyof AdministrationAccess | 'any' }) {
   const s = useSession();

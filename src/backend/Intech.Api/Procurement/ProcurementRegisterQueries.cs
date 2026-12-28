@@ -126,6 +126,8 @@ internal static class ProcurementRegisterQueries
         from round in db.Set<ApprovalRound>()
         join step in db.Set<ApprovalStep>() on round.Id equals step.RoundId
         where round.SubmittedAt != null && round.ClosedAt == null && step.AssigneeId == user
+            && !db.Set<ProposalRevision>().Any(rev => rev.Id == round.ProposalRevisionId
+                && (rev.LegacyState == "revoked" || db.Set<Proposal>().Any(p => p.Id == rev.ProposalId && p.RevokedAt != null)))
             && !db.Set<ApprovalRound>().Any(next => next.PreviousRoundId == round.Id && next.Workflow == round.Workflow)
             && !db.Set<ApprovalDecision>().Any(decision => decision.StepId == step.Id)
             && !db.Set<ApprovalStep>().Any(prior => prior.RoundId == round.Id && prior.Position < step.Position

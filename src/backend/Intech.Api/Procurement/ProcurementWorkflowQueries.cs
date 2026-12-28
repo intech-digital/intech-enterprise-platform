@@ -11,7 +11,7 @@ internal static class ProcurementWorkflowQueries
     internal static void MapWorkflowQueries(this RouteGroupBuilder group)
     {
         group.MapGet("/proposals", async (string? search, Guid? projectId, Guid? companyId, Guid? unitId, DateOnly? fromDate, DateOnly? toDate, int? offset, int? limit,
-            string? view, string? projectType,
+            string? view, string? projectType, bool? export, Guid? selectedId,
             HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
         {
             if (search?.Length > 120 || fromDate > toDate || view is not (null or "mine" or "control" or "quotes" or "revoked")
@@ -36,7 +36,13 @@ internal static class ProcurementWorkflowQueries
                             RequestedByName = db.Set<LegacyProposalAttribution>().Where(row => row.ProposalRevisionId == rev.Id)
                                 .Select(row => row.RequestedByName).FirstOrDefault(),
                             rev.EngineerName, rev.EngineerPhone, rev.DeliveryAddress };
-            if (view is "control" or "quotes")
+            if (export == true)
+            {
+                if (view is not ("control" or "revoked")) return Results.BadRequest();
+                var allowed = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ReportExport, ct));
+                query = query.Where(row => allowed.Any(p => p.Id == row.Id) && (!selectedId.HasValue || row.Id == selectedId));
+            }
+            if (view is "control" or "quotes" || export == true)
             {
                 var candidates = await query.Take(5001).ToArrayAsync(ct);
                 if (candidates.Length > 5000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
@@ -44,8 +50,35 @@ internal static class ProcurementWorkflowQueries
                 {
                     Id = row.Id, ProjectId = row.ProjectId, ProjectName = "", RevisionId = row.RevisionId, LegacyState = row.LegacyState
                 }).ToArray(), ct);
-                var live = candidates.Where(row => states[row.RevisionId].Status == "approved")
+                var live = candidates.Where(row => view == "revoked" || states[row.RevisionId].Status == "approved")
                     .OrderByDescending(row => row.BusinessDate).ThenBy(row => row.Id).ToArray();
+                if (export == true)
+                {
+                    if (live.Length == 0) return Results.NotFound();
+                    var ids = live.Select(row => row.RevisionId).ToArray();
+                    var projects = live.Select(row => row.ProjectId).ToArray();
+                    var names = await db.Set<Project>().Where(row => projects.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.Name, ct);
+                    var lines = await db.Set<ProposalLine>().Where(line => ids.Contains(line.RevisionId))
+                        .OrderBy(line => line.Position).Select(line => new
+                        {
+                            line.RevisionId, line.Position, line.Description, line.UnitSnapshot, line.RequestedQuantity,
+                            line.NormQuantity, line.PriorQuantity, line.RequiredOn, line.VarianceReason,
+                            Code = db.Set<Material>().Where(m => m.Id == line.MaterialId).Select(m => m.Code).FirstOrDefault()
+                        }).Take(20001).ToArrayAsync(ct);
+                    if (lines.Length > 20000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
+                    var byRevision = lines.ToLookup(line => line.RevisionId);
+                    List<object?[]> cells = [["Dự án", "Số đề xuất", "Phiên bản", "Ngày đề xuất", "Người đề xuất", "Trạng thái",
+                        "STT", "Mã vật tư", "Nội dung", "ĐVT", "Số lượng", "Định mức", "Lũy kế trước", "Ngày cần", "Lý do"]];
+                    foreach (var row in live)
+                        foreach (var line in byRevision[row.RevisionId])
+                            cells.Add([names[row.ProjectId], row.BusinessNumber, row.Revision, row.BusinessDate, row.RequestedByName,
+                                view == "revoked" ? "Đã thu hồi" : "Đã duyệt", line.Position, line.Code, line.Description, line.UnitSnapshot,
+                                line.RequestedQuantity, line.NormQuantity, line.PriorQuantity, line.RequiredOn, line.VarianceReason]);
+                    ProcurementWorkbook.TemplateColumn[] widths = [new(32), new(18, true), new(12), new(16), new(28), new(16),
+                        new(8), new(25, true), new(52), new(12), new(15), new(15), new(18), new(16), new(36)];
+                    return Results.File(ProcurementWorkbook.Write([new("Kiểm soát đề xuất", cells, widths, 1)]),
+                        ProcurementWorkbook.ContentType, "Kiem soat de xuat.xlsx");
+                }
                 return Results.Ok(new { count = live.Length,
                     items = live.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100)) });
             }

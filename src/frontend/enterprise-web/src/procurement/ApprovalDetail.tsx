@@ -67,13 +67,13 @@ function ProposalApprovalContent({ proposalId, revisionId }: { proposalId: strin
       ]}/>
       <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
         deliveryAddress={data.revision.deliveryAddress}/>
-      <Register sticky title="Nội dung vật tư đề xuất" rows={data.lines} rowKey={row => row.id}
+      <Register compact sticky title="Nội dung vật tư đề xuất" rows={data.lines} rowKey={row => row.id}
         headings={['Mã VT', 'Nội dung', 'ĐVT', 'Số lượng', 'Định mức', 'Lũy kế trước', 'Vượt ĐM', 'Ngày cần', 'Lý do']}
         render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), number(row.normQuantity), number(row.priorQuantity),
           row.normQuantity == null || row.priorQuantity == null ? '—' : row.normQuantity === 0 ? 'Ngoài ĐM' :
             number(Math.max(0, row.requestedQuantity + row.priorQuantity - row.normQuantity)
               - Math.max(0, row.priorQuantity - row.normQuantity)),
-          date(row.requiredOn), row.varianceReason]}/>
+          <Box key="date" sx={{ whiteSpace: 'nowrap' }}>{date(row.requiredOn)}</Box>, row.varianceReason]}/>
 
 
     </>}
@@ -331,7 +331,7 @@ export default function ApprovalDetail({ task, tab, projects, now, close, onSign
       <DetailSection title="Chứng từ đính kèm"><ApprovalAttachments task={task} projects={projects}/></DetailSection>
       <DetailSection title="Quy trình ký duyệt">
         <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
-        {steps && <ApprovalTimeline steps={steps} closed={Boolean(match?.closedAt)}/>}
+        {steps && <ApprovalTimeline steps={steps} closed={task.status === 'revoked' || Boolean(match?.closedAt)}/>}
         {!isPendingTab && history.isSuccess && !match && <Alert severity="info">Vòng ký này không còn trong phạm vi hiện tại.</Alert>}
       </DetailSection>
       {steps && <DetailSection title="Lịch sử xử lý"><ApprovalHistory task={task} steps={steps} signatureProject={signatureProject ?? undefined}/></DetailSection>}

@@ -14,7 +14,7 @@ export function Home() {
   const destination = user?.mustChangePassword ? '/account/password' : '/login';
   const sessionUnavailable = session.isError && !(session.error instanceof CoreError && session.error.status === 401);
 
-  return <Stack spacing={{ xs: 3, sm: 4 }} sx={{ maxWidth: 1200, mx: 'auto' }}>
+  return <Stack spacing={{ xs: 3, sm: 4 }} sx={{ width: '100%', px: { md: 3, xl: 5 } }}>
     <Paper component="section" aria-labelledby="workspace-title" elevation={0} sx={{
       position: 'relative', overflow: 'hidden', isolation: 'isolate', color: '#fff',
       background: 'linear-gradient(115deg, #102b33 0%, #10433f 65%, #12554d 100%)',

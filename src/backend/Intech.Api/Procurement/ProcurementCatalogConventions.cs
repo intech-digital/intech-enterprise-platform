@@ -33,6 +33,45 @@ internal static partial class ProcurementCatalogConventions
                 return new(id, Version: version, State: "archived");
             }));
 
+        group.MapPost("/projects/{id:guid}/code-requests/suggest", async (Guid id, string[] names, HttpContext http,
+            ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRequest, ct)).Contains(id)) return Results.NotFound();
+            if (names.Length is < 1 or > 50 || names.Any(name => string.IsNullOrWhiteSpace(name) || name.Length > 400))
+                return Results.BadRequest();
+            var source = await Library(db).Where(row => row.Name != null)
+                .Select(row => new { row.Name, row.SourceRow }).ToArrayAsync(ct);
+            var entries = source.Select(row => (Words: Words(row.Name!), row.SourceRow)).ToArray();
+            return Results.Ok(names.Select(name =>
+            {
+                var words = Words(name);
+                var best = 0d;
+                string? match = null;
+                foreach (var entry in entries)
+                {
+                    if (words.Count == 0 || entry.Words.Count == 0) continue;
+                    var score = (double)words.Count(entry.Words.Contains) / words.Count - Math.Abs(entry.Words.Count - words.Count) * 0.01;
+                    if (score < 0.6 || score <= best) continue;
+                    best = score;
+                    match = entry.SourceRow;
+                }
+                var spec = Regex.Match(name, @"\d+(?:[.,]\d+)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?)*", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100)).Value;
+                if (match is null) return new CodeParts("", "", spec, "", "", "", name);
+                using var doc = JsonDocument.Parse(match);
+                var cells = doc.RootElement;
+                if (cells.ValueKind != JsonValueKind.Array || cells.GetArrayLength() != 8) return new CodeParts("", "", spec, "", "", "", name);
+                string Cell(int index) => cells[index].ToString().Trim();
+                return new CodeParts(Cell(1).ToUpperInvariant(), Cell(2).ToUpperInvariant(), spec.Length > 0 ? spec : Cell(3),
+                    "", Cell(5).ToUpperInvariant(), Cell(6), name);
+            }).ToArray());
+        });
+        group.MapGet("/catalog/code-conventions", async (HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
+        {
+            if ((await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct)).Length == 0
+                && (await access.ProjectIds(http.User, ProcurementAction.CatalogRequest, ct)).Length == 0) return Results.Forbid();
+            var settings = await LegacyPolicy(db, ct);
+            return settings is null ? Results.NotFound() : Results.Ok(new { Revision = 0, settings });
+        });
         group.MapGet("/projects/{id:guid}/configuration/code-conventions", async (Guid id, HttpContext http,
             ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
         {
@@ -40,7 +79,8 @@ internal static partial class ProcurementCatalogConventions
                 && !(await access.ProjectIds(http.User, ProcurementAction.CatalogRequest, ct)).Contains(id)
                 && !(await access.ProjectIds(http.User, ProcurementAction.BusinessConfigWrite, ct)).Contains(id)) return Results.NotFound();
             var version = await Current(db, id, ct);
-            return version is null ? Results.NotFound() : Results.Ok(new { version.Revision, settings = Deserialize(version) });
+            var settings = version is null ? await LegacyPolicy(db, ct) : Deserialize(version);
+            return settings is null ? Results.NotFound() : Results.Ok(new { Revision = version?.Revision ?? 0, settings });
         });
         group.MapPost("/projects/{id:guid}/configuration/code-conventions", (Guid id, PolicyInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "catalog.conventions", id, input, c => c.ProjectPermission(id, ProcurementAction.BusinessConfigWrite), async c =>
@@ -80,8 +120,9 @@ internal static partial class ProcurementCatalogConventions
             if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRequest, ct)).Contains(id)) return Results.NotFound();
             if (input.Lines is not { Length: > 0 and <= 50 } || input.Lines.Any(row => row is null)) return Results.BadRequest();
             var version = await Current(db, id, ct);
-            if (version is null || version.Revision != input.PolicyRevision) return Results.StatusCode(412);
-            return Results.Ok(await Resolve(db, id, Deserialize(version), input.Lines, ct));
+            var settings = version is null ? await LegacyPolicy(db, ct) : Deserialize(version);
+            if (settings is null || (version?.Revision ?? 0) != input.PolicyRevision) return Results.StatusCode(412);
+            return Results.Ok(await Resolve(db, id, settings, input.Lines, ct));
         });
         group.MapPost("/projects/{id:guid}/code-requests/batch", (Guid id, BatchInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "catalog.request_batch", id, input, c => c.ProjectPermission(id, ProcurementAction.CatalogRequest), c =>
@@ -112,8 +153,9 @@ internal static partial class ProcurementCatalogConventions
         await ProcurementRounds.RequireSigners(c, id, signers,
             Enumerable.Repeat(ProcurementAction.CatalogApprove, signers.Length).ToArray(), false);
         var version = await Current(c.Db, id, c.Ct);
-        Require(version is not null && version.Revision == policyRevision, "catalog_policy_changed", 412);
-        var candidates = await Resolve(c.Db, id, Deserialize(version!), lines!, c.Ct);
+        var settings = version is null ? await LegacyPolicy(c.Db, c.Ct) : Deserialize(version);
+        Require(settings is not null && (version?.Revision ?? 0) == policyRevision, "catalog_policy_changed", 412);
+        var candidates = await Resolve(c.Db, id, settings!, lines!, c.Ct);
         Require(candidates.All(row => row.Error is null), "invalid_code_batch");
         var anchor = Guid.NewGuid();
         for (var i = 0; i < candidates.Length; i++)
@@ -131,6 +173,35 @@ internal static partial class ProcurementCatalogConventions
     internal static Task<BusinessPolicy?> Current(ProcurementDbContext db, Guid project, CancellationToken ct) =>
         db.Set<BusinessPolicy>().Where(row => row.ProjectId == project && row.Key == PolicyKey)
             .OrderByDescending(row => row.Revision).FirstOrDefaultAsync(ct);
+
+    private static IQueryable<LegacyMaterialCatalogRow> Library(ProcurementDbContext db)
+    {
+        var source = db.Set<LegacyMaterialCatalogRow>();
+        return source.Where(row => row.SourceRevision == source.Max(item => item.SourceRevision));
+    }
+
+    // Legacy's default catmap uses pairs appearing at least twice in the source library.
+    internal static async Task<PolicyData?> LegacyPolicy(ProcurementDbContext db, CancellationToken ct)
+    {
+        var rows = await Library(db).Select(row => row.SourceRow).ToArrayAsync(ct);
+        var pairs = new Dictionary<CodePair, int>();
+        var brands = new SortedSet<string>();
+        var origins = new SortedSet<string>();
+        foreach (var row in rows)
+        {
+            using var doc = JsonDocument.Parse(row);
+            var cells = doc.RootElement;
+            if (cells.ValueKind != JsonValueKind.Array || cells.GetArrayLength() != 8) continue;
+            string Code(int index) => cells[index].ToString().Trim().ToUpperInvariant();
+            var pair = new CodePair(Code(1), Code(2));
+            if (AllowedSegment().IsMatch(pair.Category) && AllowedSegment().IsMatch(pair.Type))
+                pairs[pair] = pairs.GetValueOrDefault(pair) + 1;
+            if (AllowedSegment().IsMatch(Code(4))) brands.Add(Code(4));
+            if (AllowedSegment().IsMatch(Code(5))) origins.Add(Code(5));
+        }
+        var allowed = pairs.Where(x => x.Value >= 2).Select(x => x.Key).OrderBy(x => x.Category).ThenBy(x => x.Type).ToArray();
+        return allowed.Length == 0 || origins.Count == 0 ? null : new(allowed, brands.ToArray(), origins.ToArray());
+    }
 
     internal static PolicyData Deserialize(BusinessPolicy policy) => JsonSerializer.Deserialize<PolicyData>(policy.Settings)!
         ?? throw new ProcurementCommandFault(409, "catalog_policy_invalid");
@@ -165,7 +236,17 @@ internal static partial class ProcurementCatalogConventions
                              join approval in db.Set<ApprovalRound>() on request.BatchAnchorRevisionId ?? request.Id equals approval.CodeRequestRevisionId
                              where request.ProjectId == id && approval.Workflow == ProcurementRounds.Catalog && approval.ClosedAt == null
                              select request.ProposedCode).ToArrayAsync(ct);
-        var reserved = existing.Concat(aliases).Concat(pending).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var library = await Library(db).Select(row => row.Code).ToArrayAsync(ct);
+        var reserved = existing.Concat(aliases).Concat(pending).Concat(library).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (library.Length > 0)
+        {
+            reserved.UnionWith(await db.Set<Material>().Select(row => row.Code).ToArrayAsync(ct));
+            reserved.UnionWith(await db.Set<MaterialAlias>().Select(row => row.Code).ToArrayAsync(ct));
+            reserved.UnionWith(await (from request in db.Set<CodeRequestRevision>()
+                                     join approval in db.Set<ApprovalRound>() on request.BatchAnchorRevisionId ?? request.Id equals approval.CodeRequestRevisionId
+                                     where approval.Workflow == ProcurementRounds.Catalog && approval.ClosedAt == null
+                                     select request.ProposedCode).ToArrayAsync(ct));
+        }
         var structures = reserved.Select(StructuralKey).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var result = new List<CodeCandidate>();
         foreach (var raw in lines)
@@ -178,7 +259,9 @@ internal static partial class ProcurementCatalogConventions
             var name = (raw.Name ?? "").Trim();
             var unit = (raw.Unit ?? "").Trim();
             var code = string.Join('_', new[] { p, q, r, s, t }.Where(value => value.Length > 0));
-            var matching = units.Where(item => item.Code.Equals(unit, StringComparison.OrdinalIgnoreCase) || item.Name.Equals(unit, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var matching = units.Where(item => item.Code == unit).ToArray();
+            if (matching.Length == 0)
+                matching = units.Where(item => item.Code.Equals(unit, StringComparison.OrdinalIgnoreCase) || item.Name.Equals(unit, StringComparison.OrdinalIgnoreCase)).ToArray();
             var key = StructuralKey(code);
             var error = !policy.Pairs.Contains(new CodePair(p, q)) || r.Length == 0 || !AllowedSpec().IsMatch(r)
                 || s.Length > 0 && !policy.Brands.Contains(s) || !policy.Origins.Contains(t) || name.Length is 0 or > 400 || code.Length > 160
@@ -201,6 +284,10 @@ internal static partial class ProcurementCatalogConventions
             new string(NormalizeSpec(pieces[2]).Where(char.IsAsciiLetterOrDigit).ToArray()).ToUpperInvariant(),
             pieces.Length == 5 ? pieces[3].ToUpperInvariant() : "") : null;
     }
+
+    private static HashSet<string> Words(string name) => name.ToUpperInvariant().Normalize(NormalizationForm.FormD)
+        .Replace('Đ', 'D').Split([' ', '-', '/', '.', ',', '(', ')', '\t'], StringSplitOptions.RemoveEmptyEntries)
+        .Select(word => new string(word.Where(char.IsAsciiLetter).ToArray())).Where(word => word.Length > 1).ToHashSet();
 
     private static string NormalizeSpec(string raw)
     {

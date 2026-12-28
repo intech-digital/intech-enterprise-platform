@@ -167,12 +167,16 @@ internal static class ProcurementSigningTimeline
                 && !steps.Any(prior => prior.RoundId == round.Id && prior.Position < step.Position
                     && !decisions.Any(decision => decision.StepId == prior.Id && decision.Outcome == "approved" && decision.ActorId == prior.AssigneeId))));
 
+        var withdrawn = from revision in db.Set<ProposalRevision>()
+                        join proposal in db.Set<Proposal>() on revision.ProposalId equals proposal.Id
+                        where revision.LegacyState == "revoked" || proposal.RevokedAt != null
+                        select (Guid?)revision.Id;
         IQueryable<ApprovalRound> ForView(IQueryable<ApprovalRound> scoped, string? status) => status switch
         {
             "submitted" => scoped.Where(round => round.SubmittedBy == actor),
             "processed" => scoped.Where(round => steps.Any(step => step.RoundId == round.Id
                 && decisions.Any(decision => decision.StepId == step.Id && decision.ActorId == actor))),
-            "active" => scoped.Where(round => round.ClosedAt == null),
+            "active" => scoped.Where(round => round.ClosedAt == null && !withdrawn.Contains(round.ProposalRevisionId)),
             "approved" => scoped.Where(round => round.ClosedAt != null && steps.Any(step => step.RoundId == round.Id)
                 && !steps.Any(step => step.RoundId == round.Id && !decisions.Any(decision => decision.StepId == step.Id && decision.Outcome == "approved"))),
             "returned" => scoped.Where(round => round.ClosedAt != null && steps.Any(step => step.RoundId == round.Id
@@ -226,6 +230,8 @@ internal static class ProcurementSigningTimeline
         var active = await query.OrderBy(row => row.ClosedAt).ThenBy(row => row.SubmittedAt).ThenBy(row => row.Id)
             .Skip(Math.Max(0, offset ?? 0)).Take(inbox == true ? InboxPageSize : 25).ToArrayAsync(ct);
         var ids = active.Select(row => row.Id).ToArray();
+        var activeProposalIds = active.Select(row => row.ProposalRevisionId).ToArray();
+        var withdrawnIds = await withdrawn.Where(id => activeProposalIds.Contains(id)).ToArrayAsync(ct);
         var signers = (await ReadSteps(db, ids, roundId.HasValue && inbox != true, ct)).ToLookup(row => row.RoundId);
         if (inbox == true)
         {
@@ -235,7 +241,7 @@ internal static class ProcurementSigningTimeline
             {
                 var record = records[row.Id];
                 var history = signers[row.Id].ToArray();
-                var status = !row.ClosedAt.HasValue ? "pending"
+                var status = withdrawnIds.Contains(row.ProposalRevisionId) ? "revoked" : !row.ClosedAt.HasValue ? "pending"
                     : history.Any(step => step.Outcome == "rejected") ? "rejected"
                     : history.Length > 0 && history.All(step => step.Outcome == "approved") ? "approved" : "closed";
                 return new
@@ -243,7 +249,7 @@ internal static class ProcurementSigningTimeline
                     RoundId = row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt,
                     SubmittedByName = FindName(authors, row.SubmittedBy), record.RevisionId, record.ProjectIds,
                     record.ProposalId, record.EvaluationId, record.Title, record.ProposalNumber, record.TotalAmount,
-                    WaitingSince = row.ClosedAt.HasValue ? null : history.Select(step => step.At).Append(row.SubmittedAt).Max(),
+                    WaitingSince = status != "pending" ? null : history.Select(step => step.At).Append(row.SubmittedAt).Max(),
                     Status = status
                 };
             }) });
@@ -278,13 +284,14 @@ internal static class ProcurementSigningTimeline
         return Results.Ok(new { count, items = active.Select(row =>
         {
             var history = signers[row.Id].ToArray();
-            var next = row.ClosedAt == null ? history.FirstOrDefault(step => step.Outcome is null) : null;
+            var revoked = withdrawnIds.Contains(row.ProposalRevisionId);
+            var next = !revoked && row.ClosedAt == null ? history.FirstOrDefault(step => step.Outcome is null) : null;
             var time = history.Select(step => step.At).Append(row.SubmittedAt).Max();
             var record = trackingRecords?.GetValueOrDefault(row.Id);
             return new { row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt, author = FindName(names, row.SubmittedBy),
                 record, waitingSince = trackingView && next is not null ? time : null,
                 signatureProjectId = signatures.GetValueOrDefault(row.Id),
-                status = row.ClosedAt.HasValue ? history.Any(step => step.Outcome == "rejected") ? "rejected" : "closed"
+                status = revoked ? "revoked" : row.ClosedAt.HasValue ? history.Any(step => step.Outcome == "rejected") ? "rejected" : "closed"
                     : ProcurementOperationalReports.StepAge(now, time, false).ToString(),
                 mine = next?.AssigneeId == actor,
                 steps = FormatSteps(history, names, next?.Position, includeReasons: roundId.HasValue) };

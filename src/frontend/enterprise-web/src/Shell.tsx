@@ -88,7 +88,7 @@ export function Layout() {
   const quoteWorkspace = canUseProcurement && Boolean(quotationWorkspace(location.pathname, location.search));
   const confirmQuoteLogout = quoteWorkspace ? () =>
     !document.querySelector('[data-quote-dirty], [data-quote-invalid-formula]') || window.confirm('Đăng xuất sẽ bỏ các thay đổi bảng so sánh chưa lưu. Tiếp tục?') : undefined;
-  const hasSidebar = Boolean(user && !user.mustChangePassword && !gate);
+  const hasSidebar = Boolean(user && !user.mustChangePassword && !gate && location.pathname !== '/');
   const procurementGroups = procurementMenu(procurement.data, administration?.users === true);
   const procurementParams = new URLSearchParams(location.search);
   const procurementActive = procurementPage(location.pathname, procurementParams);
@@ -133,9 +133,7 @@ export function Layout() {
     id: module.code, to: module.path, label: module.name, icon: <WorkspaceIcon name={applicationIcons[module.icon] ?? 'data'}/>,
     active: isActive(module.path),
   }));
-  const coreLinks: SidebarLink[] = [
-    { id: '/account', to: '/account', label: 'Hồ sơ của tôi', icon: <WorkspaceIcon name="account"/>, active: isActive('/account') },
-  ];
+  const coreLinks: SidebarLink[] = [];
   if (moduleAccess?.sales || procurement.data?.notificationsEnabled) coreLinks.push({
     id: '/notifications', to: '/notifications', label: 'Thông báo',
     icon: <OutlineIcon path="M6 9a6 6 0 0 1 12 0v7l2 2H4l2-2V9m4 12h4"/>, active: isActive('/notifications'),
@@ -151,7 +149,7 @@ export function Layout() {
   let navSubtitle: string | undefined;
   let navigationSections: SidebarSection[] = [
     { items: [home, ...applicationLinks] },
-    { title: 'Cá nhân', items: coreLinks },
+    ...(coreLinks.length ? [{ title: 'Cá nhân', items: coreLinks }] : []),
   ];
   if (canUseProcurement) {
     navTitle = 'QUẢN LÝ MUA HÀNG';
@@ -187,10 +185,9 @@ export function Layout() {
       };
     })];
   }
-  const sidebar = (compact: boolean, mobile = false) => <Sidebar title={navTitle} subtitle={navSubtitle} sections={navigationSections}
+  const sidebar = (compact: boolean) => <Sidebar title={navTitle} subtitle={navSubtitle} sections={navigationSections}
     compact={compact} onNavigate={() => setMobileOpen(false)} homeTo={canUseProcurement ? '/procurement' : undefined}
-    footer={canUseProcurement ? '© Intech · Quản lý Mua hàng' : canUseSales ? '© Intech · Quản lý Kinh doanh' : undefined}
-    sessionLinks={mobile && <Box sx={{ color: 'white' }}><SessionLinks beforeLogout={confirmQuoteLogout}/></Box>}/>;
+    footer={canUseProcurement ? '© Intech · Quản lý Mua hàng' : canUseSales ? '© Intech · Quản lý Kinh doanh' : undefined}/>;
   return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: {
     xs: 'minmax(0,1fr)', md: hasSidebar ? (compactSidebar ? '60px' : '238px') + ' minmax(0,1fr)' : 'minmax(0,1fr)',
   },
@@ -199,7 +196,7 @@ export function Layout() {
     <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
     {hasSidebar && <Box component="nav" id="erp-desktop-navigation" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', overflowX: 'hidden', bgcolor: '#10191d' }}>{sidebar(compactSidebar)}</Box>}
     {hasSidebar && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} sx={{ display: { md: 'none' } }}
-      slotProps={{ paper: { component: 'nav', 'aria-label': 'Điều hướng chính', sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{sidebar(false, true)}</Drawer>}
+      slotProps={{ paper: { component: 'nav', 'aria-label': 'Điều hướng chính', sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{sidebar(false)}</Drawer>}
     <Box sx={{ minWidth: 0,
       ...(approvalInbox && { display: { lg: 'flex' }, flexDirection: 'column', height: { lg: '100dvh' } }),
       ...(quoteWorkspace && { display: 'flex', flexDirection: 'column', height: '100dvh', '@media print': { display: 'block', height: 'auto' } }),
@@ -235,7 +232,7 @@ export function Layout() {
               onClick={event => toggleAssistant(event.currentTarget)} sx={{ gap: .75 }}>
               <OutlineIcon path="M4 5h16v11H9l-5 4zM9 10h6"/>Trợ lý
             </Button>}
-            {!gate && <Box sx={{ display: { xs: hasSidebar ? 'none' : 'flex', md: 'flex' } }}>
+            {!gate && <Box sx={{ display: 'flex' }}>
               <SessionLinks beforeLogout={confirmQuoteLogout}/>
             </Box>}
           </Stack>
@@ -248,7 +245,7 @@ export function Layout() {
         }}/>}
       </Box>
       <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 },
-        pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: approvalInbox || quoteWorkspace ? 'none'
+        pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: location.pathname === '/' || approvalInbox || quoteWorkspace ? 'none'
           : { xs: canUseProcurement ? 1920 : 1500, md: compactSidebar && hasSidebar ? 'none' : canUseProcurement ? 1920 : 1500 },
         width: '100%', mx: 'auto', minWidth: 0, ...(approvalInbox && {
           display: { lg: 'flex' }, flexDirection: 'column', flex: 1, minHeight: 0, overflowY: { lg: 'auto' },

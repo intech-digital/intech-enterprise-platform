@@ -115,6 +115,46 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
     }
 
     [Fact]
+    public async Task Control_export_and_legacy_catalog_use_real_project_scope_and_recognize_revoked_rounds()
+    {
+        await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
+        var project = scenario.Project;
+        var user = await scenario.AddUser();
+        await scenario.Grant(user, project, ProcurementAction.ProposalRead, ProcurementAction.ReportExport,
+            ProcurementAction.CatalogRead, ProcurementAction.CatalogRequest);
+        using var client = await scenario.Login(user);
+        await CoreFixture.Csrf(client);
+        var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = project.Id, BusinessNumber = "QA-01" };
+        var approved = new ProposalRevision { Id = Guid.NewGuid(), ProposalId = proposal.Id, Revision = 1, LegacyState = "approved" };
+        var revoked = new Proposal { Id = Guid.NewGuid(), ProjectId = project.Id, BusinessNumber = "QA-02" };
+        var revision = new ProposalRevision { Id = Guid.NewGuid(), ProposalId = revoked.Id, Revision = 1, LegacyState = "revoked" };
+        var round = new ApprovalRound { Id = Guid.NewGuid(), ProposalRevisionId = revision.Id, Workflow = "legacy_proposal", SubmittedAt = DateTimeOffset.UtcNow };
+        scenario.Db.AddRange(proposal, approved, revoked, revision, round,
+            new ProposalLine { Id = Guid.NewGuid(), RevisionId = approved.Id, Description = "Cáp", RequestedQuantity = 2, UnitSnapshot = "m" });
+        for (var i = 1; i <= 2; i++)
+        {
+            var code = $"DIEN_CAP_{i}_VN";
+            scenario.Db.Add(new LegacyMaterialCatalogRow { SourceRevision = 1, Ordinal = i, Code = code, NormalizedCode = code,
+                Name = $"Cáp điện {i}", Unit = "m", SourceRow = JsonSerializer.Serialize(new[] { code, "DIEN", "CAP", i.ToString(), "", "VN", "m", $"Cáp điện {i}" }) });
+        }
+        await scenario.Db.SaveChangesAsync();
+        const string control = "/api/procurement/proposals?view=control&export=true&selectedId=";
+        var sheet = Assert.Single(ProcurementWorkbook.Read(await client.GetByteArrayAsync(control + proposal.Id)));
+        Assert.Equal("QA-01", sheet.Rows[2]["B"].Value);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(control + revoked.Id)).StatusCode);
+        const string history = "/api/procurement/reports/signing-timeline?view=scope";
+        var counts = await client.GetFromJsonAsync<JsonElement>(history + "&counts=true");
+        Assert.Equal(0, counts.GetProperty("active").GetInt32());
+        var inbox = await client.GetFromJsonAsync<JsonElement>(history + "&inbox=true&roundId=" + round.Id);
+        Assert.Equal("revoked", inbox.GetProperty("items")[0].GetProperty("status").GetString());
+        var policy = await client.GetFromJsonAsync<JsonElement>("/api/procurement/catalog/code-conventions");
+        Assert.Equal("DIEN", policy.GetProperty("settings").GetProperty("pairs")[0].GetProperty("category").GetString());
+        using var suggestion = await Command(client, $"/api/procurement/projects/{project.Id}/code-requests/suggest", new[] { "Cáp điện 4" });
+        suggestion.EnsureSuccessStatusCode();
+        Assert.Equal("CAP", (await suggestion.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("type").GetString());
+    }
+
+    [Fact]
     public async Task Library_workbook_creates_a_reviewable_batch_and_last_signature_applies_all_codes()
     {
         await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
@@ -174,6 +214,9 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
         Assert.Equal(HttpStatusCode.OK, decided.StatusCode);
         Assert.Equal("approved", (await decided.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString());
         Assert.Equal(2, await scenario.Db.Set<ProjectMaterial>().CountAsync(row => row.ProjectId == project.Id));
+        var library = await writer.GetFromJsonAsync<JsonElement>("/api/procurement/code-requests?approved=true");
+        Assert.Equal(2, library.GetProperty("count").GetInt32());
+        Assert.Equal("approved", library.GetProperty("items")[0].GetProperty("state").GetString());
         Assert.Equal(1, await scenario.Db.Set<ApprovalDecision>().CountAsync());
         Assert.Equal(1, await scenario.Db.Set<SourceLink>().CountAsync(row => row.TargetId == anchor));
         var dependencies = await writer.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/archive-dependencies");

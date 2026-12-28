@@ -273,7 +273,8 @@ interface WorkbookStage {
   apply: (lines: EditLine[]) => void;
 }
 
-export function WorkbookForm({ id, kind, done, source, stage }: {
+export function WorkbookForm({ id, kind, done, source, stage, control }: {
+  control?: boolean;
   id: string; kind: WorkbookKind; done?: (result: Outcome) => void; source?: File; stage?: WorkbookStage;
 }) {
   const [file, setFile] = useState<File | null>(source ?? null);
@@ -281,7 +282,7 @@ export function WorkbookForm({ id, kind, done, source, stage }: {
   const [imported, setImported] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const path = '/projects/' + id + '/workbooks/' + kind;
-  const preview = useMutation({ mutationFn: (source: File) => previewFile<WorkbookPreview>(path + '/preview' + query({ fileName: source.name }), source) });
+  const preview = useMutation({ mutationFn: (source: File) => previewFile<WorkbookPreview>(path + '/preview' + query({ fileName: source.name, control: control ? 1 : undefined }), source) });
   const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
   const data = preview.data;
   const errors = data?.errors?.length || data?.items.some(row => row.error);
@@ -292,6 +293,7 @@ export function WorkbookForm({ id, kind, done, source, stage }: {
         ? 'Tệp chưa có dòng vật tư hợp lệ.' : ''
     : '';
   const params = new URLSearchParams(query({ fileName: file?.name, previousRevisionId: data?.previousRevisionId, policyRevision: data?.policyRevision }));
+  if (control) params.set('control', '1');
   if (signer) params.append('signer', signer);
   function applyRows() {
     if (!stage || !data || errors || stageError) return;
@@ -312,11 +314,11 @@ export function WorkbookForm({ id, kind, done, source, stage }: {
       {data.errors?.map((error, index) => <Alert key={index} severity="warning">
         {issueText(error)}
       </Alert>)}
-      <Register title="Xem trước workbook" rows={data.items.slice(0, 25)} rowKey={row => String(row.row)}
-        headings={['Dòng', 'Mã hàng', 'ĐVT / tên', 'Khối lượng', ...(stage && kind === 'proposal' ? ['Ngày cần giao'] : []), 'Lỗi']}
+      <Register title="Xem trước workbook" rows={control ? data.items : data.items.slice(0, 25)} rowKey={row => String(row.row)}
+        headings={['Dòng', 'Mã hàng', 'ĐVT / tên', 'Khối lượng', ...((stage || control) && kind === 'proposal' ? ['Ngày cần giao'] : []), 'Lỗi']}
         render={row => [row.row, row.code, row.unit ?? row.name, number(row.quantity),
-          ...(stage && kind === 'proposal' ? [row.requiredOn] : []), row.error ? fileErrors[row.error] ?? row.error : '']}/>
-      {data.items.length > 25 && <Typography variant="caption">Hiện 25 dòng đầu. Kiểm tra lỗi bên trên trước khi ghi.</Typography>}
+          ...((stage || control) && kind === 'proposal' ? [row.requiredOn] : []), row.error ? fileErrors[row.error] ?? row.error : '']}/>
+      {!control && data.items.length > 25 && <Typography variant="caption">Hiện 25 dòng đầu. Kiểm tra lỗi bên trên trước khi ghi.</Typography>}
       {stage ? <>
         {stageError && <Alert severity="warning">{stageError}</Alert>}
         <Typography variant="body2" color="text.secondary">Dữ liệu được nạp vào bảng để kiểm tra và lưu hoặc trình duyệt theo thao tác của bạn.</Typography>
@@ -329,7 +331,7 @@ export function WorkbookForm({ id, kind, done, source, stage }: {
       </> : <>
         {kind === 'catalog' && <Participant project={id} kind="catalog" label="Người duyệt lô mã" value={signer} set={setSigner}/>}
         <CommandForm label={kind === 'catalog' ? 'Trình ký lô mã' : 'Nhập workbook'} disabled={Boolean(errors || kind === 'catalog' && !signer)}
-          confirm="Dữ liệu hợp lệ sẽ được ghi vào công trình đang chọn."
+          confirm={control ? 'Tạo đề xuất nháp mới từ các dòng đã kiểm tra. Hồ sơ đã duyệt được giữ nguyên.' : 'Dữ liệu hợp lệ sẽ được ghi vào công trình đang chọn.'}
           request={() => ({ path: path + '/import?' + params.toString(), body: file })} onDone={result => {
             setImported(true); setFile(null); preview.reset(); done?.(result);
           }}/>

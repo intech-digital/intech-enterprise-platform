@@ -86,17 +86,53 @@ internal static partial class ProcurementCatalogRequests
                 }
                 return result with { RelatedId = firstMaterial };
             }));
-        group.MapGet("/projects/{id:guid}/code-requests", async (Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db,
-            int? offset, int? limit, CancellationToken ct) =>
+        group.MapGet("/code-requests", ListRequests);
+        group.MapGet("/projects/{id:guid}/code-requests", ListRequests);
+        static async Task<IResult> ListRequests(Guid? id, HttpContext http, ProcurementAccess access, ProcurementDbContext db,
+            Intech.BuildingBlocks.FoundationDbContext core, int? offset, int? limit, bool? approved, string? search,
+            Guid? companyId, Guid? unitId, string? projectType, CancellationToken ct)
         {
-            if (!(await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct)).Contains(id)) return Results.NotFound();
-            var query = db.Set<CodeRequestRevision>().Where(row => row.ProjectId == id);
+            var readable = await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct);
+            if (id.HasValue && !readable.Contains(id.Value)) return Results.NotFound();
+            if (readable.Length == 0) return Results.Forbid();
+            if (search?.Length > 200) return Results.BadRequest();
+            var projects = db.Set<Project>().Where(p => readable.Contains(p.Id) && (!id.HasValue || p.Id == id)
+                && (!companyId.HasValue || p.CompanyId == companyId) && (!unitId.HasValue || p.BusinessUnitId == unitId)
+                && (projectType == null || p.ProjectType == projectType)).Select(p => p.Id);
+            var query = db.Set<CodeRequestRevision>().Where(row => row.ProjectId.HasValue && projects.Contains(row.ProjectId.Value));
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToUpperInvariant();
+                query = query.Where(row => row.ProposedCode.ToUpper().Contains(term) || row.Description.ToUpper().Contains(term));
+            }
+            if (approved == true)
+                query = query.Where(row => db.Set<ApprovalRound>().Any(round => round.CodeRequestRevisionId == (row.BatchAnchorRevisionId ?? row.Id)
+                    && round.Workflow == ProcurementRounds.Catalog && round.ClosedAt != null
+                    && db.Set<ApprovalStep>().Any(step => step.RoundId == round.Id)
+                    && !db.Set<ApprovalStep>().Any(step => step.RoundId == round.Id
+                        && !db.Set<ApprovalDecision>().Any(d => d.StepId == step.Id && d.Outcome == "approved"))));
             var count = await query.CountAsync(ct);
-            var items = await query.OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
+            var rows = await query.OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id)
                 .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 25, 1, 100))
-                .Select(row => new { row.Id, row.ProposedCode, row.Description, row.UnitId, row.BatchAnchorRevisionId }).ToArrayAsync(ct);
+                .Select(row => new { row.Id, row.ProposedCode, row.Description, row.UnitId, row.BatchAnchorRevisionId, row.RecordedAt,
+                    row.RecordedBy, row.ProjectId, Unit = db.Set<MaterialUnit>().Where(u => u.Id == row.UnitId).Select(u => u.Name).FirstOrDefault() }).ToArrayAsync(ct);
+            var anchors = rows.Select(row => row.BatchAnchorRevisionId ?? row.Id).ToArray();
+            var rounds = await db.Set<ApprovalRound>().Where(r => r.CodeRequestRevisionId.HasValue && anchors.Contains(r.CodeRequestRevisionId.Value)
+                && r.Workflow == ProcurementRounds.Catalog).ToArrayAsync(ct);
+            var steps = await ProcurementSigningTimeline.ReadSteps(db, rounds.Select(r => r.Id).ToArray(), false, ct);
+            var names = await ProcurementSigningTimeline.ReadNames(core, steps.Select(s => s.AssigneeId).Concat(rows.Select(row => row.RecordedBy)), ct);
+            var items = rows.Select(row =>
+            {
+                var round = rounds.FirstOrDefault(r => r.CodeRequestRevisionId == (row.BatchAnchorRevisionId ?? row.Id));
+                var history = steps.Where(s => s.RoundId == round?.Id).ToArray();
+                var state = round is null ? "draft" : round.ClosedAt == null ? "pending" : history.Any(s => s.Outcome == "rejected")
+                    ? "rejected" : history.Length > 0 && history.All(s => s.Outcome == "approved") ? "approved" : "closed";
+                return new { row.Id, row.ProposedCode, row.Description, row.UnitId, row.BatchAnchorRevisionId, row.RecordedAt, row.ProjectId,
+                    row.Unit, state, roundId = round?.Id, requester = row.RecordedBy is Guid user ? names.GetValueOrDefault(user) : null,
+                    signers = ProcurementSigningTimeline.FormatSteps(history, names, null, false) };
+            });
             return Results.Ok(new { count, items });
-        });
+        }
         group.MapGet("/projects/{id:guid}/code-requests/{revisionId:guid}", async (Guid id, Guid revisionId, HttpContext http,
             ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
         {

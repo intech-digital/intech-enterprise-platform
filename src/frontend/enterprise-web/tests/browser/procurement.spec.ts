@@ -146,6 +146,12 @@ test('ERP sidebar keeps its preference across modules and browser reload', async
   const sidebar = page.getByRole('navigation', { name: 'Điều hướng chính' });
   const collapse = page.getByRole('button', { name: 'Thu gọn thanh điều hướng' });
   const expand = page.getByRole('button', { name: 'Mở rộng thanh điều hướng' });
+  await expect(sidebar).toHaveCount(0);
+  await page.getByRole('button', { expanded: false }).filter({ hasText: /Demo|Admin|Quản trị/i }).first().click();
+  await expect(page.getByRole('menuitem', { name: 'Hồ sơ của tôi' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('main').getByRole('link', { name: /Quản trị ERP/ }).click();
+  await expect(sidebar).toBeVisible();
   const expandedWidth = (await sidebar.boundingBox())!.width;
   await collapse.click();
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeLessThan(expandedWidth - 150);
@@ -165,6 +171,8 @@ test('ERP sidebar keeps its preference across modules and browser reload', async
   await page.keyboard.press('Escape');
   await expect(group).toBeFocused();
   await sidebar.getByRole('link', { name: 'Trang chủ ERP' }).click();
+  await expect(sidebar).toHaveCount(0);
+  await page.getByRole('main').getByRole('link', { name: /Quản trị ERP/ }).click();
   await expect(expand).toBeVisible();
   await expand.click();
   await expect(sidebar.getByText('Quản trị ERP', { exact: true })).toBeVisible();
