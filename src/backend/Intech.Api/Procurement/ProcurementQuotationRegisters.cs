@@ -39,12 +39,9 @@ internal static class ProcurementQuotationRegisters
 
     private static async Task<IResult> Comparison(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
     {
-        var visible = await Visible(db, http, access, ct);
+        var scope = await ProcurementControl.QuoteScope(db, access, http.User, ct);
         var actor = ProcurementAccess.Subject(http.User)!.Value;
-        var draftScope = await ProcurementControl.DraftQuoteProposals(access, http.User, ct);
-        var ownDrafts = ProcurementControl.OwnQuoteDrafts(db, actor)
-            .Where(row => draftScope.Any(proposal => proposal.Id == row.ProposalId));
-        var data = await ReadComparison(id, visible.Union(ownDrafts), db, ct);
+        var data = await ReadComparison(id, scope.Readable, db, ct);
         if (data is null) return Results.NotFound();
         var legacy = await db.Set<LegacyEvaluationEvidence>().SingleOrDefaultAsync(row => row.EvaluationRevisionId == id, ct);
         var rounds = await db.Set<ApprovalRound>().Where(row => row.Workflow == ProcurementRounds.Evaluation && row.EvaluationRevisionId == id)
@@ -90,7 +87,7 @@ internal static class ProcurementQuotationRegisters
             ? new { roundId = current[0].Id, expectedVersion = current[0].Version } : null;
         var lineIds = data.Lines.Select(row => row.ProposalLineId).Distinct().ToArray();
         var completedLines = await ProcurementControl.ClosedQuoteLines(db).AnyAsync(row => lineIds.Contains(row), ct);
-        var mayEditOwnDraft = await ownDrafts.AnyAsync(row => row.Id == id, ct);
+        var mayEditOwnDraft = await scope.OwnDrafts.AnyAsync(row => row.Id == id, ct);
         return Results.Ok(new { data.Revision, businessNumber = data.BusinessNumber, proposal, data.Quotes, data.Lines, data.Fees, state, rating,
             legacyApproval, mayContinue, withdrawal, mayEditOwnDraft, completedLines,
             rounds = rounds.Select(round => new { round.Id, round.SubmittedAt, steps = steps.Where(step => step.RoundId == round.Id)

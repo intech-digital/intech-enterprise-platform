@@ -439,12 +439,11 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
     if (!drawer && canonicalProjectId && canonicalProjectId !== projectId) chooseProject(canonicalProjectId, {}, true);
   }, [drawer, canonicalProjectId, chooseProject, projectId]);
   const chosenTab = drawer ? details.tab : params.get('tab');
-  const canQuote = data?.mayDraftEvaluation === true || ['evaluation.read', 'evaluation.write'].some(p => permits(project, p));
   const canTrack = ['proposal.read', 'tracking.write', 'delivery.confirm', 'receipt.confirm'].some(p => permits(project, p));
   const view = params.get('view');
   const control = !drawer && (view === 'control' || view === 'quotes');
   const canDocuments = !data?.revision.legacyState && (permits(project, 'attachment.read') || permits(project, 'attachment.write'));
-  const tab = chosenTab === 'quote' && canQuote ? 'quote' : chosenTab === 'tracking' && canTrack ? 'tracking'
+  const tab = chosenTab === 'quote' ? 'quote' : chosenTab === 'tracking' && canTrack ? 'tracking'
     : control && (chosenTab === 'approval' || chosenTab === 'norm' || chosenTab === 'documents' && canDocuments) ? chosenTab : 'overview';
   function select(key: 'revision' | 'tab', value: string) {
     if (drawer) { setDetails(previous => ({ ...previous, [key]: value })); return; }
@@ -484,7 +483,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
       <Tabs className="no-print" value={tab} onChange={(_, value: string) => select('tab', value)} aria-label="Nghiệp vụ đề xuất" variant="scrollable" scrollButtons="auto">
         <Tab value="overview" label="Đề xuất vật tư"/>
         {control && <Tab value="norm" label="Đối chiếu định mức"/>}
-        {canQuote && <Tab value="quote" label="So sánh nhà cung cấp"/>}
+        <Tab value="quote" label="So sánh nhà cung cấp"/>
         {canTrack && <Tab value="tracking" label="Theo dõi giao nhận"/>}
         {control && <Tab value="approval" label="Ký duyệt và lịch sử"/>}
         {control && canDocuments && <Tab value="documents" label="Chứng từ"/>}

@@ -12,12 +12,42 @@ internal static class ProcurementControl
     internal static async Task<IQueryable<Proposal>> DraftQuoteProposals(ProcurementAccess access, ClaimsPrincipal principal, CancellationToken ct)
     {
         var actor = ProcurementAccess.Subject(principal)!.Value;
-        var buying = access.Proposals(actor, await access.Scope(principal, ProcurementAction.EvaluationWrite, ct));
-        var readable = access.Proposals(actor, await access.Scope(principal, ProcurementAction.ProposalRead, ct));
-        var proposal = await access.Scope(principal, ProcurementAction.ProposalWrite, ct);
-        var assignment = await access.Scope(principal, ProcurementAction.ProposalAssign, ct);
-        return buying.Union(access.Proposals(actor, [.. proposal, .. assignment])
-            .Where(row => readable.Any(item => item.Id == row.Id)));
+        var actions = await QuoteActions(access, actor, ct);
+        return DraftQuoteProposals(access, actor, actions);
+    }
+
+    private static async Task<ILookup<ProcurementAction, ProjectActionScope>> QuoteActions(ProcurementAccess access, Guid actor, CancellationToken ct) =>
+        (await access.WorkspaceActions(actor, ct)).ToLookup(row => row.Action, row => new ProjectActionScope(row.ProjectId, row.Reach));
+
+    private static IQueryable<Proposal> DraftQuoteProposals(ProcurementAccess access, Guid actor, ILookup<ProcurementAction, ProjectActionScope> actions)
+    {
+        var buying = access.Proposals(actor, actions[ProcurementAction.EvaluationWrite].ToArray());
+        var readable = access.Proposals(actor, actions[ProcurementAction.ProposalRead].ToArray());
+        var managed = access.Proposals(actor, [.. actions[ProcurementAction.ProposalWrite], .. actions[ProcurementAction.ProposalAssign]]);
+        return buying.Union(managed.Where(row => readable.Any(item => item.Id == row.Id)));
+    }
+
+    internal sealed record QuoteReadScope(IQueryable<Proposal> Proposals, IQueryable<EvaluationRevision> Listed,
+        IQueryable<EvaluationRevision> Readable, IQueryable<EvaluationRevision> OwnDrafts);
+
+    internal static async Task<QuoteReadScope> QuoteScope(ProcurementDbContext db, ProcurementAccess access, ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var actor = ProcurementAccess.Subject(principal)!.Value;
+        var actions = await QuoteActions(access, actor, ct);
+        var proposals = access.Proposals(actor, actions[ProcurementAction.ProposalRead].ToArray());
+        var evaluable = access.Proposals(actor, actions[ProcurementAction.EvaluationRead].ToArray());
+        var priced = access.Proposals(actor, actions[ProcurementAction.PriceRead].ToArray());
+        var draftable = DraftQuoteProposals(access, actor, actions);
+        var drafts = OwnQuoteDrafts(db, actor).Where(row => draftable.Any(proposal => proposal.Id == row.ProposalId));
+        var shared = SharedQuoteRevisions(db);
+        var visibleShared = db.Set<EvaluationRevision>().Where(row => shared.Contains(row.Id)
+            && proposals.Any(proposal => proposal.Id == row.ProposalId));
+        var evaluationRevisions = db.Set<EvaluationRevision>().Where(row => evaluable.Any(proposal => proposal.Id == row.ProposalId));
+        var draftableShared = db.Set<EvaluationRevision>().Where(row => shared.Contains(row.Id)
+            && draftable.Any(proposal => proposal.Id == row.ProposalId));
+        var readable = visibleShared.Union(evaluationRevisions.Where(row => priced.Any(proposal => proposal.Id == row.ProposalId))).Union(drafts);
+        return new(proposals.Union(evaluable).Union(draftable),
+            visibleShared.Union(evaluationRevisions).Union(draftableShared).Union(drafts), readable, drafts);
     }
 
     internal static IQueryable<EvaluationRevision> OwnQuoteDrafts(ProcurementDbContext db, Guid actor) =>
@@ -83,13 +113,13 @@ internal static class ProcurementControl
         var shared = SharedQuoteRevisions(db);
         var records = await (from revision in evaluations
                              join evaluation in db.Set<Evaluation>() on revision.EvaluationId equals evaluation.Id
-                             where maySeeEvaluation || mayQuote && (drafts.Any(row => row.Id == revision.Id) || shared.Contains(revision.Id))
+                             where maySeeEvaluation || shared.Contains(revision.Id) || mayQuote && drafts.Any(row => row.Id == revision.Id)
                              select new { revision.Id, revision.EvaluationId, evaluation.BusinessNumber, revision.Title, revision.RecordedAt,
-                                 Own = mayQuote && drafts.Any(row => row.Id == revision.Id) })
+                                 Shared = shared.Contains(revision.Id), Own = mayQuote && drafts.Any(row => row.Id == revision.Id) })
             .OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id).ToArrayAsync(ct);
         var references = records.Select(row =>
         {
-            var mayOpen = maySeeEvaluation && maySeePrice || row.Own;
+            var mayOpen = row.Shared || maySeeEvaluation && maySeePrice || row.Own;
             return new ComparisonReference(row.EvaluationId, row.Id, (mayOpen ? row.Title : null) ?? row.BusinessNumber,
                 states.GetValueOrDefault(row.Id) ?? historical.GetValueOrDefault(row.Id)?.State ?? "draft", mayOpen);
         }).ToArray();

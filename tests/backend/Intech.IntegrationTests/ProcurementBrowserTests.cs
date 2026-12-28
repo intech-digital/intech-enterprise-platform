@@ -38,8 +38,10 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
         var director = await scenario.AddUser();
         var organizationAdmin = await scenario.AddUser(role: "admin");
         var outside = await scenario.AddUser();
-        foreach (var person in new[] { author, controller, inboxReviewer, site, director, organizationAdmin, outside })
+        var quoteReader = await scenario.AddUser();
+        foreach (var person in new[] { author, controller, inboxReviewer, site, director, organizationAdmin, outside, quoteReader })
             await scenario.Enroll(person, procurementOnly: true);
+        await scenario.Grant(quoteReader, project, ProcurementAction.ProposalRead);
         var actions = ProcurementPermissions.Catalog.Select(row => row.Action).Except([
             ProcurementAction.ProposalSignController, ProcurementAction.ProposalSignSiteLead, ProcurementAction.ProposalSignDirector,
             ProcurementAction.NormApprove, ProcurementAction.CatalogApprove, ProcurementAction.EvaluationApprove, ProcurementAction.PaymentApprove
@@ -165,7 +167,7 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
         {
             projectId = project.Id, projectCode = project.Code, outsideProjectId = scenario.OtherProject.Id,
             documentProposal = document.Proposal.Id, documentRevision = document.Revision.Id,
-            quoteProposals,
+            quoteProposals, quoteReader = quoteReader.Username,
             signingRound, otherRound, rejectRound, inboxProjectCode = inboxProject.Code, inboxReviewer = inboxReviewer.Username,
             entryProjectId = entryProject.Id, entryWriter = entryWriter.Username,
             entryNormWorkbook = Convert.ToBase64String(normSheet), entryProposalWorkbook = Convert.ToBase64String(proposalSheet),

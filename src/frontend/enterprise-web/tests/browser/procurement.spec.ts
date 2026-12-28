@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 interface Fixture {
   projectId: string; projectCode: string; outsideProjectId: string; author: string; controller: string; site: string; director: string;
   documentProposal: string; documentRevision: string;
-  quoteProposals: Record<string, string>;
+  quoteProposals: Record<string, string>; quoteReader: string;
   signingRound: string; otherRound: string; rejectRound: string; inboxProjectCode: string; inboxReviewer: string;
   entryProjectId: string; entryWriter: string; entryNormWorkbook: string; entryProposalWorkbook: string;
   outside: string; organizationAdmin: string; password: string;
@@ -126,6 +126,18 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
     await discard.getByRole('button', { name: 'Rời màn hình' }).click();
     await expect(page).not.toHaveURL(/quoteEditor=/);
   }
+});
+
+test('proposal readers can open shared supplier comparisons', async ({ page }, info) => {
+  await login(page, fixture.quoteReader);
+  await page.goto('/procurement/proposals/' + fixture.quoteProposals[info.project.name] + scope + '&view=control&tab=overview');
+  await page.getByRole('tab', { name: 'So sánh nhà cung cấp' }).click();
+  const main = page.getByRole('main');
+  const comparison = main.getByRole('table', { name: 'So sánh nhà cung cấp' });
+  await expect(comparison.getByText('NCC bảng giá kiểm thử', { exact: true })).toBeVisible();
+  await expect(comparison.getByText('100 ₫', { exact: true }).first()).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Lập bảng giá', exact: true })).toHaveCount(0);
+  await expect(main.getByRole('button', { name: 'Xuất bảng so sánh', exact: true })).toHaveCount(0);
 });
 
 test('ERP sidebar keeps its preference across modules and browser reload', async ({ page }, info) => {

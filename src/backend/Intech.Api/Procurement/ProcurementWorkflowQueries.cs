@@ -18,12 +18,6 @@ internal static class ProcurementWorkflowQueries
                 || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
             var actor = ProcurementAccess.Subject(http.User)!.Value;
             var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
-            if (view == "quotes")
-            {
-                var evaluation = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
-                var edit = await ProcurementControl.DraftQuoteProposals(access, http.User, ct);
-                scoped = scoped.Where(row => evaluation.Any(match => match.Id == row.Id) || edit.Any(match => match.Id == row.Id));
-            }
             var query = from proposal in scoped
                         join project in db.Set<Project>() on proposal.ProjectId equals project.Id
                         join rev in db.Set<ProposalRevision>() on proposal.Id equals rev.ProposalId

@@ -12,7 +12,7 @@ import { QuoteGrid, quoteEntryField } from './QuoteGrid';
 import QuoteSnapshot, { useQuoteReferences, type SnapshotLine, type SnapshotQuote } from './QuoteSnapshot';
 import type { QuotationMode } from './quotationWorkspace';
 
-interface Evaluation { id: string; businessNumber: string | null; title: string | null; revisionId: string; proposalRevisionId: string; revision: number; version: number; recordedAt: string | null; legacyState: string | null; mayReadDraft?: boolean; mayReadComparison?: boolean }
+interface Evaluation { id: string; businessNumber: string | null; title: string | null; revisionId: string; proposalRevisionId: string; revision: number; version: number; recordedAt: string | null; legacyState: string | null; mayReadDraft: boolean; mayReadComparison: boolean; isLatest: boolean }
 interface Fee { id?: string; quoteId?: string; description: string; unit: string | null; quantity: number; unitPrice: number | null; taxRate: number; sourceRow: number | null }
 type FeeInput = Omit<Fee, 'quantity' | 'unitPrice' | 'taxRate'> & { quantity: string; unitPrice: string; taxRate: string };
 interface Comparison { revision?: { title: string | null; note: string | null; proposalRevisionId: string }; quotes: SnapshotQuote[]; lines: SnapshotLine[]; fees: Fee[]; state: string;
@@ -539,8 +539,7 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
   const pageSize = 25;
   const [params] = useSearchParams();
   const requestedEvaluation = params.get('evaluation');
-  const register = useProcurement<Page<Evaluation>>(data.mayReadEvaluation || data.mayDraftEvaluation
-    ? path + query({ offset, limit: pageSize, evaluationId: workspaceMode === 'edit' ? requestedEvaluation : undefined }) : null);
+  const register = useProcurement<Page<Evaluation>>(path + query({ offset, limit: pageSize, evaluationId: workspaceMode === 'edit' ? requestedEvaluation : undefined }));
   const navigate = useNavigate();
   const [selected, setSelected] = useState('');
   const [revisionChoice, setHistorical] = useState<string>();
@@ -555,19 +554,19 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
   const registerItems = [...(register.data?.items ?? []), ...(linkedItem ? [linkedItem] : [])];
   const evaluation = selected ? registerItems.find(row => row.id === selected) : requestedOnPage ?? linkedItem
     ?? (!requestedEvaluation && workspaceMode !== 'edit' ? registerItems[0] : undefined);
-  const revisions = useProcurement<{ id: string; revision: number; recordedAt: string }[]>(evaluation && canRead ? path + '/' + evaluation.id + '/revisions' : null);
+  const mayRead = evaluation?.mayReadComparison === true;
+  const revisions = useProcurement<{ id: string; revision: number; recordedAt: string }[]>(evaluation && mayRead ? path + '/' + evaluation.id + '/revisions' : null);
   const historical = revisionChoice || (revisionChoice === undefined && requested && requested !== evaluation?.revisionId
     && revisions.data?.some(row => row.id === requested) ? requested : '');
   const viewed = historical || evaluation?.revisionId;
-  const mayRead = evaluation?.mayReadComparison ?? (canRead || evaluation?.mayReadDraft);
   const compare = useProcurement<Comparison>(viewed && mayRead ? '/evaluation-revisions/' + viewed + '/comparison' : null);
   const selectedQuote = compare.data?.quotes.find(row => row.selected);
   const purchased = compare.data?.lines.filter(line => line.quoteId === selectedQuote?.id) ?? [];
-  const canRate = current && !legacy && !historical && permits(project, 'receipt.confirm') && compare.data?.state === 'approved'
+  const canRate = canRead && evaluation?.isLatest && current && !legacy && !historical && permits(project, 'receipt.confirm') && compare.data?.state === 'approved'
     && purchased.length > 0 && purchased.every(line => data.lines.some(item => item.id === line.proposalLineId && item.received));
   const matchesRevision = !evaluation?.proposalRevisionId || evaluation.proposalRevisionId === data.revision.id;
-  const canContinue = canWrite && matchesRevision && !historical && compare.data?.mayContinue === true;
-  const canEdit = current && matchesRevision && (canWrite || compare.data?.mayEditOwnDraft) && !historical && !compare.data?.legacyApproval
+  const canContinue = canRead && canWrite && evaluation?.isLatest && matchesRevision && !historical && compare.data?.mayContinue === true;
+  const canEdit = evaluation?.isLatest && current && matchesRevision && (canRead && canWrite || compare.data?.mayEditOwnDraft) && !historical && !compare.data?.legacyApproval
     && ['draft', 'rejected', 'closed'].includes(compare.data?.state ?? '');
   const remaining = new Map(data.control?.map(row => [row.id, row.remainingToApprove]));
   const exceedsRemaining = purchased.some(row => {
@@ -636,7 +635,7 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
       <Pagination offset={offset} count={register.data?.count ?? 0} size={pageSize} change={value => { setOffset(value); setSelected(''); setHistorical(''); setSigners(['']); }}/>
       {evaluation && !mayRead && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
         {evaluation.legacyState && <Status value={evaluation.legacyState}/>}
-        <Typography variant="body2" color="text.secondary">Tài khoản hiện chỉ được xem thông tin hồ sơ. Cần quyền đọc bảng giá và giá mua trong phạm vi đề xuất để xem chi tiết.</Typography>
+        <Typography variant="body2" color="text.secondary">Phiên bản này chưa được chia sẻ trong phạm vi đề xuất bạn có quyền xem.</Typography>
       </Stack>}
       {evaluation && Boolean(revisions.data?.some(row => row.id !== evaluation.revisionId)) && <Pick label="Lịch sử phiên bản bảng giá"
         value={historical} set={value => { setHistorical(value); show(''); }} all="Phiên bản hiện hành"
@@ -682,7 +681,7 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
       {canEdit && compare.data?.completedLines && <Alert severity="info">Bảng có dòng đã giao hoặc đã nhận. Có thể lưu nháp để đối chiếu.</Alert>}
       {canSubmit && exceedsRemaining && <Alert severity="warning">Số lượng mua vượt phần còn lại. Sửa số lượng hoặc giữ bảng để đối chiếu.</Alert>}
       {canEdit && !canWrite && !compare.data?.completedLines && <Alert severity="info">Người có quyền trình ký bảng giá sẽ tiếp tục từ bản nháp.</Alert>}
-      {canWrite && !historical && evaluation && compare.data?.withdrawal && <CommandForm label="Thu hồi lượt trình bảng giá" inline
+      {canRead && canWrite && !historical && evaluation?.isLatest && compare.data?.withdrawal && <CommandForm label="Thu hồi lượt trình bảng giá" inline
         disabled={!withdrawReason.trim()} request={() => ({ path: path + '/' + evaluation.id + '/withdraw', body: {
           ...compare.data!.withdrawal, revisionId: evaluation.revisionId, reason: withdrawReason,
         } })}>

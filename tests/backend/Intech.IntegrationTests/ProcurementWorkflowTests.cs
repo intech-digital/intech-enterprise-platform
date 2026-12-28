@@ -74,6 +74,10 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Execute(read, HttpMethod.Post, $"{evaluation}/rounds/{round}/steps/{step.Id}/decision", decision, expected: HttpStatusCode.NotFound);
         Assert.Empty((await read.GetFromJsonAsync<JsonElement>("/api/procurement/approval-inbox")).GetProperty("items").EnumerateArray());
         await Execute(review, HttpMethod.Post, $"{evaluation}/rounds/{round}/steps/{step.Id}/decision", decision);
+        var comparisonPath = $"/api/procurement/evaluation-revisions/{revisionId}/comparison";
+        Assert.Equal(75m, (await read.GetFromJsonAsync<JsonElement>(comparisonPath)).GetProperty("lines")[0].GetProperty("unitPrice").GetDecimal());
+        Assert.Equal(HttpStatusCode.NotFound, (await outside.GetAsync(comparisonPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outside.GetAsync($"/api/procurement{root}/evaluations")).StatusCode);
         var priced = (await write.GetFromJsonAsync<JsonElement>(details)).GetProperty("control").EnumerateArray().Single(line =>
             line.GetProperty("id").GetGuid() == proposal.LineId);
         Assert.Equal(75m, priced.GetProperty("unitPrice").GetDecimal());
@@ -197,12 +201,22 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         Assert.Equal(2, listed.Count);
         Assert.True(listed[Id(retrospectiveDraft)].GetProperty("mayReadComparison").GetBoolean());
         Assert.Equal("pending", listed[eligible.Evaluation].GetProperty("legacyState").GetString());
-        Assert.False(listed[eligible.Evaluation].GetProperty("mayReadComparison").GetBoolean());
+        Assert.True(listed[eligible.Evaluation].GetProperty("mayReadComparison").GetBoolean());
         Assert.False(listed[eligible.Evaluation].TryGetProperty("quotes", out _));
-        using var restricted = await draftWriter.GetAsync($"/api/procurement/evaluation-revisions/{eligible.EvaluationRevision}/comparison");
-        Assert.Equal(HttpStatusCode.NotFound, restricted.StatusCode);
-        using var inaccessible = await readOnly.GetAsync($"/api/procurement{proposalPath}/evaluations");
-        Assert.Equal(HttpStatusCode.NotFound, inaccessible.StatusCode);
+        var readList = await readOnly.GetFromJsonAsync<JsonElement>($"/api/procurement{proposalPath}/evaluations");
+        Assert.Equal(eligible.Evaluation, Assert.Single(readList.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var historyPath = $"/api/procurement{proposalPath}/evaluations/{eligible.Evaluation}/revisions";
+        Assert.Equal(eligible.EvaluationRevision,
+            Assert.Single((await readOnly.GetFromJsonAsync<JsonElement>(historyPath)).EnumerateArray()).GetProperty("id").GetGuid());
+        var legacyComparisonPath = $"/api/procurement/evaluation-revisions/{eligible.EvaluationRevision}/comparison";
+        var legacyComparison = await readOnly.GetFromJsonAsync<JsonElement>(legacyComparisonPath);
+        Assert.Equal(100m, legacyComparison.GetProperty("lines")[0].GetProperty("unitPrice").GetDecimal());
+        Assert.False(legacyComparison.GetProperty("mayContinue").GetBoolean());
+        Assert.Equal(HttpStatusCode.NotFound, (await readOnly.GetAsync(legacyComparisonPath + "/export")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await readOnly.GetAsync($"/api/procurement/evaluation-revisions/{Related(retrospectiveDraft)}/comparison")).StatusCode);
+        Assert.True((await readOnly.GetFromJsonAsync<JsonElement>(controlPath)).GetProperty("control").EnumerateArray()
+            .Single(row => row.GetProperty("id").GetGuid() == eligible.Line).GetProperty("comparisons")[0].GetProperty("mayOpen").GetBoolean());
         var ownDetails = await draftWriter.GetFromJsonAsync<JsonElement>($"/api/procurement/evaluation-revisions/{Related(retrospectiveDraft)}/comparison");
         Assert.Equal("Synthetic comparison", ownDetails.GetProperty("revision").GetProperty("title").GetString());
         Assert.Equal("Synthetic approval note", ownDetails.GetProperty("revision").GetProperty("note").GetString());
@@ -226,6 +240,9 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var approvedControl = (await write.GetFromJsonAsync<JsonElement>(controlPath)).GetProperty("control").EnumerateArray()
             .Single(row => row.GetProperty("id").GetGuid() == unquoted.Id);
         Assert.Equal(85m, approvedControl.GetProperty("unitPrice").GetDecimal());
+        var nativeComparison = await readOnly.GetFromJsonAsync<JsonElement>($"/api/procurement/evaluation-revisions/{newRevision}/comparison");
+        Assert.Equal("approved", nativeComparison.GetProperty("state").GetString());
+        Assert.Equal(85m, nativeComparison.GetProperty("lines")[0].GetProperty("unitPrice").GetDecimal());
         var nativeCounts = await write.GetFromJsonAsync<JsonElement>(
             $"/api/procurement/reports/signing-timeline?view=scope&counts=true&projectId={project.Id}");
         var approvedCount = await write.GetFromJsonAsync<JsonElement>(
@@ -261,6 +278,12 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             Edit(blocked), expected: HttpStatusCode.Conflict);
         Assert.Equal("legacy_quotation_reconciliation_required", denied.GetProperty("code").GetString());
         var revisionId = Related(await Execute(write, HttpMethod.Put, path, Edit(eligible)));
+        var publicVersion = await readOnly.GetFromJsonAsync<JsonElement>($"/api/procurement{proposalPath}/evaluations?evaluationId={eligible.Evaluation}");
+        var listedVersion = Assert.Single(publicVersion.GetProperty("items").EnumerateArray());
+        Assert.Equal(eligible.EvaluationRevision, listedVersion.GetProperty("revisionId").GetGuid());
+        Assert.False(listedVersion.GetProperty("isLatest").GetBoolean());
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await readOnly.GetAsync($"/api/procurement/evaluation-revisions/{revisionId}/comparison")).StatusCode);
         var round = Id(await Execute(write, HttpMethod.Post, path + "/submit", new { revisionId, expectedVersion = 1, signers = new[] { signer.Id } }));
         await Execute(write, HttpMethod.Post, path + "/withdraw", new { revisionId, roundId = round, expectedVersion = 0, reason = "Synthetic correction" });
         var next = Id(await Execute(write, HttpMethod.Post, path + "/submit", new { revisionId, expectedVersion = 2, signers = new[] { signer.Id } }));

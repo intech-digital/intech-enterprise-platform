@@ -49,7 +49,7 @@ const menu: { title: string; items: Entry[] }[] = [
     screen('lap-de-xuat', 'Lập đề xuất', '/proposals', icons.edit, ['proposal.write'], { view: 'mine' }),
     group('Mua hàng', icons.list,
       screen('de-xuat', 'Kiểm soát đề xuất MH', '/proposals', icons.list, ['proposal.read'], { view: 'control' }),
-      screen('ncc', 'So sánh nhà cung cấp', '/proposals', icons.compare, ['evaluation.read', 'evaluation.write'], { view: 'quotes' })),
+      screen('ncc', 'So sánh nhà cung cấp', '/proposals', icons.compare, ['proposal.read', 'evaluation.read', 'evaluation.write'], { view: 'quotes' })),
     screen('ky-duyet', 'Ký duyệt', '/approvals', icons.check, [...approvalReadActions, ...approvalSignActions]),
     screen('timeline', 'Timeline', '/timeline', icons.timeline, ['report.read']),
     screen('chung-tu', 'Chứng từ', '/documents', icons.document, ['attachment.read']),
@@ -88,9 +88,6 @@ export const procurementScreens = menu.flatMap(section => section.items.flatMap(
 export function screenAllowed(item: ProcurementScreen, workspace: Workspace, admin: boolean) {
   if (item.coreAdmin) return admin;
   if (item.id === 'lap-de-xuat') return workspace.projects.some(canCreateProposal);
-  if (item.id === 'ncc' && workspace.projects.some(project =>
-    project.grants.some(grant => grant.key === 'proposal.read')
-      && project.grants.some(grant => grant.key === 'proposal.write' || grant.key === 'proposal.assign'))) return true;
   return !item.actions.length || Boolean(item.creation && workspace.creation.length)
     || workspace.projects.some(project => project.grants.some(grant => item.actions.includes(grant.key)));
 }

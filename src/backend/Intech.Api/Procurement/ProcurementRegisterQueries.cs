@@ -13,23 +13,20 @@ internal static class ProcurementRegisterQueries
         group.MapGet("/proposals/{id:guid}/evaluations", async (Guid id, HttpContext http, ProcurementAccess access,
             ProcurementDbContext db, int? offset, int? limit, Guid? evaluationId, CancellationToken ct) =>
         {
-            var actor = ProcurementAccess.Subject(http.User)!.Value;
-            var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
-            var canRead = await scoped.AnyAsync(row => row.Id == id, ct);
-            var draftScope = await ProcurementControl.DraftQuoteProposals(access, http.User, ct);
-            var canDraft = await draftScope.AnyAsync(row => row.Id == id, ct);
-            if (!canRead && !canDraft) return Results.NotFound();
-            var priced = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.PriceRead, ct));
-            var canReadPrices = canRead && await priced.AnyAsync(row => row.Id == id, ct);
-            var drafts = ProcurementControl.OwnQuoteDrafts(db, actor);
-            var sharedRevisions = ProcurementControl.SharedQuoteRevisions(db);
+            var scope = await ProcurementControl.QuoteScope(db, access, http.User, ct);
+            if (!await scope.Proposals.AnyAsync(row => row.Id == id, ct)) return Results.NotFound();
+            var listed = scope.Listed.Where(row => row.ProposalId == id && (!evaluationId.HasValue || row.EvaluationId == evaluationId.Value))
+                .Select(row => new { Revision = row, MayRead = scope.Readable.Any(item => item.Id == row.Id) });
             var query = from evaluation in db.Set<Evaluation>()
-                        join rev in db.Set<EvaluationRevision>() on evaluation.Id equals rev.EvaluationId
-                        where evaluation.ProposalId == id && (!evaluationId.HasValue || evaluation.Id == evaluationId.Value)
-                            && (canRead || canDraft && (drafts.Any(row => row.Id == rev.Id) || sharedRevisions.Contains(rev.Id)))
-                            && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == evaluation.Id && next.Revision > rev.Revision)
+                        join item in listed on evaluation.Id equals item.Revision.EvaluationId
+                        let rev = item.Revision
+                        where evaluation.ProposalId == id && !listed.Any(next => next.Revision.EvaluationId == evaluation.Id
+                            && (next.MayRead && !item.MayRead || next.MayRead == item.MayRead && next.Revision.Revision > rev.Revision))
                         select new { evaluation.Id, evaluation.BusinessNumber, evaluation.Version, RevisionId = rev.Id, rev.ProposalRevisionId,
-                            rev.Revision, rev.RecordedAt, rev.Title, MayReadDraft = canDraft && drafts.Any(row => row.Id == rev.Id) };
+                            rev.Revision, rev.RecordedAt, rev.Title,
+                            MayReadDraft = scope.OwnDrafts.Any(row => row.Id == rev.Id),
+                            MayReadComparison = item.MayRead,
+                            IsLatest = !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == evaluation.Id && next.Revision > rev.Revision) };
             var count = await query.CountAsync(ct);
             var items = await query.OrderByDescending(row => row.RecordedAt).ThenBy(row => row.Id).Skip(Math.Max(0, offset ?? 0))
                 .Take(Math.Clamp(limit ?? 25, 1, 100)).ToArrayAsync(ct);
@@ -37,16 +34,14 @@ internal static class ProcurementRegisterQueries
             var legacyStates = await db.Set<LegacyEvaluationEvidence>().Where(row => ids.Contains(row.EvaluationRevisionId))
                 .ToDictionaryAsync(row => row.EvaluationRevisionId, row => row.State, ct);
             return Results.Ok(new { count, items = items.Select(row => new { row.Id, row.BusinessNumber, row.Version, row.RevisionId,
-                row.ProposalRevisionId, row.Revision, row.RecordedAt, Title = canReadPrices || row.MayReadDraft ? row.Title : null,
-                LegacyState = legacyStates.GetValueOrDefault(row.RevisionId), row.MayReadDraft, MayReadComparison = canReadPrices || row.MayReadDraft }) });
+                row.ProposalRevisionId, row.Revision, row.RecordedAt, Title = row.MayReadComparison ? row.Title : null,
+                LegacyState = legacyStates.GetValueOrDefault(row.RevisionId), row.MayReadDraft, row.MayReadComparison, row.IsLatest }) });
         });
         group.MapGet("/proposals/{id:guid}/evaluations/{evaluationId:guid}/revisions", async (Guid id, Guid evaluationId,
             HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct) =>
         {
-            var actor = ProcurementAccess.Subject(http.User)!.Value;
-            var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
-            if (!await scoped.AnyAsync(row => row.Id == id, ct)) return Results.NotFound();
-            var items = await db.Set<EvaluationRevision>().Where(row => row.ProposalId == id && row.EvaluationId == evaluationId)
+            var scope = await ProcurementControl.QuoteScope(db, access, http.User, ct);
+            var items = await scope.Readable.Where(row => row.ProposalId == id && row.EvaluationId == evaluationId)
                 .OrderByDescending(row => row.Revision).Take(100).Select(row => new { row.Id, row.Revision, row.RecordedAt }).ToArrayAsync(ct);
             return items.Length == 0 ? Results.NotFound() : Results.Ok(items);
         });
