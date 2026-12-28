@@ -3,7 +3,7 @@ import { Table, TableContainer } from '@mui/material';
 
 export const quoteSelected = '#fff2bf';
 const materialColumns = [218, 64, 88];
-const entryMaterialColumns = [48, 84, 92, 106, 120];
+const entryMaterialColumns = [58, 84, 92, 106, 120];
 const entrySupplierColumns = [150, 78, 160];
 const entryNotesWidth = 170;
 const totalWidth = (widths: number[]) => widths.reduce((sum, width) => sum + width, 0);
