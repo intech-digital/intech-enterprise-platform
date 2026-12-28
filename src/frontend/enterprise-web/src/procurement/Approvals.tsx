@@ -7,10 +7,10 @@ import {
 import { useIsMutating } from '@tanstack/react-query';
 import ApprovalDetail from './ApprovalDetail';
 import {
-  approvalDate, approvalTitle, emptyFilters, filterAndSort, names, projectLabel, useApprovalHistory, waitLabel, workflowLabel,
+  approvalDate, approvalTitle, emptyFilters, filterAndSort, names, projectLabel, useApprovalCounts, useApprovalHistory, waitLabel, workflowLabel,
   type ApprovalRecord, type Filters, type InboxTab, type SortField, type ViewMode,
 } from './approvalInbox';
-import { permits, query, useProcurement, type Page, type Project } from './api';
+import { permits, useProcurement, type Page, type Project } from './api';
 import { approvalReadActions, approvalSignActions } from './navigation';
 import { projectTypes, type WorkspaceScope } from './scope';
 import { PageHeader, Pagination, Pending, Pick, ProcurementIcon, Status, choice, money, number } from './shared';
@@ -26,7 +26,6 @@ const sortOptions: Record<SortField, string> = {
 };
 const pageSize = 25;
 const inboxPath = '/approval-inbox';
-const countPath = (view: InboxTab) => '/reports/signing-timeline' + query({ view, countOnly: true });
 const scopeKeys = ['project', 'company', 'unit', 'projectType'] as const;
 type ScopeKey = typeof scopeKeys[number];
 
@@ -183,13 +182,11 @@ export default function Approvals() {
 
   const pending = useProcurement<Page<ApprovalRecord>>(inboxPath);
   const history = useApprovalHistory(tab, canReadHistory);
-  const submittedCount = useProcurement<{ count: number }>(canReadHistory && tab !== 'submitted' ? countPath('submitted') : null);
-  const processedCount = useProcurement<{ count: number }>(canReadHistory && tab !== 'processed' ? countPath('processed') : null);
+  const summary = useApprovalCounts(canReadHistory);
   const counts: Partial<Record<InboxTab, number>> = {
+    ...summary.data,
     pending: pending.data?.count,
-    submitted: (tab === 'submitted' ? history : submittedCount).data?.count,
-    processed: (tab === 'processed' ? history : processedCount).data?.count,
-    [tab]: (tab === 'pending' ? pending : history).data?.count,
+    ...(history.data && tab !== 'pending' && { [tab]: history.data.count }),
   };
   const result = tab === 'pending' ? pending : history;
   const items = result.data?.items ?? [];
@@ -270,6 +267,7 @@ export default function Approvals() {
     <Box sx={{ display: { xs: mobileDetail ? 'none' : 'block', lg: 'block' } }}>
       <PageHeader title="Ký duyệt"/>
     </Box>
+    {summary.error && <Pending error={summary.error} retry={() => void summary.refetch()}/>}
     {success && <Alert severity="success" role="status" action={nextTask &&
       <Button color="inherit" size="small" onClick={() => selectRound(nextTask.roundId)}>Hồ sơ tiếp theo</Button>}>
       {success.approve ? 'Đã ký duyệt ' : 'Đã từ chối '}{success.title}.

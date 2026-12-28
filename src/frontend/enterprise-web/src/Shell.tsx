@@ -9,6 +9,7 @@ import SalesScope, { salesScopeSearch, supportsSalesScope } from './sales/SalesS
 import { SessionLinks, useSession } from './session';
 import { useProcurement, useWorkspace } from './procurement/api';
 import { procurementMenu, procurementPage, procurementTarget, type ProcurementScreen } from './procurement/navigation';
+import { quotationWorkspace } from './procurement/quotationWorkspace';
 import { adminPages, visibleAdminPages } from './accounts/admin-navigation';
 import { WorkspaceIcon } from './WorkspaceIcon';
 
@@ -75,7 +76,8 @@ export function Layout() {
   const compatibilityPath = /^\/(?:sales|procurement)\/(?:employees|password)$/.test(location.pathname) || location.pathname === '/procurement/companies';
   const deniedModule = user && !user.mustChangePassword && !compatibilityPath &&
     ((salesPage && moduleAccess?.sales !== true) || (procurementPath && moduleAccess?.procurement !== true));
-  const hasSidebar = canUseSales || canUseProcurement || canUseAdmin;
+  const fullQuotation = canUseProcurement && Boolean(quotationWorkspace(location.pathname, location.search));
+  const hasSidebar = !fullQuotation && (canUseSales || canUseProcurement || canUseAdmin);
   const procurementGroups = procurementMenu(procurement.data, administration?.users === true);
   const procurementParams = new URLSearchParams(location.search);
   const procurementActive = procurementPage(location.pathname, procurementParams);
@@ -207,7 +209,7 @@ export function Layout() {
     {hasSidebar && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{sidebar('desktop')}</Box>}
     {hasSidebar && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{sidebar('mobile')}</Drawer>}
     <Box sx={{ minWidth: 0, ...(approvalInbox && { display: { lg: 'flex' }, flexDirection: 'column', height: { lg: '100dvh' } }) }}>
-      <Box component="header" className="erp-header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
+      {!fullQuotation && <Box component="header" className="erp-header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
           {hasSidebar && <Button onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng" sx={{ display: { md: 'none' }, minWidth: 38 }}><OutlineIcon path="M4 6h16M4 12h16M4 18h16"/></Button>}
           {!hasSidebar ? <Link component={RouterLink} to="/" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, textDecoration: 'none', color: 'text.primary' }}>
@@ -239,9 +241,9 @@ export function Layout() {
           '&::after': { content: '""', display: 'block', width: '30%', height: '100%', bgcolor: 'primary.main', animation: 'navigationProgress 900ms ease-in-out infinite' },
           '@media (prefers-reduced-motion: reduce)': { '&::after': { width: '100%', animation: 'none' } },
         }}/>}
-      </Box>
-      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: { xs: 1.25, md: 2 },
-        pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: approvalInbox ? 'none' : canUseProcurement ? 1920 : 1500,
+      </Box>}
+      <Box component="main" id="main-content" aria-busy={changingPage || undefined} sx={{ p: fullQuotation ? 0 : { xs: 1.25, md: 2 },
+        pt: location.pathname === '/' ? { xs: 3, md: 5 } : undefined, maxWidth: approvalInbox || fullQuotation ? 'none' : canUseProcurement ? 1920 : 1500,
         width: '100%', mx: 'auto', minWidth: 0, ...(approvalInbox && {
           display: { lg: 'flex' }, flexDirection: 'column', flex: 1, minHeight: 0, overflowY: { lg: 'auto' },
         }) }}>{deniedModule ? <Alert severity="error">Tài khoản chưa được cấp quyền vào phân hệ này.</Alert> : <Outlet/>}</Box>

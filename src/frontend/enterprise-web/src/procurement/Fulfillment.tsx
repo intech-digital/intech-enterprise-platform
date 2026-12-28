@@ -1,20 +1,21 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Autocomplete, Box, Button, Checkbox, Chip, FormControlLabel, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useIsMutating } from '@tanstack/react-query';
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Autocomplete, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, Participant, QuotationWorkbook } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
 import { DecimalField, CommandForm, DetailDrawer, ExportButton, FormGrid, Pagination, Pending, Pick, Register, Section, Status, choice, date, money, number, procLink, readDecimalInput, showDecimalInput } from './shared';
 import type { ProposalDetail, ProposalLine } from './Proposals';
 import { ProposalContactFacts } from './Proposals';
+import { QuoteGrid, quoteSelected } from './QuoteGrid';
+import QuoteSnapshot, { useQuoteReferences, type SnapshotLine, type SnapshotQuote } from './QuoteSnapshot';
+import type { QuotationMode } from './quotationWorkspace';
 
 interface Evaluation { id: string; businessNumber: string | null; title: string | null; revisionId: string; proposalRevisionId: string; revision: number; version: number; recordedAt: string | null; legacyState: string | null; mayReadDraft?: boolean; mayReadComparison?: boolean }
-interface QuoteCell { quoteId: string; proposalLineId: string; description: string; unitPrice: number | null; taxRate: number | null; quantity: number | null; quantityChangeReason: string | null; note: string | null; materialCode: string | null; unitSnapshot: string | null; requestedQuantity: number | null }
-interface QuoteOption { id: string; supplierId: string | null; supplierSnapshot: string; selected: boolean; subtotal: number; tax: number; total: number;
-  shipping: number | null; shippingTaxRate: number | null; termsSnapshot: string | null }
 interface Fee { id?: string; quoteId?: string; description: string; unit: string | null; quantity: number; unitPrice: number | null; taxRate: number; sourceRow: number | null }
 type FeeInput = Omit<Fee, 'quantity' | 'unitPrice' | 'taxRate'> & { quantity: string; unitPrice: string; taxRate: string };
-interface Comparison { revision?: { title: string | null; note: string | null; proposalRevisionId: string }; quotes: QuoteOption[]; lines: QuoteCell[]; fees: Fee[]; state: string;
+interface Comparison { revision?: { title: string | null; note: string | null; proposalRevisionId: string }; quotes: SnapshotQuote[]; lines: SnapshotLine[]; fees: Fee[]; state: string;
   mayContinue?: boolean; withdrawal?: { roundId: string; expectedVersion: number } | null;
   mayEditOwnDraft?: boolean; completedLines?: boolean;
   legacyApproval?: { submittedByName: string | null; submittedAt: string | null; approvedAt: string | null;
@@ -67,12 +68,13 @@ function quoteFormula(raw: string) {
   return index === tokens.length && Number.isFinite(result) && result >= 0 ? Math.round(result * 100) / 100 : NaN;
 }
 
-function QuotePriceField({ label, value, change, placeholder = 'Đơn giá' }: {
-  label: string; value: string; change: (value: string) => void; placeholder?: string;
+function QuotePriceField({ label, value, change, placeholder = 'Đơn giá', column, row }: {
+  label: string; value: string; change: (value: string) => void; placeholder?: string; column?: number; row?: number;
 }) {
   const [formula, setFormula] = useState('');
   return <TextField size="small" fullWidth value={formula || showDecimalInput(value)} placeholder={placeholder}
-    slotProps={{ htmlInput: { 'aria-label': label, maxLength: 96 } }} error={Boolean(formula && !Number.isFinite(quoteFormula(formula)))}
+    slotProps={{ htmlInput: { 'aria-label': label, maxLength: 96, 'data-quote-row': row, 'data-quote-column': column } }}
+    error={Boolean(formula && !Number.isFinite(quoteFormula(formula)))}
     onChange={event => {
       const raw = event.target.value;
       if (raw.startsWith('=')) {
@@ -97,10 +99,39 @@ function QuotePriceField({ label, value, change, placeholder = 'Đơn giá' }: {
     }}/>;
 }
 
-function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
-  id: string; detail: ProposalDetail; existing?: Evaluation; comparison?: Comparison; draftLines?: string[]; done: (outcome: Outcome) => void;
+function navigatePriceGrid(event: KeyboardEvent<HTMLElement>) {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.dataset.quoteRow == null || event.altKey || event.ctrlKey || event.metaKey) return;
+  const row = Number(input.dataset.quoteRow);
+  const column = Number(input.dataset.quoteColumn);
+  const beginning = input.selectionStart === 0 && input.selectionEnd === 0;
+  const end = input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
+  const down = event.key === 'ArrowDown' || event.key === 'Enter' && !event.shiftKey;
+  const up = event.key === 'ArrowUp' || event.key === 'Enter' && event.shiftKey;
+  const horizontal = event.key === 'ArrowLeft' && beginning ? -1 : event.key === 'ArrowRight' && end ? 1 : 0;
+  if (!down && !up && !horizontal) return;
+  event.preventDefault();
+  const next = event.currentTarget.querySelector<HTMLInputElement>(
+    `input[data-quote-row="${row + Number(down) - Number(up)}"][data-quote-column="${column + horizontal}"]`);
+  next?.focus();
+  next?.select();
+}
+
+const hasQuoteInput = (option: FormOption) => Boolean(option.supplierId || option.shipping || option.vat !== '8' ||
+  option.delivery.trim() || option.payment.trim() || option.warranty.trim() || Object.values(option.prices).some(Boolean) ||
+  Object.values(option.rates).some(rate => rate !== '8') || option.fees.length);
+
+function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close, canSubmit, signDisabled, submitControls }: {
+  id: string; detail: ProposalDetail; existing?: Evaluation; comparison?: Comparison; draftLines?: string[];
+  done: (outcome: Outcome) => void; close: () => void; canSubmit: boolean; signDisabled: boolean; submitControls: (formId: string) => React.ReactNode;
 }) {
   const suppliers = useProcurement<Page<Choice>>('/proposals/' + id + '/evaluations/suppliers');
+  const references = useQuoteReferences(id, detail.revision.id, detail.mayReadPrice === true);
+  const lowestHistory = new Map(references.data?.map(row => [row.id, row.lowest]));
+  const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
+  const draftForm = useId();
+  const submitForm = useId();
+  const [showSigners, setShowSigners] = useState(false);
   const [options, setOptions] = useState<FormOption[]>(comparison?.quotes.length ? comparison.quotes.map(quote => {
     const [delivery = '', payment = '', warranty = ''] = quote.termsSnapshot?.split(' | ') ?? [];
     const prices = Object.fromEntries(comparison.lines.filter(line => line.quoteId === quote.id)
@@ -111,12 +142,11 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
       fees: comparison.fees.filter(row => row.quoteId === quote.id).map(fee => ({
         ...fee, quantity: String(fee.quantity), unitPrice: String(fee.unitPrice ?? ''), taxRate: String(fee.taxRate),
       })) };
-  }) : [blankOption()]);
+  }) : Array.from({ length: 3 }, blankOption));
   const [selected, choose] = useState(comparison?.quotes.find(quote => quote.selected)?.supplierId ?? '');
   const [title, setTitle] = useState(comparison?.revision?.title ?? '');
   const [note, setNote] = useState(comparison?.revision?.note ?? '');
   const [lineNotes, setLineNotes] = useState<Record<string, string>>(() => Object.fromEntries((comparison?.lines ?? []).map(line => [line.proposalLineId, line.note ?? ''])));
-  const [showNotes, setShowNotes] = useState(Boolean(comparison?.lines.some(line => line.note)));
   const eligibleIds = new Set(detail.control?.filter(line => line.mayQuote).map(line => line.id));
   const existingIds = new Set(comparison?.lines.map(line => line.proposalLineId));
   const [lineIds, setLines] = useState(comparison ? [...existingIds] : (draftLines ?? [...eligibleIds]));
@@ -124,6 +154,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
   const [reasons, setReasons] = useState<Record<string, string>>(() => Object.fromEntries((comparison?.lines ?? []).map(line => [line.proposalLineId, line.quantityChangeReason ?? ''])));
   const chosenLines = detail.lines.filter(line => lineIds.includes(line.id));
   const forReference = chosenLines.some(line => line.deliveredOn || line.received);
+  const activeOptions = options.filter(hasQuoteInput);
   const path = '/proposals/' + id + '/evaluations';
   function change(index: number, patch: Partial<FormOption>) {
     setOptions(options.map((option, i) => index === i ? { ...option, ...patch } : option));
@@ -131,7 +162,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
   function request() {
     const quote = {
       title, note, proposalRevisionId: detail.revision.id, selectedSupplierId: forReference ? null : selected || null,
-      options: options.map(row => ({
+      options: activeOptions.map(row => ({
         supplierId: row.supplierId, shipping: row.shipping ? Number(row.shipping) : null, shippingVat: Number(row.vat),
         deliveryTerms: row.delivery, paymentTerms: row.payment, warrantyTerms: row.warranty,
         fees: row.fees.map(fee => ({ description: fee.description, unit: fee.unit, quantity: Number(fee.quantity),
@@ -169,20 +200,33 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
   });
   const completeTotals = totals.filter(row => row.complete);
   const best = completeTotals.length > 1 ? Math.min(...completeTotals.map(row => row.total)) : null;
+  const initial = useRef(JSON.stringify(request().body));
+  const dirty = JSON.stringify(request().body) !== initial.current;
   const selectedName = supplierChoices.find(row => row.id === selected)?.name;
   const optionName = (option: FormOption, i: number) => supplierChoices.find(row => row.id === option.supplierId)?.name ?? 'Phương án ' + (i + 1);
-  const chosen = (option: FormOption) => Boolean(!forReference && option.supplierId && (selected === option.supplierId || options.length === 1));
+  const chosen = (option: FormOption) => Boolean(!forReference && option.supplierId && (selected === option.supplierId || activeOptions.length === 1));
   const missingQuantity = chosenLines.some(line => quantity(line) <= 0 || quantity(line) !== line.requestedQuantity && !reasons[line.id]?.trim());
-  const missingSupplier = options.some(row => !row.supplierId) || new Set(options.map(row => row.supplierId)).size !== options.length;
+  const missingSupplier = !activeOptions.length || activeOptions.some(row => !row.supplierId)
+    || new Set(activeOptions.map(row => row.supplierId)).size !== activeOptions.length;
   const invalidFee = options.some(row => row.fees.some(fee => !fee.description.trim() || Number(fee.quantity) <= 0));
   const cannotSave = !chosenLines.length || missingQuantity || missingSupplier || invalidFee;
+  const selectedIndex = options.findIndex(chosen);
+  const winner = options[selectedIndex];
+  const ready = canSubmit && !dirty && winner && totals[selectedIndex]?.complete &&
+    [winner.delivery, winner.payment, winner.warranty].every(value => value.trim());
 
-  return <CommandForm label={existing ? 'Lưu bản sửa báo giá' : 'Lưu bảng so sánh'} request={request} disabled={cannotSave} onDone={done}>
+  return <Stack sx={{ height: '100dvh', '@media print': { height: 'auto' } }}>
+    <Stack component="header" className="no-print" gap={.25} sx={{ px: { xs: 1.5, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
+      <Typography component="h1" variant="h5" fontWeight={800}>{existing ? 'Bảng so sánh nhà cung cấp' : 'Lập bảng so sánh nhà cung cấp'}</Typography>
+      <Typography variant="body2" color="text.secondary">{detail.revision.businessNumber ?? 'Đề xuất vật tư'} · {chosenLines.length} dòng · {activeOptions.filter(row => row.supplierId).length} NCC</Typography>
+    </Stack>
+    <Box sx={{ px: { xs: 1.5, md: 3 }, py: 2, flex: 1, minHeight: 0, overflowY: 'auto', '@media print': { overflow: 'visible' } }}>
+      <CommandForm label="Lưu nháp" formId={draftForm} request={request} disabled={cannotSave} onDone={done}>
     <Pending loading={suppliers.isLoading} error={suppliers.error} retry={() => void suppliers.refetch()}/>
     <Stack className="no-print" gap={2}>
       {suppliers.data?.count === 0 && <Alert severity="warning">Dự án chưa có nhà cung cấp trong danh mục.</Alert>}
       <TextField size="small" label="Tên bảng so sánh" placeholder="Ví dụ: Vật tư nhôm, đợt 1" value={title}
-        onChange={event => setTitle(event.target.value)} slotProps={{ htmlInput: { maxLength: 160 } }}/>
+        onChange={event => setTitle(event.target.value)} slotProps={{ htmlInput: { maxLength: 160 } }} sx={{ maxWidth: 560 }}/>
       <Accordion disableGutters elevation={0} defaultExpanded={!chosenLines.length}
         sx={{ border: 1, borderColor: 'divider', borderRadius: '10px !important', '&::before': { display: 'none' } }}>
         <AccordionSummary expandIcon={<span aria-hidden="true">⌄</span>}>
@@ -208,19 +252,16 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
       <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}>
         <Typography component="h3" variant="subtitle1" fontWeight={800}>So sánh báo giá</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
-          <Button size="small" onClick={() => setShowNotes(!showNotes)}>{showNotes ? 'Ẩn ghi chú dòng' : 'Hiện ghi chú dòng'}</Button>
           <Button size="small" variant="outlined" disabled={options.length >= 5} onClick={() => setOptions([...options, blankOption()])}>Thêm nhà cung cấp</Button>
         </Stack>
       </Stack>
-      <TableContainer role="region" aria-label="Nhập đơn giá và VAT" tabIndex={0} sx={{
-        maxHeight: '67vh', border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper',
-        '& .MuiTableCell-root': { verticalAlign: 'top', px: 1.25, overflowWrap: 'anywhere' },
-      }}>
-        <Table stickyHeader size="small" sx={{ tableLayout: 'fixed', minWidth: 490 + 205 * options.length }}>
-          <colgroup><col style={{ width: 245 }}/><col style={{ width: 120 }}/><col style={{ width: 125 }}/>{options.map((_, i) => <col key={i}/>)}</colgroup>
-          <TableHead><TableRow>
-            <TableCell scope="col">Vật tư</TableCell><TableCell scope="col">SL mua</TableCell><TableCell scope="col">Giá định mức</TableCell>
-            {options.map((option, i) => <TableCell scope="col" key={i} sx={{ bgcolor: chosen(option) ? 'success.light' : undefined }}>
+      <Box onKeyDown={navigatePriceGrid}>
+        <QuoteGrid label="Nhập đơn giá và VAT" widths={[100, 108, 115, ...options.map(() => 188), 155]} editing>
+          <TableHead><TableRow data-quote-line="">
+            <TableCell scope="col">Mã và tên vật tư</TableCell><TableCell scope="col">ĐVT</TableCell>
+            <TableCell scope="col">SL đề xuất</TableCell><TableCell scope="col">SL mua</TableCell>
+            <TableCell scope="col">Giá định mức</TableCell><TableCell scope="col">Giá LS thấp nhất</TableCell>
+            {options.map((option, i) => <TableCell scope="col" key={i} sx={{ bgcolor: chosen(option) ? quoteSelected + ' !important' : undefined }}>
               <Stack gap={.75}>
                 <Autocomplete size="small" options={supplierChoices.filter(row => row.id === option.supplierId || !options.some(item => item.supplierId === row.id))}
                   value={supplierChoices.find(row => row.id === option.supplierId) ?? null} getOptionLabel={row => row.name}
@@ -233,84 +274,93 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
                 <Stack direction="row" flexWrap="wrap" gap={.5}>
                   {!forReference && <Button size="small" disabled={!option.supplierId} aria-pressed={chosen(option)}
                     onClick={() => choose(option.supplierId)}>{chosen(option) ? 'Đã chọn NCC' : 'Chọn NCC này'}</Button>}
-                  {options.length > 1 && <Button size="small" onClick={() => {
+                  {options.length > 1 && <Button size="small" aria-label={'Bỏ nhà cung cấp ' + (i + 1)} onClick={() => {
+                    if (hasQuoteInput(option) && !window.confirm('Bỏ dữ liệu của nhà cung cấp này?')) return;
                     if (option.supplierId === selected) choose('');
                     setOptions(options.filter((_, index) => i !== index));
                   }}>Bỏ NCC</Button>}
                 </Stack>
               </Stack>
             </TableCell>)}
+            <TableCell scope="col">Ghi chú vật tư</TableCell>
           </TableRow></TableHead>
           <TableBody>
-            {chosenLines.map(line => {
+            {chosenLines.map((line, row) => {
               const offered = options.map(option => Number(option.prices[line.id])).filter(value => value > 0);
               const lowest = offered.length > 1 ? Math.min(...offered) : null;
               const label = line.description;
-              return <TableRow key={line.id}>
+              const norm = control.get(line.id);
+              const beyondQuantity = line.normQuantity != null && (line.priorQuantity ?? 0) + quantity(line) > line.normQuantity;
+              return <TableRow key={line.id} data-quote-line="">
                 <TableCell component="th" scope="row">
                   <Typography variant="body2" fontWeight={700}>{label}</Typography>
-                  <Typography variant="caption" color="text.secondary">{line.code} · {line.unitSnapshot}</Typography>
-                  {showNotes && <TextField fullWidth size="small" margin="dense" label={'Ghi chú · ' + label}
-                    value={lineNotes[line.id] ?? ''} onChange={event => setLineNotes({ ...lineNotes, [line.id]: event.target.value })}
-                    slotProps={{ htmlInput: { maxLength: 400 } }}/>}
+                  <Typography variant="caption" color="text.secondary">{line.code}</Typography>
                 </TableCell>
+                <TableCell>{line.unitSnapshot}</TableCell><TableCell align="right">{number(line.requestedQuantity)}</TableCell>
                 <TableCell>
                   <DecimalField fullWidth size="small" inputLabel={'Lượng báo giá · ' + label} value={quantities[line.id] ?? line.requestedQuantity}
-                    change={value => setQuantities({ ...quantities, [line.id]: value })} min={0}/>
-                  <Typography variant="caption" color="text.secondary">Đề xuất {number(line.requestedQuantity)}</Typography>
+                    change={value => setQuantities({ ...quantities, [line.id]: value })} min={0} gridCell={{ row, column: 0 }}/>
+                  {beyondQuantity && <Typography variant="caption" color="error.main">Vượt SL định mức</Typography>}
                   {quantity(line) !== line.requestedQuantity && <TextField fullWidth size="small" margin="dense" required
                     placeholder="Lý do" value={reasons[line.id] ?? ''} onChange={event => setReasons({ ...reasons, [line.id]: event.target.value })}
                     slotProps={{ htmlInput: { 'aria-label': 'Lý do đổi lượng · ' + label, maxLength: 1200 } }}/>}
                 </TableCell>
-                <TableCell>{money(control.get(line.id))}</TableCell>
+                <TableCell align="right">{money(norm)}</TableCell><TableCell align="right">{money(lowestHistory.get(line.id))}</TableCell>
                 {options.map((option, i) => {
                   const field = label + (options.length > 1 ? ' · phương án ' + (i + 1) : '');
                   const price = Number(option.prices[line.id]);
                   const rate = option.rates[line.id] ?? '8';
-                  return <TableCell key={i} sx={{ bgcolor: chosen(option) ? 'action.selected' : undefined }}>
+                  const aboveNorm = norm != null && price > norm;
+                  return <TableCell key={i} sx={{ bgcolor: chosen(option) ? quoteSelected : undefined,
+                    ...(price === lowest && { '& input': { color: 'success.dark', fontWeight: 750 } }) }}>
                     <Stack direction="row" gap={.75}>
-                      <QuotePriceField label={'Đơn giá · ' + field} value={option.prices[line.id] ?? ''}
+                      <QuotePriceField label={'Đơn giá · ' + field} value={option.prices[line.id] ?? ''} row={row} column={i * 2 + 1}
                         change={value => change(i, { prices: { ...option.prices, [line.id]: value } })}/>
-                      <DecimalField size="small" inputLabel={'VAT % · ' + field} value={rate} min={0} max={100} sx={{ width: 58, flexShrink: 0 }}
+                      <DecimalField size="small" inputLabel={'VAT % · ' + field} value={rate} min={0} max={100} gridCell={{ row, column: i * 2 + 2 }} sx={{ width: 49, flexShrink: 0 }}
                         change={value => change(i, { rates: { ...option.rates, [line.id]: value } })}/>
                     </Stack>
-                    <Typography variant="caption" color={price === lowest ? 'success.dark' : 'text.secondary'} fontWeight={price === lowest ? 750 : 400}>
-                      {price > 0 ? money(quantity(line) * price) : 'Chưa có giá'}{price === lowest ? ' · Giá thấp nhất' : ''}
+                    <Typography variant="caption" color={aboveNorm ? 'error.main' : price === lowest ? 'success.dark' : 'text.secondary'} fontWeight={price === lowest || aboveNorm ? 750 : 400}>
+                      {price > 0 ? money(quantity(line) * price) : '—'}{aboveNorm ? ' · Vượt giá ĐM' : price === lowest ? ' · Thấp nhất' : ''}
                     </Typography>
                   </TableCell>;
                 })}
+                <TableCell><TextField fullWidth size="small" placeholder="Ghi chú" value={lineNotes[line.id] ?? ''}
+                  onChange={event => setLineNotes({ ...lineNotes, [line.id]: event.target.value })}
+                  slotProps={{ htmlInput: { 'aria-label': 'Ghi chú · ' + label, maxLength: 400,
+                    'data-quote-row': row, 'data-quote-column': options.length * 2 + 1 } }}/></TableCell>
               </TableRow>;
             })}
             <TableRow>
-              <TableCell component="th" scope="row" colSpan={3}>Vận chuyển <Typography variant="caption" display="block" color="text.secondary">Chi phí cả đơn</Typography></TableCell>
+              <TableCell component="th" scope="row" colSpan={6}>Vận chuyển <Typography variant="caption" display="block" color="text.secondary">Chi phí cả đơn</Typography></TableCell>
               {options.map((option, i) => <TableCell key={i}><Stack direction="row" gap={.75}>
                 <QuotePriceField label={'Vận chuyển · ' + optionName(option, i)} placeholder="0" value={option.shipping}
                   change={shipping => change(i, { shipping })}/>
                 <DecimalField size="small" inputLabel={'VAT % vận chuyển · ' + optionName(option, i)} value={option.vat} min={0} max={100}
                   change={vat => change(i, { vat })} sx={{ width: 58, flexShrink: 0 }}/>
-              </Stack></TableCell>)}
+              </Stack></TableCell>)}<TableCell/>
             </TableRow>
             {(['subtotal', 'tax', 'total'] as const).map((key, index) => <TableRow key={key} sx={{ bgcolor: key === 'total' ? 'action.selected' : 'action.hover' }}>
-              <TableCell component="th" scope="row" colSpan={3} sx={{ fontWeight: 750 }}>{['Cộng trước thuế', 'Thuế GTGT', 'Tổng sau thuế'][index]}</TableCell>
-              {totals.map((result, i) => <TableCell key={i} sx={{ fontWeight: key === 'total' ? 800 : 500 }}>{money(result[key])}
+              <TableCell component="th" scope="row" colSpan={6} sx={{ fontWeight: 750 }}>{['Cộng trước thuế', 'Thuế GTGT', 'Tổng sau thuế'][index]}</TableCell>
+              {totals.map((result, i) => <TableCell key={i} align="right" sx={{ fontWeight: key === 'total' ? 800 : 500,
+                bgcolor: chosen(options[i]) ? quoteSelected : undefined }}>{hasQuoteInput(options[i]) ? money(result[key]) : '—'}
                 {key === 'total' && <Typography display="block" variant="caption" color={result.total === best && result.complete ? 'success.dark' : 'text.secondary'}>
                   {result.complete ? result.total === best ? 'Tổng thấp nhất' : '' : 'Báo giá chưa đủ'}
-                </Typography>}</TableCell>)}
+                </Typography>}</TableCell>)}<TableCell/>
             </TableRow>)}
             {(['delivery', 'payment', 'warranty'] as const).map((key, index) => {
               const term = ['Thời gian giao hàng', 'Điều kiện thanh toán', 'Thời gian bảo hành'][index];
               return <TableRow key={key}>
-                <TableCell component="th" scope="row" colSpan={3}>{term}</TableCell>
+                <TableCell component="th" scope="row" colSpan={6}>{term}</TableCell>
                 {options.map((option, i) => <TableCell key={i}><TextField size="small" fullWidth value={option[key]}
                   placeholder={['Ví dụ 5 ngày', 'Ví dụ 30 ngày sau giao', 'Ví dụ 12 tháng'][index]}
                   onChange={event => change(i, { [key]: event.target.value })}
-                  slotProps={{ htmlInput: { 'aria-label': term + ' · ' + optionName(option, i), maxLength: 400 } }}/></TableCell>)}
+                  slotProps={{ htmlInput: { 'aria-label': term + ' · ' + optionName(option, i), maxLength: 400 } }}/></TableCell>)}<TableCell/>
               </TableRow>;
             })}
           </TableBody>
-        </Table>
-      </TableContainer>
-      <Typography variant="caption" color="text.secondary">Mỗi ô báo giá gồm đơn giá trước thuế và VAT %. Có thể nhập công thức đơn giản như =200.000/2.</Typography>
+        </QuoteGrid>
+      </Box>
+      <Typography variant="caption" color="text.secondary">Đơn giá trước thuế, VAT % và thành tiền trước thuế. Tab sang ô kế tiếp, Enter xuống dòng. Có thể nhập =200.000/2.</Typography>
       <Accordion disableGutters elevation={0} sx={{ border: 1, borderColor: 'divider', borderRadius: '10px !important', '&::before': { display: 'none' } }}>
         <AccordionSummary expandIcon={<span aria-hidden="true">⌄</span>}>
           <Typography fontWeight={700}>Chi phí đi kèm {options.some(row => row.fees.length) ? '· ' + options.reduce((sum, row) => sum + row.fees.length, 0) : ''}</Typography>
@@ -322,33 +372,56 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done }: {
           </Box>)}
         </Stack></AccordionDetails>
       </Accordion>
-      <TextField size="small" label="Ghi chú trình ký" multiline minRows={2} value={note}
+      <TextField size="small" label="Lý do chọn NCC / Ghi chú trình ký" multiline minRows={2} value={note}
         placeholder="Lý do chọn nhà cung cấp, điều kiện riêng hoặc lưu ý cho người duyệt"
         onChange={event => setNote(event.target.value)} slotProps={{ htmlInput: { maxLength: 1200 } }}/>
       {forReference && <Alert severity="info">Các dòng đã giao hoặc đã nhận chỉ lưu bảng giá để đối chiếu.</Alert>}
       {!forReference && <Typography variant="body2" color="text.secondary">
-        {selectedName ? 'NCC đề nghị: ' + selectedName : options.length === 1 ? 'ERP chọn NCC duy nhất khi lưu.' : 'Có thể lưu nháp và chọn NCC đề nghị sau.'}
+        {selectedName ? 'NCC đề nghị: ' + selectedName : activeOptions.length === 1 ? 'ERP chọn NCC duy nhất khi lưu.' : 'Có thể lưu nháp và chọn NCC đề nghị sau.'}
       </Typography>}
       {cannotSave && <Typography variant="body2" color="text.secondary">
         {!chosenLines.length ? 'Chọn ít nhất một dòng vật tư.' : missingSupplier ? 'Chọn nhà cung cấp cho từng phương án.'
           : missingQuantity ? 'Kiểm tra số lượng mua và bổ sung lý do nếu khác đề xuất.' : 'Điền nội dung và số lượng cho chi phí đi kèm.'}
       </Typography>}
-      <Button size="small" variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={!chosenLines.length} onClick={() => window.print()}>Xem / in PDF nháp</Button>
     </Stack>
     <Box sx={{ display: 'none', '@media print': { display: 'block' } }}>
       <Typography variant="h6" fontWeight={800}>{title || 'Bảng so sánh nhà cung cấp'} · Bản nháp</Typography>
       <Register title="Bản nháp báo giá" rows={chosenLines} rowKey={line => line.id}
-        headings={['Vật tư', 'ĐVT', 'SL mua', ...options.map(optionName), 'Ghi chú']}
-        render={line => [line.description, line.unitSnapshot, number(quantity(line)), ...options.map(option =>
+        headings={['Vật tư', 'ĐVT', 'SL mua', ...activeOptions.map(optionName), 'Ghi chú']}
+        render={line => [line.description, line.unitSnapshot, number(quantity(line)), ...activeOptions.map(option =>
           option.prices[line.id] ? money(Number(option.prices[line.id])) + ' · VAT ' + (option.rates[line.id] ?? 8) + '%' : '—'),
           [lineNotes[line.id], reasons[line.id]].filter(Boolean).join(' · ')]}/>
-      <Register title="Tổng hợp nháp" rows={options} rowKey={option => String(options.indexOf(option))}
+      <Register title="Tổng hợp nháp" rows={activeOptions} rowKey={option => String(options.indexOf(option))}
         headings={['Nhà cung cấp', 'Vận chuyển', 'Trước thuế', 'VAT', 'Sau thuế', 'Giao hàng', 'Thanh toán', 'Bảo hành']}
-        render={(option, i) => [optionName(option, i) + (chosen(option) ? ' · Đề nghị' : ''), money(Number(option.shipping)),
-          money(totals[i].subtotal), money(totals[i].tax), money(totals[i].total), option.delivery, option.payment, option.warranty]}/>
+        render={option => {
+          const i = options.indexOf(option);
+          return [optionName(option, i) + (chosen(option) ? ' · Đề nghị' : ''), money(Number(option.shipping)),
+            money(totals[i].subtotal), money(totals[i].tax), money(totals[i].total), option.delivery, option.payment, option.warranty];
+        }}/>
       {note && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{note}</Typography>}
     </Box>
-  </CommandForm>;
+      </CommandForm>
+    </Box>
+    {showSigners && ready && <Dialog open onClose={() => setShowSigners(false)} fullWidth maxWidth="sm">
+      <DialogTitle>Trình ký bảng so sánh</DialogTitle>
+      <DialogContent dividers>{submitControls(submitForm)}</DialogContent>
+      <DialogActions>
+        <Button disabled={saving} onClick={() => setShowSigners(false)}>Quay lại</Button>
+        <Button variant="contained" type="submit" form={submitForm} disabled={saving || signDisabled}>Trình ký giá</Button>
+      </DialogActions>
+    </Dialog>}
+    <Stack component="footer" className="no-print" direction="row" alignItems="center" flexWrap="wrap" gap={1}
+      sx={{ px: { xs: 1.5, md: 3 }, py: 1.25, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
+      <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 180px' }}>
+        {dirty ? 'Có thay đổi chưa lưu' : existing ? 'Đã lưu bảng so sánh' : 'Bản nháp mới'}
+        {canSubmit && !dirty && !ready && ' · Hoàn tất báo giá và điều khoản của NCC đề nghị để trình ký.'}
+      </Typography>
+      <Button disabled={saving} onClick={() => { if (!dirty || window.confirm('Hủy các thay đổi chưa lưu?')) close(); }}>Hủy</Button>
+      <Button variant="outlined" disabled={!chosenLines.length} onClick={() => window.print()}>Xem / In PDF</Button>
+      <Button variant={canSubmit ? 'outlined' : 'contained'} type="submit" form={draftForm} disabled={cannotSave || saving || Boolean(existing && !dirty)}>Lưu nháp</Button>
+      {canSubmit && <Button variant="contained" disabled={!ready || saving} onClick={() => setShowSigners(true)}>Trình ký</Button>}
+    </Stack>
+  </Stack>;
 }
 function QuoteFees({ fees, update }: { fees: FeeInput[]; update: (fees: FeeInput[]) => void }) {
   function change(index: number, patch: Partial<FeeInput>) { update(fees.map((fee, i) => i === index ? { ...fee, ...patch } : fee)); }
@@ -371,8 +444,8 @@ function QuoteFees({ fees, update }: { fees: FeeInput[]; update: (fees: FeeInput
   </Stack>;
 }
 
-export function Quotations({ id, data, project, current, draftLines, clearDraft }: {
-  id: string; data: ProposalDetail; project: Project; current: boolean; draftLines?: string[]; clearDraft: () => void;
+export function Quotations({ id, data, project, current, draftLines, workspaceMode }: {
+  id: string; data: ProposalDetail; project: Project; current: boolean; draftLines?: string[]; workspaceMode?: QuotationMode;
 }) {
   const path = '/proposals/' + id + '/evaluations';
   const canRead = data.mayReadEvaluation === true && data.mayReadPrice === true;
@@ -381,17 +454,19 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
   const canStart = current && data.mayDraftEvaluation === true && Boolean(data.control?.some(row => row.mayQuote));
   const [offset, setOffset] = useState(0);
   const pageSize = 25;
-  const register = useProcurement<Page<Evaluation>>(data.mayReadEvaluation || data.mayDraftEvaluation ? path + query({ offset, limit: pageSize }) : null);
   const [params] = useSearchParams();
+  const requestedEvaluation = params.get('evaluation');
+  const register = useProcurement<Page<Evaluation>>(data.mayReadEvaluation || data.mayDraftEvaluation
+    ? path + query({ offset, limit: pageSize, evaluationId: workspaceMode === 'edit' ? requestedEvaluation : undefined }) : null);
+  const navigate = useNavigate();
   const [selected, setSelected] = useState('');
   const [revisionChoice, setHistorical] = useState<string>();
-  const [editor, show] = useState(draftLines?.length ? 'new' : '');
+  const [editor, show] = useState('');
   const [signers, setSigners] = useState(['']);
   const [withdrawReason, setWithdrawReason] = useState('');
   const requested = params.get('evaluationRevision');
-  const requestedEvaluation = params.get('evaluation');
   const evaluation = register.data?.items.find(row => selected ? row.id === selected : row.revisionId === requested || row.id === requestedEvaluation)
-    ?? register.data?.items[0];
+    ?? (workspaceMode === 'edit' ? undefined : register.data?.items[0]);
   const revisions = useProcurement<{ id: string; revision: number; recordedAt: string }[]>(evaluation && canRead ? path + '/' + evaluation.id + '/revisions' : null);
   const historical = revisionChoice || (revisionChoice === undefined && requested && requested !== evaluation?.revisionId
     && revisions.data?.some(row => row.id === requested) ? requested : '');
@@ -406,10 +481,45 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
   const canContinue = canWrite && matchesRevision && !historical && compare.data?.mayContinue === true;
   const canEdit = current && matchesRevision && (canWrite || compare.data?.mayEditOwnDraft) && !historical && !compare.data?.legacyApproval
     && ['draft', 'rejected', 'closed'].includes(compare.data?.state ?? '');
-  const canSubmit = canWrite && canEdit && Boolean(selectedQuote) && !compare.data?.completedLines;
-  function closeEditor() {
-    show('');
-    clearDraft();
+  const canSubmit = canWrite && Boolean(canEdit && selectedQuote && !compare.data?.completedLines);
+  const signDisabled = signers.some(signer => !signer) || new Set(signers).size !== signers.length;
+  function openWorkspace(mode?: QuotationMode, target?: string, replace = false) {
+    const next = new URLSearchParams(params);
+    next.set('project', project.id);
+    next.set('revision', data.revision.id);
+    next.set('tab', 'quote');
+    next.delete('evaluationRevision');
+    if (mode) next.set('quoteEditor', mode); else next.delete('quoteEditor');
+    if (target) next.set('evaluation', target); else next.delete('evaluation');
+    void navigate({ pathname: '/procurement/proposals/' + id, search: next.toString() }, { replace });
+  }
+  const sign = (formId?: string) => evaluation && <CommandForm label="Trình ký giá" formId={formId}
+    disabled={signDisabled}
+    onDone={workspaceMode ? () => openWorkspace(undefined, evaluation.id, true) : undefined}
+    request={() => ({ path: path + '/' + evaluation.id + '/submit', body: { revisionId: evaluation.revisionId, expectedVersion: evaluation.version, signers } })}>
+    {signers.map((signer, index) => <Stack key={index} direction="row" gap={1} alignItems="center">
+      <Participant project={project.id} kind="quotation" proposalId={id}
+        label={index === 0 ? 'Người duyệt báo giá' : 'Người duyệt bước ' + (index + 1)} value={signer}
+        set={value => setSigners(previous => previous.map((item, i) => i === index ? value : item))}/>
+      {index > 0 && <Button onClick={() => setSigners(previous => previous.filter((_, i) => i !== index))}>Bỏ bước</Button>}
+    </Stack>)}
+    {signers.length < 3 && <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setSigners(previous => [...previous, ''])}>Thêm bước duyệt</Button>}
+  </CommandForm>;
+  if (workspaceMode) {
+    const editing = workspaceMode === 'edit';
+    if (editing ? Boolean(evaluation && (canEdit || canContinue)) : canStart) {
+      return <QuoteEditor key={editing ? evaluation?.revisionId : 'new'} id={id} detail={data} draftLines={draftLines}
+        existing={editing ? evaluation : undefined} comparison={editing ? compare.data : undefined}
+        close={() => openWorkspace(undefined, editing ? evaluation?.id : undefined, true)}
+        done={result => { setSigners(['']); openWorkspace('edit', result.id, true); }}
+        canSubmit={editing && canSubmit} signDisabled={signDisabled} submitControls={sign}/>;
+    }
+    return <Stack gap={2} sx={{ p: 2, alignItems: 'flex-start' }}>
+      <Button onClick={() => openWorkspace(undefined, evaluation?.id, true)}>Quay lại bảng so sánh</Button>
+      {register.isLoading || compare.isLoading || register.error || compare.error
+        ? <Pending loading={register.isLoading || compare.isLoading} error={register.error ?? compare.error}/>
+        : <Alert severity="info">Bảng giá hiện chưa thể chỉnh sửa trong trạng thái hoặc quyền hiện tại.</Alert>}
+    </Stack>;
   }
   return <Stack gap={2}>
     <Section title="Bảng so sánh nhà cung cấp">
@@ -417,7 +527,7 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
         <Typography variant="body2" color="text.secondary">{register.data ? register.data.count + ' bảng đã lưu' : 'Lịch sử bảng giá'}</Typography>
         {(canStart || canWrite && canRead && !legacy) && <Stack direction="row" flexWrap="wrap" gap={1} sx={{ '@media print': { display: 'none' } }}>
           {canWrite && canRead && !legacy && <Button variant="outlined" onClick={() => show('import')}>Nhập XLSX bảng giá</Button>}
-          {canStart && <Button variant="contained" onClick={() => show('new')}>Lập bảng giá</Button>}
+          {canStart && <Button variant="contained" onClick={() => openWorkspace('new')}>Lập bảng giá</Button>}
         </Stack>}
       </Stack>
       <Pending loading={register.isLoading || compare.isLoading} error={register.error ?? compare.error} retry={() => {
@@ -441,21 +551,11 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
           <Status value={compare.data.state}/>
           {compare.data.legacyApproval && <Chip size="small" label="Nhập từ Legacy" variant="outlined"/>}
-          {evaluation && (canEdit || canContinue) && <Button variant="outlined" onClick={() => show('edit')}>{canContinue ? 'Tạo phiên bản ERP' : 'Sửa bảng giá'}</Button>}
+          {evaluation && (canEdit || canContinue) && <Button variant="outlined" onClick={() => openWorkspace('edit', evaluation.id)}>{canContinue ? 'Tạo phiên bản ERP' : 'Sửa bảng giá'}</Button>}
         </Stack>
         {compare.data.revision?.note && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{compare.data.revision.note}</Typography>}
-        <Register title="So sánh chi phí" rows={compare.data.quotes} rowKey={row => row.id}
-          headings={['Nhà cung cấp', 'Vận chuyển', 'Trước thuế', 'VAT', 'Sau thuế', 'Lựa chọn', 'Điều khoản']}
-          render={row => {
-            const [delivery, payment, warranty, ...other] = row.termsSnapshot?.split(' | ') ?? [];
-            const terms = [delivery && 'Giao hàng · ' + delivery, payment && 'Thanh toán · ' + payment,
-              warranty && 'Bảo hành · ' + warranty, ...other].filter(Boolean);
-            return [row.supplierSnapshot, money(row.shipping), money(row.subtotal), money(row.tax), money(row.total),
-              row.selected ? <Chip size="small" color="success" label="Được chọn"/> : '', terms.length > 0 && <Stack gap={.25}>
-                {terms.map((term, i) => <Typography variant="body2" key={i}>{term}</Typography>)}
-              </Stack>];
-          }}/>
-        <QuoteMatrix comparison={compare.data} data={data}/>
+        <QuoteSnapshot quotes={compare.data.quotes} lines={compare.data.lines} proposal={data} proposalId={id}
+          revisionId={compare.data.revision?.proposalRevisionId ?? data.revision.id}/>
         {compare.data.fees.length > 0 && <Register title="Chi phí đi kèm" rows={compare.data.fees} rowKey={row => row.id!}
           headings={['Nội dung', 'NCC', 'Lượng', 'Đơn giá', 'VAT %', 'Dòng nguồn']}
           render={row => [row.description, compare.data?.quotes.find(quote => quote.id === row.quoteId)?.supplierSnapshot,
@@ -493,60 +593,15 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
         } })}>
         <TextField size="small" label="Lý do thu hồi lượt trình" value={withdrawReason} onChange={event => setWithdrawReason(event.target.value)}/>
       </CommandForm>}
-      {canSubmit && evaluation && <CommandForm label="Trình ký giá"
-        disabled={signers.some(signer => !signer) || new Set(signers).size !== signers.length}
-        request={() => ({ path: path + '/' + evaluation.id + '/submit', body: { revisionId: evaluation.revisionId, expectedVersion: evaluation.version, signers } })}>
-        {signers.map((signer, index) => <Stack key={index} direction="row" gap={1} alignItems="center">
-          <Participant project={project.id} kind="quotation" proposalId={id}
-            label={index === 0 ? 'Người duyệt báo giá' : 'Người duyệt bước ' + (index + 1)} value={signer}
-            set={value => setSigners(previous => previous.map((item, i) => i === index ? value : item))}/>
-          {index > 0 && <Button onClick={() => setSigners(previous => previous.filter((_, i) => i !== index))}>Bỏ bước</Button>}
-        </Stack>)}
-        {signers.length < 3 && <Button onClick={() => setSigners(previous => [...previous, ''])}>Thêm bước duyệt</Button>}
-      </CommandForm>}
+      {canSubmit && sign()}
     </Section>
-    <DetailDrawer open={Boolean(editor === 'new' && canStart || editor === 'edit' && (canEdit || canContinue)
-      || editor === 'import' && canWrite && canRead && !legacy)}
-      close={closeEditor} wide workspace={editor !== 'import'} printable={editor !== 'import'}
-      title={editor === 'import' ? 'Nhập XLSX bảng giá' : editor === 'edit' ? canContinue ? 'Tạo phiên bản ERP' : 'Sửa bảng giá' : 'Lập bảng giá'}>
+    <DetailDrawer open={editor === 'import' && canWrite && canRead && !legacy}
+      close={() => show('')} wide title="Nhập XLSX bảng giá">
       {editor === 'import' && canRead && <QuotationWorkbook path={'/proposals/' + id + '/revisions/' + data.revision.id + '/workbooks/quotation'}
         done={result => { setOffset(0); setSelected(result.id); setHistorical(''); show(''); }}/>}
-      {(editor === 'new' && canStart || editor === 'edit' && (canEdit || canContinue)) && <QuoteEditor key={editor + (editor === 'edit' ? evaluation?.revisionId : '')}
-        id={id} detail={data} draftLines={draftLines} existing={editor === 'edit' ? evaluation : undefined}
-        comparison={editor === 'edit' ? compare.data : undefined} done={result => { setOffset(0); setSelected(result.id); setHistorical(''); closeEditor(); }}/>}
     </DetailDrawer>
   </Stack>;
 }
-
-function QuoteMatrix({ comparison, data }: { comparison: Comparison; data: ProposalDetail }) {
-  const prices = new Map(comparison.lines.map(row => [row.proposalLineId + ':' + row.quoteId, row]));
-  const rows = [...new Map(comparison.lines.map(row => [row.proposalLineId, row])).values()];
-  const control = new Map(data.control?.map(row => [row.id, row.normPrice]));
-  return <Register sticky title="So sánh từng dòng" rows={rows} rowKey={row => row.proposalLineId}
-    headings={['Vật tư', 'ĐVT', 'SL đề xuất', 'Giá định mức', ...comparison.quotes.map(row => row.supplierSnapshot + (row.selected ? ' · Đã chọn' : ''))]}
-    render={row => {
-      const line = data.lines.find(line => line.id === row.proposalLineId);
-      const norm = control.get(row.proposalLineId);
-      const offers = comparison.quotes.map(quote => prices.get(row.proposalLineId + ':' + quote.id)?.unitPrice ?? 0).filter(price => price > 0);
-      const lowest = offers.length > 1 ? Math.min(...offers) : null;
-      return [<Stack gap={.25} sx={{ minWidth: 145, overflowWrap: 'anywhere' }}>
-        <Typography variant="body2" fontWeight={700}>{row.description}</Typography>
-        <Typography variant="caption" color="text.secondary">{row.materialCode ?? line?.code}</Typography>
-      </Stack>, row.unitSnapshot ?? line?.unitSnapshot, number(row.requestedQuantity ?? line?.requestedQuantity), money(norm), ...comparison.quotes.map(quote => {
-        const cell = prices.get(row.proposalLineId + ':' + quote.id);
-        const isLowest = lowest != null && cell?.unitPrice === lowest;
-        return cell && <Box sx={{ p: 1, borderRadius: 1, bgcolor: quote.selected ? 'action.selected' : undefined, minWidth: 125 }}>
-        <Typography variant="body2" color={isLowest ? 'success.dark' : 'text.primary'} fontWeight={700}>{money(cell.unitPrice)}</Typography>
-        <Typography variant="caption">{number(cell.quantity)} · VAT {number(cell.taxRate)}%</Typography>
-        {quote.selected && norm != null && cell.unitPrice != null && <Typography variant="caption" display="block"
-          color={cell.unitPrice > norm ? 'error.main' : 'text.secondary'}>Chênh định mức {money(cell.unitPrice - norm)}</Typography>}
-        {cell.quantityChangeReason && <Typography variant="caption" display="block">{cell.quantityChangeReason}</Typography>}
-        {cell.note && <Typography variant="caption" display="block">{cell.note}</Typography>}
-      </Box>;
-      })];
-    }}/>;
-}
-
 function SupplierRating({ evaluation, path }: { evaluation: Evaluation; path: string }) {
   const [quality, setQuality] = useState('');
   const [schedule, setSchedule] = useState('');

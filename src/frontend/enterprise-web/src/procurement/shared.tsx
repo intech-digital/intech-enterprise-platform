@@ -198,9 +198,10 @@ export function showDecimalInput(value: string | number): string {
 
 type DecimalFieldProps = Omit<TextFieldProps, 'type' | 'value' | 'onChange' | 'slotProps'> & {
   value: string | number; change: (value: string) => void; min?: number; max?: number; whole?: boolean; inputLabel?: string;
+  gridCell?: { row: number; column: number };
 };
 
-export function DecimalField({ value, change, min, max, whole, inputLabel, ...props }: DecimalFieldProps) {
+export function DecimalField({ value, change, min, max, whole, inputLabel, gridCell, ...props }: DecimalFieldProps) {
   const input = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const display = showDecimalInput(value);
@@ -225,7 +226,8 @@ export function DecimalField({ value, change, min, max, whole, inputLabel, ...pr
   }, [display, edit, invalid]);
 
   return <TextField {...props} inputRef={input} value={display} slotProps={{ input: inputLabel ? { notched: false } : undefined,
-    htmlInput: { inputMode: whole ? 'numeric' : 'decimal', 'aria-label': inputLabel } }}
+    htmlInput: { inputMode: whole ? 'numeric' : 'decimal', 'aria-label': inputLabel,
+      'data-quote-row': gridCell?.row, 'data-quote-column': gridCell?.column } }}
     onPaste={event => {
       const field = input.current;
       if (!field) return;

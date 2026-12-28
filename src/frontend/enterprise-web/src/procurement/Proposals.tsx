@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useIsMutating } from '@tanstack/react-query';
-import { useBlocker, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { canCreateProposal, permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, useEvidence, useParticipants, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
 import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 import { ProjectPickerDialog } from './scope';
 import { Quotations, Tracking } from './Fulfillment';
+import { quotationWorkspace } from './quotationWorkspace';
 import ProposalControl from './ProposalControl';
 import { Documents, SignatureEvidence } from './Documents';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
@@ -422,7 +423,10 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
   const { workspace, chooseProject, projectId } = useProcurementContext();
   const [params, change] = useSearchParams();
   const [details, setDetails] = useState({ revision: initialRevision ?? '', tab: initialTab ?? 'overview' });
-  const [quoteDraft, startQuote] = useState<{ revision: string; lines: string[] }>();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const quoteMode = drawer ? undefined : quotationWorkspace(location.pathname, params);
+  const quoteDraft = location.state as { revision?: string; lines?: string[] } | null;
   const history = useProcurement<Page<{ id: string; revision: number; recordedAt: string }>>(id ? '/proposals/' + id + '/revisions' : null);
   const latest = history.data?.items[0]?.id;
   const revision = (drawer ? details.revision : params.get('revision')) || latest;
@@ -450,6 +454,10 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
   }
   function done(result: Outcome) {
     if (result.relatedId) select('revision', result.relatedId);
+  }
+  if (quoteMode && data && project) {
+    return <Quotations key={data.revision.id} id={id} data={data} project={project} current={revision === latest} workspaceMode={quoteMode}
+      draftLines={quoteDraft?.revision === data.revision.id ? quoteDraft.lines : undefined}/>;
   }
   return <Stack gap={2} sx={{ '@media print': { '& .no-print': { display: 'none' } } }}>
     {!drawer && <PageHeader title={data?.revision.businessNumber ? 'Đề xuất ' + data.revision.businessNumber : 'Chi tiết đề xuất'}
@@ -482,7 +490,16 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
       </Tabs>
       {control && tab === 'overview' && <>
         <ProposalControl key={data.revision.id} id={id} data={data} project={project} current={revision === latest}
-          createQuote={lines => { startQuote({ revision: data.revision.id, lines }); select('tab', 'quote'); }}/>
+          createQuote={lines => {
+            const next = new URLSearchParams(params);
+            next.set('project', project.id);
+            next.set('revision', data.revision.id);
+            next.set('tab', 'quote');
+            next.set('quoteEditor', 'new');
+            next.delete('evaluation');
+            next.delete('evaluationRevision');
+            void navigate({ pathname: '/procurement/proposals/' + id, search: next.toString() }, { state: { revision: data.revision.id, lines } });
+          }}/>
         <Accordion variant="outlined" disableGutters sx={{ borderRadius: 2, '&::before': { display: 'none' } }}>
           <AccordionSummary expandIcon={<Box component="span" aria-hidden="true">⌄</Box>}>
             <Typography fontWeight={650}>Thông tin giao nhận và người phụ trách</Typography>
@@ -528,8 +545,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
           <Section title="Chứng từ đề xuất"><Documents key={data.revision.id} project={project.id} targetId={data.revision.id} kind="proposal"/></Section>
         </Stack>}
         {tab === 'overview' && revision === latest && !data.revision.legacyState && <Stack className="no-print"><ProposalActions key={data.revision.id + ':' + data.revision.version} id={id} project={project} data={data} done={done}/></Stack>}
-      {tab === 'quote' && <Quotations key={data.revision.id} id={id} data={data} project={project} current={revision === latest}
-        draftLines={quoteDraft?.revision === data.revision.id ? quoteDraft.lines : undefined} clearDraft={() => startQuote(undefined)}/>}
+      {tab === 'quote' && <Quotations key={data.revision.id} id={id} data={data} project={project} current={revision === latest}/>}
       {tab === 'tracking' && <Tracking key={data.revision.id} id={id} data={data} project={project} current={revision === latest}/>}
     </>}
   </Stack>;

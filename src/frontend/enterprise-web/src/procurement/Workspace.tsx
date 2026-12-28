@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Alert, Stack } from '@mui/material';
 import { Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { quotationWorkspace } from './quotationWorkspace';
 import { query, useWorkspace, type Project, type Workspace } from './api';
 import { ChoiceFilters, type WorkspaceScope } from './scope';
 import { PageHeader, Pending } from './shared';
@@ -87,8 +88,9 @@ export default function ProcurementWorkspace() {
     <ChoiceFilters allProjects={availableProjects} scope={scope} set={select} recent={remembered}/>
     <Alert severity="warning">Công trình này không nằm trong phạm vi hiện tại. Chọn công trình khác để tiếp tục.</Alert></Stack>;
 
-  const showScope = !approvalInbox && !accountSignature && !page?.coreAdmin && page?.id !== 'mat-khau';
-  return <Stack gap={2} sx={{ pb: approvalInbox ? 0 : 4, minWidth: 0, ...(approvalInbox && { flex: 1, minHeight: 0 }) }}>
+  const quotation = quotationWorkspace(location.pathname, params);
+  const showScope = !quotation && !approvalInbox && !accountSignature && !page?.coreAdmin && page?.id !== 'mat-khau';
+  return <Stack gap={2} sx={{ pb: approvalInbox || quotation ? 0 : 4, minWidth: 0, ...((approvalInbox || quotation) && { flex: 1, minHeight: 0 }) }}>
     {showScope && <Stack component="section" className="no-print" aria-label="Phạm vi mua hàng" direction={{ xs: 'column', lg: 'row' }} alignItems={{ lg: 'center' }} gap={1}
       sx={{ pl: { lg: 2 }, p: { xs: 1.25, lg: 1.5 }, border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
       <ChoiceFilters allProjects={availableProjects} scope={scope} set={select} recent={remembered}/>

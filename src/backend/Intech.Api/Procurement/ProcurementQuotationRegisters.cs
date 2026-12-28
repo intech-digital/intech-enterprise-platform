@@ -11,10 +11,30 @@ internal static class ProcurementQuotationRegisters
     {
         group.MapGet("/evaluation-revisions/{id:guid}/comparison", Comparison);
         group.MapGet("/evaluation-revisions/{id:guid}/comparison/export", ExportComparison);
+        group.MapGet("/proposals/{proposalId:guid}/revisions/{revisionId:guid}/quotation-reference-prices", ReferencePrices);
         group.MapGet("/reports/price-history", History);
         group.MapGet("/reports/price-history/materials", HistoryMaterials);
         group.MapGet("/reports/price-history/materials/export", ExportHistoryMaterials);
         group.MapGet("/projects/{projectId:guid}/suppliers/{supplierId:guid}/profile", SupplierProfile);
+    }
+
+    private static async Task<IResult> ReferencePrices(Guid proposalId, Guid revisionId, HttpContext http, ProcurementAccess access,
+        ProcurementDbContext db, CancellationToken ct)
+    {
+        var subject = ProcurementAccess.Subject(http.User)!.Value;
+        var proposals = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.ProposalRead, ct));
+        var priced = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.PriceRead, ct));
+        if (!await db.Set<ProposalRevision>().AnyAsync(row => row.Id == revisionId && row.ProposalId == proposalId
+            && proposals.Any(p => p.Id == row.ProposalId), ct)) return Results.NotFound();
+        if (!await priced.AnyAsync(row => row.Id == proposalId, ct)) return Results.Ok(Array.Empty<object>());
+        var history = HistoryRows(db, await Visible(db, http, access, ct), null, null, null, null)
+            .Where(row => row.ProposalRevisionId != revisionId);
+        var lines = await (from line in db.Set<ProposalLine>()
+                           join material in db.Set<Material>() on line.MaterialId equals material.Id
+                           where line.RevisionId == revisionId
+                           select new { line.Id, Lowest = history.Where(row => row.Code == material.Code
+                               && row.Unit == line.UnitSnapshot).Min(row => (decimal?)row.UnitPrice) }).ToArrayAsync(ct);
+        return Results.Ok(lines.Where(row => row.Lowest.HasValue));
     }
 
     private static async Task<IResult> Comparison(Guid id, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)

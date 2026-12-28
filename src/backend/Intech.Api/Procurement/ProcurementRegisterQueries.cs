@@ -11,7 +11,7 @@ internal static class ProcurementRegisterQueries
     {
         group.MapLegacyPaymentEvidence();
         group.MapGet("/proposals/{id:guid}/evaluations", async (Guid id, HttpContext http, ProcurementAccess access,
-            ProcurementDbContext db, int? offset, int? limit, CancellationToken ct) =>
+            ProcurementDbContext db, int? offset, int? limit, Guid? evaluationId, CancellationToken ct) =>
         {
             var actor = ProcurementAccess.Subject(http.User)!.Value;
             var scoped = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
@@ -27,7 +27,7 @@ internal static class ProcurementRegisterQueries
                     .Select(row => row.EvaluationRevisionId!.Value));
             var query = from evaluation in db.Set<Evaluation>()
                         join rev in db.Set<EvaluationRevision>() on evaluation.Id equals rev.EvaluationId
-                        where evaluation.ProposalId == id
+                        where evaluation.ProposalId == id && (!evaluationId.HasValue || evaluation.Id == evaluationId.Value)
                             && (canRead || canDraft && (drafts.Any(row => row.Id == rev.Id) || sharedRevisions.Contains(rev.Id)))
                             && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == evaluation.Id && next.Revision > rev.Revision)
                         select new { evaluation.Id, evaluation.BusinessNumber, evaluation.Version, RevisionId = rev.Id, rev.ProposalRevisionId,

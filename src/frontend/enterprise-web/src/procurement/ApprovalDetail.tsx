@@ -2,6 +2,7 @@ import { Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, Stack, Te
 import { useIsMutating } from '@tanstack/react-query';
 import { useId, useState, type ReactNode } from 'react';
 import { Documents, SignatureEvidence } from './Documents';
+import QuoteSnapshot, { type SnapshotLine, type SnapshotQuote } from './QuoteSnapshot';
 import { EvidenceField, useEvidence } from './forms';
 import { ProposalContactFacts, type ProposalDetail } from './Proposals';
 import { CommandForm, Pending, ProcurementIcon, RecordFacts, Register, Status, date, money, number, procLink } from './shared';
@@ -10,12 +11,10 @@ import { permits, query, useProcurement, type Page, type Project } from './api';
 
 interface EvaluationDetail {
   businessNumber: string | null;
-  revision: { id: string; proposalRevisionId: string; revision: number; recordedAt: string | null };
+  revision: { id: string; proposalRevisionId: string; revision: number; recordedAt: string | null; title?: string | null; note?: string | null };
   proposal: { businessNumber: string | null; engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null; note: string | null } | null;
-  quotes: { id: string; supplierId: string | null; supplierSnapshot: string; selected: boolean; termsSnapshot: string | null;
-    shipping: number | null; shippingTaxRate: number | null; subtotal: number | null; tax: number | null; total: number | null }[];
-  lines: { quoteId: string; proposalLineId: string; description: string; unitSnapshot: string | null; quantity: number | null;
-    unitPrice: number | null; taxRate: number | null; quantityChangeReason: string | null }[];
+  quotes: SnapshotQuote[];
+  lines: SnapshotLine[];
   fees: { id: string; quoteId: string; description: string; unit: string | null; quantity: number; unitPrice: number | null; taxRate: number; sourceRow: number | null }[];
   state: string;
 }
@@ -40,7 +39,7 @@ function ApprovalContent({ task }: { task: ApprovalRecord }) {
   if ((task.workflow === 'proposal' || task.workflow === 'legacy_proposal') && task.proposalId)
     return <ProposalApprovalContent proposalId={task.proposalId} revisionId={task.revisionId}/>;
   if (canonicalWorkflow(task.workflow) === 'evaluation')
-    return <EvaluationApprovalContent revisionId={task.revisionId}/>;
+    return <EvaluationApprovalContent revisionId={task.revisionId} proposalId={task.proposalId}/>;
   if (task.workflow === 'payment')
     return <PaymentApprovalContent revisionId={task.revisionId}/>;
   if (task.workflow === 'catalog' && projectId)
@@ -81,36 +80,25 @@ function ProposalApprovalContent({ proposalId, revisionId }: { proposalId: strin
   </Stack>;
 }
 
-function EvaluationApprovalContent({ revisionId }: { revisionId: string }) {
+function EvaluationApprovalContent({ revisionId, proposalId }: { revisionId: string; proposalId?: string | null }) {
   const detail = useProcurement<EvaluationDetail>('/evaluation-revisions/' + revisionId + '/comparison');
   const data = detail.data;
-  const lineRows = data ? [...new Map(data.lines.map(line => [line.proposalLineId, line])).values()] : [];
-  const priceMap = new Map((data?.lines ?? []).map(line => [line.proposalLineId + ':' + line.quoteId, line]));
+  const proposal = useProcurement<ProposalDetail>(proposalId && data?.revision.proposalRevisionId
+    ? '/proposals/' + proposalId + '/revisions/' + data.revision.proposalRevisionId : null);
   return <Stack gap={1.5}>
     <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
     {data && <>
       <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
         <Typography variant="subtitle2" fontWeight={700}>
-          {data.businessNumber ?? 'Bảng duyệt giá'}{data.proposal?.businessNumber ? ' · ' + data.proposal.businessNumber : ''} · Phiên bản {data.revision.revision}
+          {data.revision.title ?? data.businessNumber ?? 'Bảng duyệt giá'}{data.proposal?.businessNumber ? ' · ' + data.proposal.businessNumber : ''} · Phiên bản {data.revision.revision}
         </Typography>
         <Status value={data.state}/>
       </Stack>
       {data.proposal && <ProposalContactFacts engineerName={data.proposal.engineerName} engineerPhone={data.proposal.engineerPhone}
         deliveryAddress={data.proposal.deliveryAddress}/>}
-      <Register sticky title="So sánh nhà cung cấp" rows={data.quotes} rowKey={row => row.id}
-        headings={['Nhà cung cấp', 'Lựa chọn', 'Vận chuyển', 'Trước thuế', 'VAT', 'Sau thuế', 'Điều khoản']}
-        render={row => [row.supplierSnapshot, row.selected ? <Chip key="sel" size="small" color="success" label="Được chọn"/> : '—',
-          money(row.shipping), money(row.subtotal), money(row.tax), money(row.total), row.termsSnapshot]}/>
-      {lineRows.length > 0 && <Register sticky title="Đơn giá từng dòng vật tư" rows={lineRows} rowKey={row => row.proposalLineId}
-        headings={['Vật tư', 'ĐVT', ...data.quotes.map(quote => quote.supplierSnapshot + (quote.selected ? ' · Chọn' : ''))]}
-        render={row => [row.description, row.unitSnapshot, ...data.quotes.map(quote => {
-          const cell = priceMap.get(row.proposalLineId + ':' + quote.id);
-          return cell ? <Box sx={{ minWidth: 112 }}>
-            <Typography variant="body2" fontWeight={700}>{money(cell.unitPrice)}</Typography>
-            <Typography variant="caption">{number(cell.quantity)} · VAT {number(cell.taxRate)}%</Typography>
-            {cell.quantityChangeReason && <Typography variant="caption" display="block">{cell.quantityChangeReason}</Typography>}
-          </Box> : '—';
-        })]}/>}
+      {data.revision.note && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{data.revision.note}</Typography>}
+      <QuoteSnapshot quotes={data.quotes} lines={data.lines} proposalId={proposalId} revisionId={data.revision.proposalRevisionId}
+        proposal={proposal.data}/>
       {data.fees.length > 0 && <Register title="Chi phí đi kèm" rows={data.fees} rowKey={row => row.id}
         headings={['Nội dung', 'NCC', 'SL', 'Đơn giá', 'VAT %']}
         render={row => [row.description, data.quotes.find(quote => quote.id === row.quoteId)?.supplierSnapshot,

@@ -139,6 +139,24 @@ export const legacyQuotationPath = historyPath + '/legacy-quotations';
 const historyPageSize = 100;
 const legacyViews: Partial<Record<InboxTab, string>> = { submitted: 'submitted', active: 'open', approved: 'closed', returned: 'rejected', scope: 'all' };
 
+export function useApprovalCounts(enabled: boolean) {
+  const session = useSession();
+  type Counts = Partial<Record<InboxTab, number>>;
+  return useQuery({
+    queryKey: ['procurement', session.data?.user.id, historyPath, 'counts'],
+    enabled: enabled && Boolean(session.data && !session.data.user.mustChangePassword),
+    retry: false,
+    queryFn: async ({ signal }): Promise<Counts> => {
+      const [current, legacy] = await Promise.all([
+        readProcurement<Counts>(historyPath + query({ view: 'scope', counts: true }), signal),
+        readProcurement<Counts>(legacyQuotationPath + query({ view: 'all', inbox: true, counts: true }), signal),
+      ]);
+      for (const key of Object.keys(legacy) as InboxTab[]) current[key] = (current[key] ?? 0) + (legacy[key] ?? 0);
+      return current;
+    },
+  });
+}
+
 export function useApprovalHistory(view: InboxTab, enabled: boolean) {
   const session = useSession();
   return useQuery({

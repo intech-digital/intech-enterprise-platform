@@ -199,6 +199,22 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var approvedControl = (await write.GetFromJsonAsync<JsonElement>(controlPath)).GetProperty("control").EnumerateArray()
             .Single(row => row.GetProperty("id").GetGuid() == unquoted.Id);
         Assert.Equal(85m, approvedControl.GetProperty("unitPrice").GetDecimal());
+        var nativeCounts = await write.GetFromJsonAsync<JsonElement>(
+            $"/api/procurement/reports/signing-timeline?view=scope&counts=true&projectId={project.Id}");
+        var approvedCount = await write.GetFromJsonAsync<JsonElement>(
+            $"/api/procurement/reports/signing-timeline?view=approved&countOnly=true&projectId={project.Id}");
+        Assert.True(nativeCounts.GetProperty("approved").GetInt32() > 0);
+        Assert.Equal(approvedCount.GetProperty("count").GetInt32(), nativeCounts.GetProperty("approved").GetInt32());
+        var legacyCounts = await write.GetFromJsonAsync<JsonElement>(
+            $"/api/procurement/reports/signing-timeline/legacy-quotations?view=all&inbox=true&counts=true&projectId={project.Id}");
+        Assert.Equal(2, legacyCounts.GetProperty("active").GetInt32());
+        Assert.Equal(0, legacyCounts.GetProperty("approved").GetInt32());
+        var prices = await write.GetFromJsonAsync<JsonElement>(
+            $"/api/procurement/proposals/{blocked.Proposal}/revisions/{blocked.ProposalRevision}/quotation-reference-prices");
+        Assert.Equal(85m, Assert.Single(prices.EnumerateArray()).GetProperty("lowest").GetDecimal());
+        var restrictedPrices = await draftWriter.GetFromJsonAsync<JsonElement>(
+            $"/api/procurement/proposals/{blocked.Proposal}/revisions/{blocked.ProposalRevision}/quotation-reference-prices");
+        Assert.Empty(restrictedPrices.EnumerateArray());
         var original = $"/api/procurement/evaluation-revisions/{eligible.EvaluationRevision}/comparison";
         Assert.True((await write.GetFromJsonAsync<JsonElement>(original)).GetProperty("mayContinue").GetBoolean());
         var history = await write.GetFromJsonAsync<JsonElement>(
