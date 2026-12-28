@@ -40,12 +40,12 @@ internal sealed class ProcurementCommandContext(
         AuditCompany ??= await Db.Set<Project>().Where(row => row.Id == id).Select(row => (Guid?)row.CompanyId).SingleOrDefaultAsync(Ct);
     }
 
-    public async Task<Proposal> ProposalPermission(Guid id, ProcurementAction action)
+    public async Task<Proposal> ProposalPermission(Guid id, ProcurementAction action, bool allowLegacy = false)
     {
         var scopes = await Access.Scope(Actor, action, Ct);
         var proposal = await Access.Proposals(UserId, scopes).AsTracking().SingleOrDefaultAsync(x => x.Id == id, Ct)
             ?? throw new ProcurementCommandFault(404, "resource_not_found");
-        if (await Db.Set<ProposalRevision>().AnyAsync(row => row.ProposalId == id && row.LegacyState != null, Ct))
+        if (!allowLegacy && await Db.Set<ProposalRevision>().AnyAsync(row => row.ProposalId == id && row.LegacyState != null, Ct))
             throw new ProcurementCommandFault(409, "legacy_history_read_only");
         AuditCompany ??= await Db.Set<Project>().Where(row => row.Id == proposal.ProjectId).Select(row => (Guid?)row.CompanyId).SingleOrDefaultAsync(Ct);
         return proposal;

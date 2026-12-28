@@ -27,7 +27,7 @@ internal static partial class ProcurementProposalCommands
                 var prior = await Latest(c, id, input.RevisionId);
                 Require(!await c.Db.Set<Proposal>().AnyAsync(row => row.ReplacesProposalId == id, c.Ct), "proposal_superseded", 409);
                 var state = await ProcurementRounds.Current(c, prior.Id, Workflow);
-                Require(state.State is "draft" or "rejected", "proposal_cannot_be_revised", 409);
+                Require(state.State is "draft" or "rejected" or "closed", "proposal_cannot_be_revised", 409);
                 var version = c.Advance(proposal, input.ExpectedVersion);
                 var revision = await WriteRevision(c, proposal, prior, input.Draft, requireContact: true);
                 return new(id, revision.Id, version, "draft");
@@ -36,6 +36,14 @@ internal static partial class ProcurementProposalCommands
         group.MapPost("/proposals/{id:guid}/submit", (Guid id, SubmitInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "proposal.submit", id, input, c => c.ProposalPermission(id, ProcurementAction.ProposalWrite),
                 c => Submit(c, id, input)));
+        group.MapPost("/proposals/{id:guid}/withdraw", (Guid id, WithdrawInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "proposal.withdraw", id, input, c => c.ProposalPermission(id, ProcurementAction.ProposalWrite), async c =>
+            {
+                Active(await c.ProposalPermission(id, ProcurementAction.ProposalWrite));
+                await Latest(c, id, input.RevisionId);
+                Require(!await c.Db.Set<Proposal>().AnyAsync(row => row.ReplacesProposalId == id, c.Ct), "proposal_superseded", 409);
+                return await ProcurementRounds.Withdraw(c, input.RevisionId, Workflow, input);
+            }));
 
         group.MapPost("/proposals/{id:guid}/rounds/{roundId:guid}/steps/{stepId:guid}/decision",
             (Guid id, Guid roundId, Guid stepId, ProposalDecisionInput input, HttpContext http, ProcurementCommands commands) =>
@@ -131,7 +139,7 @@ internal static partial class ProcurementProposalCommands
         var proposal = await c.ProposalPermission(id, ProcurementAction.ProposalWrite);
         Active(proposal);
         var latest = await Latest(c, id, input.RevisionId);
-        Require((await ProcurementRounds.Current(c, latest.Id, Workflow)).State == "draft", "proposal_not_draft", 409);
+        Require((await ProcurementRounds.Current(c, latest.Id, Workflow)).State is "draft" or "closed", "proposal_not_draft", 409);
         var roles = ProcurementApprovalAccess.ProposalSteps;
         await ProcurementRounds.RequireSigners(c, proposal.ProjectId, input.Signers, roles.Select(step => step.Action).ToArray(), true);
         await ProcurementRounds.VerifySignature(c, proposal.ProjectId, input.SignatureId);

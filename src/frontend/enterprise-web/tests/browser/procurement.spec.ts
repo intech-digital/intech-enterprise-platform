@@ -234,7 +234,7 @@ test('desktop approval inbox refreshes counters and offers the next task after r
   test.skip(info.project.name !== 'desktop');
   await login(page, fixture.inboxReviewer);
   await page.goto('/procurement/approvals?round=' + fixture.rejectRound);
-  await expect(page.getByRole('tab', { name: 'Cần tôi ký 2' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Chờ tôi duyệt 2' })).toBeVisible();
   await page.getByRole('button', { name: 'Từ chối', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Từ chối hồ sơ' });
   const confirm = dialog.getByRole('button', { name: 'Xác nhận gửi từ chối' });
@@ -244,7 +244,7 @@ test('desktop approval inbox refreshes counters and offers the next task after r
   const reason = 'Cần bổ sung chứng từ bàn giao';
   await dialog.getByLabel('Lý do từ chối').fill(reason);
   await clickWrite(page, 'Xác nhận gửi từ chối', /\/decision$/);
-  await expect(page.getByRole('tab', { name: 'Cần tôi ký 1' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Chờ tôi duyệt 1' })).toBeVisible();
   await expect(page.getByLabel('1 hồ sơ đến lượt ký')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Chi tiết hồ sơ', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Hồ sơ tiếp theo' }).click();
@@ -547,8 +547,14 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await page.getByLabel('Ngân hàng', { exact: true }).fill('Ngân hàng mẫu');
   await clickWrite(page, 'Thêm nhà cung cấp', '/suppliers');
 
-  await page.goto(proposal + scope + '&tab=quote');
-  await page.getByRole('button', { name: 'Lập bảng giá' }).click();
+  await page.goto(proposal + scope + '&view=control&tab=overview');
+  await page.getByRole('button', { name: 'Tích tất cả đang lọc' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Chọn Vật tư kiểm thử' })).toBeChecked();
+  await page.getByRole('button', { name: 'Bỏ chọn', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Chọn Vật tư kiểm thử' })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: 'Chọn Vật tư kiểm thử' }).check();
+  await page.getByRole('button', { name: 'Tạo bảng so sánh NCC từ dòng đã chọn' }).click();
+  await expect(page.getByRole('dialog', { name: 'Lập bảng giá' })).toBeVisible();
   await pick(page, 'Nhà cung cấp 1', 'NCC Kiểm thử');
   await page.getByLabel('Điều kiện giao hàng').fill('Năm ngày');
   await page.getByLabel('Điều kiện thanh toán').fill('Sau giao nhận');
@@ -562,8 +568,14 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   expect((await quoteExport).suggestedFilename()).toBe('Bang so sanh gia.xlsx');
   await pick(page, 'Người duyệt báo giá', 'Synthetic Procurement');
   await clickWrite(page, 'Trình ký giá', /\/evaluations\/.*\/submit$/);
+  await page.getByRole('link', { name: 'Mở hồ sơ ký duyệt' }).click();
+  await expect(page.getByRole('heading', { name: 'Ký duyệt', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ký duyệt', exact: true })).toHaveCount(0);
   await sign(review, 'Bảng duyệt giá', true);
 
+  await page.goto(proposal + scope + '&view=control&tab=overview');
+  await expect(page.getByRole('table', { name: 'Tiến độ mua hàng theo dòng' })).toContainText('NCC Kiểm thử');
+  await expect(page.getByRole('table', { name: 'Tiến độ mua hàng theo dòng' })).toContainText('1.003,25');
   await page.goto(proposal + scope + '&tab=tracking');
   await pick(page, 'Dòng vật tư theo dõi', 'Vật tư kiểm thử');
   const today = new Date(Date.now() - 86400000).toISOString().slice(0, 10);

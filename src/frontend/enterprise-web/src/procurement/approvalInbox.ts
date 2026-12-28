@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSession } from '../session';
 import { query, readProcurement, type Page, type Project } from './api';
 
-export type InboxTab = 'pending' | 'submitted' | 'processed';
+export type InboxTab = 'pending' | 'submitted' | 'active' | 'approved' | 'returned' | 'scope' | 'processed';
 export type ViewMode = 'record' | 'project';
 export type SortField = 'waiting' | 'submitted' | 'amount' | 'project' | 'company' | 'workflow' | 'author';
 
@@ -65,7 +65,7 @@ export const normPaths: Record<string, string> = {
 const vietnamDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short' });
 const collator = new Intl.Collator('vi', { numeric: true });
 const hour = 3_600_000;
-export const canonicalWorkflow = (workflow: string) => workflow === 'legacy_proposal' ? 'proposal' : workflow;
+export const canonicalWorkflow = (workflow: string) => workflow === 'legacy_proposal' ? 'proposal' : workflow === 'legacy_evaluation' ? 'evaluation' : workflow;
 export const workflowLabel = (workflow: string) => names[canonicalWorkflow(workflow)] ?? workflow;
 export const approvalTitle = (row: ApprovalRecord) => row.title ?? workflowLabel(row.workflow);
 export const projectLabel = (project: Project) => [project.code, project.name].filter(Boolean).join(' · ');
@@ -135,7 +135,9 @@ export function filterAndSort(rows: ApprovalRecord[], projects: Map<string, Proj
 }
 
 const historyPath = '/reports/signing-timeline';
+export const legacyQuotationPath = historyPath + '/legacy-quotations';
 const historyPageSize = 100;
+const legacyViews: Partial<Record<InboxTab, string>> = { submitted: 'submitted', active: 'open', approved: 'closed', returned: 'rejected', scope: 'all' };
 
 export function useApprovalHistory(view: InboxTab, enabled: boolean) {
   const session = useSession();
@@ -145,14 +147,19 @@ export function useApprovalHistory(view: InboxTab, enabled: boolean) {
     retry: false,
     queryFn: async ({ signal }): Promise<Page<ApprovalRecord>> => {
       const items = new Map<string, ApprovalRecord>();
-      const first = await readProcurement<Page<ApprovalRecord>>(historyPath + query({ view, inbox: true }), signal);
-      for (const item of first.items) items.set(item.roundId, item);
-      for (let offset = historyPageSize; offset < first.count; offset += historyPageSize) {
-        const page = await readProcurement<Page<ApprovalRecord>>(historyPath + query({ view, inbox: true, offset }), signal);
-        for (const item of page.items) items.set(item.roundId, item);
-        if (page.items.length < historyPageSize) break;
+      async function read(path: string, view: string) {
+        const first = await readProcurement<Page<ApprovalRecord>>(path + query({ view, inbox: true }), signal);
+        for (const item of first.items) items.set(item.roundId, item);
+        for (let offset = historyPageSize; offset < first.count; offset += historyPageSize) {
+          const page = await readProcurement<Page<ApprovalRecord>>(path + query({ view, inbox: true, offset }), signal);
+          for (const item of page.items) items.set(item.roundId, item);
+          if (page.items.length < historyPageSize) break;
+        }
+        return first.count;
       }
-      return { count: first.count, items: [...items.values()] };
+      const legacyView = legacyViews[view];
+      const counts = await Promise.all([read(historyPath, view), ...(legacyView ? [read(legacyQuotationPath, legacyView)] : [])]);
+      return { count: counts.reduce((sum, count) => sum + count, 0), items: [...items.values()] };
     },
   });
 }

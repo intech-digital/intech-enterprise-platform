@@ -5,7 +5,7 @@ import { Documents, SignatureEvidence } from './Documents';
 import { EvidenceField, useEvidence } from './forms';
 import { ProposalContactFacts, type ProposalDetail } from './Proposals';
 import { CommandForm, Pending, ProcurementIcon, RecordFacts, Register, Status, date, money, number, procLink } from './shared';
-import { approvalTitle, normPaths, projectLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep, type InboxTab, type Task } from './approvalInbox';
+import { approvalTitle, canonicalWorkflow, legacyQuotationPath, normPaths, projectLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep, type InboxTab, type Task } from './approvalInbox';
 import { permits, query, useProcurement, type Page, type Project } from './api';
 
 interface EvaluationDetail {
@@ -39,7 +39,7 @@ function ApprovalContent({ task }: { task: ApprovalRecord }) {
   const projectId = task.projectIds[0];
   if ((task.workflow === 'proposal' || task.workflow === 'legacy_proposal') && task.proposalId)
     return <ProposalApprovalContent proposalId={task.proposalId} revisionId={task.revisionId}/>;
-  if (task.workflow === 'evaluation')
+  if (canonicalWorkflow(task.workflow) === 'evaluation')
     return <EvaluationApprovalContent revisionId={task.revisionId}/>;
   if (task.workflow === 'payment')
     return <PaymentApprovalContent revisionId={task.revisionId}/>;
@@ -189,9 +189,11 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
 }
 
 export function SourceLink({ task, project }: { task: ApprovalRecord; project?: string }) {
+  const quotation = canonicalWorkflow(task.workflow) === 'evaluation';
   if (task.proposalId) return procLink('/procurement/proposals/' + task.proposalId + query({
-    project, tab: task.workflow === 'evaluation' ? 'quote' : 'overview',
-    revision: task.workflow === 'evaluation' ? undefined : task.revisionId,
+    project, tab: quotation ? 'quote' : 'overview',
+    revision: quotation ? undefined : task.revisionId,
+    evaluation: quotation ? task.evaluationId : undefined, evaluationRevision: quotation ? task.revisionId : undefined,
   }), 'Mở hồ sơ gốc');
   if (task.workflow === 'payment') return procLink('/procurement/payments' + query({ project, request: task.revisionId }), 'Mở hồ sơ gốc');
   if (task.workflow === 'catalog' || normPaths[task.workflow])
@@ -201,7 +203,7 @@ export function SourceLink({ task, project }: { task: ApprovalRecord; project?: 
 
 function ApprovalAttachments({ task, projects }: { task: ApprovalRecord; projects: Project[] }) {
   const project = projects[0];
-  const kind = task.workflow === 'evaluation' ? 'quotation' : task.workflow === 'payment' ? 'payment'
+  const kind = canonicalWorkflow(task.workflow) === 'evaluation' ? 'quotation' : task.workflow === 'payment' ? 'payment'
     : task.workflow === 'proposal' || task.workflow === 'legacy_proposal' ? 'proposal' : null;
   if (!kind) return <Typography variant="body2" color="text.secondary">Loại hồ sơ này chưa có mục chứng từ riêng.</Typography>;
   if (!project || !permits(project, 'attachment.read') || kind === 'payment' && projects.some(row => !permits(row, 'attachment.read', true)))
@@ -304,7 +306,8 @@ export default function ApprovalDetail({ task, tab, projects, now, close, onSign
   const isPendingTab = tab === 'pending';
   const current = useProcurement<Task>(isPendingTab ? '/approvals/' + task.roundId + '/my-step' : null);
   const history = useProcurement<Page<{ steps: ApprovalStep[]; closedAt: string | null; signatureProjectId: string | null }>>(
-    isPendingTab ? null : '/reports/signing-timeline' + query({ view: tab, roundId: task.roundId }));
+    isPendingTab ? null : task.workflow === 'legacy_evaluation' ? legacyQuotationPath + query({ view: 'all', inbox: true, revisionId: task.revisionId })
+      : '/reports/signing-timeline' + query({ view: tab, roundId: task.roundId }));
   const detail = isPendingTab ? current : history;
   const match = history.data?.items[0];
   const steps = isPendingTab ? current.data?.timeline : match?.steps;
@@ -345,7 +348,7 @@ export default function ApprovalDetail({ task, tab, projects, now, close, onSign
       </DetailSection>
       {steps && <DetailSection title="Lịch sử xử lý"><ApprovalHistory task={task} steps={steps} signatureProject={signatureProject ?? undefined}/></DetailSection>}
     </Stack>
-    {isPendingTab && <Stack component="footer" className="no-print" direction="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}
+    {signable && path && <Stack component="footer" className="no-print" direction="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}
       sx={{ position: 'sticky', bottom: 0, zIndex: 2, px: { xs: 1.5, sm: 2 }, py: 1, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
       {role && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{role}</Typography>}
       <Stack direction="row" gap={1} sx={{ ml: 'auto' }}>

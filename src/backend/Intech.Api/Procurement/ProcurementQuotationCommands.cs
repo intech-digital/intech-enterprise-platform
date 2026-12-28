@@ -1,4 +1,5 @@
 using Intech.Procurement.Domain;
+using System.Text.Json;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static Intech.Api.Procurement.ProcurementCommandContext;
@@ -83,21 +84,29 @@ internal static class ProcurementQuotationCommands
         group.MapGet("/suppliers", Suppliers);
         group.MapPost("/proposals/{id:guid}/evaluations", (Guid id, QuoteInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "evaluation.create", id, input, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite),
-                c => SaveQuote(c, id, input, null, null)));
+                c => SaveQuote(c, id, input, null, null, preventDuplicate: true)));
         group.MapPut("/proposals/{id:guid}/evaluations/{evaluationId:guid}", (Guid id, Guid evaluationId, QuoteRevisionInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "evaluation.revise", evaluationId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite),
+            commands.Run(http, "evaluation.revise", evaluationId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy: true),
                 c => SaveQuote(c, id, input.Quote, evaluationId, input)));
         group.MapPost("/proposals/{id:guid}/evaluations/{evaluationId:guid}/submit", (Guid id, Guid evaluationId, QuoteSubmitInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "evaluation.submit", evaluationId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite),
+            commands.Run(http, "evaluation.submit", evaluationId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy: true),
                 c => Submit(c, id, evaluationId, input)));
+        group.MapPost("/proposals/{id:guid}/evaluations/{evaluationId:guid}/withdraw", (Guid id, Guid evaluationId, WithdrawInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "evaluation.withdraw", evaluationId, new { id, input },
+                c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy: true), async c =>
+                {
+                    var revision = await LatestEvaluation(c, id, evaluationId, input.RevisionId);
+                    await RequireLiveEvaluation(c, id, revision);
+                    return await ProcurementRounds.Withdraw(c, revision.Id, ProcurementRounds.Evaluation, input);
+                }));
         group.MapPost("/proposals/{id:guid}/evaluations/{evaluationId:guid}/rounds/{roundId:guid}/steps/{stepId:guid}/decision",
             (Guid id, Guid evaluationId, Guid roundId, Guid stepId, QuoteDecisionInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "evaluation.decide", roundId, new { id, evaluationId, stepId, input }, c => c.ProposalPermission(id, ProcurementAction.EvaluationApprove), async c =>
+            commands.Run(http, "evaluation.decide", roundId, new { id, evaluationId, stepId, input }, c => c.ProposalPermission(id, ProcurementAction.EvaluationApprove, allowLegacy: true), async c =>
             {
-                var proposal = await c.ProposalPermission(id, ProcurementAction.EvaluationApprove);
+                var proposal = await c.ProposalPermission(id, ProcurementAction.EvaluationApprove, allowLegacy: true);
                 ProcurementProposalCommands.Active(proposal);
                 var revision = await LatestEvaluation(c, id, evaluationId, input.RevisionId);
-                await ProcurementProposalCommands.Latest(c, id, revision.ProposalRevisionId);
+                await RequireLiveEvaluation(c, id, revision);
                 var current = await ProcurementRounds.Current(c, revision.Id, ProcurementRounds.Evaluation);
                 Require(current.State == "pending" && current.Round?.Id == roundId, "invalid_evaluation_round", 409);
                 var decision = input.Decision ?? throw new ProcurementCommandFault(400, "decision_required");
@@ -205,14 +214,14 @@ internal static class ProcurementQuotationCommands
 
     private static async Task<CommandOutcome> Submit(ProcurementCommandContext c, Guid proposalId, Guid evaluationId, QuoteSubmitInput input)
     {
-        var proposal = await c.ProposalPermission(proposalId, ProcurementAction.EvaluationWrite);
+        var proposal = await c.ProposalPermission(proposalId, ProcurementAction.EvaluationWrite, allowLegacy: true);
         ProcurementProposalCommands.Active(proposal);
         var revision = await LatestEvaluation(c, proposalId, evaluationId, input.RevisionId);
         var root = await c.Db.Set<Evaluation>().SingleAsync(row => row.Id == evaluationId, c.Ct);
         var version = c.Advance(root, input.ExpectedVersion);
-        await RequireApprovedProposal(c, proposalId, revision.ProposalRevisionId);
+        await RequireLiveEvaluation(c, proposalId, revision);
         var state = await ProcurementRounds.Current(c, revision.Id, ProcurementRounds.Evaluation);
-        Require(state.State is "draft" or "rejected" or "pending", "evaluation_already_approved", 409);
+        Require(state.State is "draft" or "rejected" or "closed", "evaluation_not_ready_for_submission", 409);
         Require(input.Signers is { Length: > 0 and <= 3 }, "invalid_signers");
         await ProcurementRounds.RequireSigners(c, proposal.ProjectId, input.Signers,
             Enumerable.Repeat(ProcurementAction.EvaluationApprove, input.Signers!.Length).ToArray(), true);
@@ -234,13 +243,14 @@ internal static class ProcurementQuotationCommands
         return new(round.Id, revision.Id, version, "pending");
     }
 
-    private static async Task<CommandOutcome> SaveQuote(ProcurementCommandContext c, Guid id, QuoteInput input, Guid? evaluationId, QuoteRevisionInput? edit)
+    private static async Task<CommandOutcome> SaveQuote(ProcurementCommandContext c, Guid id, QuoteInput input, Guid? evaluationId,
+        QuoteRevisionInput? edit, bool preventDuplicate = false)
     {
         Require(input is not null && input.Options is { Length: > 0 and <= 3 } && input.Options.All(row => row is not null)
             && input.Options.Select(row => row.SupplierId).Distinct().Count() == input.Options.Length, "invalid_supplier_options");
-        var proposal = await c.ProposalPermission(id, ProcurementAction.EvaluationWrite);
+        var proposal = await c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy: edit is not null);
         ProcurementProposalCommands.Active(proposal);
-        await RequireApprovedProposal(c, id, input!.ProposalRevisionId);
+        var legacy = await RequireApprovedProposal(c, id, input!.ProposalRevisionId, allowLegacy: edit is not null);
         var existing = await c.Db.Set<ProposalLine>().Where(row => row.RevisionId == input.ProposalRevisionId)
             .ToDictionaryAsync(row => row.Id, c.Ct);
         var supplierIds = input.Options.Select(row => row.SupplierId).ToArray();
@@ -257,11 +267,34 @@ internal static class ProcurementQuotationCommands
         var root = new Evaluation { Id = Guid.NewGuid(), ProposalId = id };
         var number = 1;
         var version = 0L;
+        var inputLines = input.Options.SelectMany(row => row.Lines ?? []).Where(row => row != null)
+            .Select(row => row.ProposalLineId).Distinct().ToArray();
+        if (preventDuplicate)
+        {
+            var current = ProcurementControl.LatestEvaluations(c.Db, input.ProposalRevisionId);
+            Require(!await (from row in c.Db.Set<QuoteLine>()
+                            join quote in c.Db.Set<SupplierQuote>() on row.QuoteId equals quote.Id
+                            where inputLines.Contains(row.ProposalLineId) && current.Any(revision => revision.Id == quote.EvaluationRevisionId)
+                            select row.ProposalLineId).AnyAsync(c.Ct), "quote_lines_already_compared", 409);
+            Require(!await c.Db.Set<PurchaseTracking>().AnyAsync(row => inputLines.Contains(row.ProposalLineId)
+                && (row.LegacyCancelled || row.OrderedOn != null || row.DeliveredOn != null), c.Ct)
+                && !await c.Db.Set<ReceiptLine>().AnyAsync(row => inputLines.Contains(row.ProposalLineId), c.Ct), "line_tracking_closed", 409);
+        }
         if (edit is not null && evaluationId.HasValue)
         {
             var prior = await LatestEvaluation(c, id, evaluationId.Value, edit.PreviousRevisionId);
+            Require(prior.ProposalRevisionId == input.ProposalRevisionId, "invalid_quote_line");
             var status = await ProcurementRounds.Current(c, prior.Id, ProcurementRounds.Evaluation);
-            Require(status.State is "draft" or "rejected", "evaluation_effective_revision_requires_review", 409);
+            Require(status.State is "draft" or "rejected" or "closed", "evaluation_effective_revision_requires_review", 409);
+            if (legacy)
+            {
+                if (await c.Db.Set<LegacyEvaluationEvidence>().AnyAsync(row => row.EvaluationRevisionId == prior.Id, c.Ct))
+                    Require(await CanContinueLegacy(c.Db, prior, c.UserId, c.Ct), "legacy_quotation_reconciliation_required", 409);
+                else
+                    await RequireLiveEvaluation(c, id, prior);
+                var previousLines = await QuoteLines(c.Db, prior.Id).ToArrayAsync(c.Ct);
+                Require(inputLines.Order().SequenceEqual(previousLines.Order()), "legacy_quotation_line_set_required", 409);
+            }
             root = await c.Db.Set<Evaluation>().SingleAsync(row => row.Id == evaluationId.Value, c.Ct);
             version = c.Advance(root, edit.ExpectedVersion);
             number = prior.Revision + 1;
@@ -333,12 +366,68 @@ internal static class ProcurementQuotationCommands
         return value;
     }
 
-    internal static async Task RequireApprovedProposal(ProcurementCommandContext c, Guid proposalId, Guid revisionId)
+    internal static async Task<bool> RequireApprovedProposal(ProcurementCommandContext c, Guid proposalId, Guid revisionId, bool allowLegacy = false)
     {
-        await ProcurementProposalCommands.Latest(c, proposalId, revisionId);
+        var revision = await ProcurementProposalCommands.Latest(c, proposalId, revisionId);
+        Require(await c.Db.Set<Proposal>().AnyAsync(row => row.Id == proposalId && row.ArchivedAt == null && row.RevokedAt == null
+            && !c.Db.Set<Proposal>().Any(next => next.ReplacesProposalId == row.Id), c.Ct), "proposal_inactive", 409);
+        if (revision.LegacyState is not null)
+        {
+            Require(allowLegacy && revision.LegacyState == "approved", "legacy_history_read_only", 409);
+            return true;
+        }
         Require((await ProcurementRounds.Current(c, revisionId, ProcurementApprovalAccess.ProposalWorkflow)).State == "approved",
             "proposal_not_approved", 409);
+        return false;
     }
+
+    private static async Task RequireLiveEvaluation(ProcurementCommandContext c, Guid proposalId, EvaluationRevision revision)
+    {
+        var legacy = await RequireApprovedProposal(c, proposalId, revision.ProposalRevisionId, allowLegacy: true);
+        if (legacy)
+            Require(revision.RecordedBy.HasValue && await (from source in c.Db.Set<EvaluationRevision>()
+                        join evidence in c.Db.Set<LegacyEvaluationEvidence>() on source.Id equals evidence.EvaluationRevisionId
+                        where source.EvaluationId == revision.EvaluationId && source.Revision < revision.Revision
+                            && source.ProposalRevisionId == revision.ProposalRevisionId
+                            && (evidence.State == "pending" || evidence.State == "rejected")
+                        select source.Id).AnyAsync(c.Ct), "legacy_quotation_reconciliation_required", 409);
+    }
+
+    internal static async Task<bool> CanContinueLegacy(ProcurementDbContext db, EvaluationRevision revision, Guid actor, CancellationToken ct)
+    {
+        if (!await db.Set<ProposalRevision>().AnyAsync(row => row.Id == revision.ProposalRevisionId
+            && row.LegacyState == "approved", ct)) return false;
+        var evidence = await db.Set<LegacyEvaluationEvidence>().SingleOrDefaultAsync(row => row.EvaluationRevisionId == revision.Id
+            && row.SubmittedById == actor && row.SubmittedAt != null && row.SelectedQuoteId != null && row.ApprovedAt == null
+            && (row.State == "pending" || row.State == "rejected"), ct);
+        if (evidence is null) return false;
+        using var document = JsonDocument.Parse(evidence.Steps);
+        if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() == 0) return false;
+        if (evidence.State == "pending" && !document.RootElement.EnumerateArray().All(step => step.ValueKind == JsonValueKind.Object
+            && step.TryGetProperty("outcome", out var outcome) && outcome.ValueKind == JsonValueKind.Null)) return false;
+        var chosen = await db.Set<SupplierQuote>().AnyAsync(row => row.Id == evidence.SelectedQuoteId
+            && row.EvaluationRevisionId == revision.Id && row.Selected && row.SupplierId != null && row.Total.HasValue, ct);
+        if (!chosen) return false;
+        var lines = QuoteLines(db, revision.Id);
+        return await lines.AnyAsync(ct) && !await db.Set<ProposalLine>().AnyAsync(row => lines.Contains(row.Id)
+            && (row.RevisionId != revision.ProposalRevisionId || row.MaterialId == null || row.RequestedQuantity == null
+                || db.Set<PurchaseTracking>().Any(track => track.ProposalLineId == row.Id)
+                || db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == row.Id)), ct)
+            && !await (from line in db.Set<QuoteLine>()
+                       join quote in db.Set<SupplierQuote>() on line.QuoteId equals quote.Id
+                       join sibling in LatestForLegacy(db, revision) on quote.EvaluationRevisionId equals sibling.Id
+                       where lines.Contains(line.ProposalLineId)
+                       select line.ProposalLineId).AnyAsync(ct);
+    }
+
+    private static IQueryable<EvaluationRevision> LatestForLegacy(ProcurementDbContext db, EvaluationRevision revision) =>
+        ProcurementControl.LatestEvaluations(db, revision.ProposalRevisionId).Where(row => row.EvaluationId != revision.EvaluationId);
+
+    private static IQueryable<Guid> QuoteLines(ProcurementDbContext db, Guid revision) =>
+        (from line in db.Set<QuoteLine>()
+         join quote in db.Set<SupplierQuote>() on line.QuoteId equals quote.Id
+         where quote.EvaluationRevisionId == revision
+         select line.ProposalLineId).Distinct();
 
     private sealed record SupplierInput(string Name, string? FullName, string? TaxCode, string? Address, string? BankAccount, string? Bank);
     private sealed record SupplierUpdateInput(long ExpectedVersion, SupplierInput Profile);

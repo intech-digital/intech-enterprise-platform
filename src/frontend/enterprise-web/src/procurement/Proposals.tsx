@@ -8,6 +8,7 @@ import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHe
 import { useProcurementContext } from './Workspace';
 import { ProjectPickerDialog } from './scope';
 import { Quotations, Tracking } from './Fulfillment';
+import ProposalControl from './ProposalControl';
 import { Documents, SignatureEvidence } from './Documents';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
 
@@ -15,12 +16,16 @@ export interface Proposal { id: string; projectId: string; businessNumber: strin
   engineerName?: string | null; engineerPhone?: string | null; deliveryAddress?: string | null; requestedByName?: string | null }
 export interface ProposalLine { id: string; materialId: string; code: string | null; description: string; requestedQuantity: number; unitSnapshot: string; normQuantity: number | null;
   priorQuantity: number | null; requiredOn: string | null; varianceReason: string | null; trackingVersion: number | null;
-  orderedOn: string | null; promisedOn: string | null; committedOn: string | null; deliveredOn: string | null; received: boolean; cancelled: boolean;
+  requestedOn?: string | null; orderedOn: string | null; promisedOn: string | null; committedOn: string | null; deliveredOn: string | null; received: boolean; cancelled: boolean;
   quoteStamped: boolean | null; invoiceReceived: boolean | null; handover: boolean | null }
 export interface ProposalDetail {
   revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
     engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null };
   lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[]; mayRevise?: boolean; mayAssign?: boolean;
+  buyerAssignments?: Choice[]; mayEvaluate?: boolean; mayReadEvaluation?: boolean; mayTrack?: boolean; mayDeliver?: boolean;
+  mayUpdateDocuments?: boolean; mayReadDocuments?: boolean; mayLifecycle?: boolean; mayWithdraw?: boolean; businessDate?: string; hasNorm?: boolean;
+  control?: { id: string; mayQuote: boolean; mayTrack: boolean; hasSelection: boolean; evaluationRevisionId: string | null;
+    supplier: string | null; normPrice: number | null; unitPrice: number | null; quantity: number | null }[];
   rounds: { id: string; submittedAt: string; closedAt: string | null; version: number;
     steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[];
 }
@@ -312,15 +317,17 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
   const [director, setDirector] = useState('');
   const [signature, setSignature] = useState('');
   const [buyer, setBuyer] = useState('');
+  const [buyers, setBuyers] = useState(data.buyerAssignments?.map(row => row.id) ?? []);
   const [over, setOver] = useState(false);
   const [reason, setReason] = useState('');
   const [showEdit, edit] = useState(false);
   const [action, setAction] = useState('revoke');
   const writable = data.mayRevise === true;
-  const lifecycle = permits(project, 'proposal.archive');
-  const canDraft = writable && ['draft', 'rejected'].includes(data.state);
+  const lifecycle = data.mayLifecycle === true;
+  const canDraft = writable && ['draft', 'rejected', 'closed'].includes(data.state);
+  const withdrawal = data.mayWithdraw ? data.rounds.find(round => !round.closedAt) : undefined;
   const refs = { revisionId: data.revision.id, expectedVersion: data.revision.version };
-  if (!canDraft && !lifecycle && !data.mayAssign) return null;
+  if (!canDraft && !lifecycle && !data.mayAssign && !withdrawal) return null;
   return <Section title="Xử lý đề xuất">
     {canDraft && <>
       <Button sx={{ alignSelf: 'flex-start' }} onClick={() => edit(true)}>Sửa đề xuất</Button>
@@ -340,9 +347,20 @@ function ProposalActions({ id, project, data, done }: { id: string; project: Pro
           <FormControlLabel control={<Checkbox checked={over} onChange={e => setOver(e.target.checked)}/>} label="Xác nhận có dòng vượt định mức"/>
       </CommandForm>
     </>}
-    {data.mayAssign && <CommandForm label="Phân công mua hàng" disabled={!buyer} inline
-      request={() => ({ path: '/proposals/' + id + '/buyers', method: 'PUT', body: { ...refs, buyers: [buyer] } })}>
-      <Participant project={project.id} kind="buyer" proposalId={id} label="Người mua phụ trách" value={buyer} set={setBuyer}/>
+    {withdrawal && <CommandForm label="Thu hồi lượt trình ký" disabled={!reason.trim()} inline
+      request={() => ({ path: '/proposals/' + id + '/withdraw', body: {
+        ...refs, roundId: withdrawal.id, expectedVersion: withdrawal.version, reason,
+      } })}>
+      <TextField label="Lý do thu hồi lượt trình" size="small" value={reason} onChange={e => setReason(e.target.value)}/>
+    </CommandForm>}
+    {data.mayAssign && <CommandForm label="Phân công mua hàng" inline
+      disabled={(!buyer || buyers.includes(buyer)) && buyers.length === (data.buyerAssignments?.length ?? 0)}
+      request={() => ({ path: '/proposals/' + id + '/buyers', method: 'PUT', body: {
+        ...refs, buyers: buyer && !buyers.includes(buyer) ? [...buyers, buyer] : buyers,
+      } })}>
+      {data.buyerAssignments?.filter(row => buyers.includes(row.id)).map(row =>
+        <Chip key={row.id} label={row.name} onDelete={() => setBuyers(previous => previous.filter(item => item !== row.id))}/>)}
+      <Participant project={project.id} kind="buyer" proposalId={id} label="Thêm người mua phụ trách" value={buyer} set={setBuyer}/>
     </CommandForm>}
     {lifecycle && data.state !== 'archived' && <CommandForm inline label={data.state === 'revoked' ? 'Khôi phục đề xuất' : action === 'archive' ? 'Lưu trữ đề xuất' : 'Thu hồi đề xuất'}
       disabled={data.state !== 'revoked' && !reason.trim()} confirm="Xác nhận thay đổi trạng thái hồ sơ."
@@ -391,6 +409,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
   const { workspace, chooseProject, projectId } = useProcurementContext();
   const [params, change] = useSearchParams();
   const [details, setDetails] = useState({ revision: initialRevision ?? '', tab: initialTab ?? 'overview' });
+  const [quoteDraft, startQuote] = useState<{ revision: string; lines: string[] }>();
   const history = useProcurement<Page<{ id: string; revision: number; recordedAt: string }>>(id ? '/proposals/' + id + '/revisions' : null);
   const latest = history.data?.items[0]?.id;
   const revision = (drawer ? details.revision : params.get('revision')) || latest;
@@ -410,7 +429,10 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
     : control && (chosenTab === 'approval' || chosenTab === 'norm' || chosenTab === 'documents' && canDocuments) ? chosenTab : 'overview';
   function select(key: 'revision' | 'tab', value: string) {
     if (drawer) { setDetails(previous => ({ ...previous, [key]: value })); return; }
-    const next = new URLSearchParams(params); next.set(key, value); change(next, { replace: true });
+    const next = new URLSearchParams(params);
+    next.set(key, value);
+    if (key === 'revision') next.delete('evaluationRevision');
+    change(next, { replace: true });
   }
   function done(result: Outcome) {
     if (result.relatedId) select('revision', result.relatedId);
@@ -427,7 +449,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
     <Pending loading={history.isPending || Boolean(revision) && detail.isPending} error={history.error ?? detail.error}
       retry={() => { void history.refetch(); if (revision) void detail.refetch(); }}/>
     {data && project && <>
-      {data.revision.legacyState && <Alert severity="info">Hồ sơ lịch sử từ Legacy. Xem nội dung và tiến độ đã lưu.</Alert>}
+      {data.revision.legacyState && <Alert severity="info">Đề xuất nhập từ Legacy. Lịch sử gốc được giữ nguyên. Xem trạng thái tiếp tục ở bảng so sánh nhà cung cấp.</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" alignItems={{ sm: 'center' }} gap={2} className="no-print">
         <Pick label="Phiên bản đề xuất" value={revision ?? ''} set={value => select('revision', value)}
           choices={(history.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt)))}/>
@@ -448,15 +470,18 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
             deliveryAddress={data.revision.deliveryAddress}
             missingAlert={!data.revision.legacyState && permits(project, 'proposal.write') && ['draft', 'rejected'].includes(data.state)}/>
           {data.revision.note && <Typography>{data.revision.note}</Typography>}
+          {control && <RecordFacts fields={[[ 'Người đề xuất', data.requester ], [ 'Mua hàng phụ trách', data.buyers?.join(', ') || 'Chưa phân công' ]]}/>}
         </Section>
-        <Section title="Chi tiết vật tư">
+        {control && tab === 'overview' ? <ProposalControl key={data.revision.id} id={id} data={data} project={project} current={revision === latest}
+          createQuote={lines => { startQuote({ revision: data.revision.id, lines }); select('tab', 'quote'); }}/>
+          : <Section title="Chi tiết vật tư">
           <Register sticky title="Chi tiết vật tư" rows={data.lines} rowKey={row => row.id}
             headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lượng', 'Định mức', 'Lũy kế trước', 'Vượt định mức', 'Ngày cần', 'Lý do']}
             render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), number(row.normQuantity), number(row.priorQuantity),
               row.normQuantity == null || row.priorQuantity == null ? '—' : row.normQuantity === 0 ? 'Ngoài định mức' :
                 number(Math.max(0, row.requestedQuantity + row.priorQuantity - row.normQuantity)
                   - Math.max(0, row.priorQuantity - row.normQuantity)), date(row.requiredOn), row.varianceReason]}/>
-        </Section>
+        </Section>}
       </>}
       {(tab === 'approval' || tab === 'overview' && !control) && <>
         <Section title="Lịch sử ký duyệt">
@@ -475,8 +500,9 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
           <Section title="Chứng từ đề xuất"><Documents key={data.revision.id} project={project.id} targetId={data.revision.id} kind="proposal"/></Section>
         </Stack>}
         {tab === 'overview' && revision === latest && !data.revision.legacyState && <Stack className="no-print"><ProposalActions key={data.revision.id + ':' + data.revision.version} id={id} project={project} data={data} done={done}/></Stack>}
-      {tab === 'quote' && <Quotations key={data.revision.id} id={id} data={data} project={project} current={revision === latest && !data.revision.legacyState}/>}
-      {tab === 'tracking' && <Tracking key={data.revision.id} id={id} data={data} project={project} current={revision === latest && !data.revision.legacyState}/>}
+      {tab === 'quote' && <Quotations key={data.revision.id} id={id} data={data} project={project} current={revision === latest}
+        draftLines={quoteDraft?.revision === data.revision.id ? quoteDraft.lines : undefined} clearDraft={() => startQuote(undefined)}/>}
+      {tab === 'tracking' && <Tracking key={data.revision.id} id={id} data={data} project={project} current={revision === latest}/>}
     </>}
   </Stack>;
 }

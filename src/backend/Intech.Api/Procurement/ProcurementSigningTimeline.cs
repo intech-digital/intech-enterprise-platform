@@ -18,15 +18,18 @@ internal static class ProcurementSigningTimeline
 
     private static async Task<IResult> LegacyQuotations(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
         string? view, string? search, string? handler, DateOnly? fromDate, DateOnly? toDate, int? offset,
+        bool? inbox, Guid? revisionId,
         HttpContext http, ProcurementAccess access, ProcurementDbContext db, TimeProvider clock, CancellationToken ct)
     {
         if (search?.Length > 120 || handler?.Length > 120 || fromDate > toDate || toDate == DateOnly.MaxValue
             || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")
-            || view is not (null or "open" or "all" or "closed" or "rejected" or "done" or "mine")) return Results.BadRequest();
+            || (view is not (null or "open" or "all" or "closed" or "rejected" or "done" or "mine") && !(inbox == true && view == "submitted"))
+            || revisionId.HasValue && inbox != true) return Results.BadRequest();
         var subject = ProcurementAccess.Subject(http.User)!.Value;
-        var projects = await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct);
-        if (projects.Length == 0) return Results.Forbid();
-        if (projectId.HasValue && !projects.Contains(projectId.Value)) return Results.NotFound();
+        var report = inbox != true;
+        var projects = report ? await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct) : [];
+        if (report && projects.Length == 0) return Results.Forbid();
+        if (report && projectId.HasValue && !projects.Contains(projectId.Value)) return Results.NotFound();
         var readable = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
         var start = BusinessMidnight(fromDate);
         var until = BusinessMidnight(toDate?.AddDays(1));
@@ -37,19 +40,34 @@ internal static class ProcurementSigningTimeline
                           join evaluation in db.Set<Evaluation>() on revision.EvaluationId equals evaluation.Id
                           join proposal in readable on revision.ProposalId equals proposal.Id
                           join project in db.Set<Project>() on proposal.ProjectId equals project.Id
-                          where projects.Contains(project.Id) && (!projectId.HasValue || projectId == project.Id)
+                          where (!report || projects.Contains(project.Id)) && (!projectId.HasValue || projectId == project.Id)
                             && (!companyId.HasValue || companyId == project.CompanyId) && (!unitId.HasValue || unitId == project.BusinessUnitId)
-                            && (projectType == null || projectType == project.ProjectType) && proposal.ArchivedAt == null && proposal.RevokedAt == null
+                            && (projectType == null || projectType == project.ProjectType)
+                            && (!report || proposal.ArchivedAt == null && proposal.RevokedAt == null)
+                            && (!revisionId.HasValue || revision.Id == revisionId)
                             && !db.Set<ApprovalRound>().Any(round => round.EvaluationRevisionId == revision.Id && round.Workflow == ProcurementRounds.Evaluation)
-                            && (view == "all" || view == "closed" && evidence.State == "approved"
+                            && (view == "all" || view == "submitted" && evidence.SubmittedById == subject || view == "closed" && evidence.State == "approved"
                                 || view == "rejected" && evidence.State == "rejected" || view == "done" && evidence.ApprovedAt >= recent
-                                || (view == null || view == "open") && evidence.State == "pending")
+                                || (view == null || view == "open") && evidence.State == "pending"
+                                    && (report || !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision)))
                             && (!start.HasValue || evidence.SubmittedAt >= start) && (!until.HasValue || evidence.SubmittedAt < until)
                             && (term == "" || evaluation.BusinessNumber != null && evaluation.BusinessNumber.ToLower().Contains(term))
                           orderby evidence.SubmittedAt descending, revision.Id
-                          select new { evidence, proposalId = proposal.Id, projectId = project.Id, projectName = project.Name, evaluation.BusinessNumber })
+                          select new { evidence, proposalId = proposal.Id, projectId = project.Id, projectName = project.Name, evaluation.BusinessNumber, evaluationId = evaluation.Id,
+                              Continued = db.Set<EvaluationRevision>().Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision) })
             .Take(5001).ToArrayAsync(ct);
         if (data.Length > 5000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
+        if (!report)
+            return Results.Ok(new { count = data.Length, items = data.Skip(Math.Max(0, offset ?? 0)).Take(InboxPageSize).Select(row => new
+            {
+                roundId = row.evidence.EvaluationRevisionId, revisionId = row.evidence.EvaluationRevisionId, workflow = "legacy_evaluation",
+                row.proposalId, row.evaluationId, projectIds = new[] { row.projectId }, row.evidence.SubmittedByName, row.evidence.SubmittedAt,
+                waitingSince = !row.Continued && row.evidence.State == "pending" ? row.evidence.SubmittedAt : null,
+                title = row.BusinessNumber ?? "Bảng duyệt giá Legacy",
+                status = row.Continued ? "closed" : row.evidence.State,
+                closedAt = row.evidence.ApprovedAt ?? (row.Continued || row.evidence.State == "rejected" ? row.evidence.SubmittedAt : null),
+                steps = revisionId.HasValue ? ReadLegacySteps(row.evidence.Steps, !row.Continued && row.evidence.State == "pending") : null,
+            }) });
         var items = data.Select(row =>
         {
             var steps = JsonSerializer.Deserialize<JsonElement>(row.evidence.Steps);
@@ -64,30 +82,46 @@ internal static class ProcurementSigningTimeline
         return Results.Ok(new { count = items.Length, items = items.Skip(Math.Max(0, offset ?? 0)).Take(25) });
     }
 
+    private static TimelineStep[] ReadLegacySteps(string json, bool pending)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.EnumerateArray().Select(step =>
+        {
+            var outcome = step.GetProperty("outcome").GetString();
+            var at = step.GetProperty("recordedAt");
+            var current = pending && outcome == null;
+            if (current) pending = false;
+            return new TimelineStep(step.GetProperty("position").GetInt32(), step.GetProperty("role").GetString(),
+                step.GetProperty("name").GetString(), outcome, at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var time) ? time : null,
+                current, step.GetProperty("reason").GetString());
+        }).ToArray();
+    }
+
     private static async Task<IResult> Read(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType, string? view,
         string? workflow, int? offset, bool? inbox, bool? countOnly, Guid? roundId, bool? tracking,
         string? search, string? handler, DateOnly? fromDate, DateOnly? toDate,
         HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core,
         TimeProvider clock, CancellationToken ct)
     {
-        var historyView = view is "submitted" or "processed";
+        var historyView = view is "submitted" or "processed" or "scope" or "active" or "approved" or "returned";
         var trackingView = tracking == true;
         if (((inbox == true || countOnly == true || roundId.HasValue && !trackingView) && !historyView)
-            || view is not (null or "open" or "mine" or "done" or "submitted" or "processed")
+            || !historyView && view is not (null or "open" or "mine" or "done")
                 && !(trackingView && view is "all" or "rejected" or "closed")
             || workflow?.Length > 40 || search?.Length > 120 || handler?.Length > 120 || fromDate > toDate
             || fromDate == DateOnly.MinValue || toDate == DateOnly.MaxValue
             || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
         var actor = ProcurementAccess.Subject(http.User)!.Value;
-        var projects = await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct);
-        if (projects.Length == 0) return Results.Forbid();
-        var shown = db.Set<Project>().Where(row => projects.Contains(row.Id)
+        var report = !historyView || trackingView;
+        var projects = report ? await access.ProjectIds(http.User, ProcurementAction.ReportRead, ct) : [];
+        if (report && projects.Length == 0) return Results.Forbid();
+        var shown = db.Set<Project>().Where(row => (!report || projects.Contains(row.Id))
             && (!projectId.HasValue || row.Id == projectId) && (!companyId.HasValue || row.CompanyId == companyId)
             && (!unitId.HasValue || row.BusinessUnitId == unitId) && (projectType == null || row.ProjectType == projectType)).Select(row => row.Id);
         var proposalAccess = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.ProposalRead, ct))
-            .Where(row => row.RevokedAt == null && row.ArchivedAt == null && shown.Contains(row.ProjectId));
+            .Where(row => (!report || row.RevokedAt == null && row.ArchivedAt == null) && shown.Contains(row.ProjectId));
         var quoteAccess = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct))
-            .Where(row => row.RevokedAt == null && row.ArchivedAt == null && shown.Contains(row.ProjectId));
+            .Where(row => (!report || row.RevokedAt == null && row.ArchivedAt == null) && shown.Contains(row.ProjectId));
         var norms = await access.ProjectIds(http.User, ProcurementAction.NormRead, ct);
         var catalog = await access.ProjectIds(http.User, ProcurementAction.CatalogRead, ct);
         var payments = await access.ProjectIds(http.User, ProcurementAction.PaymentRead, ct);
@@ -100,9 +134,11 @@ internal static class ProcurementSigningTimeline
                             join quote in db.Set<EvaluationRevision>() on line.EvaluationRevisionId equals quote.Id
                             join proposal in db.Set<Proposal>() on quote.ProposalId equals proposal.Id
                             select new { line.RevisionId, proposal.ProjectId };
-        var query = rounds.Where(row => row.SubmittedAt.HasValue && row.SubmittedBy.HasValue && (workflow == null || row.Workflow == workflow)
+        var query = rounds.Where(row => row.SubmittedAt.HasValue
+            && (row.SubmittedBy.HasValue || historyView && !report && row.Workflow == "legacy_proposal")
+            && (workflow == null || row.Workflow == workflow)
             && !rounds.Any(next => next.PreviousRoundId == row.Id && next.Workflow == row.Workflow)
-            && (view == "submitted" || view == "processed" || view == "all"
+            && (historyView || view == "all"
                 || (view == "done" ? row.ClosedAt >= recent : view == "closed" || view == "rejected" ? row.ClosedAt != null : row.ClosedAt == null))
             && (row.ProposalRevisionId.HasValue && db.Set<ProposalRevision>().Any(rev => rev.Id == row.ProposalRevisionId && proposalAccess.Any(root => root.Id == rev.ProposalId))
                 || row.EvaluationRevisionId.HasValue && db.Set<EvaluationRevision>().Any(rev => rev.Id == row.EvaluationRevisionId && quoteAccess.Any(root => root.Id == rev.ProposalId))
@@ -121,6 +157,11 @@ internal static class ProcurementSigningTimeline
         if (view == "submitted") query = query.Where(round => round.SubmittedBy == actor);
         if (view == "processed") query = query.Where(round => steps.Any(step => step.RoundId == round.Id
             && decisions.Any(decision => decision.StepId == step.Id && decision.ActorId == actor)));
+        if (view == "active") query = query.Where(round => round.ClosedAt == null);
+        if (view == "approved") query = query.Where(round => round.ClosedAt != null && steps.Any(step => step.RoundId == round.Id)
+            && !steps.Any(step => step.RoundId == round.Id && !decisions.Any(decision => decision.StepId == step.Id && decision.Outcome == "approved")));
+        if (view == "returned") query = query.Where(round => round.ClosedAt != null
+            && steps.Any(step => step.RoundId == round.Id && decisions.Any(decision => decision.StepId == step.Id && decision.Outcome == "rejected")));
         if (trackingView)
         {
             if (view is "rejected" or "closed")
