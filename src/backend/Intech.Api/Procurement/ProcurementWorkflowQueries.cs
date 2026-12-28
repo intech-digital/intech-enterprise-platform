@@ -192,7 +192,7 @@ internal static class ProcurementWorkflowQueries
             var mayDeliver = active && await Can(ProcurementAction.DeliveryConfirm);
             var mayUpdateDocuments = mayTrack && canReadDocuments && await Can(ProcurementAction.AttachmentWrite);
             var mayLifecycle = latest && revision.LegacyState is null && await Can(ProcurementAction.ProposalArchive);
-            var control = await ProcurementControl.Read(db, revisionId, revision.ProjectId,
+            var control = await ProcurementControl.Read(db, actor, revisionId, revision.ProjectId,
                 mayDraftEvaluation, mayTrack || mayDeliver, mayReadEvaluation, mayReadPrice, ct);
             var mayWithdraw = latest && state == "pending" && revision.LegacyState is null && current.Length == 1
                 && current[0].SubmittedBy == actor && !steps.Any(step => step.RoundId == current[0].Id && step.Outcome != null)

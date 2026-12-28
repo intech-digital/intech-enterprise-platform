@@ -22,9 +22,7 @@ internal static class ProcurementRegisterQueries
             var priced = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.PriceRead, ct));
             var canReadPrices = canRead && await priced.AnyAsync(row => row.Id == id, ct);
             var drafts = ProcurementControl.OwnQuoteDrafts(db, actor);
-            var sharedRevisions = db.Set<LegacyEvaluationEvidence>().Select(row => row.EvaluationRevisionId)
-                .Union(db.Set<ApprovalRound>().Where(row => row.Workflow == ProcurementRounds.Evaluation && row.EvaluationRevisionId.HasValue)
-                    .Select(row => row.EvaluationRevisionId!.Value));
+            var sharedRevisions = ProcurementControl.SharedQuoteRevisions(db);
             var query = from evaluation in db.Set<Evaluation>()
                         join rev in db.Set<EvaluationRevision>() on evaluation.Id equals rev.EvaluationId
                         where evaluation.ProposalId == id && (!evaluationId.HasValue || evaluation.Id == evaluationId.Value)

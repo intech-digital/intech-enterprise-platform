@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Box, Button, Checkbox, Chip, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { query, type Project } from './api';
 import type { ProposalDetail, ProposalLine } from './Proposals';
-import { CommandForm, Pick, Register, Section, choice, date, money, number, procLink } from './shared';
+import { CommandForm, Pick, Register, Section, choice, date, money, number, procLink, statusLabel } from './shared';
 
 const labels = {
   all: 'Tất cả', late: 'Trễ / nguy cơ', commitment: 'Chậm cam kết GS', price: 'Vượt giá ĐM',
@@ -18,7 +18,6 @@ const fields: Record<string, string> = {
   quoteStamped: 'Báo giá có dấu', invoiceReceived: 'Hóa đơn', handover: 'Biên bản bàn giao',
 };
 const quoteBlocks: Record<string, string> = {
-  compared: 'Đã có trong bảng so sánh',
   cancelled: 'Dòng đã hủy',
   invalid_material: 'Thiếu liên kết vật tư hoặc số lượng',
 };
@@ -71,10 +70,9 @@ export default function ProposalControl({ id, data, project, current, createQuot
   const eligible = rows.filter(row => current && row.control?.mayQuote);
   const unavailable = !current ? 'Đang xem phiên bản cũ.' : data.state !== 'approved' ? 'Đề xuất cần được duyệt trước khi lập bảng so sánh.'
     : !data.mayDraftEvaluation ? 'Bạn chưa có quyền lập bảng so sánh cho đề xuất này.'
-    : !eligible.length ? rows.length > 0 && rows.every(row => row.control?.quoteBlock === 'compared')
-      ? 'Tất cả các dòng đã có trong bảng so sánh.' : 'Các dòng đã có bảng so sánh, đã hủy hoặc cần đối soát vật tư.'
-      : null;
+    : !eligible.length ? 'Các dòng đã hủy hoặc cần đối soát vật tư.' : null;
   const selectionBlocked = checked.some(row => !row.control?.mayQuote);
+  const repeated = checked.filter(row => row.control?.comparisons?.length).length;
   const hasAssessment = rows.some(row => row.control?.supplier || row.control?.unitPrice != null);
   const filters = (Object.keys(labels) as Filter[]).map(key => ({
     key, count: key === 'all' ? rows.length : rows.filter(row => row.flags.includes(key)).length,
@@ -112,6 +110,9 @@ export default function ProposalControl({ id, data, project, current, createQuot
       {(unavailable || selectionBlocked) && <Typography variant="body2" color="text.secondary" role="status">
         {unavailable ?? 'Bỏ chọn các dòng chỉ được cập nhật tiến độ trước khi lập bảng so sánh.'}
       </Typography>}
+      {repeated > 0 && !selectionBlocked && <Typography variant="body2" color="warning.dark" role="status">
+        {repeated} dòng đã có bảng giá. Có thể lập thêm để so sánh hoặc mua phần số lượng còn lại.
+      </Typography>}
       {bulkOpen && bulkFields.length > 0 && <BulkUpdate key={bulkFields.join(',')} id={id} data={data} fieldsAllowed={bulkFields}
         lines={checked.map(row => row.line)} done={() => { select([]); showBulk(false); }}/>}
     </Stack>
@@ -135,6 +136,17 @@ export default function ProposalControl({ id, data, project, current, createQuot
           <Stack key="material" sx={{ minWidth: 120, overflowWrap: 'anywhere' }}>
             <Typography variant="body2" fontWeight={650}>{line.description}</Typography>
             {line.code && <Typography variant="caption" color="text.secondary">{line.code}</Typography>}
+            {!!control?.comparisons?.length && <Box component="details" sx={{ '& summary': { cursor: 'pointer', color: 'text.secondary', fontSize: '.75rem' } }}>
+              <summary>{control.comparisons.length} bảng so sánh</summary>
+              <Stack gap={.5} sx={{ pt: .5 }}>
+                {control.comparisons.map((entry, i) => {
+                  const label = (entry.name ?? 'Bảng ' + (i + 1)) + ' · ' + statusLabel(entry.state);
+                  return <Typography variant="caption" key={entry.id}>{entry.mayOpen ? procLink('/procurement/proposals/' + id + query({
+                    project: project.id, view: 'control', tab: 'quote', revision: data.revision.id, evaluation: entry.id, evaluationRevision: entry.revisionId,
+                  }), label, true) : label}</Typography>;
+                })}
+              </Stack>
+            </Box>}
           </Stack>,
           <Box key="qty" sx={{ whiteSpace: 'nowrap' }}>{number(quantity)} {line.unitSnapshot}</Box>,
           date(line.requestedOn ?? line.requiredOn),
@@ -148,7 +160,7 @@ export default function ProposalControl({ id, data, project, current, createQuot
             </Stack>
           </Stack>,
           ...(hasAssessment ? [<Stack key="supplier" sx={{ overflowWrap: 'anywhere' }}>
-            {supplier(control) ?? '—'}
+            {supplier(control) ?? control?.supplier ?? '—'}
             {unitPrice != null && <Typography variant="caption" color="text.secondary">{money(unitPrice)}</Typography>}
           </Stack>] : []),
           ...(expanded ? [

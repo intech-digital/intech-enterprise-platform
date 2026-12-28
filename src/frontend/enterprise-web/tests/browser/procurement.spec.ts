@@ -28,9 +28,18 @@ async function pick(page: Page, label: string, name: string | RegExp) {
 
 test('quotation workspace keeps ERP navigation and protects unsaved changes', async ({ page }, info) => {
   const desktop = info.project.name === 'desktop';
+  if (desktop) await page.setViewportSize({ width: 1366, height: 768 });
   await login(page, fixture.author);
-  await page.goto('/procurement/proposals/' + fixture.quoteProposals[info.project.name] + scope + '&view=control&tab=quote');
-  await page.getByRole('button', { name: 'Lập bảng giá', exact: true }).click();
+  await page.goto('/procurement/proposals/' + fixture.quoteProposals[info.project.name] + scope + '&view=control&tab=overview');
+  const previous = page.getByRole('row', { name: /Vật tư bảng giá 1 QA-QUOTE-GRID/ });
+  await previous.getByText('1 bảng so sánh', { exact: true }).click();
+  await expect(previous.getByRole('link', { name: 'Bảng giá gốc · Đã duyệt' })).toBeVisible();
+  await previous.getByRole('link', { name: 'Bảng giá gốc · Đã duyệt' }).click();
+  await expect(page.getByRole('table', { name: 'So sánh nhà cung cấp' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Đề xuất vật tư' }).click();
+  await page.getByRole('button', { name: 'Tích tất cả đang lọc' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Chọn Vật tư bảng giá 1', exact: true })).toBeChecked();
+  await page.getByRole('button', { name: 'Tạo bảng so sánh NCC từ dòng đã chọn' }).click();
   const main = page.getByRole('main');
   const header = page.getByRole('banner');
   const sidebar = page.getByRole('navigation', { name: 'Điều hướng chính' });
@@ -42,6 +51,8 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
   await expect(grid.getByRole('columnheader', { name: 'Đơn giá', exact: true })).toHaveCount(3);
   await expect(grid.getByRole('columnheader', { name: 'VAT (%)', exact: true })).toHaveCount(3);
   await expect(grid.getByRole('columnheader', { name: 'Thành tiền', exact: true })).toHaveCount(3);
+  await expect(main.getByRole('dialog', { name: 'Vật tư trong bảng' })).toHaveCount(0);
+  await expect(grid.getByText('Còn 1', { exact: true })).toBeVisible();
   if (desktop) {
     await expect(sidebar.getByText('QUẢN LÝ MUA HÀNG', { exact: true })).toBeVisible();
     const width = (await main.boundingBox())!.width;
@@ -66,6 +77,17 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
   await expect.poll(async () => (await pinnedHeader.boundingBox())!.y).toBeCloseTo(beforeHead.y, 0);
   expect((await pinnedBody.boundingBox())!.x).toBeCloseTo(beforeBody.x, 0);
   expect((await cancel.boundingBox())!.y).toBeCloseTo(fixedFooter.y, 0);
+  if (desktop) {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1920);
+    const heading = grid.getByRole('columnheader', { name: 'Đơn giá', exact: true }).first();
+    const input = grid.getByRole('textbox', { name: 'Đơn giá · Vật tư bảng giá 1 · phương án 1', exact: true });
+    await grid.evaluate(element => { element.scrollLeft = 0; element.scrollTop = 0; });
+    const headerBounds = (await heading.boundingBox())!;
+    const inputBounds = (await input.boundingBox())!;
+    expect(inputBounds.x).toBeGreaterThanOrEqual(headerBounds.x);
+    expect(inputBounds.x + inputBounds.width).toBeLessThanOrEqual(headerBounds.x + headerBounds.width + 1);
+  }
   await title.fill('Bảng đang nhập');
   if (!desktop) await header.getByRole('button', { name: 'Mở điều hướng' }).click();
   await (desktop ? sidebar : page).getByRole('link', { name: 'Ký duyệt', exact: true }).click();

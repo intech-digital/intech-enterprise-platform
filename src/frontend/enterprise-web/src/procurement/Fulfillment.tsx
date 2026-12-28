@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { useIsMutating } from '@tanstack/react-query';
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Autocomplete, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Autocomplete, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
 import { EvidenceField, Participant, QuotationWorkbook } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
@@ -136,6 +136,8 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   const discardTitle = useId();
   const allowExit = useRef(false);
   const [showSigners, setShowSigners] = useState(false);
+  const [linePickerOpen, setLinePickerOpen] = useState(false);
+  const [feesOpen, setFeesOpen] = useState(false);
   const [options, setOptions] = useState<FormOption[]>(comparison?.quotes.length ? comparison.quotes.map(quote => {
     const [delivery = '', payment = '', warranty = ''] = quote.termsSnapshot?.split(' | ') ?? [];
     const prices = Object.fromEntries(comparison.lines.filter(line => line.quoteId === quote.id)
@@ -181,8 +183,8 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   }
   const supplierChoices = suppliers.data?.items ?? [];
   const availableLines = detail.lines.filter(line => eligibleIds.has(line.id) || existingIds.has(line.id));
-  const lockedLines = Boolean(existing && detail.revision.legacyState);
-  const control = new Map(detail.control?.map(row => [row.id, row.normPrice]));
+  const lockedLines = Boolean(comparison?.legacyApproval);
+  const control = new Map(detail.control?.map(row => [row.id, row]));
   const quantity = (line: ProposalLine) => Number(quantities[line.id] ?? line.requestedQuantity);
   const totals = options.map(option => {
     let subtotal = Number(option.shipping);
@@ -225,12 +227,18 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   const missingQuantity = chosenLines.some(line => quantity(line) <= 0 || quantity(line) !== line.requestedQuantity && !reasons[line.id]?.trim());
   const missingSupplier = !activeOptions.length || activeOptions.some(row => !row.supplierId)
     || new Set(activeOptions.map(row => row.supplierId)).size !== activeOptions.length;
-  const invalidFee = options.some(row => row.fees.some(fee => !fee.description.trim() || Number(fee.quantity) <= 0));
+  const invalidFee = options.some(row => row.fees.some(fee => !fee.description.trim() || !(Number(fee.quantity) > 0)
+    || !(Number(fee.unitPrice) >= 0) || !(Number(fee.taxRate) >= 0 && Number(fee.taxRate) <= 100)));
   const cannotSave = !chosenLines.length || missingQuantity || missingSupplier || invalidFee;
   const selectedIndex = options.findIndex(chosen);
   const winner = options[selectedIndex];
+  const repeats = chosenLines.filter(line => control.get(line.id)?.comparisons?.some(entry => entry.id !== existing?.id));
+  const exceedsRemaining = chosenLines.some(line => {
+    const remaining = control.get(line.id)?.remainingToApprove;
+    return remaining != null && quantity(line) > remaining;
+  });
   const ready = canSubmit && !dirty && winner && totals[selectedIndex]?.complete &&
-    [winner.delivery, winner.payment, winner.warranty].every(value => value.trim());
+    !exceedsRemaining && [winner.delivery, winner.payment, winner.warranty].every(value => value.trim());
 
   return <Stack data-quote-dirty={dirty || undefined} sx={{ flex: 1, minHeight: 0, minWidth: 0, border: 1, borderColor: 'divider',
     borderRadius: 1.5, bgcolor: 'background.paper', '@media print': { display: 'block', border: 0 } }}>
@@ -238,30 +246,39 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
       <Typography component="h1" variant="h5" fontWeight={800}>{existing ? 'Bảng so sánh nhà cung cấp' : 'Lập bảng so sánh nhà cung cấp'}</Typography>
       <Typography variant="body2" color="text.secondary">{detail.revision.businessNumber ?? 'Đề xuất vật tư'} · {chosenLines.length} dòng · {activeOptions.filter(row => row.supplierId).length} NCC</Typography>
     </Stack>
-    <Box sx={{ px: { xs: 1.25, md: 2 }, py: 1.25, flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', '@media print': { overflow: 'visible' } }}>
+    <Box sx={{ px: { xs: 1.25, md: 2 }, py: 1, flex: '1 1 0', minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column',
+      '& > form, & > form > .MuiStack-root': { display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0 },
+      '& > form > .MuiStack-root': { gap: .75 }, '@media print': { display: 'block', overflow: 'visible', '& > form, & > form > .MuiStack-root': { display: 'block' } } }}>
       <CommandForm label="Lưu nháp" formId={draftForm} request={request} disabled={cannotSave} onDone={result => {
         allowExit.current = true;
         blocker.reset?.();
         done(result);
       }}>
     <Pending loading={suppliers.isLoading} error={suppliers.error} retry={() => void suppliers.refetch()}/>
-    <Stack className="no-print" gap={2}>
+    <Stack className="no-print" gap={.75} sx={{ flex: 1, minHeight: 0 }}>
       {suppliers.data?.count === 0 && <Alert severity="warning">Dự án chưa có nhà cung cấp trong danh mục.</Alert>}
-      <TextField size="small" label="Tên bảng so sánh" placeholder="Ví dụ: Vật tư nhôm, đợt 1" value={title}
-        onChange={event => setTitle(event.target.value)} slotProps={{ htmlInput: { maxLength: 160 } }} sx={{ maxWidth: 560 }}/>
-      <Accordion disableGutters elevation={0} defaultExpanded={!chosenLines.length}
-        sx={{ border: 1, borderColor: 'divider', borderRadius: '10px !important', '&::before': { display: 'none' } }}>
-        <AccordionSummary expandIcon={<span aria-hidden="true">⌄</span>}>
-          <Stack direction="row" gap={1} alignItems="center">
-            <Typography fontWeight={700}>Vật tư trong bảng</Typography><Chip size="small" label={chosenLines.length + ' dòng đã chọn'}/>
-          </Stack>
-        </AccordionSummary>
-        <AccordionDetails sx={{ pt: 0 }}>
+      <Stack direction="row" alignItems="center" flexWrap="wrap" gap={.75}>
+        <TextField size="small" label="Tên bảng so sánh" value={title} onChange={event => setTitle(event.target.value)}
+          slotProps={{ htmlInput: { maxLength: 160 } }} sx={{ minWidth: 175, maxWidth: 430, flex: '1 1 225px' }}/>
+        <Button size="small" variant="outlined" onClick={() => setLinePickerOpen(true)}>
+          Vật tư · {chosenLines.length} dòng
+        </Button>
+        <Button size="small" variant="outlined" disabled={options.length >= 5} onClick={() => setOptions([...options, blankOption()])}>Thêm nhà cung cấp</Button>
+        <Button size="small" variant="outlined" onClick={() => setFeesOpen(true)}>
+          Chi phí đi kèm{options.some(row => row.fees.length) ? ' · ' + options.reduce((sum, row) => sum + row.fees.length, 0) : ''}
+        </Button>
+      </Stack>
+      {repeats.length > 0 && <Typography variant="caption" color="warning.dark" role="status">
+        {repeats.length} dòng đã có bảng giá. Bảng mới có thể lưu để đối chiếu; phần mua thêm chỉ được duyệt trong số lượng còn lại.
+      </Typography>}
+      <Dialog open={linePickerOpen} onClose={() => setLinePickerOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>Vật tư trong bảng</DialogTitle>
+        <DialogContent dividers>
           {!lockedLines && <Stack direction="row" gap={1} sx={{ mb: 1 }}>
             <Button size="small" onClick={() => setLines(availableLines.map(line => line.id))}>Chọn tất cả</Button>
             <Button size="small" onClick={() => setLines([])}>Bỏ chọn</Button>
           </Stack>}
-          <Box sx={{ maxHeight: 240, overflow: 'auto' }}>
+          <Box>
             {availableLines.map(line => <Box key={line.id} component="label" sx={{ display: 'flex', alignItems: 'center', borderTop: 1, borderColor: 'divider' }}>
               <Checkbox size="small" checked={lineIds.includes(line.id)} disabled={lockedLines}
                 onChange={event => setLines(event.target.checked ? [...lineIds, line.id] : lineIds.filter(item => item !== line.id))}/>
@@ -269,23 +286,18 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
                 <Typography variant="caption" color="text.secondary">{line.code} · {number(line.requestedQuantity)} {line.unitSnapshot}</Typography></Box>
             </Box>)}
           </Box>
-        </AccordionDetails>
-      </Accordion>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}>
-        <Typography component="h3" variant="subtitle1" fontWeight={800}>So sánh báo giá</Typography>
-        <Stack direction="row" gap={1} flexWrap="wrap">
-          <Button size="small" variant="outlined" disabled={options.length >= 5} onClick={() => setOptions([...options, blankOption()])}>Thêm nhà cung cấp</Button>
-        </Stack>
-      </Stack>
-      <Box onKeyDown={navigatePriceGrid}>
-        <QuoteGrid label="Nhập đơn giá và VAT" widths={[86, 88, 94, ...options.flatMap(() => [90, 60, 100]), 116]} editing>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setLinePickerOpen(false)}>Xong</Button></DialogActions>
+      </Dialog>
+      <Box onKeyDown={navigatePriceGrid} sx={{ height: 0, minHeight: 0, flex: '1 1 0', display: 'flex', flexDirection: 'column' }}>
+        <QuoteGrid label="Nhập đơn giá và VAT" widths={[70, 75, 80, ...options.flatMap(() => [102, 47, 95]), 100]} editing>
           <TableHead><TableRow data-quote-line="">
             <TableCell scope="col" rowSpan={2}>Mã và tên vật tư</TableCell><TableCell scope="col" rowSpan={2}>ĐVT</TableCell>
             <TableCell scope="col" rowSpan={2} align="right">SL đề xuất</TableCell><TableCell scope="col" rowSpan={2}>SL mua</TableCell>
             <TableCell scope="col" rowSpan={2} align="right">Giá định mức</TableCell><TableCell scope="col" rowSpan={2} align="right">Giá LS thấp nhất</TableCell>
             {options.map((option, i) => <TableCell scope="colgroup" colSpan={3} key={i}
               sx={{ borderLeft: 1, borderColor: 'divider', bgcolor: chosen(option) ? quoteSelected + ' !important' : undefined }}>
-              <Stack gap={.75}>
+              <Stack gap={.25}>
                 <Autocomplete size="small" options={supplierChoices.filter(row => row.id === option.supplierId || !options.some(item => item.supplierId === row.id))}
                   value={supplierChoices.find(row => row.id === option.supplierId) ?? null} getOptionLabel={row => row.name}
                   isOptionEqualToValue={(row, value) => row.id === value.id}
@@ -318,7 +330,8 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
               const offered = options.map(option => Number(option.prices[line.id])).filter(value => value > 0);
               const lowest = offered.length > 1 ? Math.min(...offered) : null;
               const label = line.description;
-              const norm = control.get(line.id);
+              const norm = control.get(line.id)?.normPrice;
+              const remaining = control.get(line.id)?.remainingToApprove;
               const beyondQuantity = line.normQuantity != null && (line.priorQuantity ?? 0) + quantity(line) > line.normQuantity;
               return <TableRow key={line.id} data-quote-line="">
                 <TableCell component="th" scope="row">
@@ -330,6 +343,9 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
                   <DecimalField fullWidth size="small" inputLabel={'Lượng báo giá · ' + label} value={quantities[line.id] ?? line.requestedQuantity}
                     change={value => setQuantities({ ...quantities, [line.id]: value })} min={0} gridCell={{ row, column: 0 }}/>
                   {beyondQuantity && <Typography variant="caption" color="error.main">Vượt SL định mức</Typography>}
+                  {remaining != null && <Typography display="block" variant="caption" color={quantity(line) > remaining ? 'warning.dark' : 'text.secondary'}>
+                    Còn {number(remaining)}
+                  </Typography>}
                   {quantity(line) !== line.requestedQuantity && <TextField fullWidth size="small" margin="dense" required
                     placeholder="Lý do" value={reasons[line.id] ?? ''} onChange={event => setReasons({ ...reasons, [line.id]: event.target.value })}
                     slotProps={{ htmlInput: { 'aria-label': 'Lý do đổi lượng · ' + label, maxLength: 1200 } }}/>}
@@ -353,7 +369,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
                     </TableCell>
                     <TableCell align="right" sx={{ bgcolor: background, fontVariantNumeric: 'tabular-nums' }}>
                       <Typography variant="body2" color={price === lowest ? 'success.dark' : 'text.primary'} fontWeight={price === lowest ? 750 : 400}>
-                        {price > 0 ? money(quantity(line) * price) : '—'}
+                        {price > 0 ? number(quantity(line) * price) : '—'}
                       </Typography>
                       {(aboveNorm || price === lowest) && <Typography variant="caption" color={aboveNorm ? 'error.main' : 'success.dark'}>
                         {aboveNorm ? 'Vượt giá ĐM' : 'Thấp nhất'}
@@ -397,19 +413,18 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
           </TableBody>
         </QuoteGrid>
       </Box>
-      <Typography variant="caption" color="text.secondary">Đơn giá trước thuế, VAT % và thành tiền trước thuế. Tab sang ô kế tiếp, Enter xuống dòng. Có thể nhập =200.000/2.</Typography>
-      <Accordion disableGutters elevation={0} sx={{ border: 1, borderColor: 'divider', borderRadius: '10px !important', '&::before': { display: 'none' } }}>
-        <AccordionSummary expandIcon={<span aria-hidden="true">⌄</span>}>
-          <Typography fontWeight={700}>Chi phí đi kèm {options.some(row => row.fees.length) ? '· ' + options.reduce((sum, row) => sum + row.fees.length, 0) : ''}</Typography>
-        </AccordionSummary>
-        <AccordionDetails><Stack gap={2}>
+      <Typography variant="caption" color="text.secondary">Đơn giá và thành tiền theo VND, trước thuế. Tab sang ô kế tiếp, Enter xuống dòng. Có thể nhập =200.000/2.</Typography>
+      <Dialog open={feesOpen} onClose={() => setFeesOpen(false)} fullWidth maxWidth="md">
+        <DialogTitle>Chi phí đi kèm</DialogTitle>
+        <DialogContent dividers><Stack gap={2}>
           {options.map((option, i) => <Box key={i}>
             <Typography variant="subtitle2" sx={{ mb: .5 }}>{optionName(option, i)}</Typography>
             <QuoteFees fees={option.fees} update={fees => change(i, { fees })}/>
           </Box>)}
-        </Stack></AccordionDetails>
-      </Accordion>
-      <TextField size="small" label="Lý do chọn NCC / Ghi chú trình ký" multiline minRows={2} value={note}
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setFeesOpen(false)}>Xong</Button></DialogActions>
+      </Dialog>
+      <TextField size="small" label="Lý do chọn NCC / Ghi chú trình ký" multiline maxRows={2} value={note}
         placeholder="Lý do chọn nhà cung cấp, điều kiện riêng hoặc lưu ý cho người duyệt"
         onChange={event => setNote(event.target.value)} slotProps={{ htmlInput: { maxLength: 1200 } }}/>
       {forReference && <Alert severity="info">Các dòng đã giao hoặc đã nhận chỉ lưu bảng giá để đối chiếu.</Alert>}
@@ -418,7 +433,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
       </Typography>}
       {cannotSave && <Typography variant="body2" color="text.secondary">
         {!chosenLines.length ? 'Chọn ít nhất một dòng vật tư.' : missingSupplier ? 'Chọn nhà cung cấp cho từng phương án.'
-          : missingQuantity ? 'Kiểm tra số lượng mua và bổ sung lý do nếu khác đề xuất.' : 'Điền nội dung và số lượng cho chi phí đi kèm.'}
+          : missingQuantity ? 'Kiểm tra số lượng mua và bổ sung lý do nếu khác đề xuất.' : 'Kiểm tra nội dung, số lượng, đơn giá và VAT của chi phí đi kèm.'}
       </Typography>}
     </Stack>
     <Box sx={{ display: 'none', '@media print': { display: 'block' } }}>
@@ -459,7 +474,8 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
       sx={{ px: { xs: 1.25, md: 2 }, py: 1, flexShrink: 0, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
       <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 180px' }}>
         {dirty ? 'Có thay đổi chưa lưu' : existing ? 'Đã lưu bảng so sánh' : 'Bản nháp mới'}
-        {canSubmit && !dirty && !ready && ' · Hoàn tất báo giá và điều khoản của NCC đề nghị để trình ký.'}
+        {canSubmit && !dirty && !ready && (exceedsRemaining ? ' · SL mua vượt phần còn lại. Có thể giữ bảng để đối chiếu.'
+          : ' · Hoàn tất báo giá và điều khoản của NCC đề nghị để trình ký.')}
       </Typography>
       <Button disabled={saving} onClick={close}>Hủy</Button>
       <Button variant="outlined" disabled={!chosenLines.length} onClick={() => window.print()}>Xem / In PDF</Button>
@@ -510,8 +526,13 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
   const [signers, setSigners] = useState(['']);
   const [withdrawReason, setWithdrawReason] = useState('');
   const requested = params.get('evaluationRevision');
-  const evaluation = register.data?.items.find(row => selected ? row.id === selected : row.revisionId === requested || row.id === requestedEvaluation)
-    ?? (workspaceMode === 'edit' ? undefined : register.data?.items[0]);
+  const requestedOnPage = register.data?.items.find(row => row.revisionId === requested || row.id === requestedEvaluation);
+  const linked = useProcurement<Page<Evaluation>>(workspaceMode !== 'edit' && requestedEvaluation && register.isSuccess && !requestedOnPage
+    ? path + query({ evaluationId: requestedEvaluation }) : null);
+  const linkedItem = linked.data?.items[0];
+  const registerItems = [...(register.data?.items ?? []), ...(linkedItem ? [linkedItem] : [])];
+  const evaluation = selected ? registerItems.find(row => row.id === selected) : requestedOnPage ?? linkedItem
+    ?? (!requestedEvaluation && workspaceMode !== 'edit' ? registerItems[0] : undefined);
   const revisions = useProcurement<{ id: string; revision: number; recordedAt: string }[]>(evaluation && canRead ? path + '/' + evaluation.id + '/revisions' : null);
   const historical = revisionChoice || (revisionChoice === undefined && requested && requested !== evaluation?.revisionId
     && revisions.data?.some(row => row.id === requested) ? requested : '');
@@ -526,6 +547,11 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
   const canContinue = canWrite && matchesRevision && !historical && compare.data?.mayContinue === true;
   const canEdit = current && matchesRevision && (canWrite || compare.data?.mayEditOwnDraft) && !historical && !compare.data?.legacyApproval
     && ['draft', 'rejected', 'closed'].includes(compare.data?.state ?? '');
+  const remaining = new Map(data.control?.map(row => [row.id, row.remainingToApprove]));
+  const exceedsRemaining = purchased.some(row => {
+    const available = remaining.get(row.proposalLineId);
+    return available != null && row.quantity != null && row.quantity > available;
+  });
   const canSubmit = canWrite && Boolean(canEdit && selectedQuote && !compare.data?.completedLines);
   const signDisabled = signers.some(signer => !signer) || new Set(signers).size !== signers.length;
   function openWorkspace(mode?: QuotationMode, target?: string, replace = false) {
@@ -575,14 +601,15 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
           {canStart && <Button variant="contained" onClick={() => openWorkspace('new')}>Lập bảng giá</Button>}
         </Stack>}
       </Stack>
-      <Pending loading={register.isLoading || compare.isLoading} error={register.error ?? compare.error} retry={() => {
+      <Pending loading={register.isLoading || linked.isLoading || compare.isLoading} error={register.error ?? linked.error ?? compare.error} retry={() => {
         if (register.error) void register.refetch();
+        else if (linked.error) void linked.refetch();
         else if (viewed) void compare.refetch();
       }}/>
       {register.data?.count === 0 && <Alert severity="info" variant="outlined">Chưa có bảng so sánh trong phạm vi của đề xuất này.</Alert>}
-      {Boolean(register.data?.items.length) && <Pick label="Bảng so sánh" value={evaluation?.id ?? ''}
+      {Boolean(registerItems.length) && <Pick label="Bảng so sánh" value={evaluation?.id ?? ''}
         set={value => { setSelected(value); setHistorical(''); setSigners(['']); show(''); }}
-        choices={(register.data?.items ?? []).map((row, i) => choice(row.id, [row.title, row.businessNumber, !row.title && !row.businessNumber ? 'Bảng ' + (offset + i + 1) : null,
+        choices={registerItems.map((row, i) => choice(row.id, [row.title, row.businessNumber, !row.title && !row.businessNumber ? 'Bảng ' + (offset + i + 1) : null,
           'Phiên bản ' + row.revision, row.recordedAt ? date(row.recordedAt) : null].filter(Boolean).join(' · ')))}/>}
       <Pagination offset={offset} count={register.data?.count ?? 0} size={pageSize} change={value => { setOffset(value); setSelected(''); setHistorical(''); setSigners(['']); }}/>
       {evaluation && !mayRead && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
@@ -631,6 +658,7 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
           readOnly={Boolean(historical || compare.data.legacyApproval)}/>}
       </>}
       {canEdit && compare.data?.completedLines && <Alert severity="info">Bảng có dòng đã giao hoặc đã nhận. Có thể lưu nháp để đối chiếu.</Alert>}
+      {canSubmit && exceedsRemaining && <Alert severity="warning">Số lượng mua vượt phần còn lại. Sửa số lượng hoặc giữ bảng để đối chiếu.</Alert>}
       {canEdit && !canWrite && !compare.data?.completedLines && <Alert severity="info">Người có quyền trình ký bảng giá sẽ tiếp tục từ bản nháp.</Alert>}
       {canWrite && !historical && evaluation && compare.data?.withdrawal && <CommandForm label="Thu hồi lượt trình bảng giá" inline
         disabled={!withdrawReason.trim()} request={() => ({ path: path + '/' + evaluation.id + '/withdraw', body: {
@@ -638,7 +666,7 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
         } })}>
         <TextField size="small" label="Lý do thu hồi lượt trình" value={withdrawReason} onChange={event => setWithdrawReason(event.target.value)}/>
       </CommandForm>}
-      {canSubmit && sign()}
+      {canSubmit && !exceedsRemaining && sign()}
     </Section>
     <DetailDrawer open={editor === 'import' && canWrite && canRead && !legacy}
       close={() => show('')} wide title="Nhập XLSX bảng giá">

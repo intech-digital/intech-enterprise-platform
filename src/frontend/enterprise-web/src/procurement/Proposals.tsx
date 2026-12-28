@@ -27,7 +27,8 @@ export interface ProposalDetail {
   mayTrack?: boolean; mayDeliver?: boolean;
   mayUpdateDocuments?: boolean; mayReadDocuments?: boolean; mayLifecycle?: boolean; mayWithdraw?: boolean; businessDate?: string; hasNorm?: boolean;
   control?: { id: string; mayQuote: boolean; quoteBlock?: string | null; mayTrack: boolean; hasSelection: boolean; evaluationRevisionId: string | null;
-    supplier: string | null; normPrice: number | null; unitPrice: number | null; quantity: number | null }[];
+    supplier: string | null; normPrice: number | null; unitPrice: number | null; quantity: number | null; remainingToApprove?: number | null;
+    comparisons?: { id: string; revisionId: string; name: string | null; state: string; mayOpen: boolean }[] }[];
   rounds: { id: string; submittedAt: string; closedAt: string | null; version: number;
     steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[];
 }

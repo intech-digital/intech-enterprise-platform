@@ -77,9 +77,18 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
             var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = project.Id, BusinessNumber = "QA-QUOTE-" + viewport };
             var revision = new ProposalRevision { Id = Guid.NewGuid(), ProposalId = proposal.Id, Revision = 1, RecordedBy = author.Id, LegacyState = "approved" };
             scenario.Db.AddRange(proposal, revision);
+            var firstLine = Guid.NewGuid();
             for (var i = 1; i <= 16; i++)
-                scenario.Db.Add(new ProposalLine { Id = Guid.NewGuid(), RevisionId = revision.Id, Position = i, MaterialId = quoteMaterial.Id,
+                scenario.Db.Add(new ProposalLine { Id = i == 1 ? firstLine : Guid.NewGuid(), RevisionId = revision.Id, Position = i, MaterialId = quoteMaterial.Id,
                     Description = $"Vật tư bảng giá {i}", UnitSnapshot = "Cái", RequestedQuantity = 2 });
+            var comparison = new Evaluation { Id = Guid.NewGuid(), ProposalId = proposal.Id, BusinessNumber = "Bảng giá gốc" };
+            var priceRevision = new EvaluationRevision { Id = Guid.NewGuid(), EvaluationId = comparison.Id, ProposalId = proposal.Id,
+                ProposalRevisionId = revision.Id, Revision = 1 };
+            var quote = new SupplierQuote { Id = Guid.NewGuid(), EvaluationRevisionId = priceRevision.Id, ProposalRevisionId = revision.Id,
+                SupplierId = quoteSupplier.Id, SupplierSnapshot = quoteSupplier.Name, Selected = true, Currency = "VND", Total = 100 };
+            scenario.Db.AddRange(comparison, priceRevision, quote,
+                new QuoteLine { QuoteId = quote.Id, ProposalRevisionId = revision.Id, ProposalLineId = firstLine, Quantity = 1, UnitPrice = 100 },
+                new LegacyEvaluationEvidence { EvaluationRevisionId = priceRevision.Id, SelectedQuoteId = quote.Id, State = "approved", SourceRevision = "synthetic-grid" });
             quoteProposals.Add(viewport, proposal.Id);
         }
         await scenario.Db.SaveChangesAsync();

@@ -59,13 +59,13 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var own = await read.GetFromJsonAsync<JsonElement>(signList);
         Assert.Equal(proposal.ProposalId, Assert.Single(own.GetProperty("items").EnumerateArray()).GetProperty("proposalId").GetGuid());
         Assert.Empty((await outside.GetFromJsonAsync<JsonElement>(signList)).GetProperty("items").EnumerateArray());
-        var lines = new[] { new { proposalLineId = proposal.LineId, quantity = 2, unitPrice = 75m },
-            new { proposalLineId = secondLine.Id, quantity = 3, unitPrice = 90m } };
+        var lines = new[] { new { proposalLineId = proposal.LineId, quantity = 1, unitPrice = 75m, quantityChangeReason = "First batch" },
+            new { proposalLineId = secondLine.Id, quantity = 3, unitPrice = 90m, quantityChangeReason = "" } };
         var payload = new { proposalRevisionId = proposal.RevisionId, options = new[] { new { supplierId = supplier, lines,
             deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty" } } };
         var created = await Execute(write, HttpMethod.Post, root + "/evaluations", payload);
-        var duplicate = await Execute(write, HttpMethod.Post, root + "/evaluations", payload, expected: HttpStatusCode.Conflict);
-        Assert.Equal("quote_lines_already_compared", duplicate.GetProperty("code").GetString());
+        var comparison = await Execute(write, HttpMethod.Post, root + "/evaluations", payload);
+        Assert.NotEqual(Id(created), Id(comparison));
         var evaluation = root + $"/evaluations/{Id(created)}";
         var revisionId = Related(created);
         var round = Id(await Execute(write, HttpMethod.Post, evaluation + "/submit", new { revisionId, expectedVersion = 0, signers = new[] { signer.Id } }));
@@ -78,6 +78,32 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             line.GetProperty("id").GetGuid() == proposal.LineId);
         Assert.Equal(75m, priced.GetProperty("unitPrice").GetDecimal());
         Assert.Equal(revisionId, priced.GetProperty("evaluationRevisionId").GetGuid());
+        Assert.True(priced.GetProperty("mayQuote").GetBoolean());
+        Assert.Equal(1m, priced.GetProperty("remainingToApprove").GetDecimal());
+        Assert.Equal(new[] { "approved", "draft" }, priced.GetProperty("comparisons").EnumerateArray()
+            .Select(row => row.GetProperty("state").GetString()).Order().ToArray());
+        var excess = await Execute(write, HttpMethod.Post, root + $"/evaluations/{Id(comparison)}/submit",
+            new { revisionId = Related(comparison), expectedVersion = 0, signers = new[] { signer.Id } }, expected: HttpStatusCode.Conflict);
+        Assert.Equal("approved_quote_overlap", excess.GetProperty("code").GetString());
+        var batch = await Execute(write, HttpMethod.Post, root + "/evaluations", new
+        {
+            proposalRevisionId = proposal.RevisionId,
+            options = new[] { new { supplierId = supplier, deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty",
+                lines = new[] { new { proposalLineId = proposal.LineId, quantity = 1, unitPrice = 85m, quantityChangeReason = "Second batch" } } } },
+        });
+        var batchPath = root + $"/evaluations/{Id(batch)}";
+        var batchRevision = Related(batch);
+        var batchRound = Id(await Execute(write, HttpMethod.Post, batchPath + "/submit", new { revisionId = batchRevision, expectedVersion = 0, signers = new[] { signer.Id } }));
+        var batchStep = Assert.Single(await Steps(scenario, batchRound));
+        await Execute(review, HttpMethod.Post, $"{batchPath}/rounds/{batchRound}/steps/{batchStep.Id}/decision",
+            new { revisionId = batchRevision, decision = new { approve = true, expectedVersion = 0, signatureId = signature.Id } });
+        var combined = (await write.GetFromJsonAsync<JsonElement>(details)).GetProperty("control").EnumerateArray()
+            .Single(line => line.GetProperty("id").GetGuid() == proposal.LineId);
+        Assert.Equal(80m, combined.GetProperty("unitPrice").GetDecimal());
+        Assert.Equal(2m, combined.GetProperty("quantity").GetDecimal());
+        Assert.Equal(0m, combined.GetProperty("remainingToApprove").GetDecimal());
+        Assert.Equal(75m, (await scenario.Db.Set<QuoteLine>().SingleAsync(row =>
+            row.ProposalLineId == proposal.LineId && scenario.Db.Set<SupplierQuote>().Any(quote => quote.Id == row.QuoteId && quote.EvaluationRevisionId == revisionId))).UnitPrice);
         var unpriced = (await read.GetFromJsonAsync<JsonElement>(details)).GetProperty("control")[0];
         Assert.Equal(JsonValueKind.Null, unpriced.GetProperty("unitPrice").ValueKind);
         var day = new DateOnly(2026, 12, 20);
@@ -152,7 +178,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             .ToDictionary(row => row.GetProperty("id").GetGuid());
         Assert.True(control[unquoted.Id].GetProperty("mayQuote").GetBoolean());
         Assert.True(control[delivered.Id].GetProperty("mayQuote").GetBoolean());
-        Assert.Equal("compared", control[eligible.Line].GetProperty("quoteBlock").GetString());
+        Assert.True(control[eligible.Line].GetProperty("mayQuote").GetBoolean());
+        Assert.Equal("pending", control[eligible.Line].GetProperty("comparisons")[0].GetProperty("state").GetString());
         object NewQuote(Guid lineId) => new { proposalRevisionId = eligible.ProposalRevision, title = "Synthetic comparison", note = "Synthetic approval note",
             options = new[] { new { supplierId = supplier,
             deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty",
@@ -186,7 +213,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Execute(draftWriter, HttpMethod.Post, draftPath + "/submit", draftSubmit, expected: HttpStatusCode.NotFound);
         var refusedSubmit = await Execute(write, HttpMethod.Post, draftPath + "/submit", draftSubmit, expected: HttpStatusCode.Conflict);
         Assert.Equal("completed_lines_draft_only", refusedSubmit.GetProperty("code").GetString());
-        await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(eligible.Line), expected: HttpStatusCode.Conflict);
+        await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(eligible.Line));
         var created = await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(unquoted.Id));
         var newPath = proposalPath + $"/evaluations/{Id(created)}";
         var newRevision = Related(created);

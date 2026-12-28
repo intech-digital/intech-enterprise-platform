@@ -270,18 +270,12 @@ internal static class ProcurementFulfillmentCommands
 
     private static async Task RequireApprovedLines(ProcurementCommandContext c, Guid revisionId, Guid[] lineIds)
     {
-        var evaluations = await (from quoteLine in c.Db.Set<QuoteLine>()
-                                 join quote in c.Db.Set<SupplierQuote>() on quoteLine.QuoteId equals quote.Id
-                                 join rev in c.Db.Set<EvaluationRevision>() on quote.EvaluationRevisionId equals rev.Id
-                                 where lineIds.Contains(quoteLine.ProposalLineId) && quoteLine.ProposalRevisionId == revisionId && quote.Selected
-                                    && !c.Db.Set<EvaluationRevision>().Any(next => next.EvaluationId == rev.EvaluationId && next.Revision > rev.Revision)
-                                 select new { rev.Id, quoteLine.ProposalLineId }).Distinct().ToArrayAsync(c.Ct);
-        var approved = new HashSet<Guid>();
-        foreach (var revision in evaluations.Select(row => row.Id).Distinct())
-            if ((await ProcurementRounds.Current(c, revision, ProcurementRounds.Evaluation)).State == "approved")
-                approved.Add(revision);
-        var eligible = evaluations.Where(row => approved.Contains(row.Id)).ToLookup(row => row.ProposalLineId);
-        Require(lineIds.All(line => eligible[line].Count() == 1), "approved_quote_unresolved", 409);
+        var lines = await c.Db.Set<ProposalLine>().Where(row => row.RevisionId == revisionId && lineIds.Contains(row.Id))
+            .ToDictionaryAsync(row => row.Id, row => row.RequestedQuantity, c.Ct);
+        var approved = (await ProcurementQuotationCommands.ApprovedAllocations(c, lineIds)).ToLookup(row => row.LineId);
+        Require(lineIds.All(id => lines.TryGetValue(id, out var requested) && approved[id].Any(row => row.Native)
+            && (approved[id].Count() == 1 || approved[id].All(row => row.Quantity is > 0) && approved[id].Sum(row => row.Quantity) <= requested)),
+            "approved_quote_unresolved", 409);
     }
 
     private sealed record BulkTrackingInput(Guid RevisionId, string Field, DateOnly? Date, bool? Flag, BulkTrackingLine[] Lines);
