@@ -37,7 +37,8 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
   await previous.getByRole('link', { name: 'Bảng giá gốc · Đã duyệt' }).click();
   await expect(page.getByRole('table', { name: 'So sánh nhà cung cấp' })).toBeVisible();
   await page.getByRole('tab', { name: 'Đề xuất vật tư' }).click();
-  await page.getByRole('button', { name: 'Tích tất cả đang lọc' }).click();
+  await page.getByRole('checkbox', { name: 'Chọn Vật tư bảng giá 1', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Chọn Vật tư bảng giá 2', exact: true }).check();
   await expect(page.getByRole('checkbox', { name: 'Chọn Vật tư bảng giá 1', exact: true })).toBeChecked();
   await page.getByRole('button', { name: 'Tạo bảng so sánh NCC từ dòng đã chọn' }).click();
   const main = page.getByRole('main');
@@ -48,6 +49,8 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
   const cancel = main.getByRole('button', { name: 'Hủy', exact: true });
   const discard = page.getByRole('dialog', { name: 'Bảng so sánh chưa lưu' });
   await expect(header.getByText('Mua hàng / So sánh nhà cung cấp', { exact: true })).toBeVisible();
+  await expect(main.getByText(/2 dòng · 3 phương án NCC/)).toBeVisible();
+  await expect.poll(async () => (await grid.boundingBox())?.height ?? 0).toBeGreaterThan(120);
   await expect(grid.getByRole('columnheader', { name: 'Đơn giá', exact: true })).toHaveCount(3);
   await expect(grid.getByRole('columnheader', { name: 'VAT (%)', exact: true })).toHaveCount(3);
   await expect(grid.getByRole('columnheader', { name: 'Thành tiền', exact: true })).toHaveCount(3);
@@ -117,6 +120,36 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
     await discard.getByRole('button', { name: 'Rời màn hình' }).click();
     await expect(page).not.toHaveURL(/quoteEditor=/);
   }
+});
+
+test('ERP sidebar keeps its preference across modules and browser reload', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Desktop sidebar; mobile navigation is covered in the quotation workspace test.');
+  await login(page, fixture.organizationAdmin);
+  const sidebar = page.getByRole('navigation', { name: 'Điều hướng chính' });
+  const collapse = page.getByRole('button', { name: 'Thu gọn thanh điều hướng' });
+  const expand = page.getByRole('button', { name: 'Mở rộng thanh điều hướng' });
+  const expandedWidth = (await sidebar.boundingBox())!.width;
+  await collapse.click();
+  await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeLessThan(expandedWidth - 150);
+  const admin = sidebar.getByRole('link', { name: 'Quản trị ERP' });
+  await admin.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Quản trị ERP');
+  await admin.click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(expand).toBeVisible();
+  await page.reload();
+  await expect(expand).toBeVisible();
+  const group = sidebar.getByRole('button', { name: 'Tài khoản & quyền' });
+  await group.focus();
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('menu', { name: 'Tài khoản & quyền' });
+  await expect(menu.getByRole('menuitem', { name: 'Người dùng' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(group).toBeFocused();
+  await sidebar.getByRole('link', { name: 'Trang chủ ERP' }).click();
+  await expect(expand).toBeVisible();
+  await expand.click();
+  await expect(sidebar.getByText('Quản trị ERP', { exact: true })).toBeVisible();
 });
 
 test('operational overview and proposal entry reuse the authorized project scope', async ({ page }, info) => {

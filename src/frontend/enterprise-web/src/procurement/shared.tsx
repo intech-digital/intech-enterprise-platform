@@ -254,8 +254,14 @@ export function DecimalField({ value, change, min, max, whole, inputLabel, gridC
     }}/>;
 }
 
-export function CommandForm({ label, request, children, disabled, confirm, inline, onDone, formId }: {
-  label: string; request: () => Request; children?: ReactNode; disabled?: boolean; confirm?: string; inline?: boolean; onDone?: (result: Outcome) => void; formId?: string;
+const fillFormHeight = {
+  display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0,
+  '@media print': { display: 'block' },
+} as const;
+
+export function CommandForm({ label, request, children, disabled, confirm, inline, onDone, formId, fillHeight }: {
+  label: string; request: () => Request; children?: ReactNode; disabled?: boolean; confirm?: string; inline?: boolean;
+  onDone?: (result: Outcome) => void; formId?: string; fillHeight?: boolean;
 }) {
   const cache = useQueryClient();
   const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
@@ -284,9 +290,10 @@ export function CommandForm({ label, request, children, disabled, confirm, inlin
     result.mutate(intent.current!);
   }
 
-  return <Box component="form" id={formId} onSubmit={submit} aria-busy={saving} sx={{ minWidth: 0 }}>
-    <Stack gap={2}>
-      {children && (inline ? <FormGrid>{children}</FormGrid> : <Stack gap={2}>{children}</Stack>)}
+  return <Box component="form" id={formId} onSubmit={submit} aria-busy={saving} sx={{ minWidth: 0, ...(fillHeight && fillFormHeight) }}>
+    <Stack gap={fillHeight ? .75 : 2} sx={fillHeight ? fillFormHeight : undefined}>
+      {children && (inline ? <FormGrid>{children}</FormGrid>
+        : <Stack gap={fillHeight ? .75 : 2} sx={fillHeight ? fillFormHeight : undefined}>{children}</Stack>)}
       {asked && <Alert severity="warning" action={<Button color="inherit" onClick={() => setAsked(false)}>Hủy</Button>}>{confirm}</Alert>}
       {!formId && <Button variant="contained" type="submit" disabled={disabled || saving} sx={{ alignSelf: 'flex-start' }}>
         {result.isPending ? 'Đang xử lý…' : asked ? 'Xác nhận ' + label.toLowerCase() : label}

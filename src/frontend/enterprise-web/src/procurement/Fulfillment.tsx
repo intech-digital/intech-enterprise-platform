@@ -138,7 +138,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   const [showSigners, setShowSigners] = useState(false);
   const [linePickerOpen, setLinePickerOpen] = useState(false);
   const [feesOpen, setFeesOpen] = useState(false);
-  const [options, setOptions] = useState<FormOption[]>(comparison?.quotes.length ? comparison.quotes.map(quote => {
+  const [options, setOptions] = useState<FormOption[]>(() => comparison?.quotes.length ? comparison.quotes.map(quote => {
     const [delivery = '', payment = '', warranty = ''] = quote.termsSnapshot?.split(' | ') ?? [];
     const prices = Object.fromEntries(comparison.lines.filter(line => line.quoteId === quote.id)
       .map(line => [line.proposalLineId, line.unitPrice == null ? '' : String(line.unitPrice)]));
@@ -244,12 +244,11 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
     borderRadius: 1.5, bgcolor: 'background.paper', '@media print': { display: 'block', border: 0 } }}>
     <Stack component="header" className="no-print" gap={.25} sx={{ px: { xs: 1.25, md: 2 }, py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
       <Typography component="h1" variant="h5" fontWeight={800}>{existing ? 'Bảng so sánh nhà cung cấp' : 'Lập bảng so sánh nhà cung cấp'}</Typography>
-      <Typography variant="body2" color="text.secondary">{detail.revision.businessNumber ?? 'Đề xuất vật tư'} · {chosenLines.length} dòng · {activeOptions.filter(row => row.supplierId).length} NCC</Typography>
+      <Typography variant="body2" color="text.secondary">{detail.revision.businessNumber ?? 'Đề xuất vật tư'} · {chosenLines.length} dòng · {options.length} phương án NCC</Typography>
     </Stack>
     <Box sx={{ px: { xs: 1.25, md: 2 }, py: 1, flex: '1 1 0', minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column',
-      '& > form, & > form > .MuiStack-root': { display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0 },
-      '& > form > .MuiStack-root': { gap: .75 }, '@media print': { display: 'block', overflow: 'visible', '& > form, & > form > .MuiStack-root': { display: 'block' } } }}>
-      <CommandForm label="Lưu nháp" formId={draftForm} request={request} disabled={cannotSave} onDone={result => {
+      '@media print': { display: 'block', overflow: 'visible' } }}>
+      <CommandForm label="Lưu nháp" formId={draftForm} request={request} disabled={cannotSave} fillHeight onDone={result => {
         allowExit.current = true;
         blocker.reset?.();
         done(result);
