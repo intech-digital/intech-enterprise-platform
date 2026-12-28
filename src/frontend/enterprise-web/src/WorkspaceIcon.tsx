@@ -13,6 +13,8 @@ const paths = {
   close: 'M6 6l12 12M18 6 6 18',
 } as const;
 
-export function WorkspaceIcon({ name }: { name: keyof typeof paths }) {
+export type WorkspaceIconName = keyof typeof paths;
+
+export function WorkspaceIcon({ name }: { name: WorkspaceIconName }) {
   return <SvgIcon fontSize="small" aria-hidden="true"><path d={paths[name]} stroke="currentColor" strokeWidth="1.7" fill="none" strokeLinecap="round" strokeLinejoin="round"/></SvgIcon>;
 }

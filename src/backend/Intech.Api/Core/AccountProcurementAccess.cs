@@ -15,8 +15,9 @@ internal static class AccountProcurementAccess
     {
         var actor = await Current(core, http);
         var target = await DirectoryAccount(core, id);
+        var assignedMemberships = await core.Memberships.Where(row => row.UserId == id).ToArrayAsync(ct);
+        Demand(VisibleUser(actor, target, await Grants(core, actor.Id), assignedMemberships));
         var membership = await Grants(core, id);
-        Demand(VisibleUser(actor, target, await Grants(core, actor.Id), membership));
         if (!configuration.GetValue<bool>("Procurement:AccessEnabled")) return Results.NotFound();
 
         var actorActions = (await access.WorkspaceActions(actor.Id, ct)).Where(row => row.Reach == ProcurementReach.Project)

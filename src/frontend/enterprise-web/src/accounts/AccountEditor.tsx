@@ -7,18 +7,21 @@ import LoadingState from '../LoadingState';
 import { DetailDrawer, FormGrid, RecordFacts, Register } from '../procurement/shared';
 import { normalizeVietnamese } from '../sales/liveFilters';
 import { AccountPurchaseAccess } from './AccountPurchaseAccess';
-import { emptyProfile, emptySales, errorText, legacyState, loginState, modules, roleLabel, sameScopes, scopeKey, stateLabels,
+import { AccountAffiliations } from './OrganizationDirectory';
+import { AccountProcurementRoles } from './ScopedRoles';
+import { useSession } from '../session';
+import { emptyProfile, emptySales, errorText, legacyState, loginState, moduleEditorTabs, moduleRoleLabel, roleLabel, sameScopes, scopeKey, stateLabels, userModules,
   type AccountDetails, type AccountOptions, type DirectoryUser, type Profile } from './model';
 
 const baseSections = [{ id: 'summary', name: 'Tổng quan' }, { id: 'profile', name: 'Thông tin cá nhân' },
   { id: 'organization', name: 'Công ty và tổ chức' }, { id: 'core', name: 'Quyền ERP' }] as const;
 const tailSections = [{ id: 'security', name: 'Bảo mật' }, { id: 'legacy', name: 'Liên kết Legacy' }, { id: 'history', name: 'Lịch sử thay đổi' }] as const;
-export type EditorSection = typeof baseSections[number]['id'] | typeof modules[number]['id'] | typeof tailSections[number]['id'];
+export type EditorSection = typeof baseSections[number]['id'] | typeof moduleEditorTabs[number]['id'] | typeof tailSections[number]['id'];
 type Draft = Pick<User, 'username' | 'displayName' | 'role' | 'active'> & { profile: Profile; memberships: Grant[] };
 type Props = { id: string; initialSection: EditorSection; actorId?: string; row?: DirectoryUser; companies: Company[]; units: Unit[];
   wholeCompany: (companyId: string) => boolean; options?: AccountOptions; optionsError: Error | null;
   retryOptions: () => void; onClose: () => void; onMessage: (message: string) => void };
-type Confirm = 'leave' | 'save' | 'password' | 'sessions';
+type Confirm = 'leave' | 'save' | 'password' | 'sessions' | 'lock' | 'unlock';
 
 const profileFields = [{ key: 'employeeCode', label: 'Mã nhân viên', max: 64 }, { key: 'email', label: 'Email', max: 254 },
   { key: 'phone', label: 'Số điện thoại', max: 40 }, { key: 'position', label: 'Chức vụ', max: 120 }] as const;
@@ -43,6 +46,7 @@ export function AccountEditor(props: Props) {
 function EditorForm({ id, initialAccount, row, actorId, initialSection, companies, units, wholeCompany, options, optionsError, retryOptions, onClose, onMessage }:
   Props & { initialAccount?: AccountDetails }) {
   const cache = useQueryClient();
+  const procurementEnabled = useSession().data?.moduleAccess?.procurement === true;
   const [account, setAccount] = useState(initialAccount);
   const [draft, setDraft] = useState(() => draftFrom(initialAccount));
   const [sales, setSales] = useState(initialAccount?.sales ?? emptySales);
@@ -67,7 +71,7 @@ function EditorForm({ id, initialAccount, row, actorId, initialSection, companie
   const salesChanged = mayEditSales && (sales.enabled !== salesBefore.enabled || sales.role !== salesBefore.role || !sameScopes(sales.scopes, salesBefore.scopes));
   const dirty = accountChanged && !isNew || isNew && (Boolean(draft.username || draft.displayName) || coreChanged || profileChanged)
     || salesChanged || Boolean(password) || purchaseDirty;
-  const sections = [...baseSections, ...(isNew ? [] : modules.map(module => ({ id: module.id, name: module.label }))),
+  const sections = [...baseSections, ...(isNew ? [] : moduleEditorTabs.map(module => ({ id: module.id, name: module.label }))),
     ...tailSections.filter(item => !isNew || item.id === 'security')];
   const current = sections.find(item => item.id === section) ?? sections[0];
   const usernameError = !/^[a-zA-Z0-9_.-]{3,80}$/.test(draft.username.trim()) ? 'Dùng 3–80 ký tự gồm chữ, số, dấu chấm, gạch dưới hoặc gạch nối.' : '';
@@ -110,8 +114,9 @@ function EditorForm({ id, initialAccount, row, actorId, initialSection, companie
       }
       if (salesChanged) await coreApi(endpoint + '/sales-access', 'PUT', sales, version);
     } else {
-      await coreApi(endpoint + (action === 'password' ? '/reset-password' : '/revoke-sessions'), 'POST',
-        action === 'password' ? { password } : undefined, version);
+      const path = action === 'password' ? '/reset-password' : action === 'sessions' ? '/revoke-sessions' : '/login-lock';
+      const input = action === 'password' ? { password } : action === 'sessions' ? undefined : { locked: action === 'lock' };
+      await coreApi(endpoint + path, 'POST', input, version);
       setPassword('');
     }
     try {
@@ -121,7 +126,8 @@ function EditorForm({ id, initialAccount, row, actorId, initialSection, companie
       setReloadNeeded(true);
     }
     return action === 'password' ? 'Đã đặt lại mật khẩu và thu hồi các phiên đăng nhập.'
-      : action === 'sessions' ? 'Đã thu hồi các phiên đăng nhập hiện tại.' : 'Đã lưu thay đổi.';
+      : action === 'sessions' ? 'Đã thu hồi các phiên đăng nhập hiện tại.' : action === 'lock' ? 'Đã khóa đăng nhập.'
+        : action === 'unlock' ? 'Đã mở khóa đăng nhập.' : 'Đã lưu thay đổi.';
   }, onSuccess: async message => {
     await refreshLists();
     if (isNew) { onMessage(message); onClose(); }
@@ -186,7 +192,10 @@ function EditorForm({ id, initialAccount, row, actorId, initialSection, companie
         <RecordFacts fields={[
           ['Vai trò ERP', roleLabel(before.role)], ['Mã nhân viên', before.profile.employeeCode || 'Chưa cập nhật'],
           ['Chức vụ', before.profile.position || 'Chưa cập nhật'], ['Trạng thái', status ? stateLabels[status] : 'Chưa tạo tài khoản'],
-          ...modules.map(module => [module.label, row?.[module.id] ? module.role(row) ?? 'Xem quyền đã cấp' : 'Chưa cấp quyền'] as [string, ReactNode]),
+          ...Object.entries(row ? userModules(row) : {}).map(([code, grant]) => [
+            moduleEditorTabs.find(module => module.id === code)?.label ?? code,
+            grant.role ? moduleRoleLabel(code, grant.role) : 'Xem quyền đã cấp',
+          ] as [string, ReactNode]),
         ]}/>
         {viewScopes(before.memberships)}
         {mayEdit && <Button variant="outlined" onClick={() => setSection('profile')} sx={{ alignSelf: 'start' }}>Chỉnh sửa thông tin</Button>}
@@ -205,6 +214,9 @@ function EditorForm({ id, initialAccount, row, actorId, initialSection, companie
         <ScopeEditor label="Phạm vi tổ chức ERP" grants={draft.memberships} onChange={values => update('memberships', values)}
           companies={companies} units={units} wholeCompany={wholeCompany} disabled={!mayEdit || busy} displayScope={displayScope}/>
         {scopeError && submitted && <Alert severity="error">{scopeError}</Alert>}
+        {account && <AccountAffiliations id={id} companies={companies} wholeCompany={wholeCompany} onChanged={async () => {
+          await Promise.all([reload(), refreshLists()]);
+        }}/>}
       </>}
       {current.id === 'core' && <FormGrid>
         <TextField select label="Vai trò ERP" value={draft.role} onChange={event => update('role', event.target.value)} disabled={!mayEdit || !options || busy}>
@@ -238,6 +250,9 @@ function EditorForm({ id, initialAccount, row, actorId, initialSection, companie
       {account && <Box hidden={current.id !== 'procurement'}>
         <AccountPurchaseAccess accountId={id} role={account.procurementRole} enabled={current.id === 'procurement'} busy={save.isPending}
           onDirty={setPurchaseDirty} onBusy={setPurchaseBusy}/>
+        {procurementEnabled && current.id === 'procurement' && <AccountProcurementRoles accountId={id} onChanged={async () => {
+          await Promise.all([reload(), refreshLists()]);
+        }}/>}
       </Box>}
       {current.id === 'security' && <>
         {account && <RecordFacts fields={[[ 'Trạng thái đăng nhập', status ? stateLabels[status] : null ], [ 'Xác thực ERP', row?.hasCredential === false ? 'Chưa có mật khẩu ERP' : 'Đã thiết lập' ]]}/>}
@@ -245,26 +260,34 @@ function EditorForm({ id, initialAccount, row, actorId, initialSection, companie
         {account?.canEdit && <Stack direction="row" gap={1} flexWrap="wrap">
           <Button variant="outlined" disabled={!acceptablePassword(password) || busy || reloadNeeded} onClick={() => setConfirm('password')}>Đặt lại mật khẩu</Button>
           <Button variant="outlined" color="warning" disabled={busy || reloadNeeded} onClick={() => setConfirm('sessions')}>Thu hồi phiên đăng nhập</Button>
+          {account.user.active && <Button variant="outlined" color="warning" disabled={busy || reloadNeeded}
+            onClick={() => setConfirm(account.locked ? 'unlock' : 'lock')}>{account.locked ? 'Mở khóa đăng nhập' : 'Khóa đăng nhập'}</Button>}
         </Stack>}
       </>}
       {current.id === 'legacy' && account && <>
         {row && <RecordFacts fields={[[ 'Trạng thái đối soát', legacyState(row) === 'none' ? 'Chưa ghi nhận đối soát' : legacyState(row) === 'both' ? 'Đã liên kết hai nguồn' : 'Đã liên kết một nguồn' ]]}/>}
         {account.links.length ? <Register title="Tên đăng nhập Legacy" rows={account.links} rowKey={link => link.source + link.normalizedUsername}
-          headings={['Nguồn', 'Tên đăng nhập liên kết']} render={link => [modules.find(module => module.id === link.source)?.label ?? link.source, link.normalizedUsername]}/>
+          headings={['Nguồn', 'Tên đăng nhập liên kết']} render={link => [moduleEditorTabs.find(module => module.id === link.source)?.label ?? link.source, link.normalizedUsername]}/>
           : <Typography color="text.secondary">Chưa có tên đăng nhập Legacy được lưu riêng.</Typography>}
       </>}
       {current.id === 'history' && account && <Register title="Lịch sử quản trị" rows={account.events} rowKey={event => event.at + event.action}
         headings={['Thời gian', 'Người thực hiện', 'Thay đổi']} render={event => [new Date(event.at).toLocaleString('vi-VN'), event.actor ?? 'Hệ thống', ({
           user_created: 'Tạo tài khoản', user_updated: 'Cập nhật tài khoản', password_reset: 'Đặt lại mật khẩu', password_changed: 'Đổi mật khẩu',
           sessions_revoked: 'Thu hồi phiên', 'identity.sales_access_updated': 'Đổi quyền Kinh doanh',
+          'identity.login_locked': 'Khóa đăng nhập', 'identity.login_unlocked': 'Mở khóa đăng nhập',
+          'organization.affiliation_added': 'Thêm quan hệ tổ chức', 'organization.affiliation_removed': 'Gỡ quan hệ tổ chức',
+          'identity.scoped_role_assigned': 'Cấp vai trò theo dự án', 'identity.scoped_role_revoked': 'Thu hồi vai trò theo dự án',
         } as Record<string, string>)[event.action] ?? event.action]}/>}
     </DetailDrawer>
     <Dialog open={Boolean(confirm)} onClose={() => setConfirm(undefined)} aria-labelledby="confirm-account-title" fullWidth maxWidth="sm">
       <DialogTitle id="confirm-account-title">{confirm === 'leave' ? 'Bỏ thay đổi chưa lưu?' : confirm === 'password' ? 'Xác nhận đặt lại mật khẩu'
-        : confirm === 'sessions' ? 'Xác nhận thu hồi phiên' : 'Xác nhận thay đổi quyền'}</DialogTitle>
+        : confirm === 'sessions' ? 'Xác nhận thu hồi phiên' : confirm === 'lock' ? 'Xác nhận khóa đăng nhập'
+          : confirm === 'unlock' ? 'Xác nhận mở khóa đăng nhập' : 'Xác nhận thay đổi quyền'}</DialogTitle>
       <DialogContent><Stack gap={1}>
         {confirm === 'leave' && <Typography>Thay đổi đang nhập sẽ bị bỏ khi đóng.</Typography>}
         {(confirm === 'password' || confirm === 'sessions') && <Typography>{name} sẽ cần đăng nhập lại trên các thiết bị đang dùng.</Typography>}
+        {confirm === 'lock' && <Typography>Các phiên của {name} sẽ bị thu hồi. Tài khoản cần được mở khóa để đăng nhập lại.</Typography>}
+        {confirm === 'unlock' && <Typography>Mở khóa đăng nhập cho {name}.</Typography>}
         {confirm === 'save' && <>
           {draft.role !== before.role && <Typography>Vai trò ERP từ {roleLabel(before.role)} sang {roleLabel(draft.role)}.</Typography>}
           {draft.active !== before.active && <Typography>{draft.active ? 'Kích hoạt' : 'Ngừng hoạt động'} tài khoản.</Typography>}

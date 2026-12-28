@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Breadcrumbs, Button, ButtonBase, Chip, Drawer, Link, MenuItem, Paper, Stack, TablePagination, TextField, Typography } from '@mui/material';
 import { coreApi, type Company, type Unit } from '../core-api';
 import { useSession } from '../session';
@@ -8,7 +8,8 @@ import { normalizeVietnamese } from '../sales/liveFilters';
 import { PageHeader, Register } from '../procurement/shared';
 import LoadingState from '../LoadingState';
 import { AccountEditor, type EditorSection } from './AccountEditor';
-import { errorText, legacyState, loginState, matchesModule, moduleLabels, modules, roleLabel, stateLabels, type AccountOptions, type DirectoryUser } from './model';
+import { accountUrl, errorText, legacyState, loginState, matchesModule, moduleEditorTabs, moduleRoles, roleLabel, stateLabels, userModules, type AccountOptions, type DirectoryUser } from './model';
+import { useAccountDirectory, useAdminCatalog } from './AdminPages';
 
 const options = (values: Record<string, string>) => Object.entries(values).map(([id, label]) => ({ id, label }));
 const legacyLabels = { both: 'Hai nguồn', one: 'Một nguồn', none: 'Chưa ghi nhận liên kết' };
@@ -18,30 +19,42 @@ export default function UsersPage() {
   const session = useSession().data;
   const actorId = session?.user.id;
   const [params, setParams] = useSearchParams();
-  const users = useQuery({ queryKey: ['account-directory', actorId], queryFn: () => coreApi<DirectoryUser[]>('/api/core/account-directory') });
+  const { id: pathId } = useParams();
+  const navigate = useNavigate();
+  const canonical = useLocation().pathname.startsWith('/admin/users');
+  const users = useAccountDirectory();
+  const catalog = useAdminCatalog(session?.administration?.modules === true);
   const companies = useQuery({ queryKey: ['account-companies', actorId], queryFn: () => coreApi<Company[]>('/api/core/companies') });
   const units = useQuery({ queryKey: ['account-units', actorId], queryFn: () => coreApi<Unit[]>('/api/core/units') });
   const roleOptions = useQuery({ queryKey: ['account-options', actorId], queryFn: () => coreApi<AccountOptions>('/api/core/account-directory/options') });
   const [search, setSearch] = useState(params.get('username') ?? '');
-  const [filters, setFilters] = useState<Record<string, string>>({ modules: params.get('module') ?? '' });
+  const [localFilters, setFilters] = useState<Record<string, string>>({});
   const [selection, select] = useState<{ id: string; section: EditorSection } | null>();
   const [advanced, setAdvanced] = useState(false);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [message, setMessage] = useState('');
   const directory = users.data ?? [];
+  const modules = catalog.data?.modules.map(row => ({ id: row.application.code, label: row.application.name })) ?? moduleEditorTabs;
+  const moduleLabels: Record<string, string> = { ...Object.fromEntries(modules.map(module => [module.id, module.label])),
+    both: 'Nhiều phân hệ', none: 'Chưa cấp phân hệ' };
+  const filters: Record<string, string> = { ...localFilters, modules: params.get('module') ?? '', role: params.get('role') ?? '', moduleRole: params.get('moduleRole') ?? '' };
   const entrySection = params.get('section') ?? params.get('module');
-  const moduleSection = modules.find(module => module.id === entrySection)?.id;
-  const deepLink = params.get('account');
-  const entry = selection === undefined && deepLink ? { id: deepLink, section: moduleSection ?? 'summary' } as const : selection;
+  const moduleSection = moduleEditorTabs.find(module => module.id === entrySection)?.id;
+  const deepLink = pathId ?? params.get('account');
+  const section = entrySection === 'security' || entrySection === 'profile' ? entrySection : moduleSection ?? 'summary';
+  const entry = deepLink ? { id: deepLink, section } as const : selection;
   const selectedUser = directory.find(user => user.id === entry?.id);
   const term = normalizeVietnamese(search.trim());
   const visible = directory.filter(user =>
-    normalizeVietnamese([user.username, user.displayName, user.employeeCode, user.position, user.procurementRole, user.salesRole].join(' ')).includes(term)
+    normalizeVietnamese([user.username, user.displayName, user.email, user.employeeCode, user.position, user.procurementRole, user.salesRole].join(' ')).includes(term)
     && (!(filters.company || filters.unit) || user.memberships.some(grant => (!filters.company || grant.companyId === filters.company)
-      && (!filters.unit || grant.businessUnitId === filters.unit)))
+      && (!filters.unit || grant.businessUnitId === filters.unit)) || (!filters.unit && user.affiliations?.some(row => row.companyId === filters.company)))
+    && (!(filters.department || filters.positionId) || user.affiliations?.some(row => (!filters.company || row.companyId === filters.company)
+      && (!filters.department || row.departmentId === filters.department) && (!filters.positionId || row.positionId === filters.positionId)))
     && (!filters.position || user.position === filters.position) && (!filters.role || user.role === filters.role)
     && (!filters.state || loginState(user) === filters.state) && matchesModule(user, filters.modules)
+    && (!filters.moduleRole || moduleRoles(filters.modules, userModules(user)[filters.modules]).some(role => role.code === filters.moduleRole))
     && (!filters.sales || user.salesRole === filters.sales) && (!filters.procurement || user.procurementRole === filters.procurement)
     && (!filters.legacy || legacyState(user) === filters.legacy));
   const currentPage = Math.min(page, Math.max(0, Math.ceil(visible.length / pageSize) - 1));
@@ -51,11 +64,21 @@ export default function UsersPage() {
   ];
   const directoryOptions = (values: (string | null)[], label = (value: string) => value) => [...new Set(values.filter((value): value is string => Boolean(value)))].sort()
     .map(id => ({ id, label: label(id) }));
+  const affiliations = directory.flatMap(row => row.affiliations ?? []).filter(row => !filters.company || row.companyId === filters.company);
+  const organizationChoices = (kind: 'department' | 'position') => [...new Map(affiliations.flatMap(row => {
+    const id = kind === 'department' ? row.departmentId : row.positionId;
+    return id ? [[id, row[kind] ?? id] as const] : [];
+  })).entries()].map(([id, label]) => ({ id, label }));
   const advancedChoices = [
     { key: 'company', label: 'Công ty', values: (companies.data ?? []).map(row => ({ id: row.id, label: row.name })) },
     { key: 'unit', label: 'Đơn vị', values: (units.data ?? []).filter(row => !filters.company || row.companyId === filters.company).map(row => ({ id: row.id, label: row.name })) },
-    { key: 'position', label: 'Chức vụ', values: directoryOptions(directory.map(row => row.position)) },
+    { key: 'department', label: 'Phòng ban', values: organizationChoices('department') },
+    { key: 'positionId', label: 'Chức vụ', values: organizationChoices('position') },
+    { key: 'position', label: 'Chức vụ đã ghi trong hồ sơ', values: directoryOptions(directory.map(row => row.position)) },
     { key: 'role', label: 'Vai trò ERP', values: directoryOptions(directory.map(row => row.role), value => roleLabel(value)) },
+    ...(modules.some(row => row.id === filters.modules) ? [{ key: 'moduleRole', label: 'Vai trò phân hệ',
+      values: Array.from(new Map(directory.flatMap(row => moduleRoles(filters.modules, userModules(row)[filters.modules])).map(role => [role.code, role.name])))
+        .map(([id, label]) => ({ id, label })) }] : []),
     { key: 'sales', label: 'Vai trò Kinh doanh', values: directoryOptions(directory.filter(row => row.sales).map(row => row.salesRole), value => roleLabel(value, true)) },
     { key: 'procurement', label: 'Vai trò Mua hàng', values: directoryOptions(directory.map(row => row.procurementRole)) },
     { key: 'legacy', label: 'Liên kết Legacy', values: options(legacyLabels) },
@@ -64,7 +87,17 @@ export default function UsersPage() {
   const applied = allChoices.filter(filter => filters[filter.key]);
   const setFilter = (key: string, value: string) => {
     setPage(0);
-    setFilters(previous => ({ ...previous, [key]: value, ...(key === 'company' ? { unit: '' } : {}) }));
+    const parameter = key === 'modules' ? 'module' : key;
+    if (['module', 'moduleRole', 'role'].includes(parameter)) {
+      setParams(previous => {
+        if (value) previous.set(parameter, value);
+        else previous.delete(parameter);
+        if (parameter === 'module') previous.delete('moduleRole');
+        return previous;
+      }, { replace: true, preventScrollReset: true });
+      return;
+    }
+    setFilters(previous => ({ ...previous, [key]: value, ...(key === 'company' ? { unit: '', department: '', positionId: '' } : {}) }));
   };
   const clearSearch = () => {
     setSearch('');
@@ -73,14 +106,24 @@ export default function UsersPage() {
   };
   const clearAll = () => {
     setSearch(''); setFilters({}); setPage(0);
-    setParams(previous => { previous.delete('username'); previous.delete('module'); return previous; }, { replace: true, preventScrollReset: true });
+    setParams(previous => { for (const key of ['username', 'module', 'role', 'moduleRole']) previous.delete(key); return previous; }, { replace: true, preventScrollReset: true });
   };
   const updateSearch = (value: string) => { setSearch(value); setPage(0); };
   const close = () => {
     select(null);
+    if (pathId) {
+      const next = new URLSearchParams(params);
+      next.delete('section');
+      navigate('/admin/users?' + next, { replace: true, preventScrollReset: true });
+      return;
+    }
     if (deepLink) setParams(previous => { previous.delete('account'); previous.delete('section'); return previous; }, { replace: true, preventScrollReset: true });
   };
-  const show = (id: string, section: EditorSection) => { setMessage(''); select({ id, section }); };
+  const show = (id: string, section: EditorSection) => {
+    setMessage('');
+    if (canonical && id !== 'new') navigate(accountUrl(id, section, params), { preventScrollReset: true });
+    else select({ id, section });
+  };
   const cardChoices = [
     { id: 'all', label: 'Tổng tài khoản', count: directory.length, selected: !term && !applied.length, apply: clearAll },
     { id: 'active', label: 'Đang hoạt động', count: directory.filter(row => loginState(row) === 'active').length,
@@ -98,6 +141,7 @@ export default function UsersPage() {
   return <Stack gap={{ xs: 1.5, md: 2.25 }} sx={{ minWidth: 0 }}>
     <Breadcrumbs aria-label="Đường dẫn">
       <Link component={RouterLink} to="/" underline="hover">Trang chủ ERP</Link>
+      <Link component={RouterLink} to="/admin" underline="hover">Quản trị ERP</Link>
       <Typography color="text.primary">Quản lý tài khoản</Typography>
     </Breadcrumbs>
     <PageHeader title="Quản lý tài khoản" actions={<Button variant="contained" onClick={() => show('new', 'profile')}>Tạo tài khoản</Button>}/>
@@ -116,12 +160,11 @@ export default function UsersPage() {
           </Stack>
         </ButtonBase>)}
       </Box>
-      <Typography variant="caption" color="text.secondary">Thẻ Kinh doanh và Mua hàng đều tính tài khoản có cả hai phân hệ. Thống kê tính trên toàn bộ tài khoản bạn được xem.</Typography>
     </>}
     <Paper component="section" aria-label="Danh sách và bộ lọc tài khoản" variant="outlined" sx={{ p: { xs: 1.25, md: 2 }, minWidth: 0 }}>
       <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', md: 'minmax(180px,1.5fr) minmax(135px,1fr) minmax(160px,1fr) auto' },
         '& > :first-of-type': { gridColumn: { xs: '1 / -1', md: 'auto' } } }}>
-        <TextField size="small" label="Tìm tài khoản" type="search" placeholder="Họ tên, tên đăng nhập hoặc mã nhân viên" value={search} onChange={event => updateSearch(event.target.value)}/>
+        <TextField size="small" label="Tìm tài khoản" type="search" placeholder="Họ tên, tên đăng nhập, email hoặc mã nhân viên" value={search} onChange={event => updateSearch(event.target.value)}/>
         {groupChoices.map(filter)}
         <Button variant="outlined" onClick={() => setAdvanced(true)} aria-haspopup="dialog" sx={{ gridColumn: { xs: '1 / -1', md: 'auto' } }}>
           Bộ lọc nâng cao{advancedChoices.filter(choice => filters[choice.key]).length > 0 && ` (${advancedChoices.filter(choice => filters[choice.key]).length})`}
@@ -142,9 +185,10 @@ export default function UsersPage() {
             <Typography variant="caption" color="text.secondary">{user.username}{user.employeeCode && ` · ${user.employeeCode}`}</Typography>
           </Stack>, <OrganizationCell key="organization" user={user}/>, roleLabel(user.role),
           <Stack key="modules" gap={.55} sx={{ minWidth: 132 }}>
-            {modules.filter(module => user[module.id]).map(module => <Button key={module.id} size="small" onClick={() => show(user.id, module.id)}
-              sx={{ p: 0, alignSelf: 'start', textAlign: 'left' }}>{module.label} · {module.role(user) ?? 'Xem quyền'}</Button>)}
-            {modules.every(module => !user[module.id]) && <Typography variant="body2" color="text.secondary">Chưa cấp phân hệ</Typography>}
+            {Object.entries(userModules(user)).map(([code, assignment]) => <Button key={code} size="small"
+              onClick={() => show(user.id, moduleEditorTabs.find(module => module.id === code)?.id ?? 'summary')}
+              sx={{ p: 0, alignSelf: 'start', textAlign: 'left' }}>{moduleLabels[code] ?? code} · {moduleRoles(code, assignment).map(role => role.name).join(', ') || 'Xem quyền'}</Button>)}
+            {Object.keys(userModules(user)).length === 0 && <Typography variant="body2" color="text.secondary">Chưa cấp phân hệ</Typography>}
           </Stack>, <Chip key="status" size="small" variant="outlined" color={loginState(user) === 'active' ? 'success' : loginState(user) === 'locked' ? 'warning' : 'default'} label={stateLabels[loginState(user)]}/>,
           <Stack key="actions" direction="row" gap={.5}>
             <Button size="small" aria-label={'Xem ' + user.username} onClick={() => show(user.id, moduleSection ?? 'summary')}>Xem</Button>
@@ -176,7 +220,8 @@ export default function UsersPage() {
 
 function OrganizationCell({ user }: { user: DirectoryUser }) {
   return <Stack gap={.35} sx={{ minWidth: 150, overflowWrap: 'anywhere' }}>
-    <Typography variant="body2" fontWeight={650}>{user.position || 'Chưa cập nhật chức vụ'}</Typography>
+    <Typography variant="body2" fontWeight={650}>{user.position || user.affiliations?.find(row => row.position)?.position || 'Chưa cập nhật chức vụ'}</Typography>
+    {user.affiliations?.length ? <Typography variant="caption">{[...new Set(user.affiliations.flatMap(row => row.department ? [row.department] : []))].join(' · ')}</Typography> : null}
     {user.memberships.length ? <Typography variant="body2">{user.memberships[0].company ?? 'Chưa đối soát công ty'}{user.memberships[0].unit && ' · ' + user.memberships[0].unit}</Typography>
       : <Typography variant="caption" color="text.secondary">Chưa cấp phạm vi tổ chức</Typography>}
     {user.memberships.length > 1 && <Box component="details" sx={{ '& summary': { cursor: 'pointer', color: 'primary.main', fontSize: '0.82rem' } }}>

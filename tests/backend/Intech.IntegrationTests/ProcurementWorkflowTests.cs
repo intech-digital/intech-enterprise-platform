@@ -568,7 +568,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
     public async Task Configured_creation_issues_only_the_approved_actions_for_the_new_project()
     {
         await using var scenario = await ProcurementAccessTests.Scenario.Create(fixture);
-        var creator = await scenario.AddUser(role: "director");
+        var creator = await scenario.AddUser(role: "manager");
         var other = await scenario.AddUser();
         await scenario.Enroll(creator);
         await scenario.Grant(other, scenario.Project, ProcurementAction.ProjectRead, ProcurementAction.NormRead);

@@ -58,10 +58,10 @@ public static class SalesWorkspaceEndpoints
         group.MapGet("/capabilities", async (SalesService service, HttpContext ctx, Guid? customerId = null, Guid? opportunityId = null) => {
             var a = await SalesEndpoints.Actor(ctx); if (customerId != null && opportunityId != null) throw new SalesFault(400, "invalid_resource", "Chỉ chọn một loại hồ sơ");
             SalesRecord? record = customerId != null ? await service.Customer(customerId.Value, a) : opportunityId != null ? await service.Opportunity(opportunityId.Value, a) : null;
-            var permitted = record == null ? a.User.Active && a.User.Role != "viewer" : CorePolicy.CanResource(a.User, a.Grants, record.CompanyId, record.BusinessUnitId, record.OwnerId, true);
             var privileged = a.User.Role is "director" or "admin" or "manager";
             var open = record is not Opportunity d || SalesRules.Open.Contains(d.Stage);
-            var writable = permitted && record?.Archived != true;
+            var writable = record == null ? a.User.Active && a.User.Role != "viewer" : SalesService.CanEdit(a, record);
+            var canArchive = record != null && SalesService.CanArchive(a, record, !record.Archived);
             List<TransitionAction> actions = [];
             if (record is Opportunity opportunity && writable && (open || privileged))
             {
@@ -72,7 +72,7 @@ public static class SalesWorkspaceEndpoints
                     catch (SalesFault fault) { actions.Add(new(next, false, fault.Message, !open)); }
                 }
             }
-            return Results.Ok(new SalesCapabilities(a.User.Role != "viewer", writable && open, permitted && record?.Archived != true, permitted && record?.Archived == true, writable && privileged, writable && (open || privileged), privileged, a.User.Role is "director" or "admin", actions, writable && record is Opportunity { Stage: "moi" }, writable && record is Opportunity { Stage: "khao_sat" }));
+            return Results.Ok(new SalesCapabilities(a.User.Role != "viewer", writable && open, canArchive && record?.Archived == false, canArchive && record?.Archived == true, writable && privileged, writable && (open || privileged), privileged, a.User.Role is "director" or "admin", actions, writable && record is Opportunity { Stage: "moi" }, writable && record is Opportunity { Stage: "khao_sat" }));
         });
         group.MapGet("/storage-status", (IConfiguration config) => Results.Ok(new { configured = config.GetValue<bool>("Storage:Enabled"), available = config.GetValue<bool>("Storage:Enabled") && config.GetValue<bool>("Storage:RuntimeVerified"), message = "Kho tệp chỉ được sử dụng khi cấu hình và kiểm chứng runtime hoàn tất." }));
     }

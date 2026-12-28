@@ -29,6 +29,11 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     public static void Demand(bool condition) { if (!condition) throw new SalesFault(403, "sales_forbidden", "Không có quyền thực hiện"); }
     public static void Match(long expected, long actual) { if (expected != actual) throw new SalesFault(412, "version_conflict", "Bản ghi đã thay đổi; cần tải lại"); }
     public static void Write(SalesActor a, SalesRecord d) => Demand(CorePolicy.CanResource(a.User, a.Grants, d.CompanyId, d.BusinessUnitId, d.OwnerId, true) && !d.Archived);
+    public static bool CanEdit(SalesActor actor, SalesRecord record) => !record.Archived && (record is Customer
+        ? actor.User.Role != "viewer" && CorePolicy.InScope(actor.User, actor.Grants, record.CompanyId, record.BusinessUnitId)
+        : CorePolicy.CanResource(actor.User, actor.Grants, record.CompanyId, record.BusinessUnitId, record.OwnerId, true));
+    public static bool CanArchive(SalesActor actor, SalesRecord record, bool archive) => (!archive || actor.User.Role != "sale")
+        && CorePolicy.CanResource(actor.User, actor.Grants, record.CompanyId, record.BusinessUnitId, record.OwnerId, true);
     public async Task<Customer> Customer(Guid id, SalesActor a, bool write = false)
     { var d = await Customers(a).SingleOrDefaultAsync(c => c.Id == id) ?? throw new SalesFault(404, "customer_not_found", "Không tìm thấy khách hàng"); if (write) Write(a, d); return d; }
     public async Task<Opportunity> Opportunity(Guid id, SalesActor a, bool write = false)
@@ -77,7 +82,8 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     }
     public async Task<Customer> UpdateCustomer(Guid id, CustomerInput i, long version, SalesActor a)
     {
-        var d = await Customer(id, a, true); Match(version, d.Version); SameScope(d, i.CompanyId, i.BusinessUnitId, i.OwnerId); CustomerFields(d, i); await Save(d, a, "customer_updated"); return d;
+        var d = await Customer(id, a); Demand(CanEdit(a, d)); Match(version, d.Version);
+        SameScope(d, i.CompanyId, i.BusinessUnitId, i.OwnerId); CustomerFields(d, i); await Save(d, a, "customer_updated"); return d;
     }
     public async Task<Opportunity> CreateOpportunity(OpportunityInput i, SalesActor a)
     {
@@ -165,7 +171,7 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     public async Task<SalesRecord> Archive(Guid id, bool customer, ArchiveInput i, long version, SalesActor a)
     {
         SalesRecord d = customer ? await Customer(id, a) : await Opportunity(id, a); Match(version, d.Version);
-        Demand(CorePolicy.CanResource(a.User, a.Grants, d.CompanyId, d.BusinessUnitId, d.OwnerId, true)); Reason(i.Reason);
+        Demand(CanArchive(a, d, i.Archived)); Reason(i.Reason);
         if (customer && i.Archived && await db.Opportunities.AnyAsync(o => o.CustomerId == id && !o.Archived)) throw new SalesFault(409, "customer_has_opportunities", "Cần lưu trữ các cơ hội trước");
         if (!customer && !i.Archived && await db.Customers.AnyAsync(c => c.Id == ((Opportunity)d).CustomerId && c.Archived)) throw new SalesFault(409, "customer_archived", "Khách hàng đang lưu trữ");
         d.Archived = i.Archived; await Save(d, a, "archive_changed", i.Reason); return d;

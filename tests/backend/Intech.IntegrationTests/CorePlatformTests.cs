@@ -1,12 +1,15 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Intech.Api.Core;
 using Intech.BuildingBlocks;
 using Intech.BuildingBlocks.Core;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -59,6 +62,74 @@ public sealed class CoreFixture : IAsyncLifetime
 [Trait("Category", "Docker")]
 public sealed class CorePlatformTests(CoreFixture f) : IClassFixture<CoreFixture>
 {
+    [Fact]
+    public async Task Registered_module_reuses_existing_account_and_appears_in_portal_and_directory()
+    {
+        var user = await f.User();
+        var module = new ErpModule(new("fixture", "Synthetic module", "Synthetic registration", "/fixture", "data"),
+            _ => true, (session, _) => Task.FromResult(session.User.Id == user.Id),
+            (directory, _) => Task.FromResult<IReadOnlyDictionary<Guid, ModuleAssignment>>(directory.Users.Any(row => row.Id == user.Id)
+                ? new Dictionary<Guid, ModuleAssignment> { [user.Id] = new("fixture_role") } : new Dictionary<Guid, ModuleAssignment>()),
+            [new("fixture_role", "Synthetic role")], [new("fixture.read", "Synthetic permission")], ["Synthetic scope"]);
+        using var factory = f.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton(module)));
+        using var employee = factory.CreateClient();
+        await CoreFixture.Csrf(employee);
+        Assert.Equal(HttpStatusCode.OK, (await employee.PostAsJsonAsync("/api/auth/login", new { user.Username, Password = f.Initial })).StatusCode);
+        var session = await employee.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.Contains(session.GetProperty("applications").EnumerateArray(), row => row.GetProperty("code").GetString() == "fixture");
+        Assert.DoesNotContain(session.GetProperty("applications").EnumerateArray(), row => row.GetProperty("code").GetString() == "administration");
+        Assert.Equal(HttpStatusCode.Forbidden, (await employee.GetAsync("/api/core/administration/modules")).StatusCode);
+
+        using var admin = factory.CreateClient();
+        await CoreFixture.Csrf(admin);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/api/auth/login", new { Username = "fixture-director", Password = f.Changed })).StatusCode);
+        var catalog = await admin.GetFromJsonAsync<JsonElement>("/api/core/administration/modules");
+        var definition = Assert.Single(catalog.GetProperty("modules").EnumerateArray(), row =>
+            row.GetProperty("application").GetProperty("code").GetString() == "fixture");
+        Assert.Equal("fixture.read", definition.GetProperty("permissions")[0].GetProperty("code").GetString());
+        var directory = await admin.GetFromJsonAsync<JsonElement[]>("/api/core/account-directory");
+        var account = Assert.Single(directory!, row => row.GetProperty("id").GetGuid() == user.Id);
+        Assert.Equal("fixture_role", account.GetProperty("modules").GetProperty("fixture").GetProperty("role").GetString());
+    }
+
+    [Fact]
+    public async Task Affiliation_is_independent_of_access_and_administrative_lock_revokes_session()
+    {
+        var target = await f.User();
+        var company = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        using var actor = await f.Client("fixture-director", f.Changed);
+        using var employee = await f.Client(target.Username, f.Initial);
+        var latest = (await employee.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("user").GetProperty("version").GetInt64();
+        var created = await actor.PostAsJsonAsync("/api/core/organization-directory/department", new { CompanyId = company,
+            Code = "QA-" + Guid.NewGuid().ToString("N")[..8], Name = "Synthetic Department", Active = true });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        var department = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var endpoint = $"/api/core/users/{target.Id}";
+        actor.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", $"\"{latest}\"");
+        Assert.Equal(HttpStatusCode.BadRequest, (await actor.PostAsJsonAsync(endpoint + "/affiliations",
+            new { CompanyId = company, PositionId = department })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await actor.PostAsJsonAsync(endpoint + "/affiliations",
+            new { CompanyId = company, DepartmentId = department })).StatusCode);
+        var session = await employee.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.Single(session.GetProperty("memberships").EnumerateArray());
+        Assert.True(session.GetProperty("moduleAccess").GetProperty("sales").GetBoolean());
+        var affiliations = await actor.GetFromJsonAsync<JsonElement>(endpoint + "/affiliations");
+        Assert.Equal(department, affiliations.GetProperty("items")[0].GetProperty("departmentId").GetGuid());
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await actor.PostAsJsonAsync(endpoint + "/login-lock", new { Locked = true })).StatusCode);
+        actor.DefaultRequestHeaders.Remove("If-Match");
+        actor.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", $"\"{affiliations.GetProperty("version").GetInt64()}\"");
+        Assert.Equal(HttpStatusCode.NoContent, (await actor.PostAsJsonAsync(endpoint + "/login-lock", new { Locked = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await employee.GetAsync("/api/auth/me")).StatusCode);
+        using var locked = await f.Client();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await locked.PostAsJsonAsync("/api/auth/login", new { target.Username, Password = f.Initial })).StatusCode);
+        var details = await actor.GetFromJsonAsync<JsonElement>(endpoint + "/account-details");
+        actor.DefaultRequestHeaders.Remove("If-Match");
+        actor.DefaultRequestHeaders.TryAddWithoutValidation("If-Match", $"\"{details.GetProperty("user").GetProperty("version").GetInt64()}\"");
+        Assert.Equal(HttpStatusCode.NoContent, (await actor.PostAsJsonAsync(endpoint + "/login-lock", new { Locked = false })).StatusCode);
+        using var unlocked = await f.Client(target.Username, f.Initial);
+        Assert.Equal(HttpStatusCode.OK, (await unlocked.GetAsync("/api/auth/me")).StatusCode);
+    }
+
     [Fact]
     public async Task Parallel_failed_attempts_are_serialized_in_PostgreSQL()
     {

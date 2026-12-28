@@ -40,6 +40,24 @@ public sealed class BusinessUnit : Versioned
     public string Location { get; set; } = "";
     public bool Active { get; set; } = true;
 }
+public sealed class OrganizationEntry : Versioned
+{
+    public Guid CompanyId { get; init; }
+    public required string Kind { get; init; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Active { get; set; } = true;
+}
+public sealed class EmployeeAffiliation
+{
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid UserId { get; init; }
+    public Guid CompanyId { get; init; }
+    public Guid? DepartmentId { get; init; }
+    public Guid? PositionId { get; init; }
+    public string DepartmentKind { get; private init; } = "department";
+    public string PositionKind { get; private init; } = "position";
+}
 public sealed class Membership
 {
     public Guid Id { get; set; } = Guid.NewGuid();

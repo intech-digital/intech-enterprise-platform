@@ -7,6 +7,7 @@ using Intech.Procurement.Persistence;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Intech.Sales.Application;
 
@@ -76,17 +77,33 @@ public static class CoreAuthEndpoints
             await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)), new AuthenticationProperties { ExpiresUtc = session.ExpiresAt, IsPersistent = false });
             return Results.Ok(UserView(user));
         }).AllowAnonymous().RequireRateLimiting("login");
-        auth.MapGet("/me", async (FoundationDbContext db, ProcurementAccess procurement, HttpContext ctx, CancellationToken ct) => {
+        auth.MapGet("/me", async (FoundationDbContext db, ProcurementAccess procurement, IEnumerable<ErpModule> modules, IAuthorizationService authorization,
+            HttpContext ctx, CancellationToken ct) => {
             var u = await Current(db, ctx); var grants = await db.Memberships.Where(m => m.UserId == u.Id).ToArrayAsync();
             var ready = u.Active && !u.MustChangePassword;
             var sales = await SalesIdentity.Resolve(db, u, ctx.TraceIdentifier,
                 !enforceProcurementIsolation || !await procurement.IsProcurementOnly(u.Id, ct), ct);
-            var moduleAccess = new
+            var applications = new List<ErpApplication>();
+            var moduleAccess = modules.ToDictionary(module => module.Application.Code, _ => false);
+            if (ready)
             {
-                Sales = sales is not null,
-                Procurement = ready && procurementEnabled && await procurement.HasModule(ctx.User, ct)
-            };
-            return Results.Ok(new { user = UserView(u), memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }), moduleAccess,
+                var context = new ModuleSession(ctx, u, sales);
+                foreach (var module in modules.Where(module => module.Enabled(procurementEnabled)))
+                {
+                    if (!CorePolicy.FullAuthority(u) && !await module.CanEnter(context, ct)) continue;
+                    moduleAccess[module.Application.Code] = true;
+                    applications.Add(module.Application);
+                }
+            }
+            var coreAdministration = ready && (await authorization.AuthorizeAsync(ctx.User, "Admin")).Succeeded;
+            var projectAdministration = moduleAccess.GetValueOrDefault("procurement")
+                && (await procurement.ProjectIds(ctx.User, ProcurementAction.ProjectAccessManage, ct)).Length != 0;
+            if (coreAdministration || projectAdministration) applications.Add(ErpModules.Administration);
+            var profile = ready ? await db.EmployeeProfiles.Where(row => row.UserId == u.Id)
+                .Select(row => new { row.EmployeeCode, row.Email, row.Phone, row.Position }).SingleOrDefaultAsync(ct) : null;
+            return Results.Ok(new { user = UserView(u), profile, memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }), moduleAccess, applications,
+                administration = new { users = coreAdministration, organizations = coreAdministration, roles = coreAdministration,
+                    modules = coreAdministration, security = coreAdministration, audit = coreAdministration, procurementProjects = projectAdministration },
                 salesRole = sales?.User.Role, salesMemberships = sales?.Grants.Select(m => new { m.CompanyId, m.BusinessUnitId }) });
         }).RequireAuthorization();
         auth.MapPost("/logout", async (FoundationDbContext db, Intech.Notifications.NotificationDevices devices, HttpContext ctx) => {
@@ -133,9 +150,9 @@ public static class CoreAuthEndpoints
 
     public static object UserView(CoreUser u) => new { u.Id, u.Username, u.DisplayName, u.Role, u.Active, u.MustChangePassword, u.Version, u.UpdatedAt };
     public static Task<CoreUser> Current(FoundationDbContext db, HttpContext ctx) => db.Users.SingleAsync(u => u.Id == Guid.Parse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!));
-    public static void Audit(FoundationDbContext db, HttpContext ctx, string action, string resource, Guid? id, string outcome = "success", Guid? company = null, Guid? actor = null) =>
+    public static void Audit(FoundationDbContext db, HttpContext ctx, string action, string resource, Guid? id, string outcome = "success", Guid? company = null, Guid? actor = null, object? details = null) =>
         db.AuditEvents.Add(new AuditEvent { ActorId = actor ?? (Guid.TryParse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null), Action = action, ResourceType = resource, ResourceId = id, CompanyId = company, Outcome = outcome, CorrelationId = ctx.TraceIdentifier,
-            Details = System.Text.Json.JsonSerializer.Serialize(new { changedFields = action switch { "user_updated" => new[] { "profile", "role", "active", "memberships", "sessionVersion" }, "password_reset" => new[] { "credential", "mustChangePassword", "sessionVersion", "failedAttempts", "lockedUntil" }, "password_changed" => new[] { "credential", "mustChangePassword", "sessionVersion" }, "company_updated" => new[] { "code", "name", "active" }, "unit_updated" => new[] { "code", "name", "line", "location", "active" }, _ => Array.Empty<string>() } }) });
+            Details = System.Text.Json.JsonSerializer.Serialize(details ?? new { changedFields = action switch { "user_updated" => new[] { "profile", "role", "active", "memberships", "sessionVersion" }, "password_reset" => new[] { "credential", "mustChangePassword", "sessionVersion", "failedAttempts", "lockedUntil" }, "password_changed" => new[] { "credential", "mustChangePassword", "sessionVersion" }, "company_updated" => new[] { "code", "name", "active" }, "unit_updated" => new[] { "code", "name", "line", "location", "active" }, _ => Array.Empty<string>() } }) });
     public static async Task RecordDenial(HttpContext ctx)
     {
         if (ctx.User.Identity?.IsAuthenticated != true) return;

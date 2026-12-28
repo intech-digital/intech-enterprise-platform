@@ -107,6 +107,7 @@ internal static class ProcurementAdministration
     {
         var actor = ProcurementAccess.Subject(http.User)!.Value;
         var allowed = await access.ProjectIds(http.User, ProcurementAction.ProjectAccessManage, ct);
+        if (allowed.Length == 0) return Results.Forbid();
         var now = time.GetUtcNow();
         var projects = await db.Set<Project>().Where(row => allowed.Contains(row.Id) && row.ArchivedAt == null)
             .Select(row => new { row.Id, row.CompanyId, row.BusinessUnitId }).ToArrayAsync(ct);

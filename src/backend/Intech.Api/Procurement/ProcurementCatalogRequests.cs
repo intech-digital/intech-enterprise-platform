@@ -32,12 +32,12 @@ internal static partial class ProcurementCatalogRequests
                     TaxCode = taxCode, Address = OptionalText(input.Address, 400), ContractAfterVat = contract };
                 c.AuditCompany = input.CompanyId;
                 c.Db.Add(project);
-                var authorization = await c.Db.Set<ProjectCreationGrant>().SingleAsync(row => row.UserId == c.UserId
+                var authorization = await c.Db.Set<ProjectCreationGrant>().SingleOrDefaultAsync(row => row.UserId == c.UserId
                     && row.CompanyId == input.CompanyId && row.BusinessUnitId == input.BusinessUnitId
                     && row.RevokedAt == null && row.GrantedAt <= c.Now, c.Ct);
-                var grants = authorization.InitializeProjectAccess(project, c.Now);
+                var grants = authorization?.InitializeProjectAccess(project, c.Now) ?? [];
                 c.Db.AddRange(grants);
-                if (grants.Length > 0)
+                if (authorization is not null && grants.Length > 0)
                     c.Core.AuditEvents.Add(new AuditEvent
                     {
                         ActorId = c.UserId, Action = "project.initialize_access", ResourceType = "procurement",

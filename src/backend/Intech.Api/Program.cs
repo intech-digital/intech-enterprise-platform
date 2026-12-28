@@ -95,6 +95,7 @@ builder.Services.AddSingleton<IAmazonS3>(sp =>
 });
 builder.Services.AddSingleton<IObjectStorage>(sp => new S3ObjectStorage(sp.GetRequiredService<IAmazonS3>(), sp.GetRequiredService<IConfiguration>()["Storage:Bucket"] ?? "intech-local"));
 builder.Services.AddHealthChecks().AddCheck("self", () => HealthCheckResult.Healthy());
+builder.Services.AddErpModules();
 var app = builder.Build();
 ReportingRuntime.Validate(app.Configuration,app.Environment.EnvironmentName);
 var notificationRuntime = app.Services.GetRequiredService<NotificationRuntime>();
@@ -160,7 +161,7 @@ app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken 
     catch { return Results.Json(new { status = "Unhealthy", postgres = "DependencyUnavailable", redis = "DependencyUnavailable" }, statusCode: 503); }
 });
 app.MapCoreAuth(enforceProcurementIsolation, procurementEnabled);
-app.MapCoreAdmin();
+app.MapCoreAdmin(enforceProcurementIsolation, procurementEnabled);
 app.MapCoreStorage();
 app.MapSales();
 app.MapSalesFiles();

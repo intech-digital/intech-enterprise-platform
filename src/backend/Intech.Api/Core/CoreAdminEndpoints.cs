@@ -18,10 +18,12 @@ public static class CoreAdminEndpoints
 {
     internal const string ArchivedAccount = "identity.account_archived";
 
-    public static void MapCoreAdmin(this WebApplication app)
+    public static void MapCoreAdmin(this WebApplication app, bool enforceProcurementIsolation, bool procurementEnabled)
     {
         var core = app.MapGroup("/api/core").RequireAuthorization();
-        core.MapAccountAdministration();
+        core.MapAccountAdministration(enforceProcurementIsolation, procurementEnabled);
+        core.MapOrganizationDirectory();
+        core.MapScopedRoles(procurementEnabled);
         core.MapGet("/companies", async (FoundationDbContext db, HttpContext ctx) => {
             var actor = await Current(db, ctx); var grants = await Grants(db, actor.Id);
             return Results.Ok((await db.Companies.OrderBy(c => c.Code).ToArrayAsync()).Where(c => actor.Role == "director" || grants.Any(g => g.CompanyId == c.Id)));
@@ -87,19 +89,22 @@ public static class CoreAdminEndpoints
             var a = await Current(db, ctx); var u = await DirectoryAccount(db, id);
             Demand(CorePolicy.CanManage(a, u)); var old = await db.Memberships.Where(m => m.UserId == id).ToArrayAsync(); Demand(VisibleUser(a, u, await Grants(db, a.Id), old)); Match(ctx, u.Version);
             await ValidateUser(db, a, input, id); if (input.InitialPassword is not null) throw new CoreFault(400, "Dùng quy trình đặt lại mật khẩu riêng");
-            if (u.Active && u.Role == "director" && (!input.Active || input.Role != "director")
-                && !await Directory(db).AnyAsync(row => row.Id != id && row.Active && row.Role == "director"
-                    && db.Credentials.Any(c => c.UserId == row.Id)))
-                throw new CoreFault(409, "Cần giữ ít nhất một Giám đốc ERP có thể đăng nhập");
+            if (u.Active && u.Role == "director" && (!input.Active || input.Role != "director"))
+                await RequireAnotherDirector(db, id, DateTimeOffset.UtcNow, ctx.RequestAborted);
+            var before = new { u.Role, u.Active, Memberships = old.Select(row => new GrantInput(row.CompanyId, row.BusinessUnitId)).ToArray() };
             await SaveProfile(db, id, input.Profile);
             u.Username = input.Username.Trim(); u.NormalizedUsername = u.Username.ToUpperInvariant(); u.DisplayName = input.DisplayName.Trim(); u.Role = input.Role; u.Active = input.Active; u.SessionVersion++;
             db.Memberships.RemoveRange(old); await db.SaveChangesAsync();
             db.Memberships.AddRange(input.Memberships.Select(m => new Membership { UserId = id, CompanyId = m.CompanyId, BusinessUnitId = m.BusinessUnitId }));
-            Audit(db, ctx, "user_updated", "user", id, company: input.Memberships.FirstOrDefault()?.CompanyId); await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(UserView(u));
+            var companies = before.Memberships.Concat(input.Memberships).Select(row => row.CompanyId).Distinct().Take(2).ToArray();
+            Audit(db, ctx, "user_updated", "user", id, company: companies.Length == 1 ? companies[0] : null,
+                details: new { Before = before, After = new { u.Role, u.Active, input.Memberships } });
+            await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(UserView(u));
         }).RequireAuthorization("Admin");
         core.MapPost("/users/{id:guid}/reset-password", async (Guid id, ResetInput input, FoundationDbContext db, HttpContext ctx) => {
             var a = await Current(db, ctx); var u = await DirectoryAccount(db, id);
-            Demand(CorePolicy.CanManage(a, u) && VisibleUser(a, u, await Grants(db, a.Id), await Grants(db, id))); Match(ctx, u.Version);
+            Demand(CorePolicy.CanManage(a, u) && VisibleUser(a, u, await Grants(db, a.Id),
+                await db.Memberships.Where(row => row.UserId == id).ToArrayAsync(ctx.RequestAborted))); Match(ctx, u.Version);
             if (!Passwords.ValidNew(input.Password)) throw new CoreFault(400, "Mật khẩu ban đầu phải có 12–128 ký tự");
             var credential = await db.Credentials.SingleOrDefaultAsync(c => c.UserId == id);
             if (credential is null)
@@ -112,7 +117,7 @@ public static class CoreAdminEndpoints
             u.SessionVersion++;
             u.MustChangePassword = true;
             u.FailedAttempts = 0;
-            u.LockedUntil = null;
+            if (u.LockedUntil != DateTimeOffset.MaxValue) u.LockedUntil = null;
             Audit(db, ctx, "password_reset", "user", id); await db.SaveChangesAsync(); return Results.NoContent();
         }).RequireAuthorization("Admin");
         core.MapGet("/audit", async (FoundationDbContext db, HttpContext ctx) => {
@@ -128,6 +133,13 @@ public static class CoreAdminEndpoints
     internal static async Task<CoreUser> DirectoryAccount(FoundationDbContext db, Guid id) =>
         await Directory(db).SingleOrDefaultAsync(user => user.Id == id) ?? throw new CoreFault(404, "Không tìm thấy tài khoản");
 
+    internal static async Task RequireAnotherDirector(FoundationDbContext db, Guid excluded, DateTimeOffset now, CancellationToken ct)
+    {
+        if (!await Directory(db).AnyAsync(row => row.Id != excluded && row.Active && row.Role == "director"
+            && (row.LockedUntil == null || row.LockedUntil <= now) && db.Credentials.Any(c => c.UserId == row.Id), ct))
+            throw new CoreFault(409, "Cần giữ ít nhất một Giám đốc ERP có thể đăng nhập");
+    }
+
     public static void Demand(bool allowed) { if (!allowed) throw new CoreFault(403, "Không có quyền thực hiện thao tác này"); }
     public static void Match(HttpContext ctx, long version)
     {
@@ -137,7 +149,7 @@ public static class CoreAdminEndpoints
     }
     public static Task<Membership[]> Grants(FoundationDbContext db, Guid id) => db.Memberships.Where(m => m.UserId == id && db.Companies.Any(c => c.Id == m.CompanyId && c.Active) && (m.BusinessUnitId == null || db.BusinessUnits.Any(u => u.Id == m.BusinessUnitId && u.Active))).ToArrayAsync();
     internal static bool VisibleUser(CoreUser a, CoreUser u, IEnumerable<Membership> actorGrants, IEnumerable<Membership> targetGrants) => a.Role == "director" || (u.Role != "director" && targetGrants.Any() && targetGrants.All(m => CorePolicy.InScope(a, actorGrants, m.CompanyId, m.BusinessUnitId)));
-    private static void ValidateCompany(CompanyInput input) { if (string.IsNullOrWhiteSpace(input.Code) || string.IsNullOrWhiteSpace(input.Name) || !System.Text.RegularExpressions.Regex.IsMatch(input.Code.Trim(), "^[a-zA-Z0-9_-]{2,32}$") || input.Name.Trim().Length is < 1 or > 120) throw new CoreFault(400, "Tên hoặc mã công ty không hợp lệ"); }
+    internal static void ValidateCompany(CompanyInput input) { if (string.IsNullOrWhiteSpace(input.Code) || string.IsNullOrWhiteSpace(input.Name) || !System.Text.RegularExpressions.Regex.IsMatch(input.Code.Trim(), "^[a-zA-Z0-9_-]{2,32}$") || input.Name.Trim().Length is < 1 or > 120) throw new CoreFault(400, "Tên hoặc mã công ty không hợp lệ"); }
     private static async Task ValidateUnit(FoundationDbContext db, UnitInput input)
     {
         ValidateCompany(new CompanyInput(input.Code, input.Name, input.Active));

@@ -68,8 +68,8 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ProcurementLegacyImport.Apply(changed, ProcurementLegacyImport.Preview(changed).SourceSha256, connection));
 
-        var director = await first.AddUser(role: "director");
-        first.Core.Memberships.Add(new Membership { UserId = director.Id, CompanyId = company });
+        var reviewer = await first.AddUser(role: "manager");
+        first.Core.Memberships.Add(new Membership { UserId = reviewer.Id, CompanyId = company });
         await first.Core.SaveChangesAsync();
         var project = await first.Db.Set<Project>().SingleAsync();
         Assert.Equal("1234567890-123", project.TaxCode);
@@ -82,9 +82,9 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.Equal(0m, quote.Shipping);
         Assert.Equal(10m, quote.ShippingTaxRate);
         Assert.Equal(10m, (await first.Db.Set<QuoteLine>().SingleAsync()).TaxRate);
-        await first.Grant(director, project, ProcurementAction.ReportRead, ProcurementAction.ProposalRead, ProcurementAction.ProposalWrite,
+        await first.Grant(reviewer, project, ProcurementAction.ReportRead, ProcurementAction.ProposalRead, ProcurementAction.ProposalWrite,
             ProcurementAction.EvaluationRead, ProcurementAction.PriceRead, ProcurementAction.AttachmentRead);
-        using var client = await first.Login(director);
+        using var client = await first.Login(reviewer);
         using var response = await client.GetAsync($"/api/procurement/reports/dashboard?month=2025-03-01&companyId={company}&projectType=xay-lap");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -104,7 +104,7 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
 
         var exportPath = $"/api/procurement/reports/construction/export?projectId={project.Id}&fromDate=2025-03-01&toDate=2025-03-31";
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(exportPath)).StatusCode);
-        await first.Grant(director, project, ProcurementAction.ReportExport);
+        await first.Grant(reviewer, project, ProcurementAction.ReportExport);
         var constructionResponse = await client.GetFromJsonAsync<JsonElement>(
             $"/api/procurement/reports/dashboard?construction=true&projectId={project.Id}&fromDate=2025-03-01&toDate=2025-03-31");
         var construction = constructionResponse.GetProperty("summary").GetProperty("construction");
@@ -114,7 +114,7 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.Equal(75m, decimal.Parse(workbook[0].At(5, "D")!.Value, CultureInfo.InvariantCulture));
         Assert.Equal("DX-DEMO-1", workbook[2].At(2, "A")?.Value);
         Assert.Equal("1", workbook[3].At(2, "C")?.Value);
-        var filteredExport = ProcurementWorkbook.Read(await client.GetByteArrayAsync(exportPath + $"&urgentAuthorId={director.Id}"));
+        var filteredExport = ProcurementWorkbook.Read(await client.GetByteArrayAsync(exportPath + $"&urgentAuthorId={reviewer.Id}"));
         Assert.Null(filteredExport[2].At(2, "A"));
         Assert.Equal(workbook[0].At(5, "A"), filteredExport[0].At(5, "A"));
 
@@ -151,9 +151,9 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         using var denied = await readerClient.GetAsync($"/api/procurement/reports/dashboard?projectId={Guid.NewGuid()}");
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
 
-        await first.Grant(director, project, ProcurementAction.SupplierRead, ProcurementAction.PaymentRead);
+        await first.Grant(reviewer, project, ProcurementAction.SupplierRead, ProcurementAction.PaymentRead);
         first.Db.Add(new LegacyProposalAttribution { ProposalRevisionId = revision.Id,
-            RequestedByName = "Synthetic requester", CreatedById = director.Id, SourceRevision = "fixture" });
+            RequestedByName = "Synthetic requester", CreatedById = reviewer.Id, SourceRevision = "fixture" });
         first.Db.Add(new LegacyEvaluationEvidence { EvaluationRevisionId = quote.EvaluationRevisionId,
             State = "approved", ApprovedAt = new DateTimeOffset(2025, 3, 1, 9, 0, 0, TimeSpan.Zero),
             SelectedQuoteId = quote.Id, DocumentedTotal = 165, DocumentedPaid = 20, LedgerEntryCount = 1, SourceRevision = "fixture" });

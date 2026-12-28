@@ -95,7 +95,10 @@ export async function readProcurement<T>(path: string, signal: AbortSignal): Pro
   return (await call(path, 'GET', undefined, undefined, signal)).json() as Promise<T>;
 }
 
-export const useWorkspace = () => useProcurement<Workspace>('/workspace');
+export function useWorkspace() {
+  const moduleEnabled = useSession().data?.moduleAccess?.procurement === true;
+  return useProcurement<Workspace>('/workspace', moduleEnabled);
+}
 export const permits = (project: Project | undefined, action: string, projectOnly = false) =>
   Boolean(project?.grants.some(grant => grant.key === action && (!projectOnly || grant.reach === 'Project')));
 export const canCreateProposal = (project: Project | undefined) => project?.grants.some(grant =>

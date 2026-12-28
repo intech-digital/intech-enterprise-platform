@@ -25,13 +25,11 @@ namespace Intech.IntegrationTests;
 [Trait("Category", "Docker")]
 public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
 {
-    [Theory]
-    [InlineData("viewer")]
-    [InlineData("director")]
-    public async Task Scoped_proposal_author_can_create_draft_without_permission_to_edit_other_proposals(string role)
+    [Fact]
+    public async Task Scoped_proposal_author_can_create_draft_without_permission_to_edit_other_proposals()
     {
         await using var scenario = await Scenario.Create(fixture);
-        var employee = await scenario.AddUser(role: role);
+        var employee = await scenario.AddUser();
         var other = await scenario.AddUser();
         await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalWrite, ProcurementReach.Owner);
         await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalRead);
@@ -52,6 +50,61 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         Assert.Equal(HttpStatusCode.NotFound, await Execute(HttpMethod.Put, $"/proposals/{existing.Proposal.Id}/draft",
             new { revisionId = existing.Revision.Id, expectedVersion = 0, draft }));
         Assert.True(await scenario.Db.Set<ProposalRevision>().AnyAsync(row => row.RecordedBy == employee.Id));
+    }
+
+    [Fact]
+    public async Task Erp_director_needs_no_module_enrollment_and_role_assignments_keep_permissions_on_their_own_projects()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var director = await scenario.AddUser(role: "director");
+        var employee = await scenario.AddUser();
+        await scenario.Enroll(employee, procurementOnly: true);
+        using var admin = await scenario.Login(director);
+        using var staff = await scenario.Login(employee);
+        var session = await admin.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.True(session.GetProperty("moduleAccess").GetProperty("sales").GetBoolean());
+        Assert.True(session.GetProperty("moduleAccess").GetProperty("procurement").GetBoolean());
+        var workspace = await admin.GetFromJsonAsync<JsonElement>("/api/procurement/workspace");
+        var outside = Assert.Single(workspace.GetProperty("projects").EnumerateArray(), row => row.GetProperty("id").GetGuid() == scenario.OtherCompanyProject.Id);
+        Assert.Contains(outside.GetProperty("grants").EnumerateArray(), right => right.GetProperty("key").GetString() == "price.read");
+        Assert.Contains(outside.GetProperty("grants").EnumerateArray(), right => right.GetProperty("key").GetString() == "proposal.write");
+        Assert.Contains(workspace.GetProperty("creation").EnumerateArray(), scope => scope.GetProperty("companyId").GetGuid() == scenario.OtherCompanyProject.CompanyId);
+        await CoreFixture.Csrf(admin);
+        await CoreFixture.Csrf(staff);
+        const string roles = "/api/core/scoped-roles/procurement";
+        Assert.Equal(HttpStatusCode.Forbidden, (await staff.PostAsJsonAsync(roles,
+            new { Code = "forbidden", Name = "Synthetic prohibited", Permissions = new[] { "price.read" }, Active = true })).StatusCode);
+        async Task<Guid> Role(string code, string permission)
+        {
+            var response = await admin.PostAsJsonAsync(roles, new { Code = code, Name = code, Permissions = new[] { permission }, Active = true });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+        var writer = await Role("qa-writer", "proposal.write");
+        var price = await Role("qa-price", "price.read");
+        var endpoint = $"/api/core/users/{employee.Id}/procurement-roles";
+        async Task<HttpStatusCode> Assign(Guid role, Guid scope)
+        {
+            var current = await admin.GetFromJsonAsync<JsonElement>(endpoint);
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(new { RoleId = role, ScopeId = scope }) };
+            request.Headers.TryAddWithoutValidation("If-Match", $"\"{current.GetProperty("version").GetInt64()}\"");
+            return (await admin.SendAsync(request)).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, await Assign(price, scenario.OtherCompanyProject.Id));
+        Assert.Equal(HttpStatusCode.NoContent, await Assign(writer, scenario.Project.Id));
+        Assert.Equal(HttpStatusCode.NoContent, await Assign(price, scenario.OtherProject.Id));
+        var staffWorkspace = await staff.GetFromJsonAsync<JsonElement>("/api/procurement/workspace");
+        var assignments = staffWorkspace.GetProperty("projects").EnumerateArray().ToDictionary(row => row.GetProperty("id").GetGuid(), row =>
+            row.GetProperty("grants").EnumerateArray().Select(right => right.GetProperty("key").GetString()).ToArray());
+        Assert.Equal(new[] { "proposal.write" }, assignments[scenario.Project.Id]);
+        Assert.Equal(new[] { "price.read" }, assignments[scenario.OtherProject.Id]);
+        var current = await admin.GetFromJsonAsync<JsonElement>(endpoint);
+        var entry = Assert.Single(current.GetProperty("items").EnumerateArray(), row => row.GetProperty("roleId").GetGuid() == price);
+        using var revoke = new HttpRequestMessage(HttpMethod.Delete, endpoint + '/' + entry.GetProperty("id").GetGuid());
+        revoke.Headers.TryAddWithoutValidation("If-Match", $"\"{current.GetProperty("version").GetInt64()}\"");
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.SendAsync(revoke)).StatusCode);
+        staffWorkspace = await staff.GetFromJsonAsync<JsonElement>("/api/procurement/workspace");
+        Assert.DoesNotContain(staffWorkspace.GetProperty("projects").EnumerateArray(), row => row.GetProperty("id").GetGuid() == scenario.OtherProject.Id);
     }
 
     [Fact]
@@ -369,16 +422,16 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         var access = await directorClient.GetFromJsonAsync<JsonElement>(target);
         Assert.True(access.GetProperty("enrolled").GetBoolean());
         var projects = access.GetProperty("projects").EnumerateArray().ToArray();
-        Assert.Equal(2, projects.Length);
+        Assert.Equal(3, projects.Length);
         var project = Assert.Single(projects, row => row.GetProperty("id").GetGuid() == scenario.Project.Id);
         var grant = Assert.Single(project.GetProperty("grants").EnumerateArray());
         Assert.Equal("proposal.write", grant.GetProperty("key").GetString());
         Assert.Equal("Owner", grant.GetProperty("reach").GetString());
         Assert.True(grant.GetProperty("effective").GetBoolean());
-        Assert.False(grant.GetProperty("canRevoke").GetBoolean());
+        Assert.True(grant.GetProperty("canRevoke").GetBoolean());
         Assert.Contains(project.GetProperty("permissions").EnumerateArray(), row => row.GetString() == "proposal.assign");
         Assert.DoesNotContain(project.GetProperty("permissions").EnumerateArray(), row => row.GetString() == "project.access.manage");
-        Assert.DoesNotContain(projects, row => row.GetProperty("id").GetGuid() == scenario.OtherCompanyProject.Id);
+        Assert.Contains(projects, row => row.GetProperty("id").GetGuid() == scenario.OtherCompanyProject.Id);
 
         using var adminClient = await scenario.Login(admin);
         Assert.Equal(HttpStatusCode.Forbidden, (await adminClient.GetAsync(target)).StatusCode);
@@ -389,6 +442,13 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         var options = await adminClient.GetFromJsonAsync<JsonElement>("/api/core/account-directory/options");
         Assert.DoesNotContain(options.GetProperty("coreRoles").EnumerateArray(), role => role.GetString() is "admin" or "director");
         using var managerClient = await scenario.Login(manager);
+        var managerSession = await managerClient.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        var administration = managerSession.GetProperty("administration");
+        Assert.True(administration.GetProperty("procurementProjects").GetBoolean());
+        Assert.False(administration.GetProperty("users").GetBoolean());
+        Assert.Contains(managerSession.GetProperty("applications").EnumerateArray(), app => app.GetProperty("code").GetString() == "administration");
+        Assert.Equal(HttpStatusCode.Forbidden, (await managerClient.GetAsync("/api/core/account-directory")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await managerClient.GetAsync("/api/procurement/access/matrix")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await managerClient.GetAsync(target)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await managerClient.GetAsync($"/api/procurement/projects/{scenario.Project.Id}/access")).StatusCode);
         await CoreFixture.Csrf(managerClient);

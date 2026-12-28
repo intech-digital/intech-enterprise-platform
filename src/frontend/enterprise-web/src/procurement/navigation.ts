@@ -38,7 +38,7 @@ const menu: { title: string; items: Entry[] }[] = [
   { title: 'Dự án & định mức', items: [
     group('Dự án', icons.project,
       screen('du-an', 'Dự án triển khai', '/projects', icons.project, ['project.read', 'project.configure'], { creation: true }),
-      screen('cong-ty', 'Công ty', '/companies', icons.project, [], { coreAdmin: true }),
+      screen('cong-ty', 'Công ty', '/companies', icons.project, [], { coreAdmin: true, to: '/admin/organizations' }),
       screen('phan-du-an', 'Phân quyền dự án', '/projects', icons.check, ['project.access.manage'], { view: 'access' })),
     group('Định mức', icons.list,
       screen('dinh-muc', 'Định mức dự án', '/projects', icons.list, ['norm.read', 'norm.write', 'norm.price'], { view: 'norm' }),
@@ -76,8 +76,8 @@ const menu: { title: string; items: Entry[] }[] = [
   { title: 'Hệ thống', items: [
     group('Cài đặt', icons.settings,
       screen('cai-dat', 'Chữ ký của tôi', '/signatures', icons.signature),
-      screen('nhan-vien', 'Tài khoản nhân viên', '/employees', icons.people, [], { coreAdmin: true }),
-      screen('mat-khau', 'Đổi mật khẩu', '/password', icons.key),
+      screen('nhan-vien', 'Tài khoản nhân viên', '/employees', icons.people, [], { coreAdmin: true, to: '/admin/users' }),
+      screen('mat-khau', 'Đổi mật khẩu', '/password', icons.key, [], { to: '/account/password' }),
       screen('ly-do', 'Lý do phát sinh', '/projects', icons.list, ['business_config.write'], { view: 'reasons' })),
   ] },
 ];
@@ -121,5 +121,6 @@ export function procurementTarget(item: ProcurementScreen, params: URLSearchPara
     if (value && !item.coreAdmin && !['cai-dat', 'ky-duyet', 'mat-khau'].includes(item.id)) search.set(key, value);
   }
   if (item.view) search.set('view', item.view);
+  if (item.id === 'nhan-vien') search.set('module', 'procurement');
   return { pathname: item.to, search: search.toString() };
 }

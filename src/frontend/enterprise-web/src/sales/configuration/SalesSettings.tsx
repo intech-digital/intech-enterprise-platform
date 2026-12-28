@@ -52,18 +52,18 @@ export default function SalesSettings() {
   );
   const sections: SettingsSection[] = [
     { title: 'Tài khoản của tôi', icon: 'account', destinations: [
-        ['/profile', 'Hồ sơ cá nhân', 'Xem thông tin tài khoản và vai trò.'],
-        ['/password', 'Đổi mật khẩu', 'Đổi mật khẩu của tài khoản đang đăng nhập.'],
+        ['/account', 'Hồ sơ cá nhân', 'Xem thông tin tài khoản và vai trò.'],
+        ['/account/password', 'Đổi mật khẩu', 'Đổi mật khẩu của tài khoản đang đăng nhập.'],
         ['/notifications/settings', 'Thông báo cá nhân', 'Chọn cách nhận thông báo và quản lý thiết bị.'],
     ] },
     { title: 'Kinh doanh', icon: 'sales', destinations: automation },
   ];
-  if (accountAdmin) sections.push(
-    { title: 'Tài khoản & tổ chức', icon: 'organization', destinations: [
-          ['/users?module=sales', 'Nhân viên Kinh doanh', 'Xem tài khoản và quyền Kinh doanh trong phạm vi quản lý.'],
-          ['/organization', 'Công ty & đơn vị', 'Quản lý cơ cấu và đơn vị kinh doanh.'],
-          ['/audit', 'Nhật ký kiểm toán', 'Tra cứu các thay đổi đã ghi nhận.'],
-    ] });
+  const access = session.data?.administration;
+  const administration: Destination[] = [];
+  if (access?.users) administration.push(['/admin/users?module=sales', 'Nhân viên Kinh doanh', 'Xem tài khoản và quyền Kinh doanh trong phạm vi quản lý.']);
+  if (access?.organizations) administration.push(['/admin/organizations', 'Công ty & đơn vị', 'Quản lý cơ cấu và đơn vị kinh doanh.']);
+  if (access?.audit) administration.push(['/admin/audit-logs', 'Nhật ký kiểm toán', 'Tra cứu các thay đổi đã ghi nhận.']);
+  if (administration.length) sections.push({ title: 'Tài khoản & tổ chức', icon: 'organization', destinations: administration });
   if (admin && accountAdmin) sections.push(
     { title: 'Dữ liệu & tệp', icon: 'data', destinations: [
           ['/sales/transfer', 'Xuất & nhập dữ liệu', 'Xuất dữ liệu trong phạm vi và xem trước tệp nhập mẫu.'],

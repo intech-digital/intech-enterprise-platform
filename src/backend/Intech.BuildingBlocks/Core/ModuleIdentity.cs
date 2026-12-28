@@ -15,6 +15,26 @@ public sealed class SalesModuleScope
     public Guid? BusinessUnitId { get; init; }
 }
 
+public sealed class ErpScopedRole : Versioned
+{
+    public required string Module { get; init; }
+    public required string Code { get; init; }
+    public required string ScopeKind { get; init; }
+    public required string Name { get; set; }
+    public string[] Permissions { get; set; } = [];
+    public bool Active { get; set; } = true;
+}
+
+public sealed class ErpScopedRoleAssignment
+{
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid RoleId { get; init; }
+    public Guid UserId { get; init; }
+    public Guid ScopeId { get; init; }
+    public Guid GrantedBy { get; init; }
+    public DateTimeOffset GrantedAt { get; init; }
+}
+
 public sealed class LegacyLogin
 {
     public required string NormalizedUsername { get; init; }

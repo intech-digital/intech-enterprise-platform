@@ -9,6 +9,8 @@ import SalesScope, { salesScopeSearch, supportsSalesScope } from './sales/SalesS
 import { SessionLinks, useSession } from './session';
 import { useProcurement, useWorkspace } from './procurement/api';
 import { procurementMenu, procurementPage, procurementTarget, type ProcurementScreen } from './procurement/navigation';
+import { adminPages, visibleAdminPages } from './accounts/admin-navigation';
+import { WorkspaceIcon } from './WorkspaceIcon';
 
 const AssistantWidget = lazy(async () => ({ default: (await import('./sales/assistance/Assistant')).AssistantWidget }));
 const sections = [
@@ -39,7 +41,7 @@ const sections = [
   ]],
 ] as const;
 
-const settingsTitles = [['/profile', 'Hồ sơ của tôi'], ['/password', 'Đổi mật khẩu'], ['/users', 'Quản lý tài khoản'], ['/organization', 'Công ty & đơn vị'], ['/files', 'Tệp quản trị'], ['/settings', 'Chính sách tệp'], ['/audit', 'Nhật ký kiểm toán'], ['/sales/transfer', 'Xuất & nhập dữ liệu'], ['/sales/catalogs', 'Danh mục kinh doanh'], ['/sales/settings/alerts', 'Ngưỡng cảnh báo'], ['/notifications/settings', 'Cài đặt thông báo']];
+const settingsTitles = [['/account', 'Hồ sơ của tôi'], ['/account/password', 'Đổi mật khẩu'], ['/admin', 'Quản trị ERP'], ...adminPages.map(page => [page.path, page.label]), ['/files', 'Tệp quản trị'], ['/settings', 'Chính sách tệp'], ['/sales/transfer', 'Xuất & nhập dữ liệu'], ['/sales/catalogs', 'Danh mục kinh doanh'], ['/sales/settings/alerts', 'Ngưỡng cảnh báo'], ['/notifications/settings', 'Cài đặt thông báo']];
 const routeTitles = [...sections.flatMap(([, links]) => links.map(([to, label]) => [to, label])), ...settingsTitles].sort((a, b) => b[0].length - a[0].length);
 const demoProfiles = ['Demo', 'Test', 'Staging', 'Packaging'];
 
@@ -63,13 +65,18 @@ export function Layout() {
   const admin = user?.role === 'admin' || user?.role === 'director';
   const salesPage = location.pathname === '/sales' || location.pathname.startsWith('/sales/');
   const procurementPath = location.pathname === '/procurement' || location.pathname.startsWith('/procurement/');
+  const adminPath = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
+  const administration = session.data?.administration;
+  const adminLinks = visibleAdminPages(administration);
+  const canUseAdmin = adminPath && adminLinks.length > 0;
   const moduleAccess = session.data?.moduleAccess;
   const canUseSales = salesPage && moduleAccess?.sales === true;
   const canUseProcurement = procurementPath && moduleAccess?.procurement === true && !!procurement.data;
-  const deniedModule = user && !user.mustChangePassword &&
+  const compatibilityPath = /^\/(?:sales|procurement)\/(?:employees|password)$/.test(location.pathname) || location.pathname === '/procurement/companies';
+  const deniedModule = user && !user.mustChangePassword && !compatibilityPath &&
     ((salesPage && moduleAccess?.sales !== true) || (procurementPath && moduleAccess?.procurement !== true));
-  const hasSidebar = canUseSales || canUseProcurement;
-  const procurementGroups = procurementMenu(procurement.data, admin);
+  const hasSidebar = canUseSales || canUseProcurement || canUseAdmin;
+  const procurementGroups = procurementMenu(procurement.data, administration?.users === true);
   const procurementParams = new URLSearchParams(location.search);
   const procurementActive = procurementPage(location.pathname, procurementParams);
   const [collapsedProcurementGroups, setCollapsedProcurementGroups] = useState<string[]>([]);
@@ -172,12 +179,33 @@ export function Layout() {
     <Typography variant="caption" sx={{ color: '#9baeb7', pt: 1.5, borderTop: '1px solid #233139' }}>© Intech · Quản lý Mua hàng</Typography>
   </Stack>;
 
+  const administrationNav = () => <Stack minHeight="100%" sx={{ p: 1.25, color: '#d0dade' }}>
+    <Box textAlign="center" sx={{ py: 1.75, borderBottom: '1px solid #233139' }}>
+      <Box component="img" src="/intech-logo.png" alt="INTECH Group" sx={{ width: 158, maxWidth: '100%', height: 'auto', mb: .75 }}/>
+      <Typography fontSize={14} fontWeight={800} color="white">QUẢN TRỊ ERP</Typography>
+    </Box>
+    <List component="div" sx={{ flex: 1 }}>
+      {['Tổng quan', ...new Set(adminLinks.map(page => page.group))].map(group => <Box key={group}>
+        <Typography sx={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: '#9baeb7', px: 1.5, pt: 1.5, pb: .5 }}>{group.toUpperCase()}</Typography>
+        {(group === 'Tổng quan' ? [{ path: '/', label: 'Trang chủ ERP', icon: 'home' as const },
+          { path: '/admin', label: 'Tổng quan quản trị', icon: 'organization' as const }] : adminLinks.filter(page => page.group === group))
+          .map(page => <ListItemButton key={page.path} component={NavLink} to={page.path} end={page.path === '/' || page.path === '/admin'}
+            onClick={() => setMobileOpen(false)} sx={{ borderRadius: 1, px: 1.5, py: .55, gap: 1, color: '#d0dade',
+              '&:hover': { bgcolor: '#192a32', color: 'white' }, '&.active': { bgcolor: '#14312e', color: 'white', boxShadow: 'inset 3px 0 #2dd4bf' } }}>
+            <WorkspaceIcon name={page.icon}/><ListItemText primary={page.label} slotProps={{ primary: { fontSize: 13, fontWeight: 600 } }}/>
+          </ListItemButton>)}
+      </Box>)}
+    </List>
+    <Box sx={{ display: { md: 'none' }, color: 'white' }}><SessionLinks/></Box>
+  </Stack>;
+  const sidebar = (surface: string) => canUseAdmin ? administrationNav() : canUseProcurement ? marketNav(surface) : salesNav;
+
   return <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', md: hasSidebar ? '238px minmax(0,1fr)' : 'minmax(0,1fr)' },
     ...(canUseProcurement && { '@media print': { display: 'block', '& > nav, & .erp-header, & .no-print, & button': { display: 'none' },
       '& main': { padding: 0 }, '& table': { fontSize: '10pt' }, '& thead': { display: 'table-header-group' }, '& img': { breakInside: 'avoid' } } }) }}>
     <Link href="#main-content" sx={{ position: 'absolute', left: -9999, '&:focus': { left: 12, top: 12, zIndex: 1500, bgcolor: 'white', p: 1 } }}>Đến nội dung chính</Link>
-    {hasSidebar && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{canUseProcurement ? marketNav('desktop') : salesNav}</Box>}
-    {hasSidebar && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{canUseProcurement ? marketNav('mobile') : salesNav}</Drawer>}
+    {hasSidebar && <Box component="nav" aria-label="Điều hướng chính" sx={{ display: { xs: 'none', md: 'block' }, height: '100dvh', position: 'sticky', top: 0, overflowY: 'auto', bgcolor: '#10191d' }}>{sidebar('desktop')}</Box>}
+    {hasSidebar && <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} slotProps={{ paper: { sx: { width: 'min(280px, 90vw)', bgcolor: '#10191d' } } }}>{sidebar('mobile')}</Drawer>}
     <Box sx={{ minWidth: 0, ...(approvalInbox && { display: { lg: 'flex' }, flexDirection: 'column', height: { lg: '100dvh' } }) }}>
       <Box component="header" className="erp-header" ref={header} sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', zIndex: 10, borderBottom: '1px solid', borderColor: 'divider', px: { xs: 1, sm: 2 }, py: 1 }}>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">

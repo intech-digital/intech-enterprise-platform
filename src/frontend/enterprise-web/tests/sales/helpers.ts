@@ -24,7 +24,7 @@ export async function login(page: Page, username: string) {
   await page.goto('/login');await submit('/api/auth/login','Đăng nhập',()=>fillLogin(changed.includes(username)?account.changedPassword:account.password),200);
   if (!changed.includes(username)) {
     await expect(page.getByRole('heading', { name: 'Đổi mật khẩu', exact: true })).toBeVisible();
-    await submit('/api/auth/password','Lưu mật khẩu mới',async()=>{await page.getByLabel('Mật khẩu hiện tại').fill(account.password);await page.getByLabel('Mật khẩu mới').fill(account.changedPassword);},204);
+    await submit('/api/auth/password','Lưu mật khẩu mới',async()=>{await page.getByLabel('Mật khẩu hiện tại').fill(account.password);await page.getByLabel(/^Mật khẩu mới/).fill(account.changedPassword);await page.getByLabel('Nhập lại mật khẩu mới').fill(account.changedPassword);},204);
     changed.push(username); fs.writeFileSync(state,JSON.stringify(changed),{mode:0o600});
     await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
     await submit('/api/auth/login','Đăng nhập',()=>fillLogin(account.changedPassword),200);

@@ -280,6 +280,49 @@ namespace Intech.BuildingBlocks.Migrations
                     b.ToTable("credentials", "identity");
                 });
 
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.EmployeeAffiliation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DepartmentKind")
+                        .IsRequired()
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("PositionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PositionKind")
+                        .IsRequired()
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DepartmentId", "CompanyId", "DepartmentKind");
+
+                    b.HasIndex("PositionId", "CompanyId", "PositionKind");
+
+                    b.HasIndex("UserId", "CompanyId", "DepartmentId", "PositionId")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("UserId", "CompanyId", "DepartmentId", "PositionId"), false);
+
+                    b.ToTable("employee_affiliations", "organization", t =>
+                        {
+                            t.HasCheckConstraint("ck_employee_affiliation_kind", "\"DepartmentKind\" = 'department' AND \"PositionKind\" = 'position' AND (\"DepartmentId\" IS NOT NULL OR \"PositionId\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Intech.BuildingBlocks.Core.EmployeeProfile", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -304,6 +347,87 @@ namespace Intech.BuildingBlocks.Migrations
                     b.HasKey("UserId");
 
                     b.ToTable("employee_profiles", "identity");
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.ErpScopedRole", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Module")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.PrimitiveCollection<string[]>("Permissions")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<string>("ScopeKind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Module", "Code")
+                        .IsUnique();
+
+                    b.ToTable("scoped_roles", "identity");
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.ErpScopedRoleAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("GrantedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("GrantedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RoleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ScopeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GrantedBy");
+
+                    b.HasIndex("RoleId");
+
+                    b.HasIndex("UserId", "RoleId", "ScopeId")
+                        .IsUnique();
+
+                    b.ToTable("scoped_role_assignments", "identity");
                 });
 
             modelBuilder.Entity("Intech.BuildingBlocks.Core.FilePolicySetting", b =>
@@ -396,6 +520,51 @@ namespace Intech.BuildingBlocks.Migrations
                     NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("UserId", "CompanyId", "BusinessUnitId"), false);
 
                     b.ToTable("memberships", "identity");
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.OrganizationEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Kind", "Code")
+                        .IsUnique();
+
+                    b.ToTable("directory_entries", "organization", t =>
+                        {
+                            t.HasCheckConstraint("ck_org_directory_kind", "\"Kind\" IN ('department', 'position')");
+                        });
                 });
 
             modelBuilder.Entity("Intech.BuildingBlocks.Core.SalesModuleAccess", b =>
@@ -568,11 +737,53 @@ namespace Intech.BuildingBlocks.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.EmployeeAffiliation", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.BuildingBlocks.Core.OrganizationEntry", null)
+                        .WithMany()
+                        .HasForeignKey("DepartmentId", "CompanyId", "DepartmentKind")
+                        .HasPrincipalKey("Id", "CompanyId", "Kind")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.BuildingBlocks.Core.OrganizationEntry", null)
+                        .WithMany()
+                        .HasForeignKey("PositionId", "CompanyId", "PositionKind")
+                        .HasPrincipalKey("Id", "CompanyId", "Kind")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Intech.BuildingBlocks.Core.EmployeeProfile", b =>
                 {
                     b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
                         .WithOne()
                         .HasForeignKey("Intech.BuildingBlocks.Core.EmployeeProfile", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.ErpScopedRoleAssignment", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithMany()
+                        .HasForeignKey("GrantedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.BuildingBlocks.Core.ErpScopedRole", null)
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.BuildingBlocks.Core.CoreUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -613,6 +824,15 @@ namespace Intech.BuildingBlocks.Migrations
                         .HasForeignKey("BusinessUnitId", "CompanyId")
                         .HasPrincipalKey("Id", "CompanyId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Intech.BuildingBlocks.Core.OrganizationEntry", b =>
+                {
+                    b.HasOne("Intech.BuildingBlocks.Core.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Intech.BuildingBlocks.Core.SalesModuleAccess", b =>

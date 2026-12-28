@@ -199,9 +199,9 @@ public sealed class ProcurementSharedServicesTests(ProcurementFixture fixture) :
         var project = scenario.Project;
         var operatorUser = await scenario.AddUser("director");
         var other = await scenario.AddUser();
-        var limited = await scenario.AddUser("director");
+        var limited = await scenario.AddUser("admin");
         await scenario.Grant(operatorUser, project, ProcurementAction.ProjectAccessManage, ProcurementAction.ProjectRead, ProcurementAction.ProjectConfigure);
-        await scenario.Grant(limited, project, ProcurementAction.ProjectRead);
+        await scenario.Grant(limited, project, ProcurementAction.ProjectRead, ProcurementAction.ProjectAccessManage);
         await scenario.Grant(operatorUser, scenario.OtherProject, ProcurementAction.ProjectConfigure);
         using var client = await scenario.Login(operatorUser);
         using var stranger = await scenario.Login(limited);
@@ -210,10 +210,10 @@ public sealed class ProcurementSharedServicesTests(ProcurementFixture fixture) :
         await CoreFixture.Csrf(stranger);
         var path = $"/api/procurement/projects/{project.Id}/access/accounts/{other.Id}";
         using var blocked = await Send(stranger, HttpMethod.Post, path + "/enroll", new { });
-        Assert.Equal(HttpStatusCode.NotFound, blocked.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
         using var enrolled = await Send(client, HttpMethod.Post, path + "/enroll", new { });
         enrolled.EnsureSuccessStatusCode();
-        using var cannotEscalate = await Send(client, HttpMethod.Post, path + "/grants", new { action = "payment.post" });
+        using var cannotEscalate = await Send(stranger, HttpMethod.Post, path + "/grants", new { action = "payment.post" });
         Assert.Equal(HttpStatusCode.NotFound, cannotEscalate.StatusCode);
         using var cannotSelfAssign = await Send(client, HttpMethod.Post,
             $"/api/procurement/projects/{project.Id}/access/accounts/{operatorUser.Id}/grants", new { action = "project.read" });

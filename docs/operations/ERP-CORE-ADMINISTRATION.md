@@ -1,0 +1,82 @@
+# Quản trị ERP và đối soát danh tính
+
+## Triển khai trên mã nguồn
+
+- ERP Portal lấy danh sách ứng dụng từ `/api/auth/me`. API dùng cookie, phiên PostgreSQL, CSRF và chính sách ERP hiện hành. Đăng nhập, đổi mật khẩu và hồ sơ dùng chung ở `/login` và `/account`.
+- `/admin` mở theo quyền từ API. Quản trị viên được xem người dùng trong phạm vi hiện có. Người được ủy quyền Mua hàng chỉ có quyền quản trị dự án đã được cấp. Bộ lọc URL và vai trò hiển thị từ Legacy không tham gia cấp quyền.
+- Kinh doanh và Mua hàng liên kết đến danh sách người dùng tập trung. Các đường dẫn cũ chuyển hướng tới trang hiện hành. API tương thích và các kiểm tra nghiệp vụ, ký, tạo đề xuất, thu hồi và cấp lại quyền theo dự án được giữ lại.
+- Danh mục module đăng ký trên API. Module cung cấp hàm kiểm tra truy cập, danh mục quyền và phép chiếu quyền đã cấp. Hệ thống tiếp tục dùng vai trò Kinh doanh và quyền Mua hàng theo công trình, hành động và phạm vi hồ sơ. Màn hình vai trò/module đọc cấu hình đã đăng ký và dẫn tới quản trị tài khoản theo phạm vi. Một module mới vẫn cần định nghĩa cách lưu và thực thi quyền nghiệp vụ của module đó.
+- Core hiện lưu một vai trò hệ thống chính trên mỗi tài khoản. Mô hình cấp nhiều vai trò có phạm vi và danh mục quyền có thể sửa còn cần mapping được duyệt. Màn hình liên kết Legacy phục vụ tra cứu và đối soát.
+- Migration `20261228013809_ErpOrganizationDirectory` bổ sung hai bảng tổ chức. Phòng ban, chức vụ và quan hệ trực thuộc có quản trị riêng. Quan hệ trực thuộc không tham gia đánh giá quyền dữ liệu hoặc quyền dự án. Migration không tự ánh xạ chức vụ dạng văn bản, không tạo tài khoản, không cập nhật phân quyền Legacy và không chạy khi API khởi động.
+- Đặt lại mật khẩu, khóa, mở khóa và thu hồi phiên có API riêng, kiểm tra `If-Match`, phạm vi và vai trò đích. Khóa đăng nhập thu hồi phiên hiện hành. Thay đổi vai trò, phạm vi tổ chức và quan hệ trực thuộc có audit.
+
+## Bằng chứng đối soát đã có
+
+| Chỉ số | Kết quả quan sát |
+| --- | --- |
+| Tài khoản nguồn Kinh doanh / Mua hàng | 12 ở revision 358 / 24 ở revision 1937. |
+| ERP trước đợt cập nhật quyền Kinh doanh ngày 26/12 | 30 tài khoản. Snapshot cũ có 0 chỉ Kinh doanh, 21 chỉ Mua hàng, 2 có cả hai, 7 chưa có module. Hai tài khoản có cả hai là tài khoản kiểm thử được giữ lại. |
+| Liên kết Mua hàng | 24/24 khớp dấu vết định danh trong báo cáo nguồn. Trong snapshot cũ, 21 tài khoản đủ điều kiện đăng nhập. |
+| Liên kết Kinh doanh | Biên nhận cập nhật sau snapshot ghi 11 liên kết và 11 phạm vi đã xác minh từ 12 tài khoản nguồn. Số liên kết không phải số tài khoản hiện có thể truy cập module. |
+| Xung đột và ngoại lệ | Báo cáo đầu có 7 tên đăng nhập trùng giữa hai nguồn. Biên nhận sau ghi 0 xung đột tên chuẩn và 2 hồ sơ còn chờ xử lý. Một hồ sơ inactive chưa có phạm vi ERP, hồ sơ còn lại active và thuộc diện chỉ Mua hàng trong biên nhận. |
+| Quyền hiệu lực trước/sau của lần này | **BLOCKED** cho dữ liệu thật. Chưa có bản so sánh mới với trạng thái sau biên nhận. Chưa kết luận từng thiếu quyền, dư quyền, phạm vi sai hoặc tái gán Chỉ xem. |
+| Thay đổi dữ liệu trong lần này | 0 tài khoản được ghép, kích hoạt, đổi mật khẩu hoặc khôi phục quyền trên Staging. |
+
+Các số liệu dùng snapshot và biên nhận nội bộ theo từng thời điểm. Hồ sơ chi tiết nằm trong kho private. Hai ngoại lệ cần xác nhận định danh, phạm vi Kinh doanh và căn cứ của thay đổi ERP trước khi ghi. Đối soát chỉ đọc cần so sánh theo từng bộ `(tài khoản, module, vai trò hoặc hành động, loại và ID phạm vi)` với các thay đổi ERP đã duyệt. Giữ các trường hợp chưa đủ căn cứ ở `UNRESOLVED_MAPPING`, `IDENTITY_CONFLICT` hoặc `SCOPE_MISMATCH` theo bằng chứng. Kết quả tương đương chỉ có thể ghi `MATCH` sau khi so cả trạng thái tài khoản và điều kiện nghiệp vụ.
+
+### Sai lệch quy tắc cần đối soát
+
+- Trong mã Kinh doanh Legacy, vai trò `sale` chịu kiểm tra người phụ trách khi sửa cơ hội. Khách hàng chịu kiểm tra công ty/đơn vị và quyền xóa. ERP áp dụng kiểm tra `OwnerId` cho thao tác ghi cả hai loại hồ sơ. Phạm vi khách hàng nhân viên từng được sửa cần xác nhận trước khi quyết định cách bảo toàn quyền cũ.
+- Mã Mua hàng Legacy xử lý các cờ `manageStaff`, `assignProj`, `manageOrg` và các danh sách dự án ký, dự án xem giá riêng. Một số quyền Legacy dựa trên mã công ty hoặc chức danh. Trong ERP quyền quản trị tài khoản, quản trị dự án, xem giá và ký được cấp riêng. Cần xác minh từng phạm vi trước khi ánh xạ các cờ Legacy thành quyền ERP.
+
+## Kiểm thử Local
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Khôi phục dependency theo lockfile, .NET build | **PASS**. Build trong thư mục riêng, 0 warnings và 0 errors. |
+| Kiểm thử đơn vị .NET | **PASS** 224/224. |
+| PostgreSQL tích hợp | **PASS** 43/43 ở lượt chạy theo phạm vi Core, quyền Mua hàng, migration và backup/restore. Có ca Giám đốc được tạo đề xuất trong phạm vi đã cấp và bị từ chối ngoài phạm vi. Lượt kiểm tra lại 4 ca Mua hàng về ký, định mức, chứng từ và giao dịch đều **PASS**. 17/17 ca Core qua ở lượt cuối. |
+| Toàn bộ test .NET tích hợp | **FAIL** ở lượt đầu, 179 PASS, 8 FAIL, 1 skipped. Các ca lỗi thuộc phạm vi trên đã được kiểm tra lại. Một lỗi hộp thư Mua hàng từng tái hiện trên `HEAD` trước thay đổi và đã qua ở lượt chạy lại trên bản này. Toàn bộ test tích hợp chưa chạy lại sau các lượt xác minh có trọng tâm. |
+| Frontend | **PASS** npm ci, typecheck, lint, 44/44 Vitest, build và audit. |
+| Trình duyệt Local | **PASS** 2/2 smoke, 2/2 Core trên desktop/mobile, 3/3 Kinh doanh và nhóm Mua hàng có dữ liệu PostgreSQL riêng gồm công ty/đơn vị, phạm vi tạo đề xuất và xem trước chữ ký. |
+| Kiểm tra mã nguồn và dependency | **PASS** repository guard, Gitleaks lịch sử và tệp thay đổi, NuGet audit, kiểm tra mô hình EF, sinh SQL migration, Worker smoke và CLI smoke/dry-run. |
+| GitHub Actions và áp dụng migration Staging | **NOT RUN**. |
+
+## Cổng Staging và rollback của lượt trước
+
+Staging trả HTTP 200 cho `/login` và `/api/environment`, API phiên chưa đăng nhập trả HTTP 401. Biên nhận nội bộ gần nhất tìm được ghi revision `8a89053`. HTTP 404 ở `/health/ready` qua địa chỉ công khai khiến trạng thái sẵn sàng của PostgreSQL chưa được xác minh bằng đường dẫn đó.
+
+Triển khai bản mới **BLOCKED** tại cổng đối soát quyền. Trước khi phát hành cần kết quả so sánh cập nhật, xác minh môi trường và quy trình backup/restore riêng đã có. Migration chỉ thêm bảng và ràng buộc. Khi rollback ứng dụng, phục hồi cặp image đã ghi nhận trước phát hành, giữ migration bổ sung và dữ liệu mới để đối soát. Dùng bản backup được xác minh trên database phục hồi riêng khi cần phục hồi dữ liệu, với quy trình xử lý các giao dịch phát sinh. [Quy trình Staging và rollback Mua hàng](PROCUREMENT-LEGACY-MIGRATION.md)
+
+## Đợt tiếp nối ngày 28/12/2026
+
+- Giám đốc theo vai trò hệ thống ERP có quyền trên Sales và Mua hàng theo chính sách toàn ERP. Các quy trình duyệt, gán người ký, kiểm tra phiên, trạng thái và audit tiếp tục được thực thi. Danh sách nhận thông báo Kinh doanh tiếp tục lấy phạm vi thực tế đã cấp.
+- Nhân viên Kinh doanh được sửa khách hàng trong công ty và đơn vị được cấp. Sửa cơ hội vẫn theo người phụ trách và các điều kiện chuyển trạng thái. Quyền lưu trữ tuân theo giới hạn xóa của Legacy.
+- `20261228021145_ErpScopedRoles` bổ sung danh mục vai trò và quan hệ cấp vai trò theo phạm vi. Mua hàng đánh giá đồng thời quyền trực tiếp và từng vai trò gắn đúng một dự án. Giám đốc có thể cấu hình vai trò và cấp cho người dùng đã tham gia Mua hàng thuộc đúng tổ chức. Kinh doanh tiếp tục dùng vai trò nghiệp vụ hiện có. Cơ sở dữ liệu diễn tập phục hồi từ bản sao Staging mã hóa có 102 bảng hiện hữu khớp fingerprint trước và sau hai migration.
+- Baseline Staging hiện tại ghi 30 tài khoản, 7 dịch vụ khỏe và revision `8a89053`. Trong 27 tài khoản active, không bị khóa và không có cờ đổi mật khẩu, 4 có Kinh doanh, 15 có Mua hàng và 8 có cả hai. Điều kiện đếm này phản ánh quyền module, khác với số tài khoản có verifier đăng nhập đã xác minh.
+- Dữ liệu Redis mới **NOT RUN** vì phiên làm việc thiếu cấu hình nguồn chỉ đọc đã xác minh. So snapshot đã duyệt với dữ liệu Staging hiện tại cho thấy 10/12 tài khoản liên quan Kinh doanh đã có quyền Sales và 21/24 tài khoản liên quan Mua hàng đã được ghi nhận tham gia. Một hồ sơ Kinh doanh inactive có quyền Sales được tắt rõ ràng. Hồ sơ còn lại có vai trò Giám đốc ERP và được áp dụng chính sách module của vai trò đó. Cả hai hồ sơ giữ nguyên liên kết danh tính và trạng thái. Ba tài khoản Mua hàng chưa tham gia đang inactive.
+
+Tám ca từng lỗi đã được xác minh trong lượt tích hợp cuối.
+
+| Ca kiểm thử | Nguyên nhân hoặc bằng chứng |
+| --- | --- |
+| `Fresh_and_repeated_migrations_preserve_module_histories_and_restrict_staging` | Mốc lịch sử Core cũ. Đã cập nhật và kiểm tra chạy migration lại. |
+| `Fresh_and_Phase02_upgrade_keep_applied_five_migrations_and_existing_storage_metadata` | Mốc lịch sử Core cũ. Đã kiểm chứng cả lịch sử trước nâng cấp và migration cuối. |
+| `Application_backup_restores_business_ledger_and_offline_financial_outputs_in_new_database` | Số bảng mong đợi cũ. Đã kiểm tra thêm các bảng mới trong bản phục hồi. |
+| `Shared_inbox_delivers_only_current_authorized_assignees_and_rechecks_revocation` | Một lượt trả 403 và tái hiện trên `HEAD` trước thay đổi. Qua ở lượt kiểm tra riêng và lượt cuối. |
+| `Procurement_overview_uses_proposal_scope_without_administrative_reports_or_prices` | Một lượt trả 403. Qua khi chạy trên `HEAD` và trên bản ứng viên. |
+| `Quotation_receipt_inventory_and_payment_rollback_use_real_postgresql` | Một lượt trả 500 tại kiểm tra từ chối truy cập. Qua khi chạy lại riêng và trong lượt cuối. |
+| `Norm_supplement_and_price_rounds_do_not_block_proposals_against_approved_quantities` | Một lượt trả 403 khi cấu hình công trình. Qua khi chạy lại riêng và trong lượt cuối. |
+| `Private_document_and_signature_bytes_survive_history_and_are_checked_against_the_exact_parent` | Một lượt trả 503 ở luồng chứng từ. Qua khi chạy lại riêng và trong lượt cuối. |
+
+### Phát hành Staging
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Revision khóa theo image | `985e1899f3b98f9ac4a30f62ed72ecea95d60a11`. Revision trước đó `8a89053`. GitHub Actions **SKIPPED** theo yêu cầu. |
+| Migration và phục hồi | **PASS**. Đã áp dụng `20261228013809_ErpOrganizationDirectory` và `20261228021145_ErpScopedRoles`. Backup Staging và cấu hình trước phát hành đã được mã hóa. 102 bảng có fingerprint khớp trong diễn tập. Sau phát hành, 12 bảng dữ liệu và phân quyền được chọn có fingerprint khớp với bản phục hồi, gồm thông tin xác thực, khách hàng, cơ hội, công trình và đề xuất. |
+| Dữ liệu tài khoản | **PASS**. Cấu hình 30 tài khoản trước/sau trùng khớp. Danh sách cấp module hiện có 4 tài khoản chỉ Kinh doanh, 14 chỉ Mua hàng, 9 có cả hai và 3 chưa có module. Một tài khoản có thêm Kinh doanh khi áp dụng chính sách Giám đốc ERP. Không đổi mapping, trạng thái, thông tin xác thực hoặc cấp quyền trực tiếp cho tài khoản Legacy. |
+| API và trình duyệt | **PASS**. Hai tài khoản kiểm thử đã duyệt đăng nhập được, dùng `/api/auth/me`, mở Quản trị ERP và truy cập danh sách theo phạm vi. Đã kiểm tra chuyển hướng từ danh sách nhân viên Mua hàng. Cổng ERP, đăng nhập, Quản trị, Kinh doanh và Mua hàng trả đúng frontend của revision mới. Readiness nội bộ **PASS**, 7 dịch vụ Staging khỏe, 21 container ngoài phạm vi giữ nguyên. Mẫu log API sau phát hành có 0 sự kiện Error/Critical và 0 HTTP 5xx. |
+| Kiểm thử Local cuối | **PASS** 224 test đơn vị .NET, 187 integration PostgreSQL, 44 test frontend, 2 browser smoke và 2 browser Core. Ca Playwright Mua hàng được đánh dấu skipped trong lệnh integration mặc định và **PASS** khi chạy nhóm có trọng tâm với cờ riêng. Build, kiểm tra mô hình/SQL migration, audit dependency, kiểm tra bí mật và Worker/CLI smoke đều **PASS**. |
+
+Phạm vi còn thiếu gồm nguồn Redis cập nhật, đối chiếu từng cờ `manageStaff`, `assignProj`, `manageOrg` với quyền ERP hiện tại, danh tính Legacy chưa có đủ căn cứ ghép, và mô hình nhiều vai trò cấu hình cho Kinh doanh hoặc cấp ERP. Quan hệ trực thuộc đã có trang quản trị. Quan hệ quản lý vẫn cần mô hình riêng. Khi rollback, phục hồi cả hai image của release trước, giữ schema bổ sung và giao dịch phát sinh.

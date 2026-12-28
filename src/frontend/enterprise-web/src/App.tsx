@@ -2,22 +2,16 @@ import { Alert, Box, Button, ButtonBase, Paper, Stack, Typography } from '@mui/m
 import { Link as RouterLink } from 'react-router-dom';
 import { CoreError } from './core-api';
 import { useSession } from './session';
-import { WorkspaceIcon } from './WorkspaceIcon';
+import { WorkspaceIcon, type WorkspaceIconName } from './WorkspaceIcon';
 export { Layout } from './Shell';
 
-const modules = [
-  { title: 'Quản lý kinh doanh', description: 'Theo dõi khách hàng, cơ hội, chăm sóc và kết quả kinh doanh.', to: '/sales', icon: 'sales' },
-] as const;
+const moduleIcons: Record<string, WorkspaceIconName> = { sales: 'sales', data: 'data', settings: 'organization' };
 
 export function Home() {
   const session = useSession();
-  const access = session.data?.moduleAccess;
-  const availableModules = [
-    ...(access?.sales ? modules : []),
-    ...(access?.procurement ? [{ title: 'Kiểm soát mua hàng', description: 'Công trình, định mức, đề xuất, giao nhận và công nợ.', to: '/procurement', icon: 'data' as const }] : []),
-  ];
+  const availableModules = session.data?.applications ?? [];
   const user = session.data?.user;
-  const destination = user?.mustChangePassword ? '/password' : '/login';
+  const destination = user?.mustChangePassword ? '/account/password' : '/login';
   const sessionUnavailable = session.isError && !(session.error instanceof CoreError && session.error.status === 401);
 
   return <Stack spacing={{ xs: 3, sm: 4 }} sx={{ maxWidth: 1200, mx: 'auto' }}>
@@ -49,14 +43,14 @@ export function Home() {
       <Typography id="modules-title" component="h2" variant="h5" mb={1.5}>Phân hệ nghiệp vụ</Typography>
       {availableModules.length === 0 && <Alert severity="info">Tài khoản chưa được cấp quyền vào phân hệ nghiệp vụ.</Alert>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(auto-fill, minmax(295px, 1fr))' }, gap: 2 }}>
-        {availableModules.map(module => <ButtonBase key={module.to} component={RouterLink} to={user?.mustChangePassword ? destination : module.to}
+        {availableModules.map(module => <ButtonBase key={module.code} component={RouterLink} to={module.path}
           sx={{ display: 'block', textAlign: 'left', borderRadius: 2, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 3 },
             '&:hover .module-card': { borderColor: 'primary.main', bgcolor: '#f6fbf9' } }}>
           <Paper className="module-card" variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, height: '100%', borderRadius: 2 }}>
             <Stack direction="row" gap={1.5} alignItems="flex-start">
-              <Box sx={{ p: 1.1, display: 'flex', borderRadius: 1.5, bgcolor: 'primary.light', color: 'primary.dark' }}><WorkspaceIcon name={module.icon}/></Box>
+              <Box sx={{ p: 1.1, display: 'flex', borderRadius: 1.5, bgcolor: 'primary.light', color: 'primary.dark' }}><WorkspaceIcon name={moduleIcons[module.icon] ?? 'data'}/></Box>
               <Box sx={{ flex: 1 }}>
-                <Typography component="h3" variant="h6">{module.title}</Typography>
+                <Typography component="h3" variant="h6">{module.name}</Typography>
                 <Typography color="text.secondary" variant="body2" mt={.5}>{module.description}</Typography>
               </Box>
               <Box sx={{ mt: .4, color: 'primary.main' }}><WorkspaceIcon name="chevron"/></Box>

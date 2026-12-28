@@ -10,10 +10,14 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
     public DbSet<Credential> Credentials => Set<Credential>();
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<BusinessUnit> BusinessUnits => Set<BusinessUnit>();
+    public DbSet<OrganizationEntry> OrganizationEntries => Set<OrganizationEntry>();
+    public DbSet<EmployeeAffiliation> EmployeeAffiliations => Set<EmployeeAffiliation>();
     public DbSet<Membership> Memberships => Set<Membership>();
     public DbSet<CoreSession> Sessions => Set<CoreSession>();
     public DbSet<SalesModuleAccess> SalesAccess => Set<SalesModuleAccess>();
     public DbSet<SalesModuleScope> SalesScopes => Set<SalesModuleScope>();
+    public DbSet<ErpScopedRole> ScopedRoles => Set<ErpScopedRole>();
+    public DbSet<ErpScopedRoleAssignment> ScopedRoleAssignments => Set<ErpScopedRoleAssignment>();
     public DbSet<LegacyLogin> LegacyLogins => Set<LegacyLogin>();
     public DbSet<EmployeeProfile> EmployeeProfiles => Set<EmployeeProfile>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
@@ -44,6 +48,20 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
                 .HasPrincipalKey(x => new { x.Id, x.CompanyId }).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => new { x.UserId, x.CompanyId, x.BusinessUnitId }).IsUnique().AreNullsDistinct(false);
         });
+        b.Entity<ErpScopedRole>(e => {
+            e.ToTable("scoped_roles", "identity");
+            e.Property(x => x.Module).HasMaxLength(32); e.Property(x => x.Code).HasMaxLength(32);
+            e.Property(x => x.Name).HasMaxLength(120); e.Property(x => x.ScopeKind).HasMaxLength(32);
+            e.HasIndex(x => new { x.Module, x.Code }).IsUnique();
+            e.Property(x => x.Version).IsConcurrencyToken();
+        });
+        b.Entity<ErpScopedRoleAssignment>(e => {
+            e.ToTable("scoped_role_assignments", "identity");
+            e.HasOne<ErpScopedRole>().WithMany().HasForeignKey(x => x.RoleId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.GrantedBy).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.UserId, x.RoleId, x.ScopeId }).IsUnique();
+        });
         b.Entity<LegacyLogin>(e => {
             e.ToTable("legacy_logins", "identity", table => table.HasCheckConstraint("ck_legacy_login_expiry",
                 "(\"Verifier\" IS NULL AND \"ExpiresAt\" IS NULL) OR (\"Verifier\" IS NOT NULL AND \"ExpiresAt\" IS NOT NULL)"));
@@ -60,6 +78,23 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
         });
         b.Entity<Company>(e => { e.ToTable("companies", "organization"); e.HasKey(x => x.Id); e.Property(x => x.Code).HasMaxLength(32); e.Property(x => x.Name).HasMaxLength(120); e.HasIndex(x => x.Code).IsUnique(); });
         b.Entity<BusinessUnit>(e => { e.ToTable("business_units", "organization"); e.HasKey(x => x.Id); e.HasAlternateKey(x => new { x.Id, x.CompanyId }); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); e.HasIndex(x => new { x.CompanyId, x.Code }).IsUnique(); });
+        b.Entity<OrganizationEntry>(e => {
+            e.ToTable("directory_entries", "organization", table => table.HasCheckConstraint("ck_org_directory_kind", "\"Kind\" IN ('department', 'position')"));
+            e.HasAlternateKey(x => new { x.Id, x.CompanyId, x.Kind });
+            e.Property(x => x.Kind).HasMaxLength(20); e.Property(x => x.Code).HasMaxLength(32); e.Property(x => x.Name).HasMaxLength(120);
+            e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.CompanyId, x.Kind, x.Code }).IsUnique();
+        });
+        b.Entity<EmployeeAffiliation>(e => {
+            e.ToTable("employee_affiliations", "organization", table => table.HasCheckConstraint("ck_employee_affiliation_kind",
+                "\"DepartmentKind\" = 'department' AND \"PositionKind\" = 'position' AND (\"DepartmentId\" IS NOT NULL OR \"PositionId\" IS NOT NULL)"));
+            e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<OrganizationEntry>().WithMany().HasForeignKey(x => new { x.DepartmentId, x.CompanyId, x.DepartmentKind })
+                .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.Kind }).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<OrganizationEntry>().WithMany().HasForeignKey(x => new { x.PositionId, x.CompanyId, x.PositionKind })
+                .HasPrincipalKey(x => new { x.Id, x.CompanyId, x.Kind }).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.UserId, x.CompanyId, x.DepartmentId, x.PositionId }).IsUnique().AreNullsDistinct(false);
+        });
         b.Entity<Membership>(e => {
             e.ToTable("memberships", "identity"); e.HasKey(x => x.Id);
             e.HasOne<CoreUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
@@ -81,7 +116,7 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
             e.Property(x => x.ResourceType).HasDefaultValue("core-admin");
         });
         b.Entity<FilePolicySetting>(e => { e.ToTable("file_policy", "storage"); e.HasKey(x => x.Id); e.HasIndex(x => x.CompanyId).IsUnique().AreNullsDistinct(false); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); });
-        foreach (var type in new[] { typeof(CoreUser), typeof(Company), typeof(BusinessUnit), typeof(StoredFile), typeof(FilePolicySetting) }) b.Entity(type).Property(nameof(Versioned.Version)).IsConcurrencyToken();
+        foreach (var type in new[] { typeof(CoreUser), typeof(Company), typeof(BusinessUnit), typeof(OrganizationEntry), typeof(StoredFile), typeof(FilePolicySetting) }) b.Entity(type).Property(nameof(Versioned.Version)).IsConcurrencyToken();
     }
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

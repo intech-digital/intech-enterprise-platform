@@ -62,9 +62,24 @@ public sealed class SalesPlatformTests(CoreFixture f) : IClassFixture<CoreFixtur
         var input = CustomerInput(owner.Id) with { TaxCode = role switch { "director" => "0000000001", "admin" => "0000000002", "manager" => "0000000003", "sale" => "0000000004", _ => "0000000005" } };
         var d = await Created<Customer>(await own.PostAsJsonAsync("/api/sales/customers", input));
         Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/api/sales/customers/" + d.Id)).StatusCode);
-        Assert.Equal(role is "sale" or "viewer" ? HttpStatusCode.Forbidden : HttpStatusCode.OK, (await Command(c, HttpMethod.Put, "/api/sales/customers/" + d.Id, input with { Note = "Updated" }, d.Version)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Command(own, HttpMethod.Put, "/api/sales/customers/" + d.Id, input with { OwnerId = other.Id }, role is "sale" or "viewer" ? d.Version : d.Version + 1)).StatusCode);
+        var expected = role == "viewer" ? HttpStatusCode.Forbidden : HttpStatusCode.OK;
+        Assert.Equal(expected, (await Command(c, HttpMethod.Put, "/api/sales/customers/" + d.Id, input with { Note = "Updated" }, d.Version)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Command(own, HttpMethod.Put, "/api/sales/customers/" + d.Id, input with { OwnerId = other.Id }, role == "viewer" ? d.Version : d.Version + 1)).StatusCode);
+        if (role == "sale")
+        {
+            var caps = await c.GetFromJsonAsync<JsonElement>("/api/sales/capabilities?customerId=" + d.Id);
+            Assert.True(caps.GetProperty("canEdit").GetBoolean());
+            Assert.False(caps.GetProperty("canArchive").GetBoolean());
+            Assert.Equal(HttpStatusCode.Forbidden, (await Command(own, HttpMethod.Post, "/api/sales/customers/" + d.Id + "/archive",
+                new ArchiveInput(true, "Synthetic archive reason"), d.Version + 1)).StatusCode);
+            var opportunity = await Created<Opportunity>(await own.PostAsJsonAsync("/api/sales/opportunities", OpportunityInput(d, owner.Id)));
+            Assert.Equal(HttpStatusCode.Forbidden, (await Command(c, HttpMethod.Put, "/api/sales/opportunities/" + opportunity.Id,
+                OpportunityInput(d, owner.Id), opportunity.Version)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await Command(own, HttpMethod.Put, "/api/sales/opportunities/" + opportunity.Id,
+                OpportunityInput(d, owner.Id), opportunity.Version)).StatusCode);
+        }
         var cross = await f.User(company: CoreBootstrap.CompanyId("INSTI")); using var outside = await f.Client(cross.Username, f.Initial); Assert.Equal(HttpStatusCode.NotFound, (await outside.GetAsync("/api/sales/customers/" + d.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Command(outside, HttpMethod.Put, "/api/sales/customers/" + d.Id, input, d.Version)).StatusCode);
     }
     [Fact]
     public async Task Concurrent_duplicates_and_parent_updates_are_atomic_and_csrf_required()
