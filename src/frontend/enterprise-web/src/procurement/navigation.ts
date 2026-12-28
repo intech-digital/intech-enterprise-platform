@@ -102,8 +102,10 @@ export function procurementMenu(workspace: Workspace | undefined, admin: boolean
 
 export function procurementPage(path: string, params: URLSearchParams) {
   if (path.startsWith('/procurement/proposals/')) {
-    const id = params.get('tab') === 'quote' ? 'ncc'
-      : params.get('tab') === 'tracking' || params.get('view') === 'control' ? 'de-xuat' : 'lap-de-xuat';
+    const view = params.get('view');
+    const id = view === 'quotes' ? 'ncc' : view === 'control' || view === 'revoked' || view === 'project' ? 'de-xuat'
+      : view === 'mine' ? 'lap-de-xuat' : params.get('tab') === 'quote' ? 'ncc'
+      : params.get('tab') === 'tracking' ? 'de-xuat' : 'lap-de-xuat';
     return procurementScreens.find(item => item.id === id);
   }
   if (path === '/procurement/proposals' && params.get('view') === 'project')

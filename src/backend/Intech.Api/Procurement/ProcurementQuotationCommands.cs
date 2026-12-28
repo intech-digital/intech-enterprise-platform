@@ -8,6 +8,7 @@ namespace Intech.Api.Procurement;
 
 internal static class ProcurementQuotationCommands
 {
+    private const string CreateEvaluation = "evaluation.create";
     private static async Task<IResult> Suppliers(Guid? projectId, Guid? companyId, Guid? unitId, string? projectType,
         string? search, int? offset, int? limit, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
     {
@@ -83,7 +84,7 @@ internal static class ProcurementQuotationCommands
         group.MapGet("/projects/{projectId:guid}/suppliers", Suppliers);
         group.MapGet("/suppliers", Suppliers);
         group.MapPost("/proposals/{id:guid}/evaluations", (Guid id, QuoteInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "evaluation.create", id, input, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite),
+            commands.Run(http, CreateEvaluation, id, input, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy: true),
                 c => SaveQuote(c, id, input, null, null, preventDuplicate: true)));
         group.MapPut("/proposals/{id:guid}/evaluations/{evaluationId:guid}", (Guid id, Guid evaluationId, QuoteRevisionInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "evaluation.revise", evaluationId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy: true),
@@ -248,9 +249,10 @@ internal static class ProcurementQuotationCommands
     {
         Require(input is not null && input.Options is { Length: > 0 and <= 3 } && input.Options.All(row => row is not null)
             && input.Options.Select(row => row.SupplierId).Distinct().Count() == input.Options.Length, "invalid_supplier_options");
-        var proposal = await c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy: edit is not null);
+        var allowLegacy = edit is not null || preventDuplicate;
+        var proposal = await c.ProposalPermission(id, ProcurementAction.EvaluationWrite, allowLegacy);
         ProcurementProposalCommands.Active(proposal);
-        var legacy = await RequireApprovedProposal(c, id, input!.ProposalRevisionId, allowLegacy: edit is not null);
+        var legacy = await RequireApprovedProposal(c, id, input!.ProposalRevisionId, allowLegacy);
         var existing = await c.Db.Set<ProposalLine>().Where(row => row.RevisionId == input.ProposalRevisionId)
             .ToDictionaryAsync(row => row.Id, c.Ct);
         var supplierIds = input.Options.Select(row => row.SupplierId).ToArray();
@@ -271,6 +273,8 @@ internal static class ProcurementQuotationCommands
             .Select(row => row.ProposalLineId).Distinct().ToArray();
         if (preventDuplicate)
         {
+            Require(inputLines.All(line => existing.TryGetValue(line, out var item) && item.MaterialId.HasValue && item.RequestedQuantity > 0),
+                "invalid_quote_line");
             var current = ProcurementControl.LatestEvaluations(c.Db, input.ProposalRevisionId);
             Require(!await (from row in c.Db.Set<QuoteLine>()
                             join quote in c.Db.Set<SupplierQuote>() on row.QuoteId equals quote.Id
@@ -385,12 +389,14 @@ internal static class ProcurementQuotationCommands
     {
         var legacy = await RequireApprovedProposal(c, proposalId, revision.ProposalRevisionId, allowLegacy: true);
         if (legacy)
-            Require(revision.RecordedBy.HasValue && await (from source in c.Db.Set<EvaluationRevision>()
+            Require(revision.RecordedBy.HasValue && (await c.Db.Set<CommandReceipt>().AnyAsync(row =>
+                    row.Action == CreateEvaluation && row.TargetId == proposalId && row.ResultId == revision.EvaluationId, c.Ct)
+                || await (from source in c.Db.Set<EvaluationRevision>()
                         join evidence in c.Db.Set<LegacyEvaluationEvidence>() on source.Id equals evidence.EvaluationRevisionId
                         where source.EvaluationId == revision.EvaluationId && source.Revision < revision.Revision
                             && source.ProposalRevisionId == revision.ProposalRevisionId
                             && (evidence.State == "pending" || evidence.State == "rejected")
-                        select source.Id).AnyAsync(c.Ct), "legacy_quotation_reconciliation_required", 409);
+                        select source.Id).AnyAsync(c.Ct)), "legacy_quotation_reconciliation_required", 409);
     }
 
     internal static async Task<bool> CanContinueLegacy(ProcurementDbContext db, EvaluationRevision revision, Guid actor, CancellationToken ct)

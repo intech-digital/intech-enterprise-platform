@@ -6,7 +6,7 @@ namespace Intech.Api.Procurement;
 
 internal static class ProcurementControl
 {
-    internal sealed record Line(Guid Id, bool MayQuote, bool MayTrack, bool HasSelection,
+    internal sealed record Line(Guid Id, bool MayQuote, string? QuoteBlock, bool MayTrack, bool HasSelection,
         Guid? EvaluationRevisionId, string? Supplier, decimal? NormPrice, decimal? UnitPrice, decimal? Quantity);
 
     internal static IQueryable<EvaluationRevision> LatestEvaluations(ProcurementDbContext db, Guid revisionId) =>
@@ -74,8 +74,10 @@ internal static class ProcurementControl
                 && (approved.Contains(row.Evaluation) || historicApproved.GetValueOrDefault(row.Evaluation) == row.Id)).Take(2).ToArray();
             var selected = candidates.Length == 1 ? candidates[0] : null;
             var financial = maySeePrice && selected?.Currency == "VND";
+            var quoteBlock = line.Cancelled ? "cancelled" : line.Started ? "started" : byLine[line.Id].Any() ? "compared"
+                : !line.MaterialId.HasValue || line.RequestedQuantity is not > 0 ? "invalid_material" : null;
             return new Line(line.Id,
-                mayQuote && line.MaterialId.HasValue && line.RequestedQuantity > 0 && !line.Cancelled && !line.Started && !byLine[line.Id].Any(),
+                mayQuote && quoteBlock is null, mayQuote ? quoteBlock : null,
                 mayTrack && !line.Cancelled && selected != null && approved.Contains(selected.Evaluation),
                 maySeeEvaluation && selected != null, maySeeEvaluation ? selected?.Evaluation : null,
                 maySeeEvaluation ? selected?.SupplierSnapshot : null,

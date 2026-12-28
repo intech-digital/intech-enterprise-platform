@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Alert, Stack } from '@mui/material';
-import { Outlet, useLocation, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { query, useWorkspace, type Project, type Workspace } from './api';
 import { ChoiceFilters, type WorkspaceScope } from './scope';
 import { PageHeader, Pending } from './shared';
@@ -25,6 +25,7 @@ export default function ProcurementWorkspace() {
   const user = useSession().data?.user;
   const role = user?.role;
   const location = useLocation();
+  const navigate = useNavigate();
   const [params, change] = useSearchParams();
   const requested = params.get('project');
   const recentKey = user ? 'procurement-recent:' + user.id : '';
@@ -56,11 +57,18 @@ export default function ProcurementWorkspace() {
   const project = projects.find(item => item.id === projectId);
   const scope = { company, unit, projectId, projectType, projects };
   function select(key: string, value: string) {
+    if ((params.get(key) ?? '') === value) return;
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
     if (key === 'company') next.delete('unit');
     if (key !== 'project') next.delete('project');
     if (!next.has('project')) next.delete('draft');
+    if (location.pathname.startsWith('/procurement/proposals/')) {
+      for (const detailKey of ['revision', 'evaluation', 'evaluationRevision', 'tab', 'draft']) next.delete(detailKey);
+      next.set('view', page?.view ?? 'mine');
+      void navigate({ pathname: '/procurement/proposals', search: next.toString() });
+      return;
+    }
     change(next, { replace: true });
   }
   function chooseProject(id: string, values: Record<string, string> = {}, replace = false) {

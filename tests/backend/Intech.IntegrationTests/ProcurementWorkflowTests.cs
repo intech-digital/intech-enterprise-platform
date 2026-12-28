@@ -128,6 +128,36 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         }
         var eligible = await Seed(pending);
         var blocked = await Seed(partial);
+        var unquoted = new ProposalLine { Id = Guid.NewGuid(), RevisionId = eligible.ProposalRevision, Position = 2, Description = "Synthetic awaiting quote",
+            MaterialId = material.Id, RequestedQuantity = 2, UnitSnapshot = "EA" };
+        var delivered = new ProposalLine { Id = Guid.NewGuid(), RevisionId = eligible.ProposalRevision, Position = 3, Description = "Synthetic delivered",
+            MaterialId = material.Id, RequestedQuantity = 2, UnitSnapshot = "EA" };
+        scenario.Db.AddRange(unquoted, delivered, new PurchaseTracking { ProposalLineId = delivered.Id, DeliveredOn = new DateOnly(2026, 12, 1) });
+        await scenario.Db.SaveChangesAsync();
+        var proposalPath = $"/proposals/{eligible.Proposal}";
+        var controlPath = $"/api/procurement{proposalPath}/revisions/{eligible.ProposalRevision}";
+        var control = (await write.GetFromJsonAsync<JsonElement>(controlPath)).GetProperty("control").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("id").GetGuid());
+        Assert.True(control[unquoted.Id].GetProperty("mayQuote").GetBoolean());
+        Assert.Equal("started", control[delivered.Id].GetProperty("quoteBlock").GetString());
+        Assert.Equal("compared", control[eligible.Line].GetProperty("quoteBlock").GetString());
+        object NewQuote(Guid lineId) => new { proposalRevisionId = eligible.ProposalRevision, options = new[] { new { supplierId = supplier,
+            deliveryTerms = "Synthetic delivery", paymentTerms = "Synthetic payment", warrantyTerms = "Synthetic warranty",
+            lines = new[] { new { proposalLineId = lineId, quantity = 2, unitPrice = 85m } } } } };
+        await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(delivered.Id), expected: HttpStatusCode.Conflict);
+        await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(eligible.Line), expected: HttpStatusCode.Conflict);
+        var created = await Execute(write, HttpMethod.Post, proposalPath + "/evaluations", NewQuote(unquoted.Id));
+        var newPath = proposalPath + $"/evaluations/{Id(created)}";
+        var newRevision = Related(created);
+        var newRound = Id(await Execute(write, HttpMethod.Post, newPath + "/submit",
+            new { revisionId = newRevision, expectedVersion = 0, signers = new[] { signer.Id } }));
+        var newStep = Assert.Single(await Steps(scenario, newRound));
+        var signature = await scenario.File(signer.Id, "procurement-signature");
+        await Execute(review, HttpMethod.Post, $"{newPath}/rounds/{newRound}/steps/{newStep.Id}/decision",
+            new { revisionId = newRevision, decision = new { approve = true, expectedVersion = 0, signatureId = signature.Id } });
+        var approvedControl = (await write.GetFromJsonAsync<JsonElement>(controlPath)).GetProperty("control").EnumerateArray()
+            .Single(row => row.GetProperty("id").GetGuid() == unquoted.Id);
+        Assert.Equal(85m, approvedControl.GetProperty("unitPrice").GetDecimal());
         var original = $"/api/procurement/evaluation-revisions/{eligible.EvaluationRevision}/comparison";
         Assert.True((await write.GetFromJsonAsync<JsonElement>(original)).GetProperty("mayContinue").GetBoolean());
         var history = await write.GetFromJsonAsync<JsonElement>(
@@ -151,14 +181,13 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Execute(write, HttpMethod.Post, path + "/withdraw", new { revisionId, roundId = round, expectedVersion = 0, reason = "Synthetic correction" });
         var next = Id(await Execute(write, HttpMethod.Post, path + "/submit", new { revisionId, expectedVersion = 2, signers = new[] { signer.Id } }));
         var step = Assert.Single(await Steps(scenario, next));
-        var signature = await scenario.File(signer.Id, "procurement-signature");
         await Execute(review, HttpMethod.Post, $"{path}/rounds/{next}/steps/{step.Id}/decision",
             new { revisionId, decision = new { approve = true, expectedVersion = 0, signatureId = signature.Id } });
         var source = await scenario.Db.Set<LegacyEvaluationEvidence>().SingleAsync(row => row.EvaluationRevisionId == eligible.EvaluationRevision);
         Assert.Equal("pending", source.State);
         Assert.Equal(1, (await scenario.Db.Set<EvaluationRevision>().SingleAsync(row => row.Id == eligible.EvaluationRevision)).Revision);
         Assert.True((await write.GetFromJsonAsync<JsonElement>($"/api/procurement/proposals/{eligible.Proposal}/revisions/{eligible.ProposalRevision}"))
-            .GetProperty("control")[0].GetProperty("mayTrack").GetBoolean());
+            .GetProperty("control").EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == eligible.Line).GetProperty("mayTrack").GetBoolean());
     }
 
     [Fact]

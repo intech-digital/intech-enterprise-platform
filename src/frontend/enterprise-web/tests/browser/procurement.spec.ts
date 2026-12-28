@@ -178,6 +178,25 @@ async function sign(page: Page, label: string, approve: boolean) {
   }
 }
 
+test('proposal detail changes project at the register and keeps the procurement view', async ({ page }, info) => {
+  await login(page, fixture.controller);
+  for (const view of ['control', 'quotes']) {
+    await page.goto('/procurement/proposals/' + fixture.documentProposal + scope + '&view=' + view + '&tab=overview');
+    await expect(page.getByRole('heading', { name: 'Kiểm soát vật tư' })).toBeVisible();
+    if (info.project.name === 'desktop') {
+      const label = view === 'control' ? 'Kiểm soát đề xuất MH' : 'So sánh nhà cung cấp';
+      await expect(page.getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'page');
+    }
+    await pick(page, 'Dự án', new RegExp(fixture.inboxProjectCode));
+    await expect(page).toHaveURL(/\/procurement\/proposals\?/);
+    const selected = new URL(page.url()).searchParams;
+    expect(selected.get('view')).toBe(view);
+    expect(selected.get('project')).not.toBe(fixture.projectId);
+    expect(selected.has('tab')).toBe(false);
+    await expect(page.getByRole('combobox', { name: 'Dự án', exact: true })).toHaveValue(new RegExp(fixture.inboxProjectCode));
+  }
+});
+
 test('approval inbox opens tasks across projects and restores the mobile list', async ({ page }, info) => {
   await login(page, fixture.controller);
   await page.goto('/procurement/approvals');
@@ -548,6 +567,10 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await clickWrite(page, 'Thêm nhà cung cấp', '/suppliers');
 
   await page.goto(proposal + scope + '&view=control&tab=overview');
+  await expect(page.getByRole('columnheader', { name: 'Chênh lệch', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Xem thêm cột', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Chênh lệch', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Thu gọn cột', exact: true }).click();
   await page.getByRole('button', { name: 'Tích tất cả đang lọc' }).click();
   await expect(page.getByRole('checkbox', { name: 'Chọn Vật tư kiểm thử' })).toBeChecked();
   await page.getByRole('button', { name: 'Bỏ chọn', exact: true }).click();

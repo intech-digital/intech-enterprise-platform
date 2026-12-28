@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useIsMutating } from '@tanstack/react-query';
 import { useBlocker, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { canCreateProposal, permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
@@ -24,7 +24,7 @@ export interface ProposalDetail {
   lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[]; mayRevise?: boolean; mayAssign?: boolean;
   buyerAssignments?: Choice[]; mayEvaluate?: boolean; mayReadEvaluation?: boolean; mayTrack?: boolean; mayDeliver?: boolean;
   mayUpdateDocuments?: boolean; mayReadDocuments?: boolean; mayLifecycle?: boolean; mayWithdraw?: boolean; businessDate?: string; hasNorm?: boolean;
-  control?: { id: string; mayQuote: boolean; mayTrack: boolean; hasSelection: boolean; evaluationRevisionId: string | null;
+  control?: { id: string; mayQuote: boolean; quoteBlock?: string | null; mayTrack: boolean; hasSelection: boolean; evaluationRevisionId: string | null;
     supplier: string | null; normPrice: number | null; unitPrice: number | null; quantity: number | null }[];
   rounds: { id: string; submittedAt: string; closedAt: string | null; version: number;
     steps: { position: number; roleSnapshot: string | null; outcome: string | null; reason: string | null; recordedAt: string | null }[] }[];
@@ -423,7 +423,8 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
   const chosenTab = drawer ? details.tab : params.get('tab');
   const canQuote = ['evaluation.read', 'evaluation.write'].some(p => permits(project, p));
   const canTrack = ['proposal.read', 'tracking.write', 'delivery.confirm', 'receipt.confirm'].some(p => permits(project, p));
-  const control = !drawer && params.get('view') === 'control';
+  const view = params.get('view');
+  const control = !drawer && (view === 'control' || view === 'quotes');
   const canDocuments = !data?.revision.legacyState && (permits(project, 'attachment.read') || permits(project, 'attachment.write'));
   const tab = chosenTab === 'quote' && canQuote ? 'quote' : chosenTab === 'tracking' && canTrack ? 'tracking'
     : control && (chosenTab === 'approval' || chosenTab === 'norm' || chosenTab === 'documents' && canDocuments) ? chosenTab : 'overview';
@@ -449,11 +450,13 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
     <Pending loading={history.isPending || Boolean(revision) && detail.isPending} error={history.error ?? detail.error}
       retry={() => { void history.refetch(); if (revision) void detail.refetch(); }}/>
     {data && project && <>
-      {data.revision.legacyState && <Alert severity="info">Đề xuất nhập từ Legacy. Lịch sử gốc được giữ nguyên. Xem trạng thái tiếp tục ở bảng so sánh nhà cung cấp.</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" alignItems={{ sm: 'center' }} gap={2} className="no-print">
-        <Pick label="Phiên bản đề xuất" value={revision ?? ''} set={value => select('revision', value)}
-          choices={(history.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt)))}/>
+        {(history.data?.items.length ?? 0) > 1
+          ? <Pick label="Phiên bản đề xuất" value={revision ?? ''} set={value => select('revision', value)}
+            choices={(history.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt)))}/>
+          : <Typography variant="body2" color="text.secondary">Phiên bản {data.revision.revision} · {date(data.revision.businessDate)}</Typography>}
         <Status value={data.state}/>
+        {data.revision.legacyState && <Chip size="small" variant="outlined" label="Nhập từ Legacy"/>}
         {drawer && procLink('/procurement/proposals/' + id + query({ project: project.id, revision, tab }), 'Mở trang đầy đủ để in hoặc xuất')}
       </Stack>
       <Tabs className="no-print" value={tab} onChange={(_, value: string) => select('tab', value)} aria-label="Nghiệp vụ đề xuất" variant="scrollable" scrollButtons="auto">
@@ -464,24 +467,36 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
         {control && <Tab value="approval" label="Ký duyệt và lịch sử"/>}
         {control && canDocuments && <Tab value="documents" label="Chứng từ"/>}
       </Tabs>
-      {(tab === 'overview' || tab === 'norm') && <>
-        <Section title="Thông tin giao nhận và liên hệ">
+      {control && tab === 'overview' && <>
+        <ProposalControl key={data.revision.id} id={id} data={data} project={project} current={revision === latest}
+          createQuote={lines => { startQuote({ revision: data.revision.id, lines }); select('tab', 'quote'); }}/>
+        <Accordion variant="outlined" disableGutters sx={{ borderRadius: 2, '&::before': { display: 'none' } }}>
+          <AccordionSummary expandIcon={<Box component="span" aria-hidden="true">⌄</Box>}>
+            <Typography fontWeight={650}>Thông tin giao nhận và người phụ trách</Typography>
+          </AccordionSummary>
+          <AccordionDetails><Stack gap={1.5}>
+            <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
+              deliveryAddress={data.revision.deliveryAddress}/>
+            <RecordFacts fields={[[ 'Người đề xuất', data.requester ], [ 'Mua hàng phụ trách', data.buyers?.join(', ') || 'Chưa phân công' ]]}/>
+            {data.revision.note && <Typography>{data.revision.note}</Typography>}
+          </Stack></AccordionDetails>
+        </Accordion>
+      </>}
+      {(!control && tab === 'overview' || tab === 'norm') && <>
+        {!control && <Section title="Thông tin giao nhận và liên hệ">
           <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
             deliveryAddress={data.revision.deliveryAddress}
             missingAlert={!data.revision.legacyState && permits(project, 'proposal.write') && ['draft', 'rejected'].includes(data.state)}/>
           {data.revision.note && <Typography>{data.revision.note}</Typography>}
-          {control && <RecordFacts fields={[[ 'Người đề xuất', data.requester ], [ 'Mua hàng phụ trách', data.buyers?.join(', ') || 'Chưa phân công' ]]}/>}
-        </Section>
-        {control && tab === 'overview' ? <ProposalControl key={data.revision.id} id={id} data={data} project={project} current={revision === latest}
-          createQuote={lines => { startQuote({ revision: data.revision.id, lines }); select('tab', 'quote'); }}/>
-          : <Section title="Chi tiết vật tư">
+        </Section>}
+        <Section title="Chi tiết vật tư">
           <Register sticky title="Chi tiết vật tư" rows={data.lines} rowKey={row => row.id}
             headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lượng', 'Định mức', 'Lũy kế trước', 'Vượt định mức', 'Ngày cần', 'Lý do']}
             render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), number(row.normQuantity), number(row.priorQuantity),
               row.normQuantity == null || row.priorQuantity == null ? '—' : row.normQuantity === 0 ? 'Ngoài định mức' :
                 number(Math.max(0, row.requestedQuantity + row.priorQuantity - row.normQuantity)
                   - Math.max(0, row.priorQuantity - row.normQuantity)), date(row.requiredOn), row.varianceReason]}/>
-        </Section>}
+        </Section>
       </>}
       {(tab === 'approval' || tab === 'overview' && !control) && <>
         <Section title="Lịch sử ký duyệt">

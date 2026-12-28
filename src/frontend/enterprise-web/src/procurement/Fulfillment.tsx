@@ -76,7 +76,7 @@ function QuoteEditor({ id, project, detail, existing, comparison, draftLines, do
     <Pending error={suppliers.error}/>
     <Typography variant="subtitle2">Dòng vật tư trong bảng giá</Typography>
     <Stack direction="row" gap={1} flexWrap="wrap">{detail.lines.filter(line => eligibleIds.has(line.id) || existingIds.has(line.id)).map(line => <FormControlLabel key={line.id}
-      control={<Checkbox checked={lineIds.includes(line.id)} disabled={Boolean(detail.revision.legacyState)}
+      control={<Checkbox checked={lineIds.includes(line.id)} disabled={Boolean(existing && detail.revision.legacyState)}
         onChange={e => setLines(e.target.checked ? [...lineIds, line.id] : lineIds.filter(item => item !== line.id))}/>}
       label={line.description}/>)}</Stack>
     {chosenLines.map(line => <FormGrid key={line.id}>
@@ -152,7 +152,7 @@ export function Quotations({ id, data, project, current, draftLines, clearDraft 
   const canRead = permits(project, 'evaluation.read') && permits(project, 'price.read');
   const canWrite = current && data.mayEvaluate === true;
   const legacy = Boolean(data.revision.legacyState);
-  const canStart = canWrite && !legacy && Boolean(data.control?.some(row => row.mayQuote));
+  const canStart = canWrite && Boolean(data.control?.some(row => row.mayQuote));
   const register = useProcurement<Page<Evaluation>>(permits(project, 'evaluation.read') ? path : null);
   const [params] = useSearchParams();
   const [selected, setSelected] = useState('');
