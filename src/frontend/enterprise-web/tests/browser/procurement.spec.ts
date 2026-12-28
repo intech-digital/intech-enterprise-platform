@@ -90,6 +90,12 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
     const inputBounds = (await input.boundingBox())!;
     expect(inputBounds.x).toBeGreaterThanOrEqual(headerBounds.x);
     expect(inputBounds.x + inputBounds.width).toBeLessThanOrEqual(headerBounds.x + headerBounds.width + 1);
+    await expect.poll(async () => (await input.boundingBox())!.width).toBeGreaterThanOrEqual(130);
+    await input.fill('9876543210,25');
+    await expect(input).toHaveValue('9.876.543.210,25');
+    expect(await input.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await expect(grid.getByRole('row', { name: /Vật tư bảng giá 1 QA-QUOTE-GRID/ }).getByText('19.753.086.420,5', { exact: true })).toBeVisible();
+    await input.clear();
   }
   await title.fill('Bảng đang nhập');
   if (!desktop) await header.getByRole('button', { name: 'Mở điều hướng' }).click();

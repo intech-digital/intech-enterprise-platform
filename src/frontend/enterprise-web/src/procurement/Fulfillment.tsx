@@ -8,7 +8,7 @@ import { Documents, SignatureEvidence } from './Documents';
 import { DecimalField, CommandForm, DetailDrawer, ExportButton, FormGrid, Pagination, Pending, Pick, Register, Section, Status, choice, date, money, number, procLink, readDecimalInput, showDecimalInput } from './shared';
 import type { ProposalDetail, ProposalLine } from './Proposals';
 import { ProposalContactFacts } from './Proposals';
-import { QuoteGrid, quoteSelected } from './QuoteGrid';
+import { QuoteGrid, quoteEntryField } from './QuoteGrid';
 import QuoteSnapshot, { useQuoteReferences, type SnapshotLine, type SnapshotQuote } from './QuoteSnapshot';
 import type { QuotationMode } from './quotationWorkspace';
 
@@ -73,7 +73,8 @@ function QuotePriceField({ label, value, change, placeholder = 'Đơn giá', col
 }) {
   const [formula, setFormula] = useState('');
   const invalidFormula = Boolean(formula && !Number.isFinite(quoteFormula(formula)));
-  return <TextField size="small" fullWidth value={formula || showDecimalInput(value)} placeholder={placeholder}
+  const display = formula || showDecimalInput(value);
+  return <TextField size="small" fullWidth value={display} placeholder={placeholder} title={display || undefined}
     slotProps={{ htmlInput: { 'aria-label': label, maxLength: 96, 'data-quote-row': row, 'data-quote-column': column,
       'data-quote-invalid-formula': invalidFormula || undefined } }}
     error={invalidFormula}
@@ -132,6 +133,8 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
   const lowestHistory = new Map(references.data?.map(row => [row.id, row.lowest]));
   const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
   const draftForm = useId();
+  const titleField = useId();
+  const noteField = useId();
   const submitForm = useId();
   const discardTitle = useId();
   const allowExit = useRef(false);
@@ -242,7 +245,7 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
 
   return <Stack data-quote-dirty={dirty || undefined} sx={{ flex: 1, minHeight: 0, minWidth: 0, border: 1, borderColor: 'divider',
     borderRadius: 1.5, bgcolor: 'background.paper', '@media print': { display: 'block', border: 0 } }}>
-    <Stack component="header" className="no-print" gap={.25} sx={{ px: { xs: 1.25, md: 2 }, py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+    <Stack component="header" className="no-print" gap={.25} sx={{ px: { xs: 1.25, md: 2 }, py: 1.25, flexShrink: 0, borderBottom: 1, borderColor: 'divider' }}>
       <Typography component="h1" variant="h5" fontWeight={800}>{existing ? 'Bảng so sánh nhà cung cấp' : 'Lập bảng so sánh nhà cung cấp'}</Typography>
       <Typography variant="body2" color="text.secondary">{detail.revision.businessNumber ?? 'Đề xuất vật tư'} · {chosenLines.length} dòng · {options.length} phương án NCC</Typography>
     </Stack>
@@ -253,12 +256,15 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
         blocker.reset?.();
         done(result);
       }}>
-    <Pending loading={suppliers.isLoading} error={suppliers.error} retry={() => void suppliers.refetch()}/>
-    <Stack className="no-print" gap={.75} sx={{ flex: 1, minHeight: 0 }}>
+    <Pending error={suppliers.error} retry={() => void suppliers.refetch()}/>
+    <Stack className="no-print" gap={1} sx={{ flex: '1 1 0', minHeight: 0, minWidth: 0 }}>
       {suppliers.data?.count === 0 && <Alert severity="warning">Dự án chưa có nhà cung cấp trong danh mục.</Alert>}
-      <Stack direction="row" alignItems="center" flexWrap="wrap" gap={.75}>
-        <TextField size="small" label="Tên bảng so sánh" value={title} onChange={event => setTitle(event.target.value)}
-          slotProps={{ htmlInput: { maxLength: 160 } }} sx={{ minWidth: 175, maxWidth: 430, flex: '1 1 225px' }}/>
+      <Stack direction="row" alignItems="flex-end" flexWrap="wrap" gap={.75} sx={{ flexShrink: 0 }}>
+        <Stack gap={.25} sx={{ minWidth: 168, maxWidth: 360, flex: '1 1 225px' }}>
+          <Typography component="label" htmlFor={titleField} variant="caption" fontWeight={650} color="text.secondary">Tên bảng so sánh</Typography>
+          <TextField id={titleField} value={title} onChange={event => setTitle(event.target.value)}
+            slotProps={{ htmlInput: { maxLength: 160 } }} sx={quoteEntryField}/>
+        </Stack>
         <Button size="small" variant="outlined" onClick={() => setLinePickerOpen(true)}>
           Vật tư · {chosenLines.length} dòng
         </Button>
@@ -288,24 +294,31 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
         </DialogContent>
         <DialogActions><Button onClick={() => setLinePickerOpen(false)}>Xong</Button></DialogActions>
       </Dialog>
-      <Box onKeyDown={navigatePriceGrid} sx={{ height: 0, minHeight: 0, flex: '1 1 0', display: 'flex', flexDirection: 'column' }}>
-        <QuoteGrid label="Nhập đơn giá và VAT" widths={[70, 75, 80, ...options.flatMap(() => [102, 47, 95]), 100]} editing>
+        <QuoteGrid label="Nhập đơn giá và VAT" supplierCount={options.length} onKeyDown={navigatePriceGrid}>
           <TableHead><TableRow data-quote-line="">
-            <TableCell scope="col" rowSpan={2}>Mã và tên vật tư</TableCell><TableCell scope="col" rowSpan={2}>ĐVT</TableCell>
-            <TableCell scope="col" rowSpan={2} align="right">SL đề xuất</TableCell><TableCell scope="col" rowSpan={2}>SL mua</TableCell>
+            <TableCell scope="col" rowSpan={2} data-quote-sticky="">Mã và tên vật tư</TableCell>
+            <TableCell scope="col" rowSpan={2} align="center">ĐVT</TableCell>
+            <TableCell scope="col" rowSpan={2} align="right">SL đề xuất</TableCell><TableCell scope="col" rowSpan={2} align="right">SL mua</TableCell>
             <TableCell scope="col" rowSpan={2} align="right">Giá định mức</TableCell><TableCell scope="col" rowSpan={2} align="right">Giá LS thấp nhất</TableCell>
-            {options.map((option, i) => <TableCell scope="colgroup" colSpan={3} key={i}
-              sx={{ borderLeft: 1, borderColor: 'divider', bgcolor: chosen(option) ? quoteSelected + ' !important' : undefined }}>
-              <Stack gap={.25}>
-                <Autocomplete size="small" options={supplierChoices.filter(row => row.id === option.supplierId || !options.some(item => item.supplierId === row.id))}
-                  value={supplierChoices.find(row => row.id === option.supplierId) ?? null} getOptionLabel={row => row.name}
+            {options.map((option, i) => {
+              const supplierField = draftForm + '-supplier-' + i;
+              const supplier = supplierChoices.find(row => row.id === option.supplierId) ?? null;
+              return <TableCell scope="colgroup" colSpan={3} key={i} data-quote-start="" data-quote-supplier="" data-quote-picked={chosen(option) || undefined}>
+              <Stack gap={.5}>
+                <Typography component="label" htmlFor={supplierField} fontSize={12} fontWeight={700} color="text.primary">
+                  Nhà cung cấp {i + 1}
+                </Typography>
+                <Autocomplete id={supplierField} size="small" loading={suppliers.isLoading} loadingText="Đang tải nhà cung cấp…"
+                  options={supplierChoices.filter(row => row.id === option.supplierId || !options.some(item => item.supplierId === row.id))}
+                  value={supplier} getOptionLabel={row => row.name}
                   isOptionEqualToValue={(row, value) => row.id === value.id}
                   onChange={(_, row) => {
                     const supplierId = row?.id ?? '';
                     if (option.supplierId === selected) choose('');
                     change(i, { supplierId });
-                  }} renderInput={params => <TextField {...params} label={'Nhà cung cấp ' + (i + 1)}/>}/>
-                <Stack direction="row" flexWrap="wrap" gap={.5}>
+                  }} renderInput={params => <TextField {...params} placeholder="Tìm hoặc chọn nhà cung cấp" title={supplier?.name}
+                    sx={{ '& .MuiAutocomplete-inputRoot': { py: 0 }, '& .MuiAutocomplete-inputRoot .MuiAutocomplete-input': { py: .875 } }}/>}/>
+                <Stack direction="row" alignItems="center" gap={.5} sx={{ '& button': { minHeight: 28, py: 0, fontSize: 12 } }}>
                   {!forReference && <Button size="small" disabled={!option.supplierId} aria-pressed={chosen(option)}
                     onClick={() => choose(option.supplierId)}>{chosen(option) ? 'Đã chọn NCC' : 'Chọn NCC này'}</Button>}
                   {options.length > 1 && <Button size="small" aria-label={'Bỏ nhà cung cấp ' + (i + 1)} onClick={() => {
@@ -315,13 +328,13 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
                   }}>Bỏ NCC</Button>}
                 </Stack>
               </Stack>
-            </TableCell>)}
+            </TableCell>;
+            })}
             <TableCell scope="col" rowSpan={2}>Ghi chú vật tư</TableCell>
           </TableRow>
             <TableRow>{options.map((option, i) => <Fragment key={i}>
-              {['Đơn giá', 'VAT (%)', 'Thành tiền'].map(label => <TableCell key={label} scope="col" align="right"
-                sx={{ whiteSpace: 'nowrap', bgcolor: chosen(option) ? quoteSelected + ' !important' : undefined,
-                  ...(label === 'Đơn giá' && { borderLeft: 1, borderColor: 'divider' }) }}>{label}</TableCell>)}
+              {['Đơn giá', 'VAT (%)', 'Thành tiền'].map((label, index) => <TableCell key={label} scope="col" align="right"
+                data-quote-start={index === 0 || undefined} data-quote-picked={chosen(option) || undefined}>{label}</TableCell>)}
             </Fragment>)}</TableRow>
           </TableHead>
           <TableBody>
@@ -333,12 +346,12 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
               const remaining = control.get(line.id)?.remainingToApprove;
               const beyondQuantity = line.normQuantity != null && (line.priorQuantity ?? 0) + quantity(line) > line.normQuantity;
               return <TableRow key={line.id} data-quote-line="">
-                <TableCell component="th" scope="row">
-                  <Typography variant="body2" fontWeight={700}>{label}</Typography>
+                <TableCell component="th" scope="row" data-quote-sticky="">
+                  <Typography variant="inherit" component="div" fontWeight={650}>{label}</Typography>
                   <Typography variant="caption" color="text.secondary">{line.code}</Typography>
                 </TableCell>
-                <TableCell>{line.unitSnapshot}</TableCell><TableCell align="right">{number(line.requestedQuantity)}</TableCell>
-                <TableCell>
+                <TableCell align="center" data-quote-value="">{line.unitSnapshot}</TableCell><TableCell data-quote-number="" data-quote-value="">{number(line.requestedQuantity)}</TableCell>
+                <TableCell data-quote-number="">
                   <DecimalField fullWidth size="small" inputLabel={'Lượng báo giá · ' + label} value={quantities[line.id] ?? line.requestedQuantity}
                     change={value => setQuantities({ ...quantities, [line.id]: value })} min={0} gridCell={{ row, column: 0 }}/>
                   {beyondQuantity && <Typography variant="caption" color="error.main">Vượt SL định mức</Typography>}
@@ -349,25 +362,25 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
                     placeholder="Lý do" value={reasons[line.id] ?? ''} onChange={event => setReasons({ ...reasons, [line.id]: event.target.value })}
                     slotProps={{ htmlInput: { 'aria-label': 'Lý do đổi lượng · ' + label, maxLength: 1200 } }}/>}
                 </TableCell>
-                <TableCell align="right">{money(norm)}</TableCell><TableCell align="right">{money(lowestHistory.get(line.id))}</TableCell>
+                <TableCell data-quote-number="" data-quote-value="">{money(norm)}</TableCell><TableCell data-quote-number="" data-quote-value="">{money(lowestHistory.get(line.id))}</TableCell>
                 {options.map((option, i) => {
                   const field = label + (options.length > 1 ? ' · phương án ' + (i + 1) : '');
                   const price = Number(option.prices[line.id]);
                   const rate = option.rates[line.id] ?? '8';
                   const aboveNorm = norm != null && price > norm;
-                  const background = chosen(option) ? quoteSelected : undefined;
+                  const picked = chosen(option) || undefined;
                   return <Fragment key={i}>
-                    <TableCell sx={{ bgcolor: background, borderLeft: 1, borderColor: 'divider',
-                      '& input': { textAlign: 'right', ...(price === lowest && { color: 'success.dark', fontWeight: 750 }) } }}>
+                    <TableCell data-quote-start="" data-quote-number="" data-quote-picked={picked}
+                      sx={price === lowest ? { '& input': { color: 'success.dark', fontWeight: 750 } } : undefined}>
                       <QuotePriceField label={'Đơn giá · ' + field} value={option.prices[line.id] ?? ''} row={row} column={i * 2 + 1}
                         change={value => change(i, { prices: { ...option.prices, [line.id]: value } })}/>
                     </TableCell>
-                    <TableCell sx={{ bgcolor: background, '& input': { textAlign: 'right' } }}>
+                    <TableCell data-quote-number="" data-quote-picked={picked}>
                       <DecimalField fullWidth size="small" inputLabel={'VAT % · ' + field} value={rate} min={0} max={100} gridCell={{ row, column: i * 2 + 2 }}
                         change={value => change(i, { rates: { ...option.rates, [line.id]: value } })}/>
                     </TableCell>
-                    <TableCell align="right" sx={{ bgcolor: background, fontVariantNumeric: 'tabular-nums' }}>
-                      <Typography variant="body2" color={price === lowest ? 'success.dark' : 'text.primary'} fontWeight={price === lowest ? 750 : 400}>
+                    <TableCell data-quote-number="" data-quote-value="" data-quote-picked={picked}>
+                      <Typography variant="inherit" component="div" color={price === lowest ? 'success.dark' : 'text.primary'} fontWeight={price === lowest ? 750 : 400}>
                         {price > 0 ? number(quantity(line) * price) : '—'}
                       </Typography>
                       {(aboveNorm || price === lowest) && <Typography variant="caption" color={aboveNorm ? 'error.main' : 'success.dark'}>
@@ -383,27 +396,34 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
               </TableRow>;
             })}
             <TableRow>
-              <TableCell component="th" scope="row" colSpan={6}>Vận chuyển <Typography variant="caption" display="block" color="text.secondary">Chi phí cả đơn</Typography></TableCell>
-              {options.map((option, i) => <TableCell key={i} colSpan={3}><Stack direction="row" gap={.75}>
-                <QuotePriceField label={'Vận chuyển · ' + optionName(option, i)} placeholder="0" value={option.shipping}
-                  change={shipping => change(i, { shipping })}/>
-                <DecimalField size="small" inputLabel={'VAT % vận chuyển · ' + optionName(option, i)} value={option.vat} min={0} max={100}
-                  change={vat => change(i, { vat })} sx={{ width: 58, flexShrink: 0 }}/>
-              </Stack></TableCell>)}<TableCell/>
+              <TableCell component="th" scope="row" data-quote-sticky="">Vận chuyển <Typography variant="caption" display="block" color="text.secondary">Chi phí cả đơn</Typography></TableCell>
+              <TableCell colSpan={5}/>
+              {options.map((option, i) => <Fragment key={i}>
+                <TableCell data-quote-start="" data-quote-number="" data-quote-picked={chosen(option) || undefined}>
+                  <QuotePriceField label={'Vận chuyển · ' + optionName(option, i)} placeholder="0" value={option.shipping}
+                    change={shipping => change(i, { shipping })}/>
+                </TableCell>
+                <TableCell data-quote-number="" data-quote-picked={chosen(option) || undefined}>
+                  <DecimalField fullWidth size="small" inputLabel={'VAT % vận chuyển · ' + optionName(option, i)} value={option.vat} min={0} max={100}
+                    change={vat => change(i, { vat })}/>
+                </TableCell>
+                <TableCell data-quote-picked={chosen(option) || undefined}/>
+              </Fragment>)}<TableCell/>
             </TableRow>
-            {(['subtotal', 'tax', 'total'] as const).map((key, index) => <TableRow key={key} sx={{ bgcolor: key === 'total' ? 'action.selected' : 'action.hover' }}>
-              <TableCell component="th" scope="row" colSpan={6} sx={{ fontWeight: 750 }}>{['Cộng trước thuế', 'Thuế GTGT', 'Tổng sau thuế'][index]}</TableCell>
-              {totals.map((result, i) => <TableCell key={i} colSpan={3} align="right" sx={{ fontWeight: key === 'total' ? 800 : 500,
-                bgcolor: chosen(options[i]) ? quoteSelected : undefined }}>{hasQuoteInput(options[i]) ? money(result[key]) : '—'}
-                {key === 'total' && <Typography display="block" variant="caption" color={result.total === best && result.complete ? 'success.dark' : 'text.secondary'}>
+            {(['subtotal', 'tax', 'total'] as const).map((key, index) => <TableRow key={key} data-quote-summary="" data-quote-total={key === 'total' || undefined}>
+              <TableCell component="th" scope="row" data-quote-sticky="" sx={{ fontWeight: 700 }}>{['Cộng trước thuế', 'Thuế GTGT', 'Tổng sau thuế'][index]}</TableCell>
+              <TableCell colSpan={5}/>
+              {totals.map((result, i) => <TableCell key={i} colSpan={3} data-quote-start="" data-quote-number=""
+                data-quote-picked={chosen(options[i]) || undefined}>{hasQuoteInput(options[i]) ? money(result[key]) : '—'}
+                {key === 'total' && hasQuoteInput(options[i]) && <Typography display="block" variant="caption" color={result.total === best && result.complete ? 'success.dark' : 'text.secondary'}>
                   {result.complete ? result.total === best ? 'Tổng thấp nhất' : '' : 'Báo giá chưa đủ'}
                 </Typography>}</TableCell>)}<TableCell/>
             </TableRow>)}
             {(['delivery', 'payment', 'warranty'] as const).map((key, index) => {
               const term = ['Thời gian giao hàng', 'Điều kiện thanh toán', 'Thời gian bảo hành'][index];
               return <TableRow key={key}>
-                <TableCell component="th" scope="row" colSpan={6}>{term}</TableCell>
-                {options.map((option, i) => <TableCell key={i} colSpan={3}><TextField size="small" fullWidth value={option[key]}
+                <TableCell component="th" scope="row" data-quote-sticky="">{term}</TableCell><TableCell colSpan={5}/>
+                {options.map((option, i) => <TableCell key={i} colSpan={3} data-quote-start="" data-quote-picked={chosen(option) || undefined}><TextField size="small" fullWidth value={option[key]}
                   placeholder={['Ví dụ 5 ngày', 'Ví dụ 30 ngày sau giao', 'Ví dụ 12 tháng'][index]}
                   onChange={event => change(i, { [key]: event.target.value })}
                   slotProps={{ htmlInput: { 'aria-label': term + ' · ' + optionName(option, i), maxLength: 400 } }}/></TableCell>)}<TableCell/>
@@ -411,8 +431,6 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
             })}
           </TableBody>
         </QuoteGrid>
-      </Box>
-      <Typography variant="caption" color="text.secondary">Đơn giá và thành tiền theo VND, trước thuế. Tab sang ô kế tiếp, Enter xuống dòng. Có thể nhập =200.000/2.</Typography>
       <Dialog open={feesOpen} onClose={() => setFeesOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>Chi phí đi kèm</DialogTitle>
         <DialogContent dividers><Stack gap={2}>
@@ -423,17 +441,22 @@ function QuoteEditor({ id, detail, existing, comparison, draftLines, done, close
         </Stack></DialogContent>
         <DialogActions><Button onClick={() => setFeesOpen(false)}>Xong</Button></DialogActions>
       </Dialog>
-      <TextField size="small" label="Lý do chọn NCC / Ghi chú trình ký" multiline maxRows={2} value={note}
-        placeholder="Lý do chọn nhà cung cấp, điều kiện riêng hoặc lưu ý cho người duyệt"
-        onChange={event => setNote(event.target.value)} slotProps={{ htmlInput: { maxLength: 1200 } }}/>
-      {forReference && <Alert severity="info">Các dòng đã giao hoặc đã nhận chỉ lưu bảng giá để đối chiếu.</Alert>}
-      {!forReference && <Typography variant="body2" color="text.secondary">
-        {selectedName ? 'NCC đề nghị: ' + selectedName : activeOptions.length === 1 ? 'ERP chọn NCC duy nhất khi lưu.' : 'Có thể lưu nháp và chọn NCC đề nghị sau.'}
-      </Typography>}
-      {cannotSave && <Typography variant="body2" color="text.secondary">
-        {!chosenLines.length ? 'Chọn ít nhất một dòng vật tư.' : missingSupplier ? 'Chọn nhà cung cấp cho từng phương án.'
-          : missingQuantity ? 'Kiểm tra số lượng mua và bổ sung lý do nếu khác đề xuất.' : 'Kiểm tra nội dung, số lượng, đơn giá và VAT của chi phí đi kèm.'}
-      </Typography>}
+      <Stack gap={.25} sx={{ flexShrink: 0 }}>
+        <Stack direction="row" alignItems="baseline" justifyContent="space-between" flexWrap="wrap" columnGap={1}>
+          <Typography component="label" htmlFor={noteField} variant="caption" fontWeight={650} color="text.secondary">Lý do chọn NCC / Ghi chú trình ký</Typography>
+          <Typography variant="caption" color="text.secondary">VND trước thuế · Tab sang ô kế · Enter xuống dòng · Ví dụ =200.000/2</Typography>
+        </Stack>
+        <TextField id={noteField} size="small" multiline maxRows={2} value={note} placeholder="Lý do chọn NCC, điều kiện riêng hoặc lưu ý cho người duyệt"
+          onChange={event => setNote(event.target.value)} slotProps={{ htmlInput: { maxLength: 1200 } }} sx={quoteEntryField}/>
+        {forReference && <Typography variant="caption" color="text.secondary">Các dòng đã giao hoặc đã nhận chỉ lưu bảng giá để đối chiếu.</Typography>}
+        {!forReference && (selectedName || !cannotSave) && <Typography variant="caption" color="text.secondary">
+          {selectedName ? 'NCC đề nghị: ' + selectedName : activeOptions.length === 1 ? 'ERP chọn NCC duy nhất khi lưu.' : 'Có thể lưu nháp và chọn NCC đề nghị sau.'}
+        </Typography>}
+        {cannotSave && <Typography variant="caption" color="text.secondary">
+          {!chosenLines.length ? 'Chọn ít nhất một dòng vật tư.' : missingSupplier ? 'Chọn nhà cung cấp cho từng phương án.'
+            : missingQuantity ? 'Kiểm tra số lượng mua và bổ sung lý do nếu khác đề xuất.' : 'Kiểm tra nội dung, số lượng, đơn giá và VAT của chi phí đi kèm.'}
+        </Typography>}
+      </Stack>
     </Stack>
     <Box sx={{ display: 'none', '@media print': { display: 'block' } }}>
       <Typography variant="h6" fontWeight={800}>{title || 'Bảng so sánh nhà cung cấp'} · Bản nháp</Typography>
