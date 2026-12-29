@@ -45,9 +45,10 @@ export default function Customers() {
   };
   const more = Number(params.has('businessUnitId')) + Number(params.get('archived') === 'true') + Number(sort !== 'value');
   return <Stack gap={2}>
+    <Heading title="Khách hàng" actions={caps.data?.canCreate && <Button variant="contained" component={RouterLink} to={{ pathname: 'new', search: listParams.toString() }}>Thêm khách hàng</Button>}/>
     <Panel>
       <Stack gap={1.25}>
-        <Heading title="Khách hàng" actions={<Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
+        <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
           <TextField type="search" label="Tìm khách hàng" placeholder="Tên, MST, điện thoại, liên hệ" value={search.value}
             onChange={event => search.setValue(event.target.value)} sx={{ width: { xs: '100%', sm: 255 } }}/>
           {([
@@ -55,13 +56,10 @@ export default function Customers() {
           ] as const).map(([key, label, values]) => <TextField key={key} select label={label} value={params.get(key) || ''} onChange={event => filter(key, event.target.value)} sx={{ minWidth: 145, maxWidth: '100%' }}>
             <MenuItem value="">Tất cả</MenuItem>{values?.map(value => <MenuItem key={value} value={value}>{key === 'source' ? sourceLabels[value] || value : value}</MenuItem>)}
           </TextField>)}
-          {caps.data?.canCreate && <Button variant="contained" component={RouterLink} to={{ pathname: 'new', search: listParams.toString() }}>Thêm khách hàng</Button>}
-        </Stack>}/>
-        <Stack direction="row" gap={1.5} alignItems="center" justifyContent="space-between" flexWrap="wrap">
-          <Typography variant="body2" color="text.secondary">{query.data ? `${query.data.total} khách hàng` : ''}</Typography>
-          <Button aria-expanded={expanded} aria-controls="customer-filters" variant={more ? 'outlined' : 'text'} onClick={() => setExpanded(!expanded)}>Bộ lọc khác{more ? ` (${more})` : ''}</Button>
+          <Typography variant="body2" color="text.secondary" sx={{ ml: { md: 'auto' }, order: 1 }}>{query.data ? `${query.data.total} khách hàng` : ''}</Typography>
+          <Button aria-expanded={expanded} aria-controls="customer-filters" variant="outlined" onClick={() => setExpanded(!expanded)}>Bộ lọc khác{more ? ` (${more})` : ''}</Button>
         </Stack>
-        <Collapse in={expanded} id="customer-filters">
+        <Collapse in={expanded} id="customer-filters" unmountOnExit sx={{ pt: .5 }}>
           <Stack direction="row" flexWrap="wrap" gap={1}>
             <ListFilters kind="customer-scope"/>
             <TextField select label="Trạng thái hồ sơ" value={params.get('archived') || 'false'} onChange={event => filter('archived', event.target.value === 'true' ? 'true' : '')} sx={{ minWidth: 170 }}>

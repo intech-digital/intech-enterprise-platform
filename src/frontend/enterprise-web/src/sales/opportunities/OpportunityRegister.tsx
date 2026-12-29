@@ -19,7 +19,7 @@ export function StageNavigation({ groups, selected, onSelect }: { groups: Group[
       {stages.map((stage, index) => {
         const active = selected === stage;
         return <Button key={stage} aria-pressed={active} onClick={() => onSelect(stage)} sx={{
-          position: 'relative', isolation: 'isolate', minHeight: 48, minWidth: 0, px: { xs: 1.25, lg: 1.6 }, gap: .75,
+          position: 'relative', isolation: 'isolate', minHeight: { xs: 44, md: 40 }, minWidth: 0, px: { xs: 1.25, lg: 1.6 }, gap: .75,
           justifyContent: { xs: 'flex-start', lg: 'center' }, textAlign: 'left', lineHeight: 1.3,
           color: active ? '#fff' : 'text.primary', '&:hover': { bgcolor: 'transparent' },
           '&::before': {

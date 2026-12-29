@@ -8,6 +8,7 @@ import { businessDate, money, vietnamToday } from '../money';
 import DraftCreateForm from '../DraftCreateForm';
 import { ownersForScope } from '../formScope';
 import { FileField } from '../../ui';
+import { bytes } from '../../ui/format';
 import { ImagePreview, isPreviewImage, LocalImagePreview } from '../../ImagePreview';
 
 export function QuoteSection({ detail, capabilities }: { detail: OpportunityDetail; capabilities: Capabilities }) {
@@ -51,7 +52,7 @@ function QuoteFiles({ opportunity: d, quote: q, writable }: { opportunity: Oppor
           <ImagePreview compact src={content(f.id) + '?inline=true'} alt={f.name}/>}
       </Stack> },
       { label: 'Trạng thái', render: f => f.state },
-      { label: 'Dung lượng', render: f => f.bytes.toLocaleString('vi-VN') + ' byte' },
+      { label: 'Dung lượng', render: f => bytes(f.bytes) },
       { label: 'Thao tác', render: f => <Stack direction="row" flexWrap="wrap">
         {status.data?.available && f.state === 'Ready' && <Button component="a" href={content(f.id)}>Tải xuống</Button>}
         {writable && status.data?.available && <Button color="error" disabled={command.isPending}

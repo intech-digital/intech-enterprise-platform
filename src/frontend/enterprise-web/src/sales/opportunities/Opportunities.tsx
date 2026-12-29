@@ -44,26 +44,21 @@ export default function Opportunities() {
     setParams(next);
   };
   return <Stack gap={2}>
+    <Heading title="Cơ hội & chăm sóc" actions={caps.data?.canCreate && <Button variant="contained" component={RouterLink} to={{ pathname: 'new', search: params.toString() }}>Thêm cơ hội</Button>}/>
     <Panel>
       <Stack gap={1.5}>
-        <Heading title="Cơ hội & chăm sóc" actions={
           <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
             <TextField type="search" label="Tìm cơ hội" placeholder="Dự án, khách hàng, sale" value={search.value}
               onChange={event => search.setValue(event.target.value)} sx={{ width: { xs: '100%', sm: 255 } }}/>
             <TextField select label="Sắp xếp" value={params.get('sort') || 'updated'} onChange={event => filter('sort', event.target.value)} sx={{ minWidth: 150 }}>
               <MenuItem value="updated">Mới cập nhật</MenuItem><MenuItem value="value">Giá trị giảm dần</MenuItem><MenuItem value="close">Ngày chốt</MenuItem>
             </TextField>
-            {caps.data?.canCreate && <Button variant="contained" component={RouterLink} to={{ pathname: 'new', search: params.toString() }}>Thêm cơ hội</Button>}
-          </Stack>
-        }/>
-        {!board && query.data && <StageNavigation groups={query.data.stages} selected={params.get('stage') || ''} onSelect={stage => filter('stage', stage)}/>}
-        <Stack direction="row" gap={1} flexWrap="wrap">
-          <Button variant={activeFilters ? 'outlined' : 'text'} aria-expanded={advanced} aria-controls="opportunity-filters" onClick={() => setAdvanced(!advanced)}>
+          <Button variant="outlined" aria-expanded={advanced} aria-controls="opportunity-filters" onClick={() => setAdvanced(!advanced)}>
             Bộ lọc khác{activeFilters ? ` (${activeFilters})` : ''}
           </Button>
-          <Button onClick={() => filter('view', board ? '' : 'board')}>{board ? 'Danh sách' : 'Pipeline'}</Button>
+          <Button variant="outlined" onClick={() => filter('view', board ? '' : 'board')} sx={{ ml: { md: 'auto' } }}>{board ? 'Danh sách' : 'Pipeline'}</Button>
         </Stack>
-        <Collapse in={advanced} id="opportunity-filters">
+        <Collapse in={advanced} id="opportunity-filters" unmountOnExit sx={{ pt: .5 }}>
           <Stack gap={1}>
             <ListFilters kind="opportunities"/>
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
@@ -78,6 +73,7 @@ export default function Opportunities() {
             </Stack>
           </Stack>
         </Collapse>
+        {!board && query.data && <StageNavigation groups={query.data.stages} selected={params.get('stage') || ''} onSelect={stage => filter('stage', stage)}/>}
         {!board && <>
           <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
           {query.data && <Box ref={listAnchor} sx={{ position: 'relative', scrollMarginTop: { xs: 112, md: 72 } }}>

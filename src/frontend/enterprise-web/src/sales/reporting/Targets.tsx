@@ -59,9 +59,7 @@ export default function Targets() {
   };
 
   return <Stack gap={2}>
-    <Panel>
-      <Stack gap={1.5}>
-        <Heading title="Chỉ tiêu doanh số" actions={<>
+    <Heading title="Chỉ tiêu doanh số" actions={<>
           <TextField select label="Năm chỉ tiêu" value={year} disabled={updating} sx={{ width: 130 }} onChange={event => filter('year', event.target.value)}>
             {!years.includes(year) && <MenuItem value={year} disabled>{year}</MenuItem>}
             {years.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
@@ -71,6 +69,8 @@ export default function Targets() {
           </TextField>}
           {!editing && query.data?.items.some(row => row.canEdit) && <Button variant="outlined" onClick={() => setEditing(true)}>Sửa chỉ tiêu năm</Button>}
         </>}/>
+    <Panel>
+      <Stack gap={1.5}>
         <Typography variant="body2" color="text.secondary"><strong>Đơn vị triệu đồng.</strong> Dòng dưới mỗi tháng là doanh số đã đạt.</Typography>
         <QueryState pending={query.isPending} error={query.error || lookup.error} retry={query.refetch}/>
         {query.data?.total === 0 && <Typography color="text.secondary" py={2}>Không có nhân viên kinh doanh trong phạm vi đang chọn.</Typography>}

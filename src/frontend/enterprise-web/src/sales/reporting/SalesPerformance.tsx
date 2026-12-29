@@ -68,7 +68,7 @@ export function RevenuePage() {
     </TextField>}>
       <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
       {query.data && <DataTable label="Doanh số từng sale" rows={[...query.data.rows, query.data.totals].map((row, index) => ({ ...row, id: row.ownerId, total: index === query.data!.rows.length }))} columns={[
-        { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <Button data-record-detail size="small"
+        { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <Button data-record-detail size="small" sx={{ px: 0, minWidth: 0, textAlign: 'left', justifyContent: 'flex-start' }}
           onClick={() => openDetails(row.ownerId)} aria-expanded={selected?.ownerId === row.ownerId}
           aria-controls={selected?.ownerId === row.ownerId ? 'revenue-details' : undefined}>{names.person(row.ownerId)}</Button> },
         { label: 'Doanh số', right: true, render: row => <strong><Money value={row.wonValue}/></strong> },
