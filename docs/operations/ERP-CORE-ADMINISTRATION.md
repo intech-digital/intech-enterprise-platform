@@ -83,7 +83,7 @@ Phạm vi còn thiếu gồm nguồn Redis cập nhật, đối chiếu từng c
 
 ## Đợt hoàn thiện quản trị ngày 29/12/2026
 
-Trạng thái: hoàn tất trên Local. Chưa đẩy Git, chưa triển khai Staging hoặc Production.
+Trạng thái: hoàn tất trên Local, đã triển khai Staging ngày 29/12/2026. Chưa đẩy Git, chưa triển khai Production.
 
 | Nhóm menu | Trang |
 | --- | --- |
@@ -135,6 +135,18 @@ Cách 2 cần người vận hành duyệt câu lệnh trên bản sao trước.
 | Trợ năng | **PASS** axe WCAG 2.2 AA trên 57 màn hình ở 1366 và 390 px sau khi sửa lỗi nhãn. Không tràn ngang. |
 | Dung lượng tải lần đầu | 256 KB gzip, trước đó 248 KB |
 | Mô hình EF, NuGet audit, Gitleaks, Worker và CLI smoke | **PASS** |
-| Dữ liệu Legacy thật, Staging, Production, GitHub Actions | **NOT RUN** |
+| Dữ liệu Legacy thật, Production, GitHub Actions | **NOT RUN** |
+
+**Triển khai Staging (29/12/2026).**
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Bản phát hành | API, Worker, Web từ commit `8413696`, bản trước `3557196`. Image dựng cục bộ, không qua GitHub Actions. |
+| Diễn tập trên bản sao | **PASS** 107 bảng đối chiếu. Chỉ bảng vai trò và hai bảng lịch sử migration thay đổi, thêm 4 bảng sao lưu. Chạy lại migration không đổi gì. |
+| Sao lưu trước nâng cấp | **PASS** database và cấu hình, mã hóa trên máy chủ Staging |
+| Chạy thật | **PASS** 7/7 dịch vụ khỏe, 21 container ngoài dự án giữ nguyên, 0 lỗi 5xx |
+| Trình duyệt | **PASS** 21 trang ở 1366 và 390 px bằng tài khoản Giám đốc kiểm thử, chỉ xem. `/sales` ở 390 px tràn 5 px do một bản ghi thử có giá trị 27 triệu tỷ. |
+| Sao lưu tự động trên Staging | **NOT RUN**, chưa bật trong cấu hình máy chủ |
+| Quay lui | Bản cũ chạy được trên schema mới khi chưa có quyền trực tiếp `HandoverWrite` hoặc `ContractValueRead`. Lệnh quay lui **NOT RUN**. |
 
 **Chưa thực hiện.** So sánh dữ liệu Legacy trực tiếp và quyền hiệu lực trên Staging: **NOT RUN**. Công cụ và quy trình đã sẵn sàng tại [Đối soát quyền Legacy](LEGACY-ACCESS-RECONCILIATION.md).
