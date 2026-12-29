@@ -15,11 +15,11 @@ export function PageHeader({ title, children, actions, status }: { title: string
   </Stack>;
 }
 
-export function Card({ title, description, action, children, flush }: { title?: string; description?: ReactNode; action?: ReactNode; children: ReactNode; flush?: boolean }) {
+export function Card({ title, icon, description, action, children, flush }: { title?: string; icon?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; flush?: boolean }) {
   const id = useId();
   return <Paper component="section" aria-labelledby={title ? id : undefined} variant="outlined" sx={{ minWidth: 0, borderRadius: 2 }}>
     {(title || action) && <><Stack direction="row" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap" sx={{ px: 2, py: 1.25, minHeight: 50 }}>
-      <Box sx={{ minWidth: 0 }}>{title && <Typography id={id} component="h2" variant="h6">{title}</Typography>}
+      <Box sx={{ minWidth: 0, ...(icon && { display: 'flex', alignItems: 'center', gap: 1.25, '& > svg': { color: 'primary.main' } }) }}>{icon}{title && <Typography id={id} component="h2" variant="h6">{title}</Typography>}
         {description && <Typography component="div" variant="body2" color="text.secondary">{description}</Typography>}</Box>
       {action}
     </Stack><Divider/></>}

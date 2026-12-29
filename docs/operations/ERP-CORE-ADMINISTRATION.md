@@ -155,7 +155,7 @@ Cách 2 cần người vận hành duyệt câu lệnh trên bản sao trước.
 
 Trạng thái: hoàn tất trên Local. **Staging chưa được cập nhật**: máy chủ mất kết nối mạng trong lúc làm việc (SSH hết giờ chờ, địa chỉ công khai trả 502).
 
-- Trang chủ là lưới biểu tượng: mỗi phân hệ một ô bấm được toàn bộ, lấy từ danh sách API trả về. Phân hệ mới tự có ô với biểu tượng mặc định. "Việc cần xử lý" và "Thông báo chưa đọc" nằm cạnh nhau bên dưới.
+- Trang chủ theo mẫu Enterprise Compact: mỗi phân hệ một thẻ gồm biểu tượng và tên, bấm được toàn bộ, lấy từ danh sách API trả về. Phân hệ mới tự có thẻ với biểu tượng mặc định. "Việc cần xử lý" và "Thông báo chưa đọc" nằm cạnh nhau bên dưới.
 - Vùng bấm dùng chung: `recordDetails.ts` quyết định cú bấm nào mở hồ sơ. `DataTable` và `Register` áp dụng cho cả hàng; `LinkRow` cho dòng danh sách. Bấm ô chọn, nút, menu, giữ Ctrl hoặc bôi đen chữ không mở hồ sơ. Hàng không có đích đến không đổi con trỏ.
 - Muốn cả hàng của một bảng mở hồ sơ: truyền `onOpen`, hoặc gắn `data-record-detail` cho liên kết chính trong hàng.
 - Số tiền từ 1.000 tỷ trong danh sách và báo cáo hiện dạng rút gọn (`27,22 triệu tỷ`), giá trị đầy đủ nằm trong chú thích. Dữ liệu không đổi.

@@ -17,7 +17,7 @@ test('Core login, forced password, user/org administration, denied route and log
     await page.getByRole('button', { name: 'Lưu mật khẩu mới' }).click();
     await page.getByLabel('Tên đăng nhập').fill(fixture.username); await page.getByLabel('Mật khẩu').fill(fixture.changedPassword); await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   }
-  await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Không gian làm việc' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Mở điều hướng' })).toHaveCount(0);
   await page.getByRole('link', { name: /Quản lý kinh doanh/ }).click();
@@ -25,7 +25,7 @@ test('Core login, forced password, user/org administration, denied route and log
   if (testInfo.project.name === 'mobile') await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await expect(page.getByRole('link', { name: 'Cơ hội & chăm sóc', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Trang chủ ERP', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Không gian làm việc' })).toBeVisible();
   // The launcher only lists modules; the module sidebar must be gone.
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toHaveCount(0);
   await page.getByRole('link', { name: /^Quản trị ERP/ }).click();
@@ -104,6 +104,6 @@ test('Core login, forced password, user/org administration, denied route and log
   await page.screenshot({ path: '../../../artifacts/core-audit-' + testInfo.project.name + '.png', fullPage: true });
   await page.getByRole('banner').locator('button[aria-haspopup="menu"]').last().click();
   await page.getByRole('menuitem', { name: 'Đăng xuất', exact: true }).click();
-  await page.goto('/login'); await page.getByLabel('Tên đăng nhập').fill('fixture-viewer'); await page.getByLabel('Mật khẩu').fill(fixture.password); await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH' })).toBeVisible();
+  await page.goto('/login'); await page.getByLabel('Tên đăng nhập').fill('fixture-viewer'); await page.getByLabel('Mật khẩu').fill(fixture.password); await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Không gian làm việc' })).toBeVisible();
   await page.goto('/users'); await expect(page.getByRole('alert')).toHaveText('Bạn không có quyền truy cập trang này.');
 });

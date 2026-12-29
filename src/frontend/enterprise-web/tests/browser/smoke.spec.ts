@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 test('Vietnamese ERP home and sign-in fit the viewport with a live local API', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Không gian làm việc INTECH');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Không gian làm việc');
   await expect(page.getByRole('link', { name: /Quản lý kinh doanh/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Kiểm soát mua hàng/ })).toHaveCount(0);
   await expect(page.getByText('PostgreSQL', { exact: true })).toHaveCount(0);

@@ -29,7 +29,7 @@ export async function login(page: Page, username: string) {
     await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
     await submit('/api/auth/login','Đăng nhập',()=>fillLogin(account.changedPassword),200);
   }
-  await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Không gian làm việc', exact: true })).toBeVisible();
 }
 export async function select(page: Page, label: string, option: string) { await page.getByRole('combobox', { name: new RegExp('^' + label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '(?:\\s|$)') }).click(); await page.getByRole('option', { name: option, exact: true }).click(); }
 export function field(page: Page, label: string) { return page.getByLabel(new RegExp('^' + label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '(?:\\s*\\*)?$')); }
