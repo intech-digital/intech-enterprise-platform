@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Alert, Avatar, Box, Button, Menu, MenuItem, SvgIcon, Typography } from '@mui/material';
 import { coreApi, clearCsrf, CoreError, type AdministrationAccess, type Session } from './core-api';
 import LoadingState from './LoadingState';
+import { forgetKept } from './ui/preferences';
 export const useSession = () => useQuery({ queryKey: ['session'], queryFn: async () => {
   try { return await coreApi<Session>('/api/auth/me'); }
   catch (error) {
@@ -16,7 +17,7 @@ export function SessionLinks({ beforeLogout, roleName }: { beforeLogout?: () => 
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = () => setAnchor(null);
   const session = useSession(); const cache = useQueryClient(); const navigate = useNavigate();
-  const cleared = () => { clearCsrf(); cache.clear(); navigate('/login'); };
+  const cleared = () => { clearCsrf(); forgetKept(); cache.clear(); navigate('/login'); };
   const logout = useMutation({ mutationFn: async () => { await clearNotificationClient(); return coreApi('/api/auth/logout', 'POST'); }, onSuccess: cleared, onError: e => { if (e instanceof CoreError && e.status === 401) cleared(); } });
   const name = session.data?.user.displayName ?? '';
   const initials = name.trim().split(/\s+/).slice(-2).map(word => word[0]).join('').toLocaleUpperCase('vi');

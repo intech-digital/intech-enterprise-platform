@@ -3,6 +3,7 @@ import { Alert, Stack } from '@mui/material';
 import { Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { quotationWorkspace } from './quotationWorkspace';
 import { query, useWorkspace, type Project, type Workspace } from './api';
+import { ScopedPage } from '../ui/Page';
 import { ChoiceFilters, type WorkspaceScope } from './scope';
 import { PageHeader, Pending } from './shared';
 import { procurementPage, screenAllowed } from './navigation';
@@ -90,13 +91,11 @@ export default function ProcurementWorkspace() {
 
   const quotation = quotationWorkspace(location.pathname, params);
   const showScope = !quotation && !approvalInbox && !accountSignature && !page?.coreAdmin && page?.id !== 'mat-khau';
-  return <Stack gap={2} sx={{ pb: approvalInbox || quotation ? 0 : 4, minWidth: 0, ...((approvalInbox || quotation) && { flex: 1, minHeight: 0 }) }}>
-    {showScope && <Stack component="section" className="no-print" aria-label="Phạm vi mua hàng" direction={{ xs: 'column', lg: 'row' }} alignItems={{ lg: 'center' }} gap={1}
-      sx={{ pl: { lg: 2 }, p: { xs: 1.25, lg: 1.5 }, border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
+  return <Stack sx={{ pb: approvalInbox || quotation ? 0 : 4, minWidth: 0, ...((approvalInbox || quotation) && { flex: 1, minHeight: 0 }) }}>
+    <ScopedPage scope={showScope && <Stack component="section" className="no-print" aria-label="Phạm vi mua hàng" sx={{ minWidth: 0, width: { xs: '100%', sm: 'auto' } }}>
       <ChoiceFilters allProjects={availableProjects} scope={scope} set={select} recent={remembered}/>
-    </Stack>}
-    <Outlet key={[user?.id, approvalInbox ? 'approvals' : [company, unit, projectType, projectId].join('/')].join('/')}
-      context={{ workspace: workspace.data, ...scope, project, availableProjects, recentProjects: remembered, chooseProject } satisfies WorkspaceContext}/>
+    </Stack>}><Outlet key={[user?.id, approvalInbox ? 'approvals' : [company, unit, projectType, projectId].join('/')].join('/')}
+      context={{ workspace: workspace.data, ...scope, project, availableProjects, recentProjects: remembered, chooseProject } satisfies WorkspaceContext}/></ScopedPage>
   </Stack>;
 }
 

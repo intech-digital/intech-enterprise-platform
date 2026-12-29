@@ -1,18 +1,17 @@
 import { useId, type ReactNode } from 'react';
 import { Box, ButtonBase, Divider, Paper, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { Link } from 'react-router-dom';
+import { HeaderLayout } from './Page';
 import { tones, type Tone } from './tokens';
 
 export function PageHeader({ title, children, actions, status }: { title: string; children?: ReactNode; actions?: ReactNode; status?: ReactNode }) {
-  return <Stack component="header" direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1.25} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ minWidth: 0 }}>
-    <Stack gap={.35} sx={{ minWidth: 0, flex: { sm: '1 1 180px' } }}>
+  return <HeaderLayout title={<Stack component="header" gap={.25} sx={{ minWidth: 0 }}>
       <Stack direction="row" gap={1.25} alignItems="center" flexWrap="wrap">
         <Typography component="h1" variant="h4" sx={{ overflowWrap: 'anywhere' }}>{title}</Typography>{status}
       </Stack>
       {children && <Typography component="div" variant="body2" color="text.secondary" sx={{ maxWidth: '78ch' }}>{children}</Typography>}
-    </Stack>
-    {actions && <Stack direction="row" flexWrap="wrap" gap={1} sx={{ minWidth: 0, maxWidth: '100%' }}>{actions}</Stack>}
-  </Stack>;
+    </Stack>}
+    actions={actions && <Stack direction="row" flexWrap="wrap" gap={1} sx={{ minWidth: 0, maxWidth: '100%' }}>{actions}</Stack>}/>;
 }
 
 export function Card({ title, icon, description, action, children, flush }: { title?: string; icon?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; flush?: boolean }) {
@@ -55,8 +54,13 @@ export function TileGrid({ children, label, min = 165 }: { children: ReactNode; 
     gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: `repeat(auto-fit,minmax(${min}px,1fr))` } }}>{children}</Box>;
 }
 
+/** Related commands kept together at the end of a toolbar, such as template, import and export. */
+export function ToolbarGroup({ label, children }: { label: string; children: ReactNode }) {
+  return <Stack role="group" aria-label={label} direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ minWidth: 0, flex: { md: '1 1 auto' }, justifyContent: { md: 'flex-end' } }}>{children}</Stack>;
+}
+
 export function Facts({ items, columns = 220 }: { items: [string, ReactNode][]; columns?: number }) {
-  return <Box component="dl" sx={{ m: 0, display: 'grid', columnGap: 3, rowGap: 1.75, gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${columns}px),1fr))` }}>
+  return <Box component="dl" sx={{ m: 0, display: 'grid', columnGap: 3, rowGap: 1.25, gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: `repeat(auto-fill,minmax(min(100%,${columns}px),1fr))` } }}>
     {items.map(([label, value]) => <Box key={label} sx={{ minWidth: 0 }}>
       <Typography component="dt" variant="body2" color="text.secondary">{label}</Typography>
       <Typography component="dd" sx={{ m: 0, mt: .2, fontWeight: 600, overflowWrap: 'anywhere' }}>{value ?? '—'}</Typography>

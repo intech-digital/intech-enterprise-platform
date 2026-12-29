@@ -1,8 +1,8 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { color, layout, StatusIndicator, ToastProvider } from './ui';
+import { color, layout, PlainPage, ScopedPage, StatusIndicator, ToastProvider } from './ui';
 import type { ErpApplication } from './core-api';
-import { Link as RouterLink, Outlet, useLocation, useNavigation } from 'react-router-dom';
+import { Link as RouterLink, Outlet, ScrollRestoration, useLocation, useNavigation } from 'react-router-dom';
 import { Alert, Box, Button, Drawer, IconButton, Link, Menu, MenuItem, Stack, SvgIcon, Tooltip, Typography } from '@mui/material';
 import LoadingState from './LoadingState';
 import NotificationEntry from './notifications/NotificationEntry';
@@ -51,6 +51,9 @@ const routeTitles = [...sections.flatMap(([, links]) => links.map(([to, label]) 
 const demoProfiles = ['Demo', 'Test', 'Staging', 'Packaging'];
 const sidebarPreference = 'intech.erp.sidebar.compact';
 const applicationIcons: Record<string, WorkspaceIconName> = { sales: 'sales', data: 'data', settings: 'organization' };
+
+/** Filters and record drawers keep the place in the list; another page starts where it was last left. */
+const scrollKey = ({ pathname }: { pathname: string }) => pathname.replace(/^(\/sales\/(?:customers|opportunities|alerts))\/.+$/, '$1');
 
 function readSidebarPreference() {
   try { return window.localStorage.getItem(sidebarPreference) === 'true'; }
@@ -264,10 +267,10 @@ export function Layout() {
           display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0,
           '@media print': { display: 'block' },
         }) }}>{deniedModule ? <Alert severity="error">Tài khoản chưa được cấp quyền vào phân hệ này.</Alert> : <ToastProvider>
-          {canUseSales && supportsSalesScope(location.pathname) && <Box component="section" aria-label="Phạm vi kinh doanh" className="no-print"
-            sx={{ mb: 2, px: 1.5, py: 1.25, border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}><SalesScope onlySales={location.pathname === '/sales/targets'}/></Box>}
-          <Outlet/></ToastProvider>}</Box>
+          {canUseSales ? <ScopedPage scope={supportsSalesScope(location.pathname) && <Box component="section" aria-label="Phạm vi kinh doanh" className="no-print" sx={{ minWidth: 0 }}>
+            <SalesScope onlySales={location.pathname === '/sales/targets'}/></Box>}><Outlet/></ScopedPage> : <PlainPage><Outlet/></PlainPage>}</ToastProvider>}</Box>
     </Box>
+    <ScrollRestoration getKey={scrollKey}/>
     {assistantOpen && <Suspense fallback={<Box sx={{ position: 'fixed', top: 76, right: 16, zIndex: 12, px: 2, bgcolor: 'background.paper',
       border: '1px solid', borderColor: 'divider', borderRadius: 2, boxShadow: 3 }}><LoadingState compact label="Đang mở Trợ lý"/></Box>}>
       <AssistantWidget onClose={closeAssistant} anchor={header}/>

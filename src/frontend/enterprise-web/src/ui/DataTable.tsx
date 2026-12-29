@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Box, Button, Checkbox, FormControlLabel, Menu, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from '@mui/material';
+import { Box, Checkbox, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from '@mui/material';
 import { isRecordClick, openRecordDetails, recordDetailsStyle } from '../recordDetails';
 import { EmptyState, TableSkeleton } from './feedback';
+import { readHidden, TableTools, writeHidden } from './TableTools';
 import { color } from './tokens';
 
 export interface Column<T> {
@@ -11,11 +12,6 @@ export interface Column<T> {
 }
 export interface Sort { id: string; desc: boolean }
 type Paging = { page: number; size: number; total?: number; sizes?: number[]; onPage: (page: number) => void; onSize?: (size: number) => void };
-type Preference = { dense?: boolean; hidden?: string[] };
-
-const readPreference = (key?: string): Preference => {
-  try { return key ? JSON.parse(window.localStorage.getItem('intech.erp.table.' + key) ?? '{}') as Preference : {}; } catch { return {}; }
-};
 
 /** True while the table is wider than its container. A page-level sticky header is only possible when it is not. */
 export function useOverflow() {
@@ -40,17 +36,12 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sor
   sort?: Sort; onSort?: (sort: Sort) => void; loading?: boolean; empty?: ReactNode; storageKey?: string; toolbar?: ReactNode; summary?: ReactNode;
   selection?: { selected: ReadonlySet<string>; onChange: (selected: Set<string>) => void; can?: (row: T) => boolean; label: (row: T) => string };
 }) {
-  const [preference, setPreference] = useState(() => readPreference(storageKey));
+  const [preference, setPreference] = useState(() => storageKey ? readHidden(storageKey) : undefined);
   const [localSort, setLocalSort] = useState<Sort>();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { ref, overflow } = useOverflow();
   const activeSort = sort ?? localSort;
-  const hidden = new Set(preference.hidden ?? columns.filter(column => column.hidden).map(column => column.id));
+  const hidden = new Set(preference ?? columns.filter(column => column.hidden).map(column => column.id));
   const shown = columns.filter(column => column.required || !hidden.has(column.id));
-  const remember = (next: Preference) => {
-    setPreference(next);
-    try { if (storageKey) window.localStorage.setItem('intech.erp.table.' + storageKey, JSON.stringify(next)); } catch { /* the choice still applies to this visit */ }
-  };
   const getter = paging?.total === undefined ? columns.find(column => column.id === activeSort?.id)?.sort : undefined;
   const ordered = getter ? [...rows].sort((a, b) => {
     const [x, y] = [getter(a), getter(b)];
@@ -64,7 +55,6 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sor
   const visible = paging && paging.total === undefined ? ordered.slice(page * paging.size, (page + 1) * paging.size) : ordered;
   const selectable = selection ? visible.filter(row => selection.can?.(row) ?? true).map(rowKey) : [];
   const chosen = selectable.filter(id => selection?.selected.has(id)).length;
-  const pad = preference.dense ? '4px 12px' : undefined;
   const toggle = (id: string, checked: boolean) => {
     const next = new Set(selection?.selected);
     if (checked) next.add(id); else next.delete(id);
@@ -74,22 +64,13 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sor
   return <Box sx={{ minWidth: 0 }}>
     {(toolbar || summary || storageKey) && <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ px: 2, py: 1 }}>
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap"><Typography component="div" variant="body2" color="text.secondary" role="status">{summary}</Typography>{toolbar}</Stack>
-      {storageKey && <>
-        <Button size="small" color="inherit" aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={event => setAnchor(event.currentTarget)}
-          sx={{ color: 'text.secondary', display: { xs: 'none', md: 'inline-flex' } }}>Tùy chỉnh bảng</Button>
-        <Menu open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)} slotProps={{ list: { 'aria-label': 'Tùy chỉnh bảng' } }}>
-          <Stack sx={{ px: 2, py: .5 }}>
-            <FormControlLabel label="Dòng gọn" control={<Checkbox size="small" checked={preference.dense ?? false} onChange={event => remember({ ...preference, dense: event.target.checked })}/>}/>
-            {columns.filter(column => !column.required).map(column => <FormControlLabel key={column.id} label={column.label} control={<Checkbox size="small" checked={!hidden.has(column.id)}
-              onChange={event => { const next = new Set(hidden); if (event.target.checked) next.delete(column.id); else next.add(column.id); remember({ ...preference, hidden: [...next] }); }}/>}/>)}
-          </Stack>
-        </Menu>
-      </>}
+      {storageKey && <TableTools columns={columns.filter(column => !column.required)} hidden={hidden}
+        onHidden={next => { setPreference(next); writeHidden(storageKey, next); }}/>}
     </Stack>}
     <Box ref={ref} role="region" aria-label={label} tabIndex={overflow ? 0 : undefined} sx={{ overflowX: overflow ? 'auto' : 'visible', borderTop: toolbar || summary || storageKey ? 1 : 0, borderColor: 'divider' }}>
       <Table size="small" aria-label={label} aria-busy={loading || undefined} sx={{
         '& th': { whiteSpace: 'nowrap', ...(!overflow && { position: 'sticky', top: 'var(--erp-sticky-top, 0px)', zIndex: 2 }) },
-        '& td': { verticalAlign: 'middle', overflowWrap: 'anywhere', padding: pad }, '& td .MuiButton-root': { whiteSpace: 'nowrap' }, '& tbody tr:last-of-type td': { borderBottom: paging ? undefined : 0 },
+        '& td': { verticalAlign: 'middle', overflowWrap: 'anywhere' }, '& td .MuiButton-root': { whiteSpace: 'nowrap' }, '& tbody tr:last-of-type td': { borderBottom: paging ? undefined : 0 },
         '@media(max-width:700px)': {
           '& thead': { display: 'none' }, '& tbody tr': { display: 'block', py: 1, borderBottom: `1px solid ${color.line}` },
           '& td': { display: 'grid', gridTemplateColumns: '112px minmax(0,1fr)', gap: 1, border: 0, py: .5, textAlign: 'left' },

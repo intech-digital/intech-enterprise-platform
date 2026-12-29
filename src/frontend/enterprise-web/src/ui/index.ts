@@ -4,3 +4,7 @@ export * from './layout';
 export * from './DataTable';
 export * from './FilterBar';
 export * from './FileField';
+export * from './preferences';
+export * from './TableTools';
+export * from './progress';
+export * from './Page';

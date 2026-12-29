@@ -1,7 +1,8 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { Box, Chip, List, ListItemButton, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import { WorkspaceIcon } from './WorkspaceIcon';
+import { useKept } from './ui/preferences';
 import { color } from './ui/tokens';
 
 export interface SidebarLink {
@@ -48,7 +49,7 @@ export function Sidebar({ title, subtitle, sections, compact, onNavigate, sessio
           ? [{ id: 'section-' + key, label: section.title, icon: section.compactIcon, children: section.items.flatMap(item => 'children' in item ? item.children : [item]) }]
           : section.items;
         return <Box key={key} sx={compact && index > 0 ? { borderTop: `1px solid ${color.navLine}`, mt: .5, pt: .5 } : undefined}>
-          {!compact && section.title && <Typography sx={{ fontSize: 12, fontWeight: 600, color: color.navMuted, px: 1.25, pt: 1.75, pb: .5 }}>{section.title}</Typography>}
+          {!compact && section.title && <Typography sx={{ fontSize: 12, fontWeight: 600, color: color.navMuted, px: 1.25, pt: 1.25, pb: .25 }}>{section.title}</Typography>}
           {items.map(item => 'children' in item
             ? <SidebarBranch key={item.id} item={item} compact={compact} onNavigate={onNavigate}/>
             : <SidebarEntry key={item.id} item={item} compact={compact} onNavigate={onNavigate}/>)}
@@ -63,9 +64,17 @@ export function Sidebar({ title, subtitle, sections, compact, onNavigate, sessio
 function SidebarEntry({ item, compact, nested = false, onNavigate }: {
   item: SidebarLink; compact: boolean; nested?: boolean; onNavigate: () => void;
 }) {
-  const button = <ListItemButton component={Link} to={item.to} onClick={onNavigate}
+  const entry = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    // Bring the current page into view inside the menu only; the page itself does not move.
+    const nav = item.active ? entry.current?.closest('nav') : undefined;
+    if (!nav || !entry.current) return;
+    const [box, row] = [nav.getBoundingClientRect(), entry.current.getBoundingClientRect()];
+    if (row.top < box.top || row.bottom > box.bottom) nav.scrollTop += row.top - box.top - box.height / 2;
+  }, [item.active]);
+  const button = <ListItemButton ref={entry} component={Link} to={item.to} onClick={onNavigate}
     selected={item.active} aria-current={item.active ? 'page' : undefined} aria-label={compact ? item.label : undefined}
-    sx={{ borderRadius: 1, px: compact ? .5 : 1.25, py: .4, gap: 1.1, mb: .25, minHeight: compact ? 40 : { xs: 44, lg: 38 },
+    sx={{ borderRadius: 1, px: compact ? .5 : 1.25, py: .25, gap: 1.1, mb: .25, minHeight: compact ? 40 : { xs: 44, lg: 34 },
       justifyContent: compact ? 'center' : undefined, ml: nested ? 1 : 0,
       '&:hover': { bgcolor: color.navHover, color: 'white' }, '&.Mui-selected, &.Mui-selected:hover': selectedStyle, '&.Mui-focusVisible': { outline: '2px solid ' + color.navAccent, outlineOffset: -2 } }}>
     <Box component="span" sx={{ position: 'relative', display: 'flex' }}>
@@ -83,11 +92,11 @@ function SidebarEntry({ item, compact, nested = false, onNavigate }: {
 
 function SidebarBranch({ item, compact, onNavigate }: { item: SidebarGroup; compact: boolean; onNavigate: () => void }) {
   const id = useId();
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useKept('menu:' + item.id, true);
   if (compact) return <SidebarMenu item={item} id={id} onNavigate={onNavigate}/>;
   return <Box>
     <ListItemButton component="button" type="button" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-      sx={{ width: '100%', px: 1.25, py: .4, gap: 1.1, mb: .25, minHeight: { xs: 44, lg: 38 }, '&:hover': { bgcolor: color.navHover }, '&.Mui-focusVisible': { outline: '2px solid ' + color.navAccent, outlineOffset: -2 }, color: 'inherit', borderRadius: 1 }}>
+      sx={{ width: '100%', px: 1.25, py: .25, gap: 1.1, mb: .25, minHeight: { xs: 44, lg: 34 }, '&:hover': { bgcolor: color.navHover }, '&.Mui-focusVisible': { outline: '2px solid ' + color.navAccent, outlineOffset: -2 }, color: 'inherit', borderRadius: 1 }}>
       {item.icon}<ListItemText primary={item.label} slotProps={{ primary: { fontSize: 13.5, fontWeight: 500 } }}/>
       <Box sx={{ display: 'flex', transform: expanded ? 'rotate(-90deg)' : 'rotate(90deg)' }}><WorkspaceIcon name="chevron"/></Box>
     </ListItemButton>

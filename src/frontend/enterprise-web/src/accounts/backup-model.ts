@@ -9,12 +9,7 @@ export type BackupPackage = { id: string; fileName: string; trigger: string; env
 export type BackupOverview = { problem: string | null; environment: string; runner: { seenAt: string; freeBytes: number | null; totalBytes: number | null; keyId: string | null; offsite: boolean } | null; policy: BackupPolicy; nextRun: string | null;
   lastSuccess: { id: string; createdAt: string } | null; lastRecoverable: { id: string; createdAt: string; restoreTestedAt: string } | null; lastRun: BackupJob | null; lastTest: BackupJob | null; active: BackupJob[]; totalBytes: number; count: number };
 
-export function bytes(value: number | null | undefined) {
-  if (value == null) return '—';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const power = value > 0 ? Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024))) : 0;
-  return (value / 1024 ** power).toLocaleString('vi-VN', { maximumFractionDigits: power ? 1 : 0 }) + ' ' + units[power];
-}
+export { bytes } from '../ui/format';
 export const backupErrors: Record<string, string> = {
   disabled: 'Sao lưu chưa được bật trong cấu hình máy chủ.', directory_missing: 'Không tìm thấy thư mục sao lưu trên máy chủ.', key_missing: 'Chưa có khóa mã hóa sao lưu.', key_invalid: 'Khóa mã hóa sao lưu không hợp lệ.',
   key_unknown: 'Bản sao lưu dùng khóa mã hóa mà máy chủ này không có.', key_in_directory: 'Khóa mã hóa đang nằm chung thư mục với bản sao lưu. Cần tách riêng.', container_refused: 'Chế độ container không được dùng ở môi trường này.',

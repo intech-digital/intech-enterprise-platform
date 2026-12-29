@@ -11,10 +11,10 @@ export function StatusIndicator({ tone, children }: { tone: Tone; children: Reac
 }
 
 export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
-  return <Stack alignItems="center" gap={.75} sx={{ px: 3, py: 5, textAlign: 'center' }}>
-    <Box aria-hidden sx={{ width: 36, height: 36, borderRadius: 2, bgcolor: 'action.hover', display: 'grid', placeItems: 'center', mb: .5 }}>
-      <Box sx={{ width: 16, height: 12, border: '1.5px solid', borderColor: 'text.secondary', borderRadius: .5, opacity: .6 }}/></Box>
-    <Typography fontWeight={600}>{title}</Typography>
+  return <Stack alignItems="center" gap={.5} sx={{ px: 3, py: 3, textAlign: 'center' }}>
+    <Box aria-hidden sx={{ color: 'text.secondary', opacity: .7, display: 'flex', mb: .25 }}>
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M4 13l3-8h10l3 8v6H4zM4 13h5l1 2.5h4l1-2.5h5"/></svg></Box>
+    <Typography variant="body2" fontWeight={600}>{title}</Typography>
     {children && <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 520 }}>{children}</Typography>}
     {action && <Box mt={1}>{action}</Box>}
   </Stack>;

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Alert, Autocomplete, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Autocomplete, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Popover, Stack, TextField, Typography } from '@mui/material';
 import { Pick, ProcurementIcon } from './shared';
 import type { Project } from './api';
 
@@ -75,8 +75,7 @@ export function RequiredProject({ projects, recent, choose, description }: {
 export function ChoiceFilters({ allProjects, scope, set, recent }: {
   allProjects: Project[]; scope: WorkspaceScope; set: (key: string, value: string) => void; recent: string[];
 }) {
-  const [expanded, expand] = useState(false);
-  const id = useId();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const companies = [...new Map(allProjects.map(row => [row.companyId, { id: row.companyId, name: row.company ?? 'Công ty' }])).values()];
   const units = [...new Map(allProjects.filter(row => row.businessUnitId && (!scope.company || scope.company === row.companyId))
     .map(row => [row.businessUnitId!, { id: row.businessUnitId!, name: row.unit ?? 'Đơn vị' }])).values()];
@@ -86,21 +85,20 @@ export function ChoiceFilters({ allProjects, scope, set, recent }: {
     { key: 'projectType', label: 'Loại dự án', value: scope.projectType, choices: projectTypes, all: 'Mọi loại dự án' },
   ];
   const applied = filters.filter(filter => filter.value);
-  return <Stack gap={expanded ? 2 : 0} sx={{ flex: 1, minWidth: 0 }}>
-    <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={2} flexWrap="wrap">
-      <Stack sx={{ width: { xs: '100%', sm: 'min(32rem, 100%)' } }}>
+  return <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" sx={{ minWidth: 0 }}>
+      <Stack sx={{ flex: { xs: '1 1 200px', sm: '0 1 auto' }, minWidth: 0, width: { sm: 320, xl: 400 } }}>
         <ProjectPicker projects={scope.projects} selected={scope.projectId} recent={recent} choose={value => set('project', value)} all/>
       </Stack>
-      <Button variant="outlined" size="small" aria-expanded={expanded} aria-controls={id} onClick={() => expand(!expanded)}
-        startIcon={<ProcurementIcon path="M4 6h16M7 12h10m-7 6h4"/>} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }}>Bộ lọc</Button>
+      <Button variant="outlined" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} onClick={event => setAnchor(event.currentTarget)}
+        startIcon={<ProcurementIcon path="M4 6h16M7 12h10m-7 6h4"/>}>Bộ lọc</Button>
       {applied.map(filter => <Chip key={filter.key} size="small" variant="outlined" onDelete={() => set(filter.key, '')}
         label={filter.choices.find(choice => choice.id === filter.value)?.name ?? filter.label}/>)}
-    </Stack>
-    <Collapse id={id} in={expanded} unmountOnExit>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap" sx={{ pt: 1 }}>
+    <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      transformOrigin={{ vertical: -6, horizontal: 'right' }} slotProps={{ paper: { role: 'dialog', 'aria-label': 'Lọc dự án' } }}>
+      <Stack gap={2} sx={{ p: 2, width: 280, maxWidth: '90vw' }}>
         {filters.map(filter => <Pick key={filter.key} label={filter.label} value={filter.choices.some(row => row.id === filter.value) ? filter.value : ''}
           set={value => set(filter.key, value)} choices={filter.choices} all={filter.all}/>)}
       </Stack>
-    </Collapse>
+    </Popover>
   </Stack>;
 }

@@ -9,6 +9,7 @@ import LoadingState from '../LoadingState';
 import { EmptyState } from '../ui/feedback';
 import { useOverflow } from '../ui/DataTable';
 import { PageHeader } from '../ui/layout';
+import { ActivityTimeline } from '../ui/progress';
 import { color } from '../ui/tokens';
 import { openRecordDetails, recordDetailsStyle } from '../recordDetails';
 import { useLookups, useSalesQuery, salesApi, salesError } from './api';
@@ -35,9 +36,11 @@ export interface Column<T> { label: string; render: (row: T) => ReactNode; right
 export function DataTable<T extends { id?: string; key?: string }>({ rows, columns, empty = 'Chưa có dữ liệu phù hợp. Thử đổi bộ lọc hoặc thêm hồ sơ mới.', label = 'Bảng dữ liệu', highlight }: { rows: T[]; columns: Column<T>[]; empty?: string; label?: string; highlight?: (row: T) => boolean }) {
   const { ref, overflow } = useOverflow();
   if (!rows.length) return <EmptyState title={empty}/>;
-  return <Box ref={ref} {...(overflow && { tabIndex: 0, role: 'region', 'aria-label': label + ' (cuộn ngang)' })} sx={{ minWidth: 0, overflowX: 'auto' }}><Table size="small" aria-label={label} sx={{
+  return <Box ref={ref} {...(overflow && { tabIndex: 0, role: 'region', 'aria-label': label + ' (cuộn ngang)' })} sx={{ minWidth: 0, overflowX: overflow ? 'auto' : 'visible' }}><Table size="small" aria-label={label} sx={{
     tableLayout: columns.some(column => column.width) ? 'fixed' : 'auto',
-    '& th': { whiteSpace: 'normal' }, '& td': { overflowWrap: 'break-word', verticalAlign: 'middle' }, '& td[align="right"]': { fontVariantNumeric: 'tabular-nums' },
+    '& th': { whiteSpace: 'normal', ...(!overflow && { '@media(min-width:900px)': { position: 'sticky', top: 'var(--erp-sticky-top, 0px)', zIndex: 1 } }) }, '& td': { overflowWrap: 'break-word', verticalAlign: 'middle' }, '& td[align="right"]': { fontVariantNumeric: 'tabular-nums' },
+    // On a tablet a wide table scrolls inside its frame instead of squeezing names into one word per line.
+    ...(columns.length >= 6 && { '@media(min-width:701px)': { minWidth: columns.length * (columns.some(column => column.width) ? 168 : 92) } }),
     '@media(max-width:700px)': {
       '& thead': { display: 'none' },
       '& tr': { display: 'grid', py: 1, borderBottom: '1px solid', borderColor: 'divider' },
@@ -55,11 +58,11 @@ export function DataTable<T extends { id?: string; key?: string }>({ rows, colum
 export function Pager({ page, size, total, onPage, pending }: {
   page: number; size: number; total: number; onPage: (page: number) => void; pending?: boolean;
 }) {
-  return <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.5} mt={2}>
-    <Typography variant="caption" color="text.secondary">{total} hồ sơ · Trang {page}/{Math.max(1, Math.ceil(total / size))}</Typography>
-    <Stack direction="row" gap={1}>
-      <Button disabled={pending || page <= 1} onClick={() => onPage(page - 1)}>Trước</Button>
-      <Button disabled={pending || page * size >= total} onClick={() => onPage(page + 1)}>Sau</Button>
+  return <Stack direction="row" alignItems="center" justifyContent="flex-end" flexWrap="wrap" gap={1} mt={1}>
+    <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{total} hồ sơ · Trang {page}/{Math.max(1, Math.ceil(total / size))}</Typography>
+    <Stack direction="row" gap={.5}>
+      <Button size="small" disabled={pending || page <= 1} onClick={() => onPage(page - 1)}>Trước</Button>
+      <Button size="small" disabled={pending || page * size >= total} onClick={() => onPage(page + 1)}>Sau</Button>
     </Stack>
   </Stack>;
 }
@@ -120,30 +123,15 @@ export function HistoryPanel({ kind, id, cares = [], onShowAll }: {
     : undefined}>
     <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
     {rows?.length === 0 && <Typography variant="body2" color="text.secondary">Chưa có hoạt động được ghi nhận.</Typography>}
-    {!!rows?.length && <Box component="ol" aria-label="Các hoạt động" sx={{ listStyle: 'none', p: 0, pl: 2.25, ml: .75, my: 0, borderLeft: '2px solid ' + color.line }}>
-      {rows.map(entry => {
-        const action = entry.newStage ? `${stageLabels[entry.previousStage] || 'Tạo mới'} → ${stageLabels[entry.newStage] || entry.newStage}` : historyActions[entry.action] || entry.action || 'Cập nhật hồ sơ';
-        const care = entry.action === 'care_saved' || entry.action === 'care_completed' ? careById.get(entry.text) : undefined;
-        const content = care?.content || (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(entry.text) ? '' : historyText(entry.text));
-        return <Box component="li" key={entry.id} sx={{
-          position: 'relative', pb: 1.75, '&:last-child': { pb: 0 },
-          '&::before': { content: '""', position: 'absolute', left: -24, top: 13, width: 9, height: 9,
-            bgcolor: 'primary.main', border: '2px solid white', boxShadow: '0 0 0 1px ' + color.lineStrong, borderRadius: '50%' },
-        }}>
-          <Box sx={{ bgcolor: color.sunken, borderRadius: 1.25, px: 1.5, py: 1, overflowWrap: 'anywhere' }}>
-            <Stack direction="row" gap={{ xs: .5, sm: 1.5 }} flexWrap="wrap" alignItems="baseline">
-              <Typography component="strong" variant="body2" fontWeight={700}>{action}{care?.type ? ' · ' + care.type : ''}</Typography>
-              <Typography component="time" dateTime={entry.businessDate} variant="caption" color="text.secondary">{businessDate(entry.businessDate)}</Typography>
-              <Typography variant="caption" color="text.secondary">{entry.actorLabel || person(entry.actorId)}</Typography>
-            </Stack>
-            {content && <Typography variant="body2" sx={{ mt: .5, whiteSpace: 'pre-wrap' }}>{care && 'Nội dung hiện tại: '}{content}</Typography>}
-            {care?.nextAction && <Typography variant="caption" display="block" color="text.secondary" mt={.5}>
-              Kế hoạch hiện tại: {care.nextAction}{care.nextDate && ' · ' + businessDate(care.nextDate)}
-            </Typography>}
-          </Box>
-        </Box>;
-      })}
-    </Box>}
+    {!!rows?.length && <ActivityTimeline label="Các hoạt động" items={rows.map(entry => {
+      const action = entry.newStage ? `${stageLabels[entry.previousStage] || 'Tạo mới'} → ${stageLabels[entry.newStage] || entry.newStage}` : historyActions[entry.action] || entry.action || 'Cập nhật hồ sơ';
+      const care = entry.action === 'care_saved' || entry.action === 'care_completed' ? careById.get(entry.text) : undefined;
+      const content = care?.content || (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(entry.text) ? '' : historyText(entry.text));
+      return { key: entry.id, tone: entry.newStage === 'mat' ? 'danger' : entry.newStage ? 'success' : 'info', title: action + (care?.type ? ' · ' + care.type : ''),
+        time: <time dateTime={entry.businessDate}>{businessDate(entry.businessDate)}</time>, actor: entry.actorLabel || person(entry.actorId),
+        note: (content || care?.nextAction) && <>{content && <>{care && 'Nội dung hiện tại: '}{content}</>}
+          {care?.nextAction && <Typography variant="caption" display="block" color="text.secondary">Kế hoạch hiện tại: {care.nextAction}{care.nextDate && ' · ' + businessDate(care.nextDate)}</Typography>}</> };
+    })}/>}
     {!onShowAll && query.data && (query.data.total > size || page > 1) &&
       <Pager page={page} size={size} total={query.data.total} onPage={setPage}/>}
   </Panel>;
