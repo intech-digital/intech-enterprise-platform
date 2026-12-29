@@ -5,6 +5,7 @@ import { ApprovalHistory, ApprovalTimeline, SourceLink } from './ApprovalDetail'
 import { approvalDate, names, projectLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep } from './approvalInbox';
 import { query, useProcurement, type Page, type Project } from './api';
 import { choice, DetailButton, DetailDrawer, Pagination, Pending, Pick, procLink, RecordFacts, Register, Section, Status } from './shared';
+import { useKept } from '../ui';
 import { useProcurementContext } from './Workspace';
 
 type RoundRecord = Omit<ApprovalRecord, 'roundId' | 'workflow' | 'submittedAt' | 'waitingSince'>;
@@ -71,10 +72,10 @@ function RoundDrawer({ selected, listEntry, scope, projects, close }: {
 export default function SigningTimeline() {
   const { project, company, unit, projectType, workspace } = useProcurementContext();
   const [params, setParams] = useSearchParams();
-  const [view, setView] = useState('open');
-  const [workflow, setWorkflow] = useState('');
-  const [draft, setDraft] = useState(emptyFilters);
-  const [filters, apply] = useState(emptyFilters);
+  const [view, setView] = useKept('signing.view', 'open');
+  const [workflow, setWorkflow] = useKept('signing.workflow', '');
+  const [filters, apply] = useKept('signing.filters', emptyFilters);
+  const [draft, setDraft] = useState(filters);
   const [offset, page] = useState(0);
   const [legacyOffset, legacyPage] = useState(0);
   const [now, setNow] = useState(() => Date.now());

@@ -6,6 +6,7 @@ import { canCreateProposal, permits, query, useProcurement, type Choice, type Ou
 import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, useEvidence, useParticipants, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
 import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
+import { ToolbarGroup, useKept } from '../ui';
 import { ProjectPickerDialog } from './scope';
 import { Quotations, Tracking } from './Fulfillment';
 import { quotationWorkspace } from './quotationWorkspace';
@@ -74,14 +75,14 @@ function ProposalRegister({ view }: { view: string }) {
   const stock = (useLocation().state as { stock?: StockDraft } | null)?.stock;
   const initial = view === 'mine' && stock && project?.id === stock.projectId && permits(project, 'proposal.write', true) ? stock : undefined;
   const [offset, setOffset] = useState(0);
-  const [search, setSearch] = useState('');
-  const [list, setList] = useState('open');
-  const [mine, setMine] = useState(false);
-  const [worklistState, setWorklistState] = useState('');
+  const [search, setSearch] = useKept('proposals.search.' + view, '');
+  const [list, setList] = useKept('proposals.list.' + view, 'open');
+  const [mine, setMine] = useKept('proposals.mine.' + view, false);
+  const [worklistState, setWorklistState] = useKept('proposals.state.' + view, '');
   const [open, setOpen] = useState('');
   const [projectPicker, showProjectPicker] = useState(false);
   const [selected, selectProposal] = useState<{ id: string; projectId: string; title: string; revision?: string }>();
-  const [revoked, showRevoked] = useState(false);
+  const [revoked, showRevoked] = useKept('proposals.revoked.' + view, false);
   const [importProject, setImportProject] = useState('');
   const [exportId, setExportId] = useState('');
   const title = view === 'quotes' ? 'So sánh nhà cung cấp' : view === 'control' ? 'Kiểm soát đề xuất MH'
@@ -155,12 +156,12 @@ function ProposalRegister({ view }: { view: string }) {
         <Tab value="control" label="Đề xuất đã duyệt"/>
         <Tab value="revoked" label="Lệnh đã thu hồi"/>
       </Tabs>}
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.25} flexWrap="wrap" alignItems={{ sm: 'center' }}>
         <TextField size="small" type="search" sx={{ minWidth: { sm: activeList ? 340 : 220 } }} label={activeList ? 'Tìm số đề xuất, người đề xuất hoặc người mua' : 'Tìm theo số đề xuất'}
           slotProps={{ htmlInput: { maxLength: 120 } }} value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }}/>
         {activeList && <FormControlLabel label="Chỉ liên quan đến tôi"
           control={<Checkbox checked={mine} onChange={e => { setMine(e.target.checked); setOffset(0); }}/>}/>}
-        {view === 'control' && <>
+        {view === 'control' && scopedProjects.some(item => permits(item, 'proposal.write', true) || permits(item, 'report.export')) && <ToolbarGroup label="Excel">
           {!revoked && imports.length > 0 && <>
             {imports.length > 1 && <Pick label="Dự án nhập Excel" choices={imports.map(item => choice(item.id, item.name))}
               value={target?.id ?? ''} set={setImportProject}/>}
@@ -173,7 +174,7 @@ function ProposalRegister({ view }: { view: string }) {
             <ExportButton path={'/proposals' + query({ ...filters, export: true, selectedId })} name="Kiem soat de xuat.xlsx"
               disabled={!register.data?.count}>Xuất Excel</ExportButton>
           </>}
-        </>}
+        </ToolbarGroup>}
       </Stack>
       {target && open === 'control-xlsx' && <DetailDrawer open wide title="Nhập Excel · Tạo đề xuất nháp" subtitle={target.name} close={() => setOpen('')}>
         <Alert severity="info">Nhập mã vật tư, ĐVT, số lượng và ngày cần. Kiểm tra từng dòng trước khi tạo bản nháp mới.</Alert>
@@ -548,7 +549,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
           {data.revision.note && <Typography>{data.revision.note}</Typography>}
         </Section>}
         <Section title="Chi tiết vật tư">
-          <Register sticky title="Chi tiết vật tư" rows={data.lines} rowKey={row => row.id}
+          <Register sticky sortable title="Chi tiết vật tư" rows={data.lines} rowKey={row => row.id}
             headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lượng', 'Định mức', 'Lũy kế trước', 'Vượt định mức', 'Ngày cần', 'Lý do']}
             render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), number(row.normQuantity), number(row.priorQuantity),
               row.normQuantity == null || row.priorQuantity == null ? '—' : row.normQuantity === 0 ? 'Ngoài định mức' :

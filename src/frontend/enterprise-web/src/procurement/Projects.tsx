@@ -4,6 +4,7 @@ import { useIsMutating, useQueries, useQuery } from '@tanstack/react-query';
 import { Link as RouterLink, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { permits, previewCode, ProcurementError, query, readProcurement, useProcurement, type Choice, type Creation, type Outcome, type Page, type Project } from './api';
 import { emptyLine, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, QuotationWorkbook, validMaterialLines, WorkbookForm, WorkbookTemplate, workbookSizeLimit, type EditLine } from './forms';
+import { useKept } from '../ui';
 import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, money, number, procLink, statusLabel } from './shared';
 import { useProcurementContext } from './Workspace';
 import { useSession } from '../session';
@@ -716,8 +717,8 @@ function NormRegister() {
   const navigate = useNavigate();
   const { project, projects, availableProjects, recentProjects, chooseProject, company, unit, projectType } = useProcurementContext();
   const [params] = useSearchParams();
-  const [search, setSearch] = useState('');
-  const [state, setState] = useState('');
+  const [search, setSearch] = useKept('norms.search', '');
+  const [state, setState] = useKept('norms.state', '');
   const [offset, page] = useState(0);
   const [detail, select] = useState<NormRecord>();
   const [choosing, showProjects] = useState(false);
@@ -864,7 +865,7 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
     {tab === 'materials' && canRead && <Section title="Vật tư định mức">
       <TextField type="search" size="small" label="Tìm mã hoặc tên vật tư trong định mức" value={search} onChange={event => setSearch(event.target.value)}/>
       <Pending loading={Boolean(revision) && detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
-      {detail.data && <Register sticky title="Dòng định mức" rows={matches} rowKey={row => row.id}
+      {detail.data && <Register sortable sticky title="Dòng định mức" rows={matches} rowKey={row => row.id}
         headings={['Mã hàng', 'Nội dung', 'ĐVT', 'Định mức', ...(canSeePrice ? ['Đơn giá', 'Thành tiền'] : [])]}
         render={row => [row.materialId ? row.materialCode : row.legacyCatalogCode
           ? permits(project, 'catalog.read', true)
@@ -999,7 +1000,7 @@ export default function Projects() {
         : 'Chọn dự án để tải dữ liệu và các thao tác phù hợp với quyền của bạn.'}/>}
     {!project && mode === 'catalog' && projects.some(row => permits(row, 'catalog.read', true)) && <LegacyCatalog/>}
     {!project && !['code-request', 'conventions'].includes(mode) && <><Section title={mode === 'detail' ? 'Danh sách dự án' : 'Dự án trong phạm vi'}>
-      <Register title="Dự án triển khai" headings={['Mã dự án', 'Tên dự án', 'Công ty', 'Đơn vị', ...(mode === 'detail' ? ['Định mức'] : [])]}
+      <Register sortable title="Dự án triển khai" headings={['Mã dự án', 'Tên dự án', 'Công ty', 'Đơn vị', ...(mode === 'detail' ? ['Định mức'] : [])]}
         rows={mode === 'detail' ? projects : projects.filter(row => screen?.actions.some(action => permits(row, action)))}
         rowKey={row => row.id} render={row => [row.code,
           ['norm', 'norm-request', 'access', 'import', 'conventions', 'reasons'].includes(mode)

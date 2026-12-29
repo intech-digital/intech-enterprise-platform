@@ -40,7 +40,7 @@ export default function QuoteSnapshot({ quotes, lines, proposalId, revisionId, p
     ['Thanh toán', (quote: SnapshotQuote) => quote.termsSnapshot?.split(' | ')[1] || '—'],
     ['Bảo hành', (quote: SnapshotQuote) => quote.termsSnapshot?.split(' | ').slice(2).join(' | ') || '—'],
   ] as const;
-  return <QuoteGrid label="So sánh nhà cung cấp" widths={[105, 110, 110, ...quotes.map(() => 156), 145]}>
+  return <QuoteGrid label="So sánh nhà cung cấp" widths={[78, 104, 104, ...quotes.map(() => 156), 145]}>
     <TableHead><TableRow data-quote-line="">
       <TableCell>Mã và tên vật tư</TableCell><TableCell>ĐVT</TableCell><TableCell>SL đề xuất</TableCell>
       <TableCell>SL mua</TableCell><TableCell>Giá định mức</TableCell><TableCell>Giá LS thấp nhất</TableCell>

@@ -78,7 +78,7 @@ export default function ConstructionReport() {
               </Stack>]}/>
         </Section>}
         <Section title="Theo giám sát / người đề xuất">
-          <Register sticky title="Theo giám sát / người đề xuất" rows={summary.groups} rowKey={row => row.authorId ?? row.author}
+          <Register sortable sticky title="Theo giám sát / người đề xuất" rows={summary.groups} rowKey={row => row.authorId ?? row.author}
             headings={['Người đề xuất', 'Dự án', 'Số đơn', 'Đơn gấp', 'Tỷ lệ gấp', 'Sát ngày (0–3 ngày)', 'Đề xuất sau ngày cần',
               'Đặt trước TB (ngày)', 'Vượt / ngoài ĐM', 'Chi phí thất thoát (đ)', 'Chưa xác nhận', 'Đánh giá']}
             render={row => [row.author, <ProjectNames names={row.projects}/>, number(row.count), number(row.urgent),
@@ -92,7 +92,7 @@ export default function ConstructionReport() {
         <Section title="Danh sách đơn gấp / sát ngày">
           <Pick label="Lọc đơn gấp theo người đề xuất" value={author} set={setAuthor} all="Tất cả"
             choices={summary.groups.flatMap(row => row.authorId ? [choice(row.authorId, row.author)] : [])}/>
-          <Register sticky title="Danh sách đơn gấp / sát ngày" rows={summary.orders.filter(row => !author || row.authorId === author)} rowKey={row => row.id}
+          <Register sortable sticky title="Danh sách đơn gấp / sát ngày" rows={summary.orders.filter(row => !author || row.authorId === author)} rowKey={row => row.id}
             headings={['Đề xuất', 'Dự án', 'Người đề xuất', 'Ngày đề xuất', 'Ngày cần', 'Đặt trước', 'Ưu tiên', 'Đang ở khâu']}
             render={row => [<ProposalReference key="proposal" id={row.id} label={row.number ?? 'Xem đề xuất'}/>,
               row.project, row.author, date(row.date), date(row.neededOn), row.lead != null && row.lead < 0 ? `trễ ${-row.lead} ngày` : number(row.lead),

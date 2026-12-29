@@ -8,7 +8,7 @@ Cập nhật 29/12/2026. Không ghi credential, địa chỉ máy chủ hoặc d
 
 **Quản trị.** Mọi trang ở `/admin`, mã tại `src/accounts/`. Menu theo quyền từ `/api/auth/me`. Đường dẫn cũ chuyển hướng trong `routes.tsx`. Quy tắc quyền Legacy và quyết định đã duyệt nằm trong `accounts/legacy-rules.ts`. Quyền Mua hàng có thể cấp trên **Mọi dự án** (`ProcurementAccess.AllProjects`).
 
-**Giao diện dùng chung.** `src/ui/` (tokens, DataTable, FilterBar, FileField, StatTile, layout, hộp thoại). Mua hàng dùng `Register`/`Section`, Kinh doanh dùng `Panel`/`DataTable` trong `shared.tsx`, đều lấy màu từ `ui/tokens.ts`. Không viết mã màu trong trang, không thêm thư viện UI.
+**Giao diện dùng chung.** `src/ui/` (tokens, DataTable, FilterBar, FileField, StatTile, layout, hộp thoại). Mua hàng dùng `Register`/`Section`, Kinh doanh dùng `Panel`/`DataTable` trong `shared.tsx`, đều lấy màu từ `ui/tokens.ts`. Không viết mã màu trong trang, không thêm thư viện UI. Quy ước và danh mục thành phần: [Hệ thống giao diện](operations/DESIGN-SYSTEM.md).
 
 **Sao lưu.** `Intech.BuildingBlocks/Backup`, trang `/admin/backups`, [hướng dẫn](operations/BACKUP-RESTORE.md).
 

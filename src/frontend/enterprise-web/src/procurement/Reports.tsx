@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useSession } from '../session';
 import { permits, ProcurementError, query, useProcurement, type Page, type Project } from './api';
 import { ProgressReport } from './Dashboard';
+import { useKept } from '../ui';
 import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Register, Section, date, money, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 import { ProposalReference } from './Proposals';
@@ -30,8 +31,8 @@ export default function Reports() {
 
 function PriceHistory() {
   const { project, projects, company, unit, projectType } = useProcurementContext();
-  const [search, find] = useState('');
-  const [view, setView] = useState('all');
+  const [search, find] = useKept('price.search', '');
+  const [view, setView] = useKept('price.view', 'all');
   const [selectedOnly, choose] = useState(false);
   const [offset, page] = useState(0);
   const [active, select] = useState<MaterialPrice>();
@@ -164,7 +165,7 @@ function OrderBonus({ project }: { project: Project }) {
       <Typography>{month} · {data.completed} đơn hoàn thành · {data.pending} đơn chờ nhận đủ · Tổng thưởng {money(data.total)}</Typography>
       <Typography variant="body2">Tháng tính theo lần xác nhận nhận hàng cuối cùng. Đơn giá hiện hành {money(data.rate)} mỗi bảng giá đã duyệt và nhận đủ.</Typography>
       {data.unresolved > 0 && <Alert severity="warning">Có {data.unresolved} bảng giá chồng dòng cần đối soát trước khi tính thưởng.</Alert>}
-      <Register title="Thưởng theo người phụ trách" rows={data.groups} rowKey={row => row.id} headings={['Người mua', 'Hoàn thành', 'Chờ nhận đủ', 'Tiền thưởng']}
+      <Register sortable title="Thưởng theo người phụ trách" rows={data.groups} rowKey={row => row.id} headings={['Người mua', 'Hoàn thành', 'Chờ nhận đủ', 'Tiền thưởng']}
         render={row => [row.name, row.completed, row.pending, money(row.amount)]}/>
       <Register title="Chi tiết đơn tính thưởng" rows={data.items} rowKey={row => row.evaluation}
         headings={['Đề xuất', 'Nhà cung cấp', 'Ngày hoàn thành', 'Vật tư đã nhận']}

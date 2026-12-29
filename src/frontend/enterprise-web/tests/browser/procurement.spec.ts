@@ -982,6 +982,11 @@ test('desktop uploads and downloads private document bytes in the ERP and denies
   const content = await response;
   expect(await content.body()).toEqual(bytes);
   expect((await download).suggestedFilename()).toBe('De xuat synthetic.pdf');
+  await row.getByRole('button', { name: 'Xem trước De xuat synthetic.pdf' }).click();
+  const pdf = page.getByRole('dialog', { name: 'De xuat synthetic.pdf' });
+  await expect(pdf.locator('iframe')).toHaveAttribute('src', /^blob:/);
+  await pdf.getByRole('button', { name: 'Đóng xem trước' }).click();
+  await expect(pdf).toHaveCount(0);
   const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO0l8m0AAAAASUVORK5CYII=', 'base64');
   await documents.getByLabel('Tệp chứng từ').setInputFiles({ name: 'Anh-de-xuat.png', mimeType: 'image/png', buffer: photo });
   const local = documents.getByRole('img', { name: 'Tệp chứng từ đã chọn' });
@@ -1005,7 +1010,7 @@ test('desktop uploads and downloads private document bytes in the ERP and denies
   await page.getByRole('dialog', { name: 'Anh-de-xuat.png' }).getByRole('button', { name: 'Đóng chi tiết' }).click();
   await expect(register.getByText('Chu ky synthetic.png', { exact: true })).toHaveCount(0);
   const fileRow = register.getByRole('row').filter({ hasText: 'De xuat synthetic.pdf' });
-  await fileRow.getByRole('cell', { name: /byte/ }).click();
+  await fileRow.getByRole('cell', { name: /^\d+ B$/ }).click();
   const fileDetails = page.getByRole('dialog', { name: 'De xuat synthetic.pdf' });
   await expect(fileDetails.getByRole('button', { name: 'Tải về', exact: true })).toBeVisible();
   await fileDetails.getByRole('button', { name: 'Đóng chi tiết' }).click();

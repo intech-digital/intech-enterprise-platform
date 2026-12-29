@@ -3,7 +3,9 @@ import { Box, Button, Link, Stack, Typography } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../session';
 import { command, documentBytes, permits, ProcurementError, uploadDocument, useProcurement, useWorkspace } from './api';
-import { date, ExportButton, number, Pending, Register } from './shared';
+import { date, ExportButton, Pending, Register } from './shared';
+import { PdfPreview } from '../FilePreview';
+import { bytes } from '../ui/format';
 import { ImagePreview, isPreviewImage, LocalImagePreview } from '../ImagePreview';
 
 type Kind = 'proposal' | 'quotation' | 'receipt' | 'inspection' | 'payment' | 'signature' | 'stocktake';
@@ -101,7 +103,7 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
           {row.state === 'Ready' && isPreviewImage(row.contentType) && <ImagePreview compact alt={row.name}
             src={prefix + (row.legacyProjectId ? '/projects/' + row.legacyProjectId + '/documents/signature/' + actor : path)
               + '/' + row.id + '/content?inline=true'}/>}
-        </Stack>, number(row.bytes) + ' byte', row.legacyProjectId ? 'Chữ ký đã lưu theo dự án' :
+        </Stack>, bytes(row.bytes), row.legacyProjectId ? 'Chữ ký đã lưu theo dự án' :
           row.archivedAt ? 'Lưu lịch sử' : row.state === 'Ready' ? 'Sẵn sàng' : 'Chờ tải',
           row.legacyProjectId ? <Button key={row.id} disabled={reuse.isPending || save.isPending} onClick={() => reuse.mutate(row)}>
             Chọn làm chữ ký tài khoản
@@ -213,8 +215,9 @@ function DocumentActions({ row, base, mutable, archive }: { row: DocumentRow; ba
     onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['procurement'] }); choose(false); },
   });
   const ready = row.state === 'Ready';
-  return <Stack gap={.5}>
+  return <Stack direction="row" flexWrap="wrap" alignItems="center" gap={.75}>
     {ready && isPreviewImage(row.contentType) && <Link data-record-detail href={prefix + path + '/content?inline=true'} target="_blank" rel="noreferrer">Mở ảnh gốc</Link>}
+    {ready && row.contentType === 'application/pdf' && <PdfPreview name={row.name} load={() => documentBytes(path + '/content')}/>}
     {ready && <ExportButton path={path + '/content'} name={row.name}>Tải về</ExportButton>}
     {mutable && !row.archivedAt && (row.state === 'Pending' || ready && archive) && <Stack direction="row" gap={.5}>
       <Button type="button" disabled={remove.isPending} onClick={() => confirm ? remove.mutate() : choose(true)}>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Checkbox, Stack, TextField, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 import { permits, query, useProcurement, useWorkspace, type Project } from './api';
+import { useKept } from '../ui';
 import { CommandForm, DetailButton, DetailDrawer, Pending, Pick, Register, Section, choice, procLink } from './shared';
 
 interface Account { id: string; displayName: string; role: string; enrolled: boolean; enrollmentVersion: number | null;
@@ -13,8 +14,8 @@ export function AccessMatrix({ administration = false }: { administration?: bool
   const workspace = useWorkspace();
   const projects = workspace.data?.projects ?? [];
   const [params] = useSearchParams();
-  const [role, setRole] = useState('');
-  const [search, setSearch] = useState('');
+  const [role, setRole] = useKept('access.role', '');
+  const [search, setSearch] = useKept('access.search', '');
   const result = useProcurement<{ id: string; roles: { role: string; members: number; granted: number }[] }[]>('/access/matrix');
   const visible = projects.filter(row => permits(row, 'project.access.manage', true) && (row.name + ' ' + row.code).toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi')));
   const columns = Object.entries(roles).filter(([key]) => !role || role === key);
@@ -33,7 +34,7 @@ export function AccessMatrix({ administration = false }: { administration?: bool
       <Pick label="Vai trò ERP" value={role} set={setRole} all="Tất cả" choices={Object.entries(roles).map(([id, label]) => choice(id, label))}/>
     </Stack>
     <Pending loading={result.isPending || workspace.isPending} error={result.error ?? workspace.error}/>
-    {result.data && <Register sticky title="Ma trận phân quyền" rows={visible} rowKey={row => row.id}
+    {result.data && <Register sortable sticky title="Ma trận phân quyền" rows={visible} rowKey={row => row.id}
       headings={['Dự án', 'Công ty', ...columns.map(([, title]) => title)]}
       render={row => [procLink(link(row.id), row.code + ' · ' + row.name, true), row.company, ...columns.map(([key]) => {
         const item = result.data?.find(record => record.id === row.id)?.roles.find(record => record.role === key);
@@ -43,7 +44,7 @@ export function AccessMatrix({ administration = false }: { administration?: bool
 }
 
 export default function Administration({ project }: { project: Project }) {
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useKept('staff.search', '');
   const [selected, select] = useState('');
   const [params] = useSearchParams();
   const [role, setRole] = useState(params.get('role') ?? '');

@@ -5,7 +5,8 @@ import { Documents, SignatureEvidence } from './Documents';
 import QuoteSnapshot, { type SnapshotLine, type SnapshotQuote } from './QuoteSnapshot';
 import { EvidenceField, useEvidence } from './forms';
 import { ProposalContactFacts, type ProposalDetail } from './Proposals';
-import { CommandForm, Pending, ProcurementIcon, RecordFacts, Register, Status, date, money, number, procLink } from './shared';
+import { ActivityTimeline, Stepper } from '../ui';
+import { CommandForm, Pending, ProcurementIcon, RecordFacts, Register, Status, date, money, number, procLink, statusLabel } from './shared';
 import { approvalTitle, canonicalWorkflow, legacyQuotationPath, normPaths, projectLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep, type InboxTab, type Task } from './approvalInbox';
 import { permits, query, useProcurement, type Page, type Project } from './api';
 
@@ -36,12 +37,13 @@ interface NormDetail {
 
 function ApprovalContent({ task }: { task: ApprovalRecord }) {
   const projectId = task.projectIds[0];
+  const shown = task.status ?? 'pending';
   if ((task.workflow === 'proposal' || task.workflow === 'legacy_proposal') && task.proposalId)
-    return <ProposalApprovalContent proposalId={task.proposalId} revisionId={task.revisionId}/>;
+    return <ProposalApprovalContent shown={shown} proposalId={task.proposalId} revisionId={task.revisionId}/>;
   if (canonicalWorkflow(task.workflow) === 'evaluation')
-    return <EvaluationApprovalContent revisionId={task.revisionId} proposalId={task.proposalId}/>;
+    return <EvaluationApprovalContent shown={shown} revisionId={task.revisionId} proposalId={task.proposalId}/>;
   if (task.workflow === 'payment')
-    return <PaymentApprovalContent revisionId={task.revisionId}/>;
+    return <PaymentApprovalContent shown={shown} revisionId={task.revisionId}/>;
   if (task.workflow === 'catalog' && projectId)
     return <CatalogApprovalContent projectId={projectId} revisionId={task.revisionId}/>;
   if (normPaths[task.workflow] && projectId)
@@ -49,38 +51,38 @@ function ApprovalContent({ task }: { task: ApprovalRecord }) {
   return <Alert severity="info" variant="outlined">Nội dung chi tiết của loại hồ sơ này chưa có trong trung tâm ký duyệt.</Alert>;
 }
 
-function ProposalApprovalContent({ proposalId, revisionId }: { proposalId: string; revisionId: string }) {
+/** The version's own state, only when it says something the record's heading does not. */
+const versionState = (state: string, shown: string): [string, ReactNode][] => state === shown || state === 'pending' ? []
+  : [['Trạng thái phiên bản', <Status key="state" value={state}/>]];
+
+function ProposalApprovalContent({ proposalId, revisionId, shown }: { proposalId: string; revisionId: string; shown: string }) {
   const detail = useProcurement<ProposalDetail>('/proposals/' + proposalId + '/revisions/' + revisionId);
   const data = detail.data;
   return <Stack gap={1.5}>
     <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
     {data && <>
-      <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
-        <Typography variant="subtitle2" fontWeight={700}>{data.revision.businessNumber ?? 'Đề xuất vật tư'} · Phiên bản {data.revision.revision}</Typography>
-        <Status value={data.state}/>
-        {data.revision.urgent && <Chip size="small" color="error" label="Gấp"/>}
-      </Stack>
       <RecordFacts fields={[
+        ['Phiên bản', data.revision.revision],
+        ...versionState(data.state, shown),
+        ...(data.revision.urgent ? [['Mức độ', <Chip key="urgent" size="small" color="error" label="Gấp"/>] as [string, ReactNode]] : []),
         ['Ngày đề xuất', date(data.revision.businessDate)],
         ['Số dòng vật tư', number(data.lines.length)],
         ...(data.revision.note ? [['Ghi chú', data.revision.note] as [string, string]] : []),
       ]}/>
       <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
         deliveryAddress={data.revision.deliveryAddress}/>
-      <Register compact sticky title="Nội dung vật tư đề xuất" rows={data.lines} rowKey={row => row.id}
+      <Register compact sticky sortable title="Nội dung vật tư đề xuất" rows={data.lines} rowKey={row => row.id}
         headings={['Mã VT', 'Nội dung', 'ĐVT', 'Số lượng', 'Định mức', 'Lũy kế trước', 'Vượt ĐM', 'Ngày cần', 'Lý do']}
         render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), number(row.normQuantity), number(row.priorQuantity),
           row.normQuantity == null || row.priorQuantity == null ? '—' : row.normQuantity === 0 ? 'Ngoài ĐM' :
             number(Math.max(0, row.requestedQuantity + row.priorQuantity - row.normQuantity)
               - Math.max(0, row.priorQuantity - row.normQuantity)),
-          <Box key="date" sx={{ whiteSpace: 'nowrap' }}>{date(row.requiredOn)}</Box>, row.varianceReason]}/>
-
-
+          date(row.requiredOn), row.varianceReason]}/>
     </>}
   </Stack>;
 }
 
-function EvaluationApprovalContent({ revisionId, proposalId }: { revisionId: string; proposalId?: string | null }) {
+function EvaluationApprovalContent({ revisionId, proposalId, shown }: { revisionId: string; proposalId?: string | null; shown: string }) {
   const detail = useProcurement<EvaluationDetail>('/evaluation-revisions/' + revisionId + '/comparison');
   const data = detail.data;
   const proposal = useProcurement<ProposalDetail>(proposalId && data?.revision.proposalRevisionId
@@ -88,12 +90,12 @@ function EvaluationApprovalContent({ revisionId, proposalId }: { revisionId: str
   return <Stack gap={1.5}>
     <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
     {data && <>
-      <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
-        <Typography variant="subtitle2" fontWeight={700}>
-          {data.revision.title ?? data.businessNumber ?? 'Bảng duyệt giá'}{data.proposal?.businessNumber ? ' · ' + data.proposal.businessNumber : ''} · Phiên bản {data.revision.revision}
-        </Typography>
-        <Status value={data.state}/>
-      </Stack>
+      <RecordFacts fields={[
+        ...(data.revision.title ? [['Tên bảng giá', data.revision.title] as [string, ReactNode]] : []),
+        ['Đề xuất', data.proposal?.businessNumber ?? '—'],
+        ['Phiên bản', data.revision.revision],
+        ...versionState(data.state, shown),
+      ]}/>
       {data.proposal && <ProposalContactFacts engineerName={data.proposal.engineerName} engineerPhone={data.proposal.engineerPhone}
         deliveryAddress={data.proposal.deliveryAddress}/>}
       {data.revision.note && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{data.revision.note}</Typography>}
@@ -103,25 +105,22 @@ function EvaluationApprovalContent({ revisionId, proposalId }: { revisionId: str
         headings={['Nội dung', 'NCC', 'SL', 'Đơn giá', 'VAT %']}
         render={row => [row.description, data.quotes.find(quote => quote.id === row.quoteId)?.supplierSnapshot,
           number(row.quantity), money(row.unitPrice), number(row.taxRate)]}/>}
-
     </>}
   </Stack>;
 }
 
-function PaymentApprovalContent({ revisionId }: { revisionId: string }) {
+function PaymentApprovalContent({ revisionId, shown }: { revisionId: string; shown: string }) {
   const detail = useProcurement<PaymentDetail>('/payment-revisions/' + revisionId);
   const data = detail.data;
-  const kindLabel = data?.kind === 'advance' ? 'Tạm ứng' : data?.kind === 'settlement' ? 'Thanh toán / quyết toán' : data?.kind ?? '—';
+  const kindLabel = data?.kind === 'advance' || data?.kind === 'tam-ung' ? 'Tạm ứng' : data?.kind === 'settlement' ? 'Thanh toán / quyết toán' : data?.kind === 'thanh-toan' ? 'Thanh toán' : data?.kind ?? '—';
   const total = data?.lines.every(row => row.amount != null) ? data.lines.reduce((sum, row) => sum + (row.amount ?? 0), 0) : null;
   return <Stack gap={1.5}>
     <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
     {data && <>
-      <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
-        <Typography variant="subtitle2" fontWeight={700}>{data.businessNumber ?? 'Đề nghị thanh toán'} · Phiên bản {data.revision}</Typography>
-        <Status value={data.state}/>
-      </Stack>
       <RecordFacts fields={[
         ['Loại phiếu', kindLabel],
+        ['Phiên bản', data.revision],
+        ...versionState(data.state, shown),
         ['Ngày đề nghị', date(data.requestedOn)],
         ['Số khoản', number(data.lines.length)],
         ['Tổng đề nghị', total != null ? money(total) : 'Theo quyền xem giá'],
@@ -156,7 +155,7 @@ function NormApprovalContent({ projectId, revisionId }: { projectId: string; rev
         ['Số chứng từ gốc', detail.data.revision.sourceNumber ?? '—'],
         ['Số dòng vật tư', number(detail.data.lines.length)],
       ]}/>
-      <Register sticky title="Chi tiết dòng định mức" rows={detail.data.lines} rowKey={row => row.id}
+      <Register sticky sortable title="Chi tiết dòng định mức" rows={detail.data.lines} rowKey={row => row.id}
         headings={['Mã vật tư', 'ĐVT', 'Số lượng', 'Đơn giá tham chiếu']}
         render={row => [row.materialCode, row.unitSnapshot, number(row.quantity), row.referencePrice != null ? money(row.referencePrice) : '—']}/>
     </>}
@@ -170,7 +169,7 @@ const time = (value: string | null) => value ? timestamp.format(new Date(value))
 
 function DetailSection({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
-  return <Stack component="section" aria-labelledby={id} gap={1.5} sx={{ minWidth: 0 }}>
+  return <Stack component="section" aria-labelledby={id} gap={1.25} sx={{ minWidth: 0 }}>
     <Typography id={id} component="h3" variant="subtitle1" fontWeight={750}>{title}</Typography>
     {children}
   </Stack>;
@@ -200,39 +199,25 @@ function ApprovalAttachments({ task, projects }: { task: ApprovalRecord; project
 }
 
 export function ApprovalTimeline({ steps, closed }: { steps: ApprovalStep[]; closed: boolean }) {
-  return steps.length ? <Box component="ol" sx={{ mt: 0, mb: 0, pl: 0, listStyle: 'none' }}>
-    {steps.map(step => <Stack component="li" key={step.position} direction="row" gap={1.25}
-      aria-current={step.current ? 'step' : undefined} sx={{ position: 'relative', pb: 1.5,
-        '&:not(:last-child)::before': { content: '""', position: 'absolute', top: 24, bottom: 0, left: 11, borderLeft: 1, borderColor: 'divider' } }}>
-      <Box component="span" aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', borderRadius: '50%', flex: '0 0 24px', height: 24,
-        bgcolor: step.current ? 'primary.main' : 'action.selected', color: step.current ? 'primary.contrastText' : 'text.primary',
-        fontSize: 12, fontWeight: 700 }}>{step.position + 1}</Box>
-      <Stack gap={.25} sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-        <Stack direction="row" gap={.75} flexWrap="wrap" alignItems="center">
-          <Typography variant="body2" fontWeight={700}>{step.role ?? 'Bước ' + (step.position + 1)}</Typography>
-          <Status value={step.outcome ?? (step.current ? 'Đến lượt ký' : closed ? 'Chưa ký' : 'Chờ đến lượt')}/>
-        </Stack>
-        {step.name && <Typography variant="body2" color="text.secondary">{step.name}</Typography>}
-      </Stack>
-    </Stack>)}
-  </Box> : <Typography variant="body2" color="text.secondary">Chưa có bước ký được ghi nhận.</Typography>;
+  return steps.length ? <Stepper steps={steps.map(step => ({
+    key: step.position, title: step.role ?? 'Bước ' + (step.position + 1), detail: step.name,
+    state: step.outcome === 'approved' ? 'done' : step.outcome === 'rejected' ? 'rejected' : step.current ? 'current' : 'waiting',
+    status: <Status value={step.outcome ?? (step.current ? 'Đến lượt ký' : closed ? 'Chưa ký' : 'Chờ đến lượt')}/>,
+  }))}/> : <Typography variant="body2" color="text.secondary">Chưa có bước ký được ghi nhận.</Typography>;
 }
 
 export function ApprovalHistory({ task, steps, signatureProject }: { task: ApprovalRecord; steps: ApprovalStep[]; signatureProject?: string }) {
   const decisions = steps.filter(step => step.outcome)
     .sort((a, b) => (a.at ? Date.parse(a.at) : Infinity) - (b.at ? Date.parse(b.at) : Infinity) || a.position - b.position);
   return <Stack gap={1}>
-    <Typography variant="body2" color="text.secondary">
-      Trình ký {time(task.submittedAt)}{task.submittedByName ? ' · ' + task.submittedByName : ''}
-    </Typography>
-    {decisions.map(step => <Stack key={step.position} sx={{ px: 1.25, py: .75, borderLeft: 2, borderColor: 'divider', overflowWrap: 'anywhere' }} gap={.5}>
-      <Stack direction="row" flexWrap="wrap" gap={.75} alignItems="center">
-        <Status value={step.outcome}/>
-        <Typography variant="body2" fontWeight={700}>{step.name ?? step.role ?? 'Bước ' + (step.position + 1)}</Typography>
-        {step.at && <Typography variant="caption" color="text.secondary">{time(step.at)}</Typography>}
-      </Stack>
-      {step.reason && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{step.reason}</Typography>}
-    </Stack>)}
+    <ActivityTimeline label="Các lần xử lý" items={[
+      { key: 'submitted', title: 'Trình ký', time: time(task.submittedAt), actor: task.submittedByName, tone: 'info' },
+      ...decisions.map(step => ({
+        key: step.position, title: statusLabel(step.outcome), time: step.at ? time(step.at) : undefined,
+        actor: [step.name, step.role].filter(Boolean).join(' · ') || 'Bước ' + (step.position + 1), note: step.reason,
+        tone: step.outcome === 'approved' ? 'success' as const : step.outcome === 'rejected' ? 'danger' as const : 'neutral' as const,
+      })),
+    ]}/>
     {!decisions.length && <Typography variant="body2" color="text.secondary">Chưa có quyết định nào trong vòng ký này.</Typography>}
     {signatureProject && <Box component="details">
       <Typography component="summary" variant="body2" sx={{ cursor: 'pointer', color: 'primary.main' }}>Chữ ký đã ghi nhận</Typography>
@@ -305,37 +290,45 @@ export default function ApprovalDetail({ task, tab, projects, now, close, onSign
   const signatureProject = isPendingTab ? projects.find(project => permits(project, 'signature.read', true))?.id : match?.signatureProjectId;
 
   return <>
-    <Stack gap={2.5} sx={{ px: { xs: 1.5, sm: 2 }, py: 2, minHeight: 0, flex: 1,
-      overflowY: { lg: 'auto' }, overscrollBehaviorY: { lg: 'contain' }, overflowWrap: 'anywhere' }}>
-      <Stack component="header" gap={.75}>
-        <Button size="small" onClick={close} disabled={saving} startIcon={<ProcurementIcon path="M19 12H5m7 7-7-7 7-7"/>}
-          sx={{ display: { lg: 'none' }, alignSelf: 'flex-start' }}>Danh sách hồ sơ</Button>
-        <Stack direction="row" alignItems="center" gap={.75} flexWrap="wrap">
-          <Typography variant="body2" color="text.secondary">{workflowLabel(task.workflow)}</Typography>
-          <Status value={task.status ?? 'Đến lượt ký'}/>
-        </Stack>
-        <Typography id="approval-detail-title" component="h2" variant="h5" fontWeight={800} tabIndex={-1} ref={titleRef}>{approvalTitle(task)}</Typography>
-        <SourceLink task={task} project={projects[0]?.id}/>
+    <Stack component="header" gap={.5} sx={{ flexShrink: 0, px: { xs: 1.5, sm: 2 }, py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+      <Button size="small" onClick={close} disabled={saving} startIcon={<ProcurementIcon path="M19 12H5m7 7-7-7 7-7"/>}
+        sx={{ display: { lg: 'none' }, alignSelf: 'flex-start' }}>Danh sách hồ sơ</Button>
+      <Stack direction="row" alignItems="center" columnGap={1.25} rowGap={.5} flexWrap="wrap">
+        <Typography id="approval-detail-title" component="h2" variant="h6" fontWeight={750} tabIndex={-1} ref={titleRef}
+          sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{approvalTitle(task)}</Typography>
+        <Status value={task.status ?? 'Đến lượt ký'}/>
+        <Typography variant="body2" color="text.secondary">{workflowLabel(task.workflow)}</Typography>
+        <Box sx={{ ml: { sm: 'auto' } }}><SourceLink task={task} project={projects[0]?.id}/></Box>
       </Stack>
-      <DetailSection title="Thông tin tổng quan">
-        <RecordFacts fields={[
-          ['Dự án', projects.map(projectLabel).join(' · ') || '—'],
-          ['Công ty', [...new Set(projects.map(row => row.company).filter(Boolean))].join(' · ') || '—'],
-          ['Người trình', task.submittedByName],
-          ['Ngày trình', time(task.submittedAt)],
-          ['Giá trị', money(task.totalAmount)],
-          ...(task.waitingSince ? [['Thời gian chờ', waitLabel(task, now)] as [string, string]] : []),
-        ]}/>
-      </DetailSection>
-      <DetailSection title="Nội dung nghiệp vụ"><ApprovalContent task={task}/></DetailSection>
-      <DetailSection title="Chứng từ đính kèm"><ApprovalAttachments task={task} projects={projects}/></DetailSection>
-      <DetailSection title="Quy trình ký duyệt">
-        <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
-        {steps && <ApprovalTimeline steps={steps} closed={task.status === 'revoked' || Boolean(match?.closedAt)}/>}
-        {!isPendingTab && history.isSuccess && !match && <Alert severity="info">Vòng ký này không còn trong phạm vi hiện tại.</Alert>}
-      </DetailSection>
-      {steps && <DetailSection title="Lịch sử xử lý"><ApprovalHistory task={task} steps={steps} signatureProject={signatureProject ?? undefined}/></DetailSection>}
     </Stack>
+    <Box sx={{ minHeight: 0, minWidth: 0, flex: 1, containerType: 'inline-size', overflowY: { lg: 'auto' }, overscrollBehaviorY: { lg: 'contain' }, overflowWrap: 'anywhere' }}>
+      {/* A wide pane keeps the process beside the content; a narrow one puts it after the documents. */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', columnGap: 2.5, rowGap: 2.5, px: { xs: 1.5, sm: 2 }, py: 1.75, alignItems: 'start',
+        '@container (min-width: 920px)': { gridTemplateColumns: 'minmax(0, 1fr) 280px', '& > [data-rail]': { pl: 2.5, borderLeft: 1, borderColor: 'divider' } } }}>
+        <Stack gap={2.25} sx={{ minWidth: 0 }}>
+          <DetailSection title="Thông tin tổng quan">
+            <RecordFacts fields={[
+              ['Dự án', projects.map(projectLabel).join(' · ') || '—'],
+              ['Công ty', [...new Set(projects.map(row => row.company).filter(Boolean))].join(' · ') || '—'],
+              ['Giá trị', money(task.totalAmount)],
+              ['Người trình', task.submittedByName],
+              ['Ngày trình', time(task.submittedAt)],
+              ...(task.waitingSince ? [['Thời gian chờ', waitLabel(task, now)] as [string, string]] : []),
+            ]}/>
+          </DetailSection>
+          <DetailSection title="Nội dung nghiệp vụ"><ApprovalContent task={task}/></DetailSection>
+          <DetailSection title="Chứng từ đính kèm"><ApprovalAttachments task={task} projects={projects}/></DetailSection>
+        </Stack>
+        <Stack data-rail gap={2.25} sx={{ minWidth: 0 }}>
+          <DetailSection title="Quy trình ký duyệt">
+            <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
+            {steps && <ApprovalTimeline steps={steps} closed={task.status === 'revoked' || Boolean(match?.closedAt)}/>}
+            {!isPendingTab && history.isSuccess && !match && <Alert severity="info">Vòng ký này không còn trong phạm vi hiện tại.</Alert>}
+          </DetailSection>
+          {steps && <DetailSection title="Lịch sử xử lý"><ApprovalHistory task={task} steps={steps} signatureProject={signatureProject ?? undefined}/></DetailSection>}
+        </Stack>
+      </Box>
+    </Box>
     {signable && path && <Stack component="footer" className="no-print" direction="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}
       sx={{ position: 'sticky', bottom: 0, zIndex: 2, px: { xs: 1.5, sm: 2 }, py: 1, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
       {role && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{role}</Typography>}

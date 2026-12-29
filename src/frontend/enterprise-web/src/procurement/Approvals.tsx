@@ -13,7 +13,8 @@ import {
 import { permits, useProcurement, type Page, type Project } from './api';
 import { approvalReadActions, approvalSignActions } from './navigation';
 import { projectTypes, type WorkspaceScope } from './scope';
-import { Pagination, Pending, Pick, ProcurementIcon, Status, choice, number } from './shared';
+import { Pagination, Pending, Pick, ProcurementIcon, Status, choice, money, number } from './shared';
+import { useKept } from '../ui';
 import { srOnly } from '../ui/tokens';
 import { useProcurementContext } from './Workspace';
 
@@ -119,13 +120,14 @@ function RecordList({ rows, mode, projects, groupScope, selected, select, now, b
     {records.map(row => <ListItem key={row.roundId} disablePadding divider>
       <ListItemButton component="button" type="button" selected={row.roundId === selected} aria-pressed={row.roundId === selected}
         onClick={() => select(row.roundId)} disabled={busy}
-        sx={{ py: .75, px: 1.25, minHeight: 74, width: '100%', textAlign: 'left',
+        sx={{ py: .75, px: 1.25, minHeight: 70, width: '100%', textAlign: 'left',
           '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'primary.light' } }}>
         <Box component="span" sx={srOnly}>Xem bước ký · </Box>
         <Stack sx={{ width: '100%', minWidth: 0 }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" gap={.5}>
             <Typography noWrap title={approvalTitle(row)} variant="body2" fontWeight={750}>{approvalTitle(row)}</Typography>
-            <Status value={row.status ?? 'Đến lượt ký'}/>
+            {row.status ? <Status value={row.status}/>
+              : row.totalAmount != null && <Typography variant="body2" fontWeight={600} sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{money(row.totalAmount)}</Typography>}
           </Stack>
           <Typography variant="caption" noWrap color="text.secondary">
             {row.projectIds.map(id => projects.get(id)?.name).filter(Boolean).join(' · ') || '—'} · {workflowLabel(row.workflow)}
@@ -156,11 +158,11 @@ function RecordList({ rows, mode, projects, groupScope, selected, select, now, b
 export default function Approvals() {
   const scope = useProcurementContext();
   const [params, setParams] = useSearchParams();
-  const [mode, setMode] = useState<ViewMode>('record');
-  const [collapsed, setCollapsed] = useState(false);
-  const [width, setWidth] = useState(27);
+  const [mode, setMode] = useKept<ViewMode>('approvals.mode', 'record');
+  const [collapsed, setCollapsed] = useKept('approvals.collapsed', false);
+  const [width, setWidth] = useKept('approvals.width', 27);
   const panel = useRef<HTMLDivElement>(null);
-  const [filters, setFilters] = useState(emptyFilters);
+  const [filters, setFilters] = useKept('approvals.filters', emptyFilters);
   const [sort, setSort] = useState<SortField>('waiting');
   const [desc, setDesc] = useState(true);
   const [offset, setOffset] = useState(0);

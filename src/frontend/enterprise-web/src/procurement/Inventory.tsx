@@ -5,6 +5,7 @@ import { permits, query, useProcurement, type Choice, type Page, type Project } 
 import { EvidenceField } from './forms';
 import { Documents } from './Documents';
 import Stocktake, { StocktakeProjects } from './Stocktake';
+import { useKept } from '../ui';
 import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 
@@ -26,7 +27,7 @@ export default function Inventory() {
     .some(action => permits(row, action, true)));
   return <Stack gap={2}><PageHeader title="Vật tư công trình"/>
     <Section title="Kho theo dự án">
-      <Register title="Kho theo dự án" rows={visible} rowKey={row => row.id} headings={['Mã dự án', 'Dự án', 'Công ty', 'Đơn vị']}
+      <Register sortable title="Kho theo dự án" rows={visible} rowKey={row => row.id} headings={['Mã dự án', 'Dự án', 'Công ty', 'Đơn vị']}
         render={row => [row.code, procLink('/procurement/inventory?' + new URLSearchParams([...params, ['project', row.id]]), row.name, true), row.company, row.unit]}/>
     </Section>
   </Stack>;
@@ -34,8 +35,8 @@ export default function Inventory() {
 function StockProject({ project, startWithLedger }: { project: Project; startWithLedger: boolean }) {
   const id = project.id;
   const root = '/projects/' + id;
-  const [search, searchBy] = useState('');
-  const [status, setStatus] = useState('');
+  const [search, searchBy] = useKept('inventory.search', '');
+  const [status, setStatus] = useKept('inventory.status', '');
   const [offset, page] = useState(0);
   const [material, setMaterial] = useState('');
   const [showLedger, openLedger] = useState(startWithLedger);

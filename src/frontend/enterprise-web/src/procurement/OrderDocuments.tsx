@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Alert, Button, LinearProgress, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
-import { permits, query, useProcurement, type Page } from './api';
-import { choice, date, DetailButton, DetailDrawer, ExportButton, number, PageHeader, Pagination, Pending, Pick, procLink, Register, Section, Status } from './shared';
+import { documentBytes, permits, query, useProcurement, type Page } from './api';
+import { choice, date, DetailButton, DetailDrawer, ExportButton, number, PageHeader, Pagination, Pending, Pick, procLink, RecordFacts, Register, Section, Status } from './shared';
 import { useProcurementContext } from './Workspace';
 import { ProposalReference } from './Proposals';
-import { StatTile, TileGrid } from '../ui';
+import { StatTile, TileGrid, useKept } from '../ui';
+import { bytes } from '../ui/format';
+import { PdfPreview } from '../FilePreview';
 import { ImagePreview, isPreviewImage } from '../ImagePreview';
 
 const kinds = { proposal: 'Đề xuất', quotation: 'Báo giá', receipt: 'Biên bản giao nhận' };
@@ -40,10 +42,10 @@ export default function OrderDocuments() {
 
 function DocumentLibrary() {
   const { project, company, unit, projectType, projects } = useProcurementContext();
-  const [filterProject, setProject] = useState('');
-  const [kind, setKind] = useState('');
-  const [search, setSearch] = useState('');
-  const [term, setTerm] = useState('');
+  const [filterProject, setProject] = useKept('documents.filterProject', '');
+  const [kind, setKind] = useKept('documents.0.kind', '');
+  const [search, setSearch] = useKept('documents.1.search', '');
+  const [term, setTerm] = useKept('documents.term', '');
   const [offset, paginate] = useState(0);
   const [fileId, setFile] = useState('');
   const documents = useProcurement<Page<Evidence>>('/documents/order-register' + query({
@@ -78,7 +80,7 @@ function DocumentLibrary() {
             <ProposalReference key="proposal" id={row.proposalId} revision={row.proposalRevision} label={row.businessNumber ?? 'Xem đề xuất'}
               rowAction={false}
               tab={row.kind === 'receipt' ? 'tracking' : row.kind === 'quotation' ? 'quote' : undefined}/>,
-            row.projectName, date(row.createdAt.slice(0, 10)), row.bytes.toLocaleString('vi-VN') + ' byte',
+            row.projectName, date(row.createdAt.slice(0, 10)), bytes(row.bytes),
             <DetailButton onClick={() => setFile(row.id)}>Xem tệp</DetailButton>,
           ]}/>
         <Pagination count={documents.data.count} offset={offset} change={paginate}/>
@@ -88,9 +90,9 @@ function DocumentLibrary() {
         footer={file && path && <ExportButton path={path} name={file.name}>Tải về</ExportButton>}>
         {file && <>
           {isPreviewImage(file.contentType) && <ImagePreview alt={file.name} src={'/api/procurement' + contentPath(file) + '?inline=true'}/>}
-          <Typography>{kinds[file.kind]} · {file.businessNumber ?? 'Chưa có số đề xuất'}</Typography>
-          <Typography>Ngày ghi nhận {new Date(file.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</Typography>
-          <Typography>Dung lượng {number(file.bytes)} byte</Typography>
+          {file.contentType === 'application/pdf' && path && <PdfPreview name={file.name} load={() => documentBytes(path)}/>}
+          <RecordFacts fields={[['Loại chứng từ', kinds[file.kind]], ['Đề xuất', file.businessNumber ?? 'Chưa có số đề xuất'],
+            ['Ngày ghi nhận', new Date(file.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })], ['Dung lượng', bytes(file.bytes)]]}/>
           <ProposalReference id={file.proposalId} revision={file.proposalRevision} label="Xem hồ sơ nguồn"
             tab={file.kind === 'receipt' ? 'tracking' : file.kind === 'quotation' ? 'quote' : undefined}/>
         </>}
@@ -122,10 +124,10 @@ function Completion({ row }: { row: Coverage }) {
 
 function CoverageSection({ missing }: { missing: boolean }) {
   const { project, company, unit, projectType } = useProcurementContext();
-  const [view, setView] = useState('');
-  const [filter, setFilter] = useState('');
+  const [view, setView] = useKept('documents.view', '');
+  const [filter, setFilter] = useKept('documents.filter', '');
   const [open, setOpen] = useState('');
-  const [sort, setSort] = useState('code');
+  const [sort, setSort] = useKept('documents.sort', 'code');
   const [offset, page] = useState(0);
   const result = useProcurement<ProjectCoverage[]>('/reports/dashboard' + query({ documentControl: true, projectId: project?.id,
     companyId: company, unitId: unit, projectType }));
@@ -183,8 +185,8 @@ function CoverageSection({ missing }: { missing: boolean }) {
 
 function MissingDocuments({ projects }: { projects: ProjectCoverage[] }) {
   const [project, setProject] = useState('');
-  const [kind, setKind] = useState('');
-  const [search, setSearch] = useState('');
+  const [kind, setKind] = useKept('documents.2.kind', '');
+  const [search, setSearch] = useKept('documents.3.search', '');
   const [offset, setOffset] = useState(0);
   const term = search.trim().toLocaleLowerCase('vi');
   const rows = projects.filter(item => !project || project === item.id).flatMap(item => item.orders.flatMap(order =>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Chip, Stack, Tab, Tabs, TextField } from '@mui/material';
 import { permits, query, useProcurement, type Page } from './api';
+import { useKept } from '../ui';
 import { choice, date, DetailDrawer, number, PageHeader, Pagination, Pending, Pick, Register } from './shared';
 import { useProcurementContext } from './Workspace';
 import SigningTimeline from './SigningTimeline';
@@ -9,9 +10,9 @@ import { ProposalDeliveryLines, ProposalReference } from './Proposals';
 
 export default function Timeline() {
   const { project, projects, company, unit, projectType } = useProcurementContext();
-  const [status, setStatus] = useState('');
-  const [search, setSearch] = useState('');
-  const [term, setTerm] = useState('');
+  const [status, setStatus] = useKept('timeline.status', '');
+  const [search, setSearch] = useKept('timeline.search', '');
+  const [term, setTerm] = useKept('timeline.term', '');
   const [offset, paginate] = useState(0);
   const [timelineView, setView] = useState('open');
   const [expanded, expand] = useState('');

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Stack, Tabs, Tab, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Choice, type Page, type Project } from './api';
+import { useKept } from '../ui';
 import { DetailDrawer, DetailButton, CommandForm, FormGrid, PageHeader, Pagination, Pending, Pick, Register, Section, date, money, number } from './shared';
 import { useProcurementContext } from './Workspace';
 
@@ -29,7 +30,7 @@ function SupplierForm({ project, existing, after }: { project: Project; existing
 
 export default function Suppliers() {
   const { project, projects, workspace, company, unit, projectType } = useProcurementContext();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useKept('suppliers.search', '');
   const [offset, page] = useState(0);
   const [active, choose] = useState<{ projectId: string; supplier: string; projectIds: string[] } | null>(null);
   const [create, adding] = useState(false);
@@ -81,7 +82,7 @@ export default function Suppliers() {
       {tab === 'info' && destinations.length > 0 && <LinkSupplier key={detailProject.id + ':' + detail.data.supplier.id}
         source={detailProject.id} supplier={detail.data.supplier.id} destinations={destinations}/>}
       {tab === 'ratings' && <Typography variant="body2">{detail.data.ratings.length} lượt đánh giá trong hồ sơ</Typography>}
-      {tab === 'ratings' && <Register title="Đánh giá nhà cung cấp" rows={detail.data.ratings} rowKey={row => row.evaluationRevisionId}
+      {tab === 'ratings' && <Register sortable title="Đánh giá nhà cung cấp" rows={detail.data.ratings} rowKey={row => row.evaluationRevisionId}
         headings={['Đề xuất', 'Ngày đánh giá', 'Chất lượng / 5', 'Tiến độ / 5', 'Nhận xét']}
         render={row => [row.businessNumber, date(row.ratedAt), row.quality, row.schedule, row.note]}/>}
       {tab === 'history' && ['payment.read', 'price.read', 'report.read'].every(action => permits(detailProject, action, true)) &&

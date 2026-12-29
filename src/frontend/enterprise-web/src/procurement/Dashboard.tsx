@@ -78,7 +78,7 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
       {buyer && !mine && <Chip label="Bỏ lọc người mua" onDelete={() => { setBuyer(''); setOffset(0); }} size="small"/>}
     </Stack><Pending loading={report.isPending} error={report.error} retry={() => void report.refetch()}/></>}
     {overview && (data?.work || canSign || canReadDebt) && <>
-      <TileGrid label="Công việc cần theo dõi" min={150}>
+      <TileGrid label="Công việc cần theo dõi" min={130}>
         {signing.data && <StatTile minor label="Cần tôi ký" value={signing.data.count} tone={signing.data.count ? 'warning' : undefined} to="/procurement/approvals"/>}
         {data?.work && <>
           <StatTile minor label="Tôi phụ trách" value={data.work.assigned} selected={mine} onClick={() => { setMine(!mine); setBuyer(''); setOffset(0); }}/>
@@ -103,7 +103,7 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
         {data.available != null && <StatTile minor label="Mã vật tư có sẵn" value={data.available}/>}
       </TileGrid>
       <Section title="Tiến độ theo người mua">
-        <Register sticky title="Người mua phụ trách" rows={data.summary.buyers} rowKey={row => row.id}
+        <Register sortable sticky title="Người mua phụ trách" rows={data.summary.buyers} rowKey={row => row.id}
           headings={['Người mua', 'Đề xuất', 'Dòng vật tư', 'Đã đặt', 'Đã giao', 'Trễ', 'Vượt giá ĐM', 'Thiếu chứng từ']}
           render={row => [<Button data-record-detail size="small" onClick={() => { setMine(false); setBuyer(row.id); setOffset(0); }}>{row.name}</Button>,
             row.proposals, row.lines, row.ordered,
