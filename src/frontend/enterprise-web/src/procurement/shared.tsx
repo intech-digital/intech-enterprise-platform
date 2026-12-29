@@ -192,7 +192,7 @@ export const number = (value?: number | null) => value == null ? '—' : vietnam
 export const money = (value?: number | null) => value == null ? '—' : number(value) + '\u00a0₫';
 export const date = (value?: string | null) => !value ? '—' : value.slice(0, 10).split('-').reverse().join('/');
 export const procLink = (to: string, text: ReactNode, rowAction = false) =>
-  <Link data-record-detail={rowAction || undefined} component={RouterLink} to={to} underline="hover">{text}</Link>;
+  <Link data-record-detail={rowAction || undefined} component={RouterLink} to={to} underline="hover" sx={{ '@media(max-width:700px)': { display: 'inline-block', py: 1 } }}>{text}</Link>;
 export const choice = (id: string, name: string): Choice => ({ id, name });
 
 export function readDecimalInput(text: string): string | undefined {

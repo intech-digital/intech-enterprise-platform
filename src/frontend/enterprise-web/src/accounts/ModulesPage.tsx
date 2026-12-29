@@ -1,8 +1,9 @@
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Button, Link, Stack, Typography } from '@mui/material';
+import { Box, Button, Stack, Typography } from '@mui/material';
 import LoadingState from '../LoadingState';
 import { useSession } from '../session';
-import { Card, ErrorState, PageHeader, StatusIndicator } from '../ui';
+import { Card, ErrorState, LinkRow, PageHeader, StatusIndicator } from '../ui';
+import { WorkspaceIcon } from '../WorkspaceIcon';
 import { errorText, matchesModule } from './model';
 import { useAccountDirectory, useAdminCatalog } from './queries';
 
@@ -47,4 +48,6 @@ export default function ModulesPage() {
     </Box>
   </Stack>;
 }
-const Entry = ({ to, label, text }: Item) => <Box><Link component={RouterLink} to={to} fontWeight={600}>{label}</Link><Typography variant="body2" color="text.secondary">{text}</Typography></Box>;
+const Entry = ({ to, label, text }: Item) => <Box sx={{ mx: -2, my: -.75 }}><LinkRow to={to}>
+  <Box component="span" sx={{ flex: 1, minWidth: 0 }}><Typography component="span" display="block" fontWeight={600} color="primary">{label}</Typography><Typography component="span" display="block" variant="body2" color="text.secondary">{text}</Typography></Box>
+  <WorkspaceIcon name="chevron" size={16}/></LinkRow></Box>;

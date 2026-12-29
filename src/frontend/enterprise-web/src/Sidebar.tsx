@@ -65,7 +65,7 @@ function SidebarEntry({ item, compact, nested = false, onNavigate }: {
 }) {
   const button = <ListItemButton component={Link} to={item.to} onClick={onNavigate}
     selected={item.active} aria-current={item.active ? 'page' : undefined} aria-label={compact ? item.label : undefined}
-    sx={{ borderRadius: 1, px: compact ? .5 : 1.25, py: .4, gap: 1.1, mb: .25, minHeight: compact ? 40 : 36,
+    sx={{ borderRadius: 1, px: compact ? .5 : 1.25, py: .4, gap: 1.1, mb: .25, minHeight: compact ? 40 : { xs: 44, lg: 38 },
       justifyContent: compact ? 'center' : undefined, ml: nested ? 1 : 0,
       '&:hover': { bgcolor: color.navHover, color: 'white' }, '&.Mui-selected, &.Mui-selected:hover': selectedStyle, '&.Mui-focusVisible': { outline: '2px solid ' + color.navAccent, outlineOffset: -2 } }}>
     <Box component="span" sx={{ position: 'relative', display: 'flex' }}>
@@ -87,7 +87,7 @@ function SidebarBranch({ item, compact, onNavigate }: { item: SidebarGroup; comp
   if (compact) return <SidebarMenu item={item} id={id} onNavigate={onNavigate}/>;
   return <Box>
     <ListItemButton component="button" type="button" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-      sx={{ width: '100%', px: 1.25, py: .4, gap: 1.1, mb: .25, minHeight: 36, '&:hover': { bgcolor: color.navHover }, '&.Mui-focusVisible': { outline: '2px solid ' + color.navAccent, outlineOffset: -2 }, color: 'inherit', borderRadius: 1 }}>
+      sx={{ width: '100%', px: 1.25, py: .4, gap: 1.1, mb: .25, minHeight: { xs: 44, lg: 38 }, '&:hover': { bgcolor: color.navHover }, '&.Mui-focusVisible': { outline: '2px solid ' + color.navAccent, outlineOffset: -2 }, color: 'inherit', borderRadius: 1 }}>
       {item.icon}<ListItemText primary={item.label} slotProps={{ primary: { fontSize: 13.5, fontWeight: 500 } }}/>
       <Box sx={{ display: 'flex', transform: expanded ? 'rotate(-90deg)' : 'rotate(90deg)' }}><WorkspaceIcon name="chevron"/></Box>
     </ListItemButton>
@@ -114,7 +114,7 @@ function SidebarMenu({ item, id, onNavigate }: { item: SidebarGroup; id: string;
       transformOrigin={{ vertical: 'top', horizontal: 'left' }} slotProps={{ list: { id, 'aria-labelledby': id + '-button' } }}>
       {item.children.map(child => <MenuItem key={child.id} component={Link} to={child.to} selected={child.active}
         aria-current={child.active ? 'page' : undefined} onClick={() => { setAnchor(null); onNavigate(); }}
-        sx={{ gap: 1, minHeight: 36, fontSize: 13 }}>{child.icon}{child.label}</MenuItem>)}
+        sx={{ gap: 1, minHeight: 38, fontSize: 13 }}>{child.icon}{child.label}</MenuItem>)}
     </Menu>
   </>;
 }

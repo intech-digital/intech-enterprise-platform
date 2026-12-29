@@ -56,7 +56,7 @@ function RoleTable({ roles }: { roles: Role[] }) {
   return <DataTable label="Vai trò" rows={roles} rowKey={row => row.code} columns={[
     { id: 'name', label: 'Vai trò', required: true, sort: row => row.name, render: row => <Typography fontWeight={600}>{row.name}</Typography> },
     ...(roles.some(row => row.description) ? [{ id: 'description', label: 'Mô tả', render: (row: Role) => row.description ?? '—' }] : []),
-    { id: 'accounts', label: 'Tài khoản', align: 'right', width: 130, sort: row => row.accounts, render: row => row.accounts ? <Link component={RouterLink} to={row.link} aria-label={'Xem ' + row.accounts + ' tài khoản ' + row.name}>{row.accounts}</Link> : 0 },
+    { id: 'accounts', label: 'Tài khoản', align: 'right', width: 130, sort: row => row.accounts, render: row => row.accounts ? <Link data-record-detail component={RouterLink} to={row.link} aria-label={'Xem ' + row.accounts + ' tài khoản ' + row.name}>{row.accounts}</Link> : 0 },
   ]} empty={<EmptyState title="Chưa có vai trò"/>}/>;
 }
 

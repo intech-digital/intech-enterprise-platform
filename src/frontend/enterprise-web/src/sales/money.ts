@@ -31,12 +31,13 @@ export function fromMoneyCents(cents: bigint): string {
 export function compactMoney(value: string): string {
   if (!/^\d{1,29}(?:\.\d{1,2})?$/.test(value)) return '—';
   const cents = moneyCents(value);
+  const million = cents >= 100_000_000_000_000_000n; // one million tỷ
   const billion = cents >= 100_000_000_000n;
   if (!billion && cents < 100_000_000n) return money(value);
-  const denomination = billion ? 1_000_000_000n : 1_000_000n;
+  const denomination = million ? 1_000_000_000_000_000n : billion ? 1_000_000_000n : 1_000_000n;
   const hundredths = (cents + denomination / 2n) / denomination;
   const remainder = (hundredths % 100n).toString().padStart(2, '0').replace(/0+$/, '');
-  return new Intl.NumberFormat('vi-VN').format(hundredths / 100n) + (remainder ? ',' + remainder : '') + (billion ? '\u00a0tỷ' : '\u00a0tr');
+  return new Intl.NumberFormat('vi-VN').format(hundredths / 100n) + (remainder ? ',' + remainder : '') + (million ? '\u00a0triệu\u00a0tỷ' : billion ? '\u00a0tỷ' : '\u00a0tr');
 }
 export function businessDate(value?: string | null): string {
   if (!value) return '—';

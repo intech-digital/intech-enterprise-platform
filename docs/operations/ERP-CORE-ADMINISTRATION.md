@@ -150,3 +150,32 @@ Cách 2 cần người vận hành duyệt câu lệnh trên bản sao trước.
 | Quay lui | Bản cũ chạy được trên schema mới khi chưa có quyền trực tiếp `HandoverWrite` hoặc `ContractValueRead`. Lệnh quay lui **NOT RUN**. |
 
 **Chưa thực hiện.** So sánh dữ liệu Legacy trực tiếp và quyền hiệu lực trên Staging: **NOT RUN**. Công cụ và quy trình đã sẵn sàng tại [Đối soát quyền Legacy](LEGACY-ACCESS-RECONCILIATION.md).
+
+## Trang chủ, vùng bấm và quay lui (29/12/2026)
+
+Trạng thái: hoàn tất trên Local. **Staging chưa được cập nhật**: máy chủ mất kết nối mạng trong lúc làm việc (SSH hết giờ chờ, địa chỉ công khai trả 502).
+
+- Trang chủ là lưới biểu tượng: mỗi phân hệ một ô bấm được toàn bộ, lấy từ danh sách API trả về. Phân hệ mới tự có ô với biểu tượng mặc định. "Việc cần xử lý" và "Thông báo chưa đọc" nằm cạnh nhau bên dưới.
+- Vùng bấm dùng chung: `recordDetails.ts` quyết định cú bấm nào mở hồ sơ. `DataTable` và `Register` áp dụng cho cả hàng; `LinkRow` cho dòng danh sách. Bấm ô chọn, nút, menu, giữ Ctrl hoặc bôi đen chữ không mở hồ sơ. Hàng không có đích đến không đổi con trỏ.
+- Muốn cả hàng của một bảng mở hồ sơ: truyền `onOpen`, hoặc gắn `data-record-detail` cho liên kết chính trong hàng.
+- Số tiền từ 1.000 tỷ trong danh sách và báo cáo hiện dạng rút gọn (`27,22 triệu tỷ`), giá trị đầy đủ nằm trong chú thích. Dữ liệu không đổi.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Typecheck, lint, Vitest 53/53 | **PASS** |
+| Trình duyệt: smoke 2/2, lõi 2/2, Kinh doanh 32/32, Mua hàng desktop và mobile | **PASS** |
+| Tràn ngang với số tiền rất lớn, 53 trang ở 390 px và 1366 px | **PASS** |
+| Khả năng tiếp cận (axe), 57 trang ở 390 px và 1366 px | **PASS** |
+| Diễn tập quay lui trên cơ sở dữ liệu tạm (dữ liệu giả lập) | **PASS**, xem bên dưới |
+| Triển khai, sao lưu và kiểm thử vai trò trên Staging | **BLOCKED**, máy chủ mất kết nối |
+
+### Quay lui về bản trước `8413696`
+
+Bản cũ hơn `8413696` không đọc được hai quyền trực tiếp `HandoverWrite` và `ContractValueRead`. Diễn tập cho thấy người giữ một trong hai quyền này sẽ gặp lỗi 500 khi mở Mua hàng. Quay lui về `8413696` không cần bước này.
+
+1. Sao lưu. Dừng API và Worker.
+2. Chạy [rollback-hold.sql](../../infrastructure/staging/rollback-hold.sql): chuyển các quyền đó sang `rollback_hold`, trong một giao dịch.
+3. Khởi động bản cũ. Không chạy down migration.
+4. Khi quay lại bản mới: dừng dịch vụ, chạy [rollback-release.sql](../../infrastructure/staging/rollback-release.sql), rồi khởi động. Quyền bàn giao của người đã bị thu `TrackingWrite` trong thời gian quay lui được giữ lại để người quản trị quyết định, không tự cấp lại.
+
+Diễn tập với 48 quyền: bản cũ lỗi khi chưa giữ quyền, chạy bình thường sau khi giữ. Khi quay lại bản mới, quyền cấp thêm và quyền thu hồi trong thời gian quay lui đều còn nguyên, chỉ một quyền được giữ lại đúng quy tắc trên.

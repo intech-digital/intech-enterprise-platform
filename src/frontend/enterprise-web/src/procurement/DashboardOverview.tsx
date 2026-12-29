@@ -21,7 +21,7 @@ const vn = new Intl.NumberFormat('vi-VN');
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
 const compactVn = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
 const money = (value: Money) => value == null ? '—' : currency.format(value);
-export const compactMoney = (value: Money) => value == null ? '—' : value >= 1_000_000_000 ? compactVn.format(value / 1_000_000_000) + '\u00a0tỷ'
+export const compactMoney = (value: Money) => value == null ? '—' : value >= 1e15 ? compactVn.format(value / 1e15) + '\u00a0triệu\u00a0tỷ' : value >= 1_000_000_000 ? compactVn.format(value / 1_000_000_000) + '\u00a0tỷ'
   : value >= 1_000_000 ? compactVn.format(value / 1_000_000) + '\u00a0tr' : money(value);
 const count = (value: number | null) => value == null ? '—' : vn.format(value);
 const warnings: Record<string, string> = { late: 'Trễ giao', risk: 'Nguy cơ trễ', commitment: 'Chậm cam kết với giám sát', price: 'Vượt giá định mức',

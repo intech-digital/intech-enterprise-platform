@@ -394,7 +394,7 @@ function CodeWorkspace() {
           headings={['Ngày', 'Mã đề nghị', 'Nội dung', 'ĐVT', 'Người lập', 'Người ký', 'Tình trạng']}
           render={row => [date(row.recordedAt), row.proposedCode, row.description, row.unit, row.requester,
             row.signers.map(step => step.name + (step.outcome === 'approved' ? ' ✓' : '')).join(' · '),
-            row.roundId ? procLink('/procurement/approvals' + query({ round: row.roundId }), statusLabel(row.state)) : <Status value={row.state}/>]}/>
+            row.roundId ? procLink('/procurement/approvals' + query({ round: row.roundId }), statusLabel(row.state), true) : <Status value={row.state}/>]}/>
         <Pagination offset={offset} count={requests.data.count} change={page}/>
       </>}
     </Section>}

@@ -72,7 +72,7 @@ export default function OrganizationPage() {
       {all.map(company => { const own = allUnits.filter(unit => unit.companyId === company.id); const rooms = (departments.data ?? []).filter(row => row.companyId === company.id && row.active);
         return <Card key={company.id} title={company.name} description={company.code + (users.data ? ' · ' + members(company).length + ' nhân viên' : '')} action={<Button size="small" aria-label={'Chi tiết ' + company.name} onClick={() => view(company)}>Chi tiết</Button>}><Stack gap={1.5}>
           {!company.active && <State active={false}/>}
-          <Branch title="Đơn vị" empty="Chưa có đơn vị" rows={own.map(unit => <Link key={unit.id} component="button" type="button" textAlign="left" onClick={() => view(unit)}>{unit.name}{!unit.active && ' (ngừng hoạt động)'}</Link>)}/>
+          <Branch title="Đơn vị" empty="Chưa có đơn vị" rows={own.map(unit => <Button key={unit.id} fullWidth onClick={() => view(unit)} sx={{ justifyContent: 'flex-start', textAlign: 'left' }}>{unit.name}{!unit.active && ' (ngừng hoạt động)'}</Button>)}/>
           <Branch title="Phòng ban" empty="Chưa có phòng ban" rows={rooms.map(row => <Typography key={row.id}>{row.name}</Typography>)}/>
         </Stack></Card>; })}
     </Box> : <Card><EmptyState title="Chưa có công ty trong phạm vi quản lý"/></Card> : <Paper variant="outlined" sx={{ borderRadius: 2 }}>
@@ -107,7 +107,7 @@ export default function OrganizationPage() {
     </DetailDrawer>
   </Stack>;
 }
-const personColumns: Column<DirectoryUser>[] = [{ id: 'name', label: 'Nhân viên', render: row => <Link component={RouterLink} to={accountUrl(row.id, 'profile')}>{row.displayName}</Link> },
+const personColumns: Column<DirectoryUser>[] = [{ id: 'name', label: 'Nhân viên', render: row => <Link data-record-detail component={RouterLink} to={accountUrl(row.id, 'profile')}>{row.displayName}</Link> },
   { id: 'position', label: 'Chức vụ', render: row => row.position || row.affiliations?.find(item => item.position)?.position || '—' }, { id: 'role', label: 'Vai trò ERP', render: row => roleLabel(row.role) }];
 const Branch = ({ title, rows, empty }: { title: string; rows: React.ReactNode[]; empty: string }) => <Box><Typography variant="body2" color="text.secondary" mb={.5}>{title}</Typography>
   {rows.length ? <Stack component="ul" gap={.5} sx={{ m: 0, pl: 1.5, borderLeft: 2, borderColor: 'divider', listStyle: 'none' }}>{rows.map((row, index) => <li key={index}>{row}</li>)}</Stack> : <Typography variant="body2" color="text.secondary">{empty}</Typography>}</Box>;

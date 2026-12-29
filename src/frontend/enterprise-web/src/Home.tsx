@@ -1,20 +1,20 @@
-import { Alert, Box, Button, Link, Paper, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { CoreError, type ErpApplication } from './core-api';
-import { visibleAdminPages } from './accounts/admin-navigation';
 import { codeLabels, useNotificationQuery, type InboxRow, type Page } from './notifications/api';
 import { useProcurement, useWorkspace } from './procurement/api';
-import { procurementMenu, procurementTarget } from './procurement/navigation';
+import { procurementMenu } from './procurement/navigation';
 import { useSalesQuery } from './sales/api';
 import { businessDate } from './sales/money';
 import { useSession } from './session';
-import { Card, EmptyState, ErrorState, tones, type Tone } from './ui';
+import { Card, color, EmptyState, ErrorState, LinkRow, srOnly, tones, type Tone } from './ui';
 import { WorkspaceIcon, type WorkspaceIconName } from './WorkspaceIcon';
 import LoadingState from './LoadingState';
 
-const moduleIcons: Record<string, WorkspaceIconName> = { sales: 'sales', data: 'data', settings: 'organization' };
-const purchaseShortcuts = ['ky-duyet', 'lap-de-xuat', 'de-xuat', 'timeline', 'cong-trinh', 'thanh-toan'];
-type Shortcut = { label: string; to: string | { pathname: string; search: string } };
+// Keyed by the icon name the API sends. A module added later gets the default tile without a change here.
+const moduleLooks: Record<string, { icon: WorkspaceIconName; tile: string }> = {
+  sales: { icon: 'sales', tile: color.brand }, data: { icon: 'cart', tile: color.info }, settings: { icon: 'settings', tile: color.nav } };
+const defaultLook = { icon: 'data' as const, tile: color.brand };
 type Work = { key: string; count: number; label: string; hint: string; to: string; tone: Tone };
 
 export function Home() {
@@ -23,7 +23,7 @@ export function Home() {
   const unavailable = session.isError && !(session.error instanceof CoreError && session.error.status === 401);
   const ready = Boolean(user && !user.mustChangePassword);
 
-  return <Stack gap={2.5} sx={{ width: '100%' }}>
+  return <Stack gap={2.5} sx={{ width: '100%', maxWidth: 1180, mx: 'auto' }}>
     <Stack component="section" aria-labelledby="workspace-title" direction={{ sm: 'row' }} gap={2} justifyContent="space-between" alignItems={{ sm: 'center' }}
       sx={ready ? undefined : { bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 2, p: { xs: 2.5, sm: 4 } }}>
       <Box>
@@ -62,55 +62,54 @@ function Workspace() {
   const sources = [approvals, overdue, due];
   const loading = purchase && workspace.isPending || sources.some(source => source.isLoading);
   const failed = [workspace, ...sources].filter(source => source.isError);
-  const shortcuts = (module: ErpApplication): Shortcut[] => module.code === 'sales' ? [
-    { label: 'Cơ hội & chăm sóc', to: '/sales/opportunities' }, { label: 'Khách hàng', to: '/sales/customers' }, { label: 'Chỉ tiêu doanh số', to: '/sales/targets' }]
-    : module.code === 'procurement' ? purchaseShortcuts.flatMap(id => screens.filter(item => item.id === id)).slice(0, 3).map(item => ({ label: item.label, to: procurementTarget(item, new URLSearchParams()) }))
-      : module.code === 'administration' ? visibleAdminPages(session?.administration).filter(page => ['users', 'procurementProjects', 'backups', 'audit'].includes(page.capability) && !/legacy|file/.test(page.path)).slice(0, 3).map(page => ({ label: page.label, to: page.path })) : [];
+  const panels = Number(sales || purchase) + Number(notified);
 
-  return <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0,1.7fr) minmax(320px,1fr)' } }}>
-    <Stack gap={2} sx={{ minWidth: 0 }}>
-      <Box component="section" aria-labelledby="modules-title">
-        <Typography id="modules-title" component="h2" variant="h6" mb={1}>Phân hệ của bạn</Typography>
-        {modules.length === 0 && <Alert severity="info">Tài khoản chưa được cấp quyền vào phân hệ nghiệp vụ.</Alert>}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(auto-fit,minmax(250px,1fr))' }, gap: 1.5 }}>
-          {modules.map(module => { const links = shortcuts(module); return <Paper key={module.code} variant="outlined" sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1.25, borderRadius: 2,
-            transition: 'border-color 140ms ease', '&:hover': { borderColor: 'primary.main' }, '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>
-            <Stack direction="row" gap={1.25} alignItems="center">
-              <Box sx={{ p: 1, display: 'flex', borderRadius: 1.5, bgcolor: 'primary.light', color: 'primary.main' }}><WorkspaceIcon name={moduleIcons[module.icon] ?? 'data'}/></Box>
-              <Typography component="h3" variant="h6"><Link component={RouterLink} to={module.path} color="inherit" underline="hover">{module.name}</Link></Typography>
-            </Stack>
-            <Typography color="text.secondary" variant="body2" sx={{ flex: 1 }}>{module.description}</Typography>
-            {links.length > 0 && <Stack component="ul" sx={{ listStyle: 'none', m: 0, p: 0, pt: 1, borderTop: 1, borderColor: 'divider' }}>
-              {links.map(link => <li key={link.label}><Link component={RouterLink} to={link.to} underline="hover" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 32, fontSize: 13.5, fontWeight: 500 }}>
-                {link.label}<WorkspaceIcon name="chevron" size={14}/></Link></li>)}
-            </Stack>}
-          </Paper>; })}
-        </Box>
-      </Box>
-    </Stack>
-    <Stack gap={2} sx={{ minWidth: 0 }}>
+  return <Stack gap={{ xs: 3, md: 4 }}>
+    <Box component="section" aria-labelledby="modules-title">
+      <Typography id="modules-title" component="h2" sx={srOnly}>Phân hệ của bạn</Typography>
+      {modules.length === 0 && <Alert severity="info">Tài khoản chưa được cấp quyền vào phân hệ nghiệp vụ.</Alert>}
+      {modules.length > 0 && <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, py: { md: 2 }, display: 'grid', justifyContent: 'center', gap: { xs: 1, sm: 2 },
+        gridTemplateColumns: { xs: 'repeat(auto-fit,minmax(104px,1fr))', sm: 'repeat(auto-fit,172px)' } }}>
+        {modules.map(module => <Box component="li" key={module.code} sx={{ display: 'flex' }}><ModuleTile module={module}/></Box>)}
+      </Box>}
+    </Box>
+    {panels > 0 && <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', width: '100%', maxWidth: panels > 1 ? undefined : 720, mx: 'auto',
+      gridTemplateColumns: { xs: 'minmax(0,1fr)', md: panels > 1 ? 'repeat(2,minmax(0,1fr))' : 'minmax(0,1fr)' } }}>
       {(sales || purchase) && <Card title="Việc cần xử lý" flush>
         {failed.length > 0 && <Box p={2}><ErrorState message="Chưa tải được một phần công việc." retry={() => Promise.all(failed.map(source => source.refetch()))}/></Box>}
         {loading ? <LoadingState compact/> : !work.length && !failed.length ? <EmptyState title="Không có việc nào đang chờ bạn"/> : <Stack component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
           {work.map((row, index) => <Box component="li" key={row.key} sx={{ borderTop: index ? 1 : 0, borderColor: 'divider' }}>
-            <Link component={RouterLink} to={row.to} color="inherit" underline="none" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.25, '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outlineOffset: -2 } }}>
+            <LinkRow to={row.to}>
               <Box component="span" sx={{ minWidth: 44, px: .75, py: .5, borderRadius: 1.5, textAlign: 'center', fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: tones[row.tone].text, bgcolor: tones[row.tone].soft }}>{row.count}</Box>
               <Box component="span" sx={{ flex: 1, minWidth: 0 }}><Typography component="span" display="block" fontWeight={600}>{row.label}</Typography>
                 <Typography component="span" display="block" variant="caption" color="text.secondary">{row.hint}</Typography></Box>
               <WorkspaceIcon name="chevron" size={16}/>
-            </Link></Box>)}
+            </LinkRow></Box>)}
         </Stack>}
       </Card>}
       {notified && <Card title="Thông báo chưa đọc" flush action={<Button size="small" component={RouterLink} to="/notifications">Xem tất cả</Button>}>
         {inbox.isError ? <Box p={2}><ErrorState message="Chưa tải được thông báo." retry={inbox.refetch}/></Box> : inbox.isPending ? <LoadingState compact/>
           : !inbox.data.items?.length ? <EmptyState title="Bạn đã đọc hết thông báo"/> : <Stack component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
             {inbox.data.items.map((row, index) => <Box component="li" key={row.id} sx={{ borderTop: index ? 1 : 0, borderColor: 'divider' }}>
-              <Link component={RouterLink} to={'/notifications/' + row.id} color="inherit" underline="none" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1.5, px: 2, py: 1, '&:hover': { bgcolor: 'action.hover' }, '&:focus-visible': { outlineOffset: -2 } }}>
-                <Typography component="span" variant="body2" fontWeight={500}>{codeLabels[row.code] || 'Cơ hội cần xử lý'}</Typography>
+              <LinkRow to={'/notifications/' + row.id}>
+                <Typography component="span" variant="body2" fontWeight={500} sx={{ flex: 1, minWidth: 0 }}>{codeLabels[row.code] || 'Cơ hội cần xử lý'}</Typography>
                 <Typography component="span" variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap', lineHeight: 1.65 }}>{businessDate(row.createdAt)}</Typography>
-              </Link></Box>)}
+              </LinkRow></Box>)}
           </Stack>}
       </Card>}
-    </Stack>
-  </Box>;
+    </Box>}
+  </Stack>;
+}
+
+function ModuleTile({ module }: { module: ErpApplication }) {
+  const look = moduleLooks[module.icon] ?? defaultLook;
+  return <ButtonBase component={RouterLink} to={module.path} sx={{ width: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', gap: 1.5, px: 1, py: 2, borderRadius: 3, color: 'text.primary',
+    transition: 'background-color 140ms ease, box-shadow 140ms ease', '& .module-icon': { transition: 'transform 140ms ease' },
+    '&:hover': { bgcolor: 'background.paper', boxShadow: '0 6px 20px rgb(20 38 43 / .10)', '& .module-icon': { transform: 'translateY(-2px)' } },
+    '&:active': { bgcolor: 'action.selected', '& .module-icon': { transform: 'scale(.96)' } }, '&.Mui-focusVisible': { outline: 2, outlineColor: 'primary.main', outlineOffset: 2 },
+    '@media (prefers-reduced-motion: reduce)': { '&, & .module-icon': { transition: 'none', transform: 'none !important' } } }}>
+    <Box className="module-icon" component="span" sx={{ display: 'grid', placeItems: 'center', width: { xs: 72, sm: 88 }, height: { xs: 72, sm: 88 }, borderRadius: { xs: '18px', sm: '22px' }, bgcolor: look.tile, color: 'white' }}>
+      <WorkspaceIcon name={look.icon} size={44}/></Box>
+    <Typography component="span" sx={{ fontSize: { xs: 14, sm: 15 }, fontWeight: 600, lineHeight: 1.35, textAlign: 'center', textWrap: 'balance' }}>{module.name}</Typography>
+  </ButtonBase>;
 }

@@ -7,7 +7,7 @@ import { Alert, Box, Button, Collapse, Divider, Drawer, MenuItem, Stack, Tab, Ta
 import { useCapabilities, useCatalogs, useSalesQuery, queryString } from '../api';
 import { openRecordDetails, recordDetailsStyle } from '../../recordDetails';
 import type { Opportunity, OpportunityDetail, Page } from '../contracts';
-import { DetailLink, Heading, HistoryPanel, Pager, Panel, QueryState, RecordActions, sourceLabels, Stage, stageLabels, useNames } from '../shared';
+import { DetailLink, Heading, HistoryPanel, Money, Pager, Panel, QueryState, RecordActions, sourceLabels, Stage, stageLabels, useNames } from '../shared';
 import LoadingState from '../../LoadingState';
 import { money, businessDate } from '../money';
 import { useUrlFilter } from '../liveFilters';
@@ -115,7 +115,7 @@ function PipelineColumn({ stage, filters, search }: { stage: string; filters: Re
     {query.data?.items.map(d => <Box key={d.id} onClick={openRecordDetails} sx={{ ...recordDetailsStyle, py: 1, px: .75, borderBottom: '1px solid', borderColor: 'divider' }}>
       <DetailLink to={d.id + search}>{d.name}</DetailLink>
       <Typography variant="caption" display="block">{classificationLabel(d.classification)}</Typography>
-      <Stack direction="row" justifyContent="space-between" gap={1}><Typography variant="caption">{money(d.value)}</Typography><Typography variant="caption" color="text.secondary">{businessDate(d.closeDate)}</Typography></Stack>
+      <Stack direction="row" justifyContent="space-between" gap={1}><Typography variant="caption"><Money value={d.value}/></Typography><Typography variant="caption" color="text.secondary">{businessDate(d.closeDate)}</Typography></Stack>
     </Box>)}
     {query.data?.total === 0 && <Typography color="text.secondary" variant="body2">Chưa có cơ hội ở giai đoạn này.</Typography>}
     <Button component={RouterLink} to={queryString({ ...filters, view: 'list', stage, page: 1 })}>Xem danh sách</Button>

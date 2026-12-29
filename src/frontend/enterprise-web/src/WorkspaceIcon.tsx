@@ -6,6 +6,7 @@ const paths = {
   account: 'M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21v-2c0-6 16-6 16 0v2',
   organization: 'M3 21h18M6 21V5l12-2v18M10 8h1m2 0h1m-4 4h1m2 0h1m-4 4h1m2 0h1',
   data: 'M3 7h18v13H3zM5 3h14l2 4M9 11h6',
+  cart: 'M3 4h2.5l2.4 11h9.8L20 7.5H6.3M8.5 19.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M15.5 19.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
   arrow: 'M4 12h15m-5-5 5 5-5 5',
   chevron: 'M9 5l7 7-7 7',
   chat: 'M4 4h16v12H9l-5 4zM8 8h8m-8 4h5',

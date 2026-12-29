@@ -1,5 +1,6 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Box, Button, Checkbox, FormControlLabel, Menu, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from '@mui/material';
+import { isRecordClick, openRecordDetails, recordDetailsStyle } from '../recordDetails';
 import { EmptyState, TableSkeleton } from './feedback';
 import { color } from './tokens';
 
@@ -15,7 +16,6 @@ type Preference = { dense?: boolean; hidden?: string[] };
 const readPreference = (key?: string): Preference => {
   try { return key ? JSON.parse(window.localStorage.getItem('intech.erp.table.' + key) ?? '{}') as Preference : {}; } catch { return {}; }
 };
-const interactive = 'a,button,input,label,select,textarea,summary,[role="button"],[role="checkbox"]';
 
 /** True while the table is wider than its container. A page-level sticky header is only possible when it is not. */
 export function useOverflow() {
@@ -33,7 +33,8 @@ export function useOverflow() {
   return { ref, overflow };
 }
 
-/** Client-side when `paging.total` is absent; otherwise `rows` is already the requested page. */
+/** Client-side when `paging.total` is absent; otherwise `rows` is already the requested page.
+ *  A row opens with `onOpen`, or with the control in it marked `data-record-detail`. */
 export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sort, onSort, selection, loading, empty, storageKey, toolbar, summary }: {
   label: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; onOpen?: (row: T) => void; paging?: Paging;
   sort?: Sort; onSort?: (sort: Sort) => void; loading?: boolean; empty?: ReactNode; storageKey?: string; toolbar?: ReactNode; summary?: ReactNode;
@@ -64,10 +65,6 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sor
   const selectable = selection ? visible.filter(row => selection.can?.(row) ?? true).map(rowKey) : [];
   const chosen = selectable.filter(id => selection?.selected.has(id)).length;
   const pad = preference.dense ? '4px 12px' : undefined;
-  const open = (event: MouseEvent, row: T) => {
-    if (!onOpen || (event.target as HTMLElement).closest(interactive) || window.getSelection()?.toString()) return;
-    onOpen(row);
-  };
   const toggle = (id: string, checked: boolean) => {
     const next = new Set(selection?.selected);
     if (checked) next.add(id); else next.delete(id);
@@ -110,9 +107,9 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sor
               : column.label}
           </TableCell>)}
         </TableRow></TableHead>
-        <TableBody>{visible.map(row => { const id = rowKey(row); return <TableRow key={id} hover={Boolean(onOpen)} selected={selection?.selected.has(id)} onClick={event => open(event, row)}
-          sx={{ cursor: onOpen ? 'pointer' : undefined }}>
-          {selection && <TableCell className="erp-select" padding="checkbox"><Checkbox size="small" checked={selection.selected.has(id)} disabled={!(selection.can?.(row) ?? true)}
+        <TableBody>{visible.map(row => { const id = rowKey(row); return <TableRow key={id} hover={Boolean(onOpen)} selected={selection?.selected.has(id)} onClick={event => { if (!onOpen) openRecordDetails(event); else if (isRecordClick(event)) onOpen(row); }}
+          sx={onOpen ? { cursor: 'pointer' } : recordDetailsStyle}>
+          {selection && <TableCell className="erp-select" padding="checkbox" data-row-ignore><Checkbox size="small" checked={selection.selected.has(id)} disabled={!(selection.can?.(row) ?? true)}
             slotProps={{ input: { 'aria-label': 'Chọn ' + selection.label(row) } }} onChange={event => toggle(id, event.target.checked)}/></TableCell>}
           {shown.map(column => <TableCell key={column.id} data-label={column.label} align={column.align} sx={column.align === 'right' ? { fontVariantNumeric: 'tabular-nums' } : undefined}>
             <Box sx={{ minWidth: 0 }}>{column.render(row) ?? '—'}</Box></TableCell>)}

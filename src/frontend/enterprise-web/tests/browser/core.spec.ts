@@ -26,7 +26,7 @@ test('Core login, forced password, user/org administration, denied route and log
   await expect(page.getByRole('link', { name: 'Cơ hội & chăm sóc', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Trang chủ ERP', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Không gian làm việc INTECH' })).toBeVisible();
-  // The home page may link to common screens; the module sidebar must be gone.
+  // The launcher only lists modules; the module sidebar must be gone.
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toHaveCount(0);
   await page.getByRole('link', { name: /^Quản trị ERP/ }).click();
   await expect(page.getByRole('heading', { name: 'Quản trị ERP' })).toBeVisible();

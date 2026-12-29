@@ -4,7 +4,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import { coreApi } from '../core-api';
 import { useSession } from '../session';
 import LoadingState from '../LoadingState';
-import { Card, EmptyState, ErrorState, PageHeader, StatTile, StatusIndicator, TileGrid, type Tone } from '../ui';
+import { Card, EmptyState, ErrorState, LinkRow, PageHeader, StatTile, StatusIndicator, TileGrid, type Tone } from '../ui';
+import { WorkspaceIcon } from '../WorkspaceIcon';
 import { actionLabel, auditModules, outcomes, when } from './audit-labels';
 import { bytes, backupProblem, type BackupOverview } from './backup-model';
 import { errorText, loginState, matchesModule, userModules } from './model';
@@ -56,11 +57,11 @@ export function AdminHome() {
     <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0,1.25fr) minmax(0,1fr)' } }}>
       <Card title="Việc cần xử lý" flush>
         {ready && !issues.length ? <EmptyState title="Không có việc tồn đọng">Tài khoản và sao lưu trong phạm vi của bạn đang bình thường.</EmptyState>
-          : <Stack divider={<Divider/>}>{issues.map(issue => <Stack key={issue.text} direction="row" gap={1.5} alignItems="center" sx={{ px: 2, py: 1.25 }}>
-            <Box sx={{ flex: 1, minWidth: 0 }}><Typography fontWeight={600}>{issue.text}</Typography><Typography variant="body2" color="text.secondary">{issue.detail}</Typography></Box>
+          : <Stack divider={<Divider/>}>{issues.map(issue => <LinkRow key={issue.text} to={issue.to}>
+            <Box component="span" sx={{ flex: 1, minWidth: 0 }}><Typography component="span" display="block" fontWeight={600}>{issue.text}</Typography><Typography component="span" display="block" variant="body2" color="text.secondary">{issue.detail}</Typography></Box>
             <StatusIndicator tone={issue.tone}>{issue.tone === 'danger' ? 'Khẩn' : issue.tone === 'warning' ? 'Cần xem' : 'Theo dõi'}</StatusIndicator>
-            <Button size="small" component={RouterLink} to={issue.to} aria-label={'Mở: ' + issue.text}>Mở</Button>
-          </Stack>)}</Stack>}
+            <WorkspaceIcon name="chevron" size={16}/>
+          </LinkRow>)}</Stack>}
       </Card>
       <Stack gap={2}>
         {access?.backups && <Card title="Sao lưu" action={<Button size="small" component={RouterLink} to="/admin/backups">Quản lý sao lưu</Button>}>

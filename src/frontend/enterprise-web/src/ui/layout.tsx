@@ -34,13 +34,20 @@ export function StatTile({ label, value, hint, tone, to, onClick, selected, mino
   const Tile = (to || onClick ? ButtonBase : Box) as typeof ButtonBase;
   return <Tile {...interactive} aria-label={to || onClick ? undefined : label}
     sx={{ minWidth: 0, textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start', px: 1.75, py: minor ? 1.1 : 1.5, border: 1, borderColor: selected ? 'primary.main' : 'divider', borderRadius: 2,
-      bgcolor: selected ? 'primary.light' : 'background.paper', ...((to || onClick) && { '&:hover': { borderColor: 'primary.main' } }) }}>
+      bgcolor: selected ? 'primary.light' : 'background.paper', ...((to || onClick) && { '&:hover': { borderColor: 'primary.main' }, '&:active': { bgcolor: 'action.hover' } }) }}>
     <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'flex', alignItems: 'baseline', gap: .75 }}>
       {tone && tone !== 'neutral' && <Box component="span" aria-hidden sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: tones[tone].fill, flex: 'none', transform: 'translateY(-1px)' }}/>}{label}</Typography>
     <Typography component="span" display="block" title={exact} sx={{ fontSize: minor ? 18 : 24, overflowWrap: 'anywhere', fontWeight: 700, lineHeight: 1.35, fontVariantNumeric: 'tabular-nums', letterSpacing: '-.02em',
       color: tone ? tones[tone].text : 'text.primary' }}>{typeof value === 'number' ? value.toLocaleString('vi-VN') : value}</Typography>
     {hint && <Typography component="span" variant="caption" color="text.secondary" display="block">{hint}</Typography>}
   </Tile>;
+}
+
+/** A list line whose whole width opens `to`. For lines that also hold their own buttons use `recordDetails` instead. */
+export function LinkRow({ to, children, label, inset = 2 }: { to: string; children: ReactNode; label?: string; inset?: number }) {
+  return <ButtonBase component={Link} to={to} aria-label={label} sx={{ width: '100%', minHeight: 44, display: 'flex', justifyContent: 'flex-start', alignItems: 'center', gap: 1.5, px: inset, py: 1, textAlign: 'left', color: 'inherit',
+    font: 'inherit', transition: 'background-color 120ms ease', '&:hover': { bgcolor: 'action.hover' }, '&:active': { bgcolor: 'action.selected' }, '&.Mui-focusVisible': { outline: 2, outlineColor: 'primary.main', outlineOffset: -2 },
+    '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>{children}</ButtonBase>;
 }
 
 export function TileGrid({ children, label, min = 165 }: { children: ReactNode; label: string; min?: number }) {

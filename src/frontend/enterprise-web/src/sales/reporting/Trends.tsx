@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { queryString, useSalesQuery } from '../api';
-import { money, vietnamToday } from '../money';
-import { DataTable, DetailLink, Heading, Panel, QueryState, sourceLabels, useNames } from '../shared';
+import { vietnamToday } from '../money';
+import { DataTable, DetailLink, Heading, Money, Panel, QueryState, sourceLabels, useNames } from '../shared';
 import ReportFilters from './ReportFilters';
 import TrendChart, { type TrendRow } from './TrendChart';
 
@@ -49,9 +49,9 @@ export default function Trends() {
           { label: 'Tổng khách hàng', right: true, render: row => row.customers },
           { label: 'Khách mới', right: true, render: row => row.newCustomers },
           { label: 'Số cơ hội', right: true, render: row => row.opportunities },
-          { label: 'Giá trị đang theo', right: true, render: row => money(row.openValue) },
+          { label: 'Giá trị đang theo', right: true, render: row => <Money value={row.openValue}/> },
           { label: 'Trúng', right: true, render: row => row.won },
-          { label: 'Giá trị trúng', right: true, render: row => money(row.wonValue) },
+          { label: 'Giá trị trúng', right: true, render: row => <Money value={row.wonValue}/> },
         ]}/>
       </Panel>
       <Panel title={`Khách hàng có nhiều cơ hội nhất · ${months} tháng`}>
@@ -62,7 +62,7 @@ export default function Trends() {
           { label: 'Cơ hội mới', right: true, render: row => row.newOpportunities },
           { label: 'Tổng cơ hội', right: true, render: row => row.opportunities },
           { label: 'Trúng', right: true, render: row => row.won },
-          { label: 'Giá trị đang theo + trúng', right: true, render: row => money(row.value) },
+          { label: 'Giá trị đang theo + trúng', right: true, render: row => <Money value={row.value}/> },
         ]}/>
       </Panel>
     </>}

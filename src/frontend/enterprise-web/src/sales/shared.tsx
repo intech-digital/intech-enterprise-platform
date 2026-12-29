@@ -13,7 +13,7 @@ import { color } from '../ui/tokens';
 import { openRecordDetails, recordDetailsStyle } from '../recordDetails';
 import { useLookups, useSalesQuery, salesApi, salesError } from './api';
 import type { Capabilities, Care, History, Page } from './contracts';
-import { businessDate } from './money';
+import { businessDate, compactMoney, money } from './money';
 import { useFormContinuation } from './opportunities/formContinuation';
 import { ownersForScope } from './formScope';
 
@@ -155,5 +155,10 @@ export function RecordActions({ kind, id, companyId, businessUnitId, version, ca
   const options = lookup.data ? ownersForScope(lookup.data, companyId, businessUnitId).filter(person => person.value !== ownerId) : [];
   return <><Stack direction="row" gap={1} flexWrap="wrap">{take && <Button variant="contained" loading={command.isPending && !action} onClick={() => command.mutate({ path: `/${kind}/${id}/reassign`, method: 'POST', version, body: { ownerId: me.id, reason: '' } })}>Nhận xử lý</Button>}
     {caps.canReassign && !take && <Button disabled={!options.length} onClick={() => { command.reset(); setBaseVersion(version); setOwner(''); setAction('reassign'); }}>Phân công lại</Button>}{(caps.canArchive || caps.canRestore) && <Button color={caps.canRestore ? 'primary' : 'error'} onClick={() => { command.reset(); setBaseVersion(version); setAction('archive'); }}>{caps.canRestore ? 'Khôi phục hồ sơ' : 'Lưu trữ hồ sơ'}</Button>}</Stack>{!action && <QueryState error={command.error}/>}<Dialog open={!!action} onClose={() => { if (!command.isPending) setAction(null); }} fullWidth maxWidth="sm"><DialogTitle>{action === 'reassign' ? 'Phân công lại người phụ trách' : caps.canRestore ? 'Khôi phục hồ sơ' : 'Lưu trữ hồ sơ'}</DialogTitle><Box component="form" onSubmit={e => { e.preventDefault(); command.mutate({ path: `/${kind}/${id}/${action}`, method: 'POST', version:baseVersion, body: action === 'reassign' ? { ownerId: owner, reason } : { archived: !caps.canRestore, reason } }); }}><DialogContent><Stack gap={2}>{action === 'reassign' && <Fields values={{ owner }} onChange={(_, v) => setOwner(v)} specs={[{ name: 'owner', label: 'Người phụ trách mới', required: true, type: 'select', options }]}/>}<TextField label="Lý do" value={reason} required fullWidth multiline minRows={2} slotProps={{ htmlInput: { minLength: 10, maxLength: 4000 } }} helperText="Ít nhất 10 ký tự. Thao tác được ghi lịch sử." onChange={e => setReason(e.target.value)}/><QueryState error={command.error}/></Stack></DialogContent><DialogActions><Button onClick={() => setAction(null)} disabled={command.isPending}>Hủy</Button><Button type="submit" variant="contained" disabled={command.isPending}>Xác nhận</Button></DialogActions></Box></Dialog></>;
+}
+/** The exact amount, or a compact one with the exact amount on hover when it is too long for a list or tile (from 1.000 tỷ). */
+export function Money({ value }: { value?: string | null }) {
+  const exact = money(value);
+  return value && exact.length > 19 ? <span title={exact}>{compactMoney(value)}</span> : <>{exact}</>;
 }
 export function DetailLink({ to, children, onNavigate }: { to: string; children: ReactNode; onNavigate?: () => void }) { return <Button component={RouterLink} to={to} data-record-detail onClick={onNavigate} sx={{ justifyContent: 'flex-start', textAlign: 'left', p: 0, minHeight: 32, fontWeight: 600, lineHeight: 1.5 }}>{children}</Button>; }

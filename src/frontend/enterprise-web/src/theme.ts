@@ -1,6 +1,8 @@
 import { createTheme } from '@mui/material/styles';
 import { color, layout } from './ui/tokens';
 
+// Touch screens: every control keeps a comfortable target while the desktop layout stays compact.
+const touch = '@media(max-width:700px)';
 const still = { '@media (prefers-reduced-motion: reduce)': { transition: 'none' } };
 
 export const theme = createTheme({
@@ -29,8 +31,8 @@ export const theme = createTheme({
     MuiButton: { defaultProps: { disableElevation: true }, styleOverrides: { root: {
       textTransform: 'none', fontWeight: 600, letterSpacing: 0, minHeight: 36, borderRadius: layout.radius,
       transition: 'background-color 140ms ease, color 140ms ease, border-color 140ms ease',
-      '@media(max-width:700px)': { minHeight: 40 }, ...still,
-    }, sizeSmall: { minHeight: 30, '@media(max-width:700px)': { minHeight: 36 } }, outlined: { borderColor: color.lineStrong } } },
+      [touch]: { minHeight: 44 }, ...still,
+    }, sizeSmall: { minHeight: 30, [touch]: { minHeight: 40 } }, outlined: { borderColor: color.lineStrong } } },
     MuiLink: { styleOverrides: { root: { textUnderlineOffset: 3 } } },
     MuiPaper: { styleOverrides: { outlined: { borderColor: color.line } } },
     MuiInputLabel: { defaultProps: { shrink: true } },
@@ -43,8 +45,12 @@ export const theme = createTheme({
     MuiTextField: { defaultProps: { size: 'small', variant: 'outlined' } },
     MuiTableRow: { styleOverrides: { root: { '&.Mui-selected, &.Mui-selected:hover': { backgroundColor: color.brandSoft } } } },
     MuiTableCell: { styleOverrides: { root: { padding: '9px 12px', borderColor: color.line, fontSize: 13.25, verticalAlign: 'top' },
-      head: { fontSize: 12.5, fontWeight: 600, color: color.textMuted, backgroundColor: color.sunken } } },
-    MuiTab: { styleOverrides: { root: { textTransform: 'none', fontWeight: 600, minHeight: 42, padding: '8px 14px' } } },
+      head: { verticalAlign: 'middle', fontSize: 12.5, fontWeight: 600, color: color.textMuted, backgroundColor: color.sunken } } },
+    MuiTab: { styleOverrides: { root: { textTransform: 'none', fontWeight: 600, minHeight: 42, padding: '8px 14px', [touch]: { minHeight: 46 } } } },
+    MuiCheckbox: { styleOverrides: { root: { [touch]: { padding: 11 } } } },
+    MuiRadio: { styleOverrides: { root: { [touch]: { padding: 11 } } } },
+    MuiIconButton: { styleOverrides: { sizeSmall: { [touch]: { minWidth: 40, minHeight: 40 } } } },
+    MuiTableSortLabel: { styleOverrides: { root: { minHeight: 28 } } },
     MuiToggleButton: { styleOverrides: { root: { textTransform: 'none', fontWeight: 600 } } },
     MuiTabs: { styleOverrides: { root: { minHeight: 42 } } },
     MuiChip: { styleOverrides: { root: { fontWeight: 500 }, sizeSmall: { height: 23, fontSize: 12.25 } } },
@@ -53,8 +59,11 @@ export const theme = createTheme({
     MuiDialogTitle: { styleOverrides: { root: { fontSize: 17, fontWeight: 700, padding: '18px 24px 10px' } } },
     MuiDialogActions: { styleOverrides: { root: { padding: '12px 24px 18px', gap: 4 } } },
     MuiTooltip: { styleOverrides: { tooltip: { fontSize: 12.25, backgroundColor: color.text } } },
-    MuiMenuItem: { styleOverrides: { root: { fontSize: 13.75 } } },
-    MuiCssBaseline: { styleOverrides: { '*': { boxSizing: 'border-box' }, ':focus-visible': { outline: `2px solid ${color.brand}`, outlineOffset: 2 },
+    MuiMenuItem: { styleOverrides: { root: { fontSize: 13.75, [touch]: { minHeight: 44 } } } },
+    MuiCssBaseline: { styleOverrides: { '*': { boxSizing: 'border-box' }, body: { overflowWrap: 'break-word' },
+      // A link in a table cell answers a little beyond its text; the negative margin keeps the row height.
+      'td a.MuiLink-root': { display: 'inline-block', padding: '7px 8px', margin: '-7px -8px' },
+      summary: { cursor: 'pointer', [touch]: { minHeight: 40, alignContent: 'center' } }, ':focus-visible': { outline: `2px solid ${color.brand}`, outlineOffset: 2 },
       '::selection': { background: '#bfe5dd', color: color.text }, 'input,textarea': { caretColor: color.brand } } },
   },
 });

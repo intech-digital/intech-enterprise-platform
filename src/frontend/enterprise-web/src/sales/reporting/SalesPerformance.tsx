@@ -4,7 +4,7 @@ import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/
 import { queryString, useSalesQuery } from '../api';
 import type { Page } from '../contracts';
 import { businessDate, compactMoney, money, moneyCents } from '../money';
-import { DataTable, DetailLink, Heading, Pager, Panel, QueryState, Stage, useNames } from '../shared';
+import { DataTable, DetailLink, Heading, Money, Pager, Panel, QueryState, Stage, useNames } from '../shared';
 
 type RevenueRow = { ownerId: string; won: number; lost: number; open: number; waiting: number; wonValue: string; lostValue: string; openValue: string; waitingValue: string };
 type Revenue = { year: number; month: number; rows: RevenueRow[]; totals: RevenueRow };
@@ -71,7 +71,7 @@ export function RevenuePage() {
         { label: 'Sale', render: row => row.total ? <strong>Tổng cộng</strong> : <Button data-record-detail size="small"
           onClick={() => openDetails(row.ownerId)} aria-expanded={selected?.ownerId === row.ownerId}
           aria-controls={selected?.ownerId === row.ownerId ? 'revenue-details' : undefined}>{names.person(row.ownerId)}</Button> },
-        { label: 'Doanh số', right: true, render: row => <strong>{money(row.wonValue)}</strong> },
+        { label: 'Doanh số', right: true, render: row => <strong><Money value={row.wonValue}/></strong> },
         { label: 'So sánh', render: row => row.total ? null : <Box title={money(row.wonValue)} sx={{ minWidth: 60, width: '100%', bgcolor: 'action.hover', height: 8, mt: 1, borderRadius: 1 }}>
           <Box sx={{ width: `${Number(moneyCents(row.wonValue) * 10_000n / max) / 100}%`, bgcolor: 'success.main', height: '100%', borderRadius: 1 }}/>
         </Box> },
@@ -120,7 +120,7 @@ function RevenueDetails({ params, setParams, ownerId, name, period }: {
         { label: 'Dự án', render: row => <DetailLink to={'/sales/opportunities/' + row.id + queryString(scope(params))}>{row.name}</DetailLink> },
         { label: 'Giai đoạn', render: row => <Stage value={row.stage}/> },
         { label: 'Ngày kết quả', render: row => businessDate(row.resultDate) },
-        { label: 'Giá trị', right: true, render: row => money(row.value) },
+        { label: 'Giá trị', right: true, render: row => <Money value={row.value}/> },
       ]}/>
       <Pager page={page} size={query.data.pageSize} total={query.data.total} onPage={value => update('detailPage', String(value))}/>
     </>}

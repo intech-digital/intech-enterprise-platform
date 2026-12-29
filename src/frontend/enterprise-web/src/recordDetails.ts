@@ -1,13 +1,19 @@
 import type { MouseEvent } from 'react';
 
 const detail = '[data-record-detail]:not([disabled]):not([aria-disabled="true"])';
-const interactive = 'a,button,input,select,textarea,label,summary,[role="button"],[role="link"],[role="checkbox"],[role="combobox"],[role="switch"],[contenteditable]';
+const interactive = 'a,button,input,select,textarea,label,summary,[role="button"],[role="link"],[role="checkbox"],[role="combobox"],[role="switch"],[role="tab"],[role="menuitem"],[contenteditable],[data-row-ignore]';
 
-export function openRecordDetails(event: MouseEvent<HTMLElement>) {
+/** A plain click on the record itself: not on a control inside it, not in a portal such as a menu, not the end of a text selection. */
+export function isRecordClick(event: MouseEvent<HTMLElement>) {
   const target = event.target;
-  if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-      !(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(interactive) ||
-      event.currentTarget.ownerDocument.getSelection()?.type === 'Range') return;
+  return !(event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+    !(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(interactive) ||
+    event.currentTarget.ownerDocument.getSelection()?.type === 'Range');
+}
+
+/** Rows without a `data-record-detail` control stay read-only: no pointer, no hover and no action. */
+export function openRecordDetails(event: MouseEvent<HTMLElement>) {
+  if (!isRecordClick(event)) return;
   const action = event.currentTarget.querySelector<HTMLElement>(detail);
   action?.focus({ preventScroll: true });
   action?.click();

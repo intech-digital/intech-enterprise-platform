@@ -27,7 +27,7 @@ export default function SecurityPage() {
         {summary.data?.activeSessions != null && <StatTile label="Phiên còn hiệu lực" value={summary.data.activeSessions}/>}
       </TileGrid>
       <Card title="Tài khoản cần kiểm tra" flush><DataTable label="Tài khoản cần kiểm tra" rows={issues} rowKey={row => row.id} columns={[
-        { id: 'name', label: 'Tài khoản', required: true, sort: row => row.displayName, render: row => <><Link component={RouterLink} to={accountUrl(row.id, 'security')} fontWeight={600}>{row.displayName}</Link><Typography variant="caption" display="block" color="text.secondary">{row.username}</Typography></> },
+        { id: 'name', label: 'Tài khoản', required: true, sort: row => row.displayName, render: row => <><Link data-record-detail component={RouterLink} to={accountUrl(row.id, 'security')} fontWeight={600}>{row.displayName}</Link><Typography variant="caption" display="block" color="text.secondary">{row.username}</Typography></> },
         { id: 'state', label: 'Trạng thái', sort: row => loginState(row), render: row => <StatusIndicator tone={loginTone[loginState(row)]}>{stateLabels[loginState(row)]}</StatusIndicator> },
         { id: 'action', label: 'Thao tác', align: 'right', render: row => <Button size="small" component={RouterLink} to={accountUrl(row.id, 'security')} aria-label={'Xử lý ' + row.username}>{row.canEdit ? 'Xử lý' : 'Xem'}</Button> },
       ]} empty={<EmptyState title="Không có tài khoản cần kiểm tra"/>}/></Card>

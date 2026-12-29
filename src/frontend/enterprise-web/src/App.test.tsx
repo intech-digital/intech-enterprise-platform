@@ -39,7 +39,9 @@ test('renders registered applications even without a dedicated portal card in th
   ] })));
   showHome();
   expect(await screen.findByRole('link', { name: /Quản trị ERP/ })).toHaveAttribute('href', '/admin');
-  expect(screen.getByRole('link', { name: /Module thử nghiệm/ })).toHaveAttribute('href', '/fixture');
+  expect(screen.getByRole('link', { name: 'Module thử nghiệm' })).toHaveAttribute('href', '/fixture');
+  expect(screen.queryByText('Dữ liệu tổng hợp')).not.toBeInTheDocument();
+  expect(screen.getAllByRole('link')).toHaveLength(2);
   expect(screen.queryByRole('link', { name: /Quản lý kinh doanh/ })).not.toBeInTheDocument();
 });
 test('shows safe error without rendering provider response', async () => {
