@@ -14,30 +14,30 @@ export function PageHeader({ title, children, actions, status }: { title: string
     actions={actions && <Stack direction="row" flexWrap="wrap" gap={1} sx={{ minWidth: 0, maxWidth: '100%' }}>{actions}</Stack>}/>;
 }
 
-export function Card({ title, icon, description, action, children, flush, dense }: { title?: string; icon?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; flush?: boolean; dense?: boolean }) {
+export function Card({ title, icon, description, action, children, flush, dense, sx }: { title?: string; icon?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; flush?: boolean; dense?: boolean; sx?: object }) {
   const id = useId();
-  return <Paper component="section" aria-labelledby={title ? id : undefined} variant="outlined" sx={{ minWidth: 0, borderRadius: 2 }}>
+  return <Paper component="section" aria-labelledby={title ? id : undefined} variant="outlined" sx={{ minWidth: 0, borderRadius: 2, ...(dense && { display: 'flex', flexDirection: 'column' }), ...sx }}>
     {(title || action) && <><Stack direction="row" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap" sx={dense ? { px: 1.75, py: .5, minHeight: 40 } : { px: 2, py: 1.25, minHeight: 50 }}>
       <Box sx={{ minWidth: 0, ...(icon && { display: 'flex', alignItems: 'center', gap: 1.25, '& > svg': { color: 'primary.main' } }) }}>{icon}{title && <Typography id={id} component="h2" variant="h6">{title}</Typography>}
         {description && <Typography component="div" variant="body2" color="text.secondary">{description}</Typography>}</Box>
       {action}
     </Stack><Divider/></>}
-    <Box sx={{ p: flush ? 0 : dense ? 1.75 : 2, ...(dense && !flush && { pt: 1, pb: 1.25 }), minWidth: 0 }}>{children}</Box>
+    <Box sx={{ p: flush ? 0 : dense ? 1.75 : 2, ...(dense && { flex: 1, display: 'flex', flexDirection: 'column' }), ...(dense && !flush && { pt: 1, pb: 1.25 }), minWidth: 0 }}>{children}</Box>
   </Paper>;
 }
 
-/** One number and what it counts. With `to` or `onClick` it filters or opens the underlying list. `minor` is for supporting figures; `exact` is the unrounded value. `dense` is the dashboard size. */
-export function StatTile({ label, value, hint, tone, to, onClick, selected, minor, exact, unit, dense }: { label: string; value: ReactNode; hint?: ReactNode; tone?: Tone; to?: string;
-  onClick?: () => void; selected?: boolean; minor?: boolean; exact?: string; unit?: string; dense?: boolean }) {
+/** One number and what it counts. With `to` or `onClick` it filters or opens the underlying list. `minor` is for supporting figures; `exact` is the unrounded value. */
+export function StatTile({ label, value, hint, tone, to, onClick, selected, minor, exact }: { label: string; value: ReactNode; hint?: ReactNode; tone?: Tone; to?: string;
+  onClick?: () => void; selected?: boolean; minor?: boolean; exact?: string }) {
   const interactive = to ? { component: Link, to } : onClick ? { onClick, 'aria-pressed': selected } : { role: 'group' };
   const Tile = (to || onClick ? ButtonBase : Box) as typeof ButtonBase;
   return <Tile {...interactive} aria-label={to || onClick ? undefined : label}
-    sx={{ minWidth: 0, textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start', px: 1.75, py: dense ? 1 : minor ? 1.1 : 1.5, ...(dense && { px: 1.5 }), border: 1, borderColor: selected ? 'primary.main' : 'divider', borderRadius: 2,
+    sx={{ minWidth: 0, textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start', px: 1.75, py: minor ? 1.1 : 1.5, border: 1, borderColor: selected ? 'primary.main' : 'divider', borderRadius: 2,
       bgcolor: selected ? 'primary.light' : 'background.paper', ...((to || onClick) && { '&:hover': { borderColor: 'primary.main' }, '&:active': { bgcolor: 'action.hover' } }) }}>
     <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'flex', alignItems: 'baseline', gap: .75 }}>
       {tone && tone !== 'neutral' && <Box component="span" aria-hidden sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: tones[tone].fill, flex: 'none', transform: 'translateY(-1px)' }}/>}{label}</Typography>
-    <Typography component="span" display="block" title={exact} sx={{ fontSize: minor ? 18 : dense ? 20 : 24, overflowWrap: 'anywhere', fontWeight: 700, lineHeight: 1.35, fontVariantNumeric: 'tabular-nums', letterSpacing: '-.02em',
-      color: tone ? tones[tone].text : 'text.primary' }}>{typeof value === 'number' ? value.toLocaleString('vi-VN') : value}{unit && <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: .5, letterSpacing: 0 }}>{unit}</Typography>}</Typography>
+    <Typography component="span" display="block" title={exact} sx={{ fontSize: minor ? 18 : 24, overflowWrap: 'anywhere', fontWeight: 700, lineHeight: 1.35, fontVariantNumeric: 'tabular-nums', letterSpacing: '-.02em',
+      color: tone ? tones[tone].text : 'text.primary' }}>{typeof value === 'number' ? value.toLocaleString('vi-VN') : value}</Typography>
     {hint && <Typography component="span" variant="caption" color="text.secondary" display="block">{hint}</Typography>}
   </Tile>;
 }
@@ -49,9 +49,9 @@ export function LinkRow({ to, onClick, children, label, inset = 2, dense }: { to
     '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>{children}</ButtonBase>;
 }
 
-export function TileGrid({ children, label, min = 165, columns }: { children: ReactNode; label: string; min?: number; columns?: number }) {
+export function TileGrid({ children, label, min = 165 }: { children: ReactNode; label: string; min?: number }) {
   return <Box component="section" aria-label={label} sx={{ display: 'grid', gap: 1.25,
-    gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: columns ? 'repeat(3,minmax(0,1fr))' : `repeat(auto-fit,minmax(${min}px,1fr))`, ...(columns && { lg: `repeat(${columns},minmax(0,1fr))` }) } }}>{children}</Box>;
+    gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: `repeat(auto-fit,minmax(${min}px,1fr))` } }}>{children}</Box>;
 }
 
 /** Related commands kept together at the end of a toolbar, such as template, import and export. */

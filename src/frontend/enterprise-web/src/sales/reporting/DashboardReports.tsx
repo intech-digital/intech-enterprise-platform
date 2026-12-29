@@ -1,12 +1,12 @@
-import { Button, Stack, Typography } from '@mui/material';
+import { Box, Button, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { useSession } from '../../session';
-import { ClipText, CompactDataTable, DrillDownLink, ExpandableReportSection, StatusIndicator, type Column } from '../../ui';
+import { ClipText, CompactDataTable, DrillDownLink, ExpandableReportSection, HorizontalBarChart, ReportCenter, StatusIndicator, type Column, type Report as ReportCardProps } from '../../ui';
 import { queryString, useSalesQuery } from '../api';
 import type { Dashboard, Opportunity, OwnerResult, Page } from '../contracts';
 import { businessDate, compactMoney, money, moneyCents } from '../money';
 import { Money, QueryState, sourceLabels, Stage, stageLabels, useNames } from '../shared';
-import ContactChart from './ContactChart';
+import { ContactArea, contactMonths, monthNames } from './ContactArea';
 
 type Scope = { companyId: string | null; businessUnitId: string | null; ownerId: string | null };
 export const reportId = { biggest: 'sales-biggest', contacts: 'sales-contacts', pipeline: 'sales-pipeline', people: 'sales-people', organization: 'sales-organization', detail: 'sales-detail' } as const;
@@ -29,8 +29,8 @@ export function DashboardReports({ data, scope, expanded }: { data: Dashboard; s
   const list = (extra: Record<string, string | boolean>) => '/sales/opportunities' + queryString({ ...scope, ...extra });
   const open = data.stages.filter(row => !['trung', 'mat', 'khong_cs'].includes(row.key)).reduce((total, row) => total + row.count, 0);
   const atRisk = data.salespeople.filter(row => row.risk === 'high').length;
-  const section = (report: Report, title: string, rest: Omit<Parameters<typeof ExpandableReportSection>[0], 'id' | 'title'>) =>
-    <ExpandableReportSection key={report} id={reportId[report] + (expanded ? '-report' : '')} title={title} defaultOpen={expanded && report !== 'biggest'} {...rest}/>;
+  const measured = data.salespeople.filter(row => Number(row.ytdActual) || Number(row.ytdTarget)).sort((a, b) => Number(b.ytdActual) - Number(a.ytdActual)).slice(0, 10);
+  const { customers, opportunities } = contactMonths(data);
 
   const people: Column<OwnerResult>[] = [
     { id: 'name', label: 'Nhân viên', sort: row => names.person(row.ownerId), render: row => row.ownerId === nobody ? names.person(row.ownerId)
@@ -49,20 +49,27 @@ export function DashboardReports({ data, scope, expanded }: { data: Dashboard; s
     { id: 'rate', label: 'Tỷ lệ trúng', align: 'right', sort: row => row.winRate, render: row => row.winRate == null ? '—' : row.winRate + '%' },
   ];
 
-  const reports: Record<Report, React.ReactNode> = {
-    biggest: section('biggest', 'Cơ hội giá trị lớn', { count: `${open} cơ hội đang theo`, viewAll: { to: list({ activeOnly: true, sort: 'value' }) },
-      warning: moneyCents(data.activePipeline) + moneyCents(data.waitingValue) >= implausible && 'Có giá trị lớn bất thường, cần kiểm tra', children: () => <Biggest scope={scope}/> }),
-    contacts: section('contacts', 'Khách hàng và cơ hội mới', { count: `Năm ${data.year} · ${data.customerCount} khách hàng trong phạm vi`, viewAll: { to: '/sales/trends' + queryString({ ...scope, year: data.year, month: data.month }) },
-      children: () => <Stack sx={{ p: 1.75 }}><ContactChart dashboard={data}/></Stack> }),
-    pipeline: section('pipeline', 'Pipeline chi tiết', { count: `${data.stages.reduce((total, row) => total + row.count, 0)} cơ hội, mọi giai đoạn`, viewAll: { to: list({ view: 'board' }), label: 'Mở Pipeline' },
+  const reports: Record<Report, Omit<ReportCardProps, 'id'>> = {
+    biggest: { title: 'Cơ hội giá trị lớn', icon: 'trophy', summary: `${open} cơ hội đang theo`, viewAll: { to: list({ activeOnly: true, sort: 'value' }) },
+      warning: moneyCents(data.activePipeline) + moneyCents(data.waitingValue) >= implausible && 'Có giá trị lớn bất thường, cần kiểm tra', children: () => <Biggest scope={scope}/> },
+    contacts: { title: 'Khách hàng và cơ hội mới', icon: 'users', summary: `Năm ${data.year} · ${data.customerCount} khách hàng trong phạm vi`, viewAll: { to: '/sales/trends' + queryString({ ...scope, year: data.year, month: data.month }) },
+      children: () => <><Box sx={{ p: 1.75 }}><ContactArea data={data} height={220}/></Box><CompactDataTable label="Khách hàng và cơ hội mới theo tháng" size={12} rows={monthNames.map((name, month) => ({ name, customers: customers[month], opportunities: opportunities[month] }))} rowKey={row => row.name} columns={[
+        { id: 'month', label: 'Tháng', render: row => row.name },
+        { id: 'customers', label: 'Khách hàng mới', align: 'right', render: row => row.customers ?? '—' },
+        { id: 'opportunities', label: 'Cơ hội mới', align: 'right', render: row => row.opportunities ?? '—' },
+      ]}/></> },
+    pipeline: { title: 'Pipeline chi tiết', icon: 'layers', summary: `${data.stages.reduce((total, row) => total + row.count, 0)} cơ hội, mọi giai đoạn`, viewAll: { to: list({ view: 'board' }), label: 'Mở Pipeline' },
       children: () => <CompactDataTable label="Pipeline chi tiết" size={10} rowKey={row => row.key} rows={Object.keys(stageLabels).map(key => data.stages.find(row => row.key === key) ?? { key, count: 0, value: '0' })} columns={[
         { id: 'stage', label: 'Giai đoạn', render: row => <DrillDownLink to={list({ stage: row.key })}>{stageLabels[row.key]}</DrillDownLink> },
         { id: 'count', label: 'Số cơ hội', align: 'right', sort: row => row.count, render: row => row.count },
         { id: 'value', label: 'Giá trị cơ hội', align: 'right', sort: row => Number(row.value), render: row => <Money value={row.value}/> },
-      ]}/> }),
-    people: section('people', 'Chỉ tiêu và kết quả từng nhân viên', { count: `${data.salespeople.length} nhân viên · đến tháng ${data.month}/${data.year}`, warning: atRisk > 0 && `${atRisk} nguy cơ không đạt`, viewAll: { to: '/sales/results' + queryString(scope) },
-      children: () => <CompactDataTable label="Doanh số nhân viên" size={10} rows={data.salespeople} rowKey={row => row.ownerId} columns={people}/> }),
-    organization: section('organization', 'Theo công ty, đơn vị', { count: `${data.blocks.length} công ty · ${data.businessUnits.length} nhóm đơn vị`,
+      ]}/> },
+    people: { title: 'Chỉ tiêu và kết quả từng nhân viên', icon: 'target', summary: `${data.salespeople.length} nhân viên · đến tháng ${data.month}/${data.year}`, warning: atRisk > 0 && `${atRisk} nguy cơ không đạt`, viewAll: { to: '/sales/results' + queryString(scope) },
+      children: () => <>{measured.length > 0 && <Box sx={{ p: 1.75, pb: 1 }}><Typography variant="caption" component="p" color="text.secondary" sx={{ m: 0, mb: .5 }}>Doanh số lũy kế trên chỉ tiêu lũy kế, mười người cao nhất.</Typography>
+        <HorizontalBarChart label="Doanh số lũy kế từng nhân viên" bars={measured.map(row => ({ key: row.ownerId, label: names.person(row.ownerId), value: Number(row.ytdActual), of: Number(row.ytdTarget) || null, tone: row.risk === 'low' ? 'success' : undefined,
+          text: compactMoney(row.ytdActual) + (Number(row.ytdTarget) ? ' / ' + compactMoney(row.ytdTarget) : ' · chưa có chỉ tiêu'), title: money(row.ytdActual) }))}/></Box>}
+        <CompactDataTable label="Doanh số nhân viên" size={10} rows={data.salespeople} rowKey={row => row.ownerId} columns={people}/></> },
+    organization: { title: 'Theo công ty, đơn vị', icon: 'organization', summary: `${data.blocks.length} công ty · ${data.businessUnits.length} nhóm đơn vị`,
       children: () => <>
         <CompactDataTable label="Theo công ty" rows={data.blocks} rowKey={row => row.companyId} columns={[
           { id: 'company', label: 'Công ty', render: row => <DrillDownLink to={list({ companyId: row.companyId, activeOnly: true })}>{names.company(row.companyId)}</DrillDownLink> },
@@ -77,8 +84,8 @@ export function DashboardReports({ data, scope, expanded }: { data: Dashboard; s
           { id: 'count', label: 'Số cơ hội', align: 'right', sort: row => row.count, render: row => row.count },
           { id: 'value', label: 'Giá trị trúng', align: 'right', sort: row => Number(row.value), render: row => <Money value={row.value}/> },
         ]}/>}
-      </> }),
-    detail: section('detail', 'Báo cáo chi tiết theo dịch vụ, nguồn khách hàng', { count: `${data.serviceStats.length} dịch vụ · ${data.sourceStats.length} nguồn`,
+      </> },
+    detail: { title: 'Báo cáo chi tiết theo dịch vụ, nguồn khách hàng', icon: 'table', summary: `${data.serviceStats.length} dịch vụ · ${data.sourceStats.length} nguồn`,
       children: () => <>
         <CompactDataTable label="Theo loại dịch vụ" rows={data.serviceStats} rowKey={row => row.key} columns={breakdown('Dịch vụ', true)}/>
         <CompactDataTable label="Theo nguồn khách hàng" rows={data.sourceStats} rowKey={row => row.key} columns={breakdown('Nguồn khách hàng', false)}
@@ -86,9 +93,10 @@ export function DashboardReports({ data, scope, expanded }: { data: Dashboard; s
             {[['/sales/targets', 'Chỉ tiêu doanh số'], ['/sales/salespeople', 'Tình trạng sale'], ['/sales/trends', 'Xu hướng khách hàng'], ...(expanded ? [] : [['/sales/reports', 'Báo cáo kinh doanh']])].map(([path, label]) =>
               <Button key={path} size="small" component={RouterLink} to={path + queryString(scope)}>{label}</Button>)}
           </Stack>}/>
-      </> }),
+      </> },
   };
-  return <>{(byRole[role] ?? byRole.sale).map(report => reports[report])}</>;
+  const ordered = (byRole[role] ?? byRole.sale).map((report): ReportCardProps => ({ ...reports[report], id: reportId[report] }));
+  return expanded ? <>{ordered.map(({ id, title, summary, warning, viewAll, children }) => <ExpandableReportSection key={id} {...{ title, summary, warning, viewAll, children }} id={id + '-report'} defaultOpen={id !== reportId.biggest}/>)}</> : <ReportCenter reports={ordered}/>;
 }
 
 function Biggest({ scope }: { scope: Scope }) {

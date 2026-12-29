@@ -15,7 +15,7 @@ test('01 authenticated dashboard reconciles the persisted synthetic fixture and 
   await page.getByRole('button',{name:/^Chỉ tiêu và kết quả từng nhân viên/}).click();
   const golden=JSON.parse(fs.readFileSync(path.resolve('../../../tests/fixtures/sales-kpi.golden.json'),'utf8')) as {periods:{asOf:string;team:{name:string;mAct:number;yAct:number;mTg:number;yTg:number}[]}[]};
   for(const row of golden.periods.find(p=>p.asOf==='2026-12-16')!.team){const tableRow=page.getByRole('table',{name:'Doanh số nhân viên'}).getByRole('row').filter({hasText:row.name}); await expect(tableRow).toContainText(money(String(row.mAct))); await expect(tableRow).toContainText(money(String(row.yAct))); await expect(tableRow).toContainText(money(String(row.yTg)));}
-  await shot(page,'desktop-dashboard');
+  await page.keyboard.press('Escape'); await expect(page.getByRole('dialog')).toHaveCount(0); await shot(page,'desktop-dashboard');
   await page.getByRole('group', { name: 'Công ty kinh doanh' }).getByRole('button', { name: 'INSTI', exact: true }).click();
   await expect(page.getByText('Năm 2026 · 6 khách hàng trong phạm vi', { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('companyId')).toBe(co2);

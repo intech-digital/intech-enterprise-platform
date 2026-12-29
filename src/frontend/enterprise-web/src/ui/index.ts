@@ -10,3 +10,5 @@ export * from './progress';
 export * from './Page';
 export * from './format';
 export * from './dashboard';
+export * from './charts';
+export * from './DetailDrawer';

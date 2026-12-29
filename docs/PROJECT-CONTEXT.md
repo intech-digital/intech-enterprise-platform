@@ -10,7 +10,7 @@ Cập nhật 29/12/2026. Không ghi credential, địa chỉ máy chủ hoặc d
 
 **Giao diện dùng chung.** `src/ui/` (tokens, DataTable, FilterBar, FileField, StatTile, layout, hộp thoại). Mua hàng dùng `Register`/`Section`, Kinh doanh dùng `Panel`/`DataTable` trong `shared.tsx`, đều lấy màu từ `ui/tokens.ts`. Không viết mã màu trong trang, không thêm thư viện UI. Quy ước và danh mục thành phần: [Hệ thống giao diện](operations/DESIGN-SYSTEM.md).
 
-**Dashboard.** Mọi trang tổng quan dùng `src/ui/dashboard.tsx`: một thanh lọc, tối đa 6 chỉ số, báo cáo chi tiết thu gọn và chỉ tải khi mở. Chỉ số phải khớp danh sách nó mở. Quy tắc: [mục Dashboard](operations/DESIGN-SYSTEM.md#dashboard).
+**Dashboard.** Mọi trang tổng quan dùng `src/ui/dashboard.tsx`: lưới 12 cột, một thanh lọc, tối đa 6 chỉ số, biểu đồ và Trung tâm báo cáo (thẻ mở ngăn bên, chỉ tải khi mở, địa chỉ giữ `report=`). Biểu đồ dùng chung ở `src/ui/charts.tsx`, vẽ bằng SVG, không thêm thư viện. Chỉ số phải khớp danh sách nó mở; `null` là chưa có, khác với 0. Quy tắc: [mục Dashboard](operations/DESIGN-SYSTEM.md#dashboard).
 
 **Sao lưu.** `Intech.BuildingBlocks/Backup`, trang `/admin/backups`, [hướng dẫn](operations/BACKUP-RESTORE.md).
 

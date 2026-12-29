@@ -6,7 +6,8 @@ import { useLookups } from '../api';
 import { vietnamToday } from '../money';
 import SalesScope from '../SalesScope';
 import { useNames } from '../shared';
-import { PeriodFields, UnitField } from './ReportFilters';
+import PeriodPicker from './PeriodPicker';
+import { UnitField } from './ReportFilters';
 
 const periodKeys = ['year', 'month'] as const;
 const scopeKeys = ['companyId', 'businessUnitId', 'ownerId'] as const;
@@ -43,8 +44,8 @@ export default function DashboardFilters() {
     ...(owner ? [{ key: 'owner', label: 'Phụ trách: ' + names.person(owner), remove: () => drop('ownerId') }] : []),
   ];
   return <DashboardFilterBar applied={applied} reset={() => drop(...periodKeys, ...scopeKeys)} advanced={<UnitField/>}>
+    <PeriodPicker/>
     <SalesScope/>
-    <PeriodFields/>
     {me && people?.some(person => person.id === me) && <FormControlLabel label="Liên quan đến tôi" sx={{ mx: 0 }} control={<Checkbox size="small" checked={owner === me} onChange={event => {
       const next = new URLSearchParams(params);
       if (event.target.checked) next.set('ownerId', me); else next.delete('ownerId');

@@ -46,20 +46,43 @@ Phong cách: Enterprise Compact. Dữ liệu trước, trang trí sau. Mọi mà
 
 ## Dashboard
 
-Dashboard là màn hình điều hành, không phải trang chứa toàn bộ báo cáo. Mọi phân hệ dùng cùng thứ tự: tiêu đề, bộ lọc, chỉ số chính, biểu đồ và việc cần xử lý, báo cáo thu gọn. Tình trạng quan trọng phải thấy được ở 1366×768 mà không cuộn.
+Dashboard là màn hình điều hành, không phải trang chứa toàn bộ báo cáo. Mọi phân hệ dùng cùng thứ tự: tiêu đề, bộ lọc, chỉ số chính, biểu đồ và việc cần xử lý, Trung tâm báo cáo. Chỉ số và hàng biểu đồ đầu tiên phải thấy được ở 1366×768 mà không cuộn.
 
 | Thành phần (`ui/dashboard.tsx`) | Dùng để |
 | --- | --- |
-| `DashboardLayout` | Sắp xếp các vùng. `busy` làm mờ số liệu của bộ lọc cũ trong lúc tải số liệu mới. |
+| `DashboardLayout` | Sắp xếp các vùng trên lưới 12 cột. Mỗi thẻ khai báo `span`; khi thiếu quyền làm ẩn một thẻ, các thẻ còn lại tự lấp hàng. `busy` làm mờ số liệu của bộ lọc cũ trong lúc tải số liệu mới. |
 | `DashboardHeader` | Tên trang, mốc thời gian, Làm mới, Xuất |
 | `DashboardFilterBar`, `AdvancedFilterPanel` | Một thanh lọc duy nhất: 3 đến 4 bộ lọc hay dùng, phần còn lại trong "Bộ lọc nâng cao". Có danh sách điều kiện đang áp dụng và nút "Đặt lại bộ lọc". |
-| `KpiGrid`, `KpiCard` | Tối đa 6 chỉ số. Cả ô bấm được. `unit` ghi rõ đơn vị đếm: hồ sơ, đề xuất, lệnh, dòng vật tư, khoản. `exact` là số tiền đầy đủ khi rê chuột. |
-| `ChartCard`, `BarList` | Biểu đồ thanh ngang, một thang đo, mỗi thanh mở danh sách của nó |
-| `AlertSummary` | Các loại cảnh báo kèm số lượng, loại bằng 0 tự ẩn |
+| `KpiGrid`, `KpiCard` | Tối đa 6 chỉ số, mỗi ô có biểu tượng. Cả ô bấm được. `wide` cho chỉ số tiền quan trọng. `progress` là phần trăm của một tổng có thật, `trend` chỉ vẽ từ số đã ghi nhận. `unit` ghi rõ đơn vị đếm: hồ sơ, đề xuất, lệnh, dòng vật tư, khoản. `exact` là số tiền đầy đủ khi rê chuột. |
+| `ChartCard` | Khung biểu đồ: tiêu đề, ghi chú, trạng thái tải, lỗi, chưa có dữ liệu và nút xem bảng số liệu (`table`) |
+| `AlertSummary` | Các loại cảnh báo dạng thanh, loại bằng 0 tự ẩn. Một bản ghi có thể thuộc nhiều loại nên không dùng biểu đồ tròn. |
 | `WorkQueue` | Tối đa 5 việc cần xử lý |
-| `ExpandableReportSection` | Báo cáo chi tiết. Mặc định thu gọn, chỉ tải khi mở, nhớ trạng thái trong phiên trình duyệt, xóa khi đăng xuất. |
-| `CompactDataTable` | Bảng 8 dòng mỗi trang, cột đầu cố định khi bảng rộng |
+| `ReportCenter`, `ReportCard` | Báo cáo chi tiết trên dashboard: thẻ có biểu tượng, số tóm tắt và cảnh báo, mở ngăn bên cạnh. Chỉ tải khi mở. Địa chỉ giữ `report=<mã>` nên bấm Quay lại sẽ trở về đúng báo cáo. |
+| `ExpandableReportSection` | Cùng báo cáo đó trên trang báo cáo riêng, mở ngay trong trang |
+| `CompactDataTable` | Bảng 10 dòng mỗi trang, cột đầu cố định khi bảng rộng |
 | `ClipText`, `DrillDownLink` | Tên dài trên một dòng có chú thích; liên kết làm cả hàng bấm được |
+
+### Biểu đồ (`ui/charts.tsx`)
+
+Vẽ bằng SVG trong React, không thêm thư viện biểu đồ.
+
+| Thành phần | Dùng khi |
+| --- | --- |
+| `ColumnChart` | So sánh vài số tiền trong cùng một tháng, ví dụ doanh số và chỉ tiêu |
+| `AreaChart` | Thay đổi theo thời gian. `stacked` khi các phần cộng lại thành tổng. |
+| `HorizontalBarChart` | Xếp hạng, hoặc đo với một mức tham chiếu bằng `of`, ví dụ dự báo trên định mức |
+| `StackedBarChart` | Các phần không trùng nhau của một tổng, ví dụ tiến độ đơn hàng |
+| `DonutChart` | Hai đến năm nhóm không trùng nhau |
+| `RadialProgress` | Tiến tới một chỉ tiêu |
+| `GaugeChart` | Mức dùng của một giới hạn. Vượt 100% thì đổi màu và vẫn hiện vạch giới hạn. |
+| `Sparkline` | Hình dáng xu hướng cạnh chỉ số |
+
+- **Bằng 0 khác với chưa có.** Truyền `null` cho giá trị chưa tồn tại, ví dụ tháng chưa tới: không vẽ và đọc là "chưa có". Số 0 được vẽ và ghi là 0.
+- **Màu.** Chuỗi dữ liệu dùng `series` theo thứ tự cố định. Màu trạng thái trong `tones` chỉ dùng cho trạng thái. Đỏ và cam khó phân biệt khi đứng cạnh nhau, nên đặt một màu khác ở giữa. Chỉ tiêu dùng `color.chartTarget`.
+- **Trục và số.** Một trục cho mỗi biểu đồ, bắt đầu từ 0. Số tiền rút gọn trên hình, số đầy đủ trong chú giải hoặc bảng số liệu.
+- **Bàn phím.** Tab vào biểu đồ, phím mũi tên đi qua từng mốc, chú giải hiện theo.
+
+### Quy tắc dashboard
 
 - **Số và danh sách phải khớp.** Chỉ số mở danh sách có cùng bản ghi và cùng phạm vi. Khi trang đích không lọc được theo điều kiện đang chọn thì không dẫn sang trang đó, mà mở báo cáo ngay trên dashboard hoặc ghi rõ phần chênh.
 - **Liên kết từ dashboard** mang `from=dashboard` để trang đích bỏ bộ lọc cũ đã giữ.
@@ -67,9 +90,41 @@ Dashboard là màn hình điều hành, không phải trang chứa toàn bộ b�
 - **Kỳ.** Chỉ số có mốc thời gian riêng phải ghi rõ, ví dụ "Trúng năm 2026" hoặc "Tính đến hôm nay".
 - **Phân hệ mới** dùng lại các thành phần này, không tự dựng dashboard riêng.
 
+## Dashboard Enterprise Analytics (29/12/2026)
+
+Trạng thái: commit cục bộ trên nhánh `feature/compact-executive-dashboard`, chờ nghiệm thu. **Chưa** gộp vào `develop`, chưa đẩy lên remote, chưa triển khai Staging. API, cơ sở dữ liệu, phân quyền, công thức nghiệp vụ và 11 quy tắc đã xác nhận giữ nguyên. Không thêm thư viện.
+
+Nguồn số liệu mới trên giao diện, đều từ API sẵn có:
+
+- **Doanh số và chỉ tiêu theo tháng** lấy từ bảng chỉ tiêu theo tháng. Người có cả dòng toàn công ty và dòng đơn vị chỉ được tính doanh số một lần. Khi tổng 12 tháng khác doanh số năm, thẻ ghi rõ phần chênh.
+- **Mức dùng định mức** chỉ tính trên dự án đã có định mức. Dự báo của dự án chưa có định mức ghi riêng.
+- **Trúng và mất** tính từ trước đến nay, không gồm cơ hội không chăm sóc.
+- So sánh với tháng trước chỉ hiện số thật của hai tháng, không tính phần trăm tăng trưởng.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Số liệu API nghiệp vụ trước và sau | **PASS**, giống hệt |
+| Typecheck, lint, Vitest 70/70, build, quét bí mật | **PASS** |
+| Trình duyệt: smoke 2, lõi 2, Kinh doanh 32, Mua hàng (máy tính và điện thoại) | **PASS** |
+| Bấm từng chỉ số, thanh, phần biểu đồ, việc cần xử lý và thẻ báo cáo | **PASS** |
+| Bộ lọc, đặt lại, nhớ khi chuyển trang; Quay lại đúng báo cáo; bàn phím trong biểu đồ | **PASS** |
+| Số rất lớn, không có dữ liệu, API phụ bị lỗi (giả lập trong trình duyệt) | **PASS** |
+| Axe: ba dashboard, hai trang báo cáo, 14 ngăn báo cáo ở 390 và 1366 px | **PASS** |
+| Tràn ngang và lỗi console: 57 trang ở 390 và 1366 px, ba dashboard ở 390, 820, 1366, 1920 px | **PASS** |
+| Sáu vai trò Mua hàng của Demo | **PASS**, thiếu quyền xem giá thì không có thẻ chi phí và công nợ |
+| Tài khoản quản lý, nhân viên kinh doanh và quản trị viên của Demo | **BLOCKED**, tài khoản đang buộc đổi mật khẩu. Không tự đổi. |
+| Staging | **NOT RUN**, ngoài phạm vi đợt này |
+
+Lượt gọi API khi mở trang (bản phát triển): Kinh doanh 10, Mua hàng 6, Quản trị 5. Chiều cao ở 1366 px: 1078, 1219 và 768 px.
+
+Giới hạn:
+
+- Kiểm soát rủi ro và công nợ chưa có API theo ngày nên không có biểu đồ xu hướng.
+- Trên 100 dòng chỉ tiêu trong phạm vi, thẻ doanh số theo tháng đề nghị chọn công ty hoặc người phụ trách thay vì vẽ số thiếu.
+
 ## Dashboard điều hành gọn (29/12/2026)
 
-Trạng thái: commit cục bộ trên nhánh `feature/compact-executive-dashboard`, chờ nghiệm thu. **Chưa** gộp vào `develop`, chưa đẩy lên remote, chưa triển khai Staging. API, cơ sở dữ liệu, phân quyền và quy trình ký duyệt giữ nguyên.
+Commit cục bộ `a942fa4`. Bố cục và biểu đồ của đợt này đã được thay bằng đợt Enterprise Analytics ở trên. Các giới hạn của API bên dưới vẫn đúng.
 
 | Đo ở 1366 px, dữ liệu Demo, tài khoản Giám đốc | Trước | Sau |
 | --- | --- | --- |

@@ -6,6 +6,8 @@ export const color = {
   text: '#1e293b', textMuted: '#56657a',
   danger: '#c01c1c', dangerFill: '#dc2626', dangerSoft: '#fdecec', warning: '#9a4a06', warningFill: '#d97706', warningSoft: '#fdf3e1',
   success: '#166f36', successFill: '#15803d', successSoft: '#e7f5ec', info: '#1d55d0', infoFill: '#2563eb', infoSoft: '#eaf1fe', neutralSoft: '#eef2f6',
+  /** The goal beside a result: quieter than the result itself. */
+  chartTarget: '#b4c0ce',
   // Module cards on the home page: a quiet edge and icon tint per module.
   moduleBrand: '#6fae9f', moduleBlue: '#8fabc4', moduleBlueSoft: '#e8f0f8', moduleBlueInk: '#2f5f8a', moduleSlate: '#a5b4bb',
   nav: '#14262b', navHover: '#1e363c', navActive: '#1c4742', navText: '#d3dee1', navMuted: '#94a9af', navAccent: '#4fd1c0', navLine: '#263d43',

@@ -4,7 +4,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { coreApi } from '../core-api';
 import { useSession } from '../session';
 import LoadingState from '../LoadingState';
-import { BarList, ChartCard, DashboardFilterBar, DashboardHeader, DashboardLayout, EmptyState, ErrorState, ExpandableReportSection, KpiCard, KpiGrid, useKept, vietnamToday, WorkQueue, type Tone } from '../ui';
+import { ChartCard, DashboardFilterBar, DashboardHeader, DashboardLayout, DonutChart, EmptyState, ErrorState, HorizontalBarChart, KpiCard, KpiGrid, ReportCenter, tones, useKept, vietnamToday, WorkQueue, type Report, type Tone } from '../ui';
 import { Pick } from '../procurement/shared';
 import { actionLabel, auditModules, outcomes, when } from './audit-labels';
 import { bytes, backupProblem, type BackupOverview } from './backup-model';
@@ -12,7 +12,8 @@ import { errorText, inOrganization, loginState, matchesModule, stateLabels, user
 import { useAccountDirectory, useAdministrationSummary, useAdminCatalog, useAuditSearch } from './queries';
 
 type Issue = { tone: Tone; text: string; detail: string; to: string };
-const stateTones: Record<string, Tone | undefined> = { reset: 'info', unprovisioned: 'warning', locked: 'danger', inactive: 'neutral' };
+// Orange and red never touch in the ring.
+const states: [string, Tone][] = [['active', 'success'], ['unprovisioned', 'warning'], ['reset', 'info'], ['locked', 'danger'], ['inactive', 'neutral']];
 
 export function AdminHome() {
   const session = useSession().data;
@@ -55,6 +56,20 @@ export function AdminHome() {
   const modules = catalog.data?.modules.filter(module => module.active) ?? [];
   const whole = scope.company || scope.unit ? 'Toàn hệ thống' : undefined;
 
+  const reports: Report[] = [
+    ...(access?.backups ? [{ id: 'admin-backups', icon: 'backup' as const, title: 'Sao lưu và tệp lưu trữ', summary: backups.data && 'Bản gần nhất ' + when(last?.createdAt), warning: (problem || failedRun) && 'Cần xử lý', viewAll: { to: '/admin/backups', label: 'Quản lý sao lưu' }, narrow: true,
+      children: () => <Stack gap={1} sx={{ p: 1.75 }}>
+        {backups.isPending ? <LoadingState compact/> : backups.error ? <ErrorState message={errorText(backups.error)} retry={() => backups.refetch()}/> : <>
+          <Row label="Bản sao lưu gần nhất">{when(last?.createdAt)}</Row>
+          <Row label="Bản đã khôi phục thử gần nhất">{when(backups.data.lastRecoverable?.createdAt)}</Row>
+          <Row label="Lần chạy tiếp theo">{backups.data.nextRun ? when(backups.data.nextRun) : 'Chưa bật lịch'}</Row>
+          <Row label="Đang lưu">{backups.data.count} bản, {bytes(backups.data.totalBytes)}</Row>
+        </>}
+        {summary.data && <Row label="Tệp lưu trữ">{files.reduce((sum, row) => sum + row.count, 0)} tệp, {bytes(files.reduce((sum, row) => sum + row.bytes, 0))}</Row>}
+      </Stack> }] : []),
+    ...(access?.audit ? [{ id: 'admin-activity', icon: 'history' as const, title: 'Hoạt động gần đây', summary: '8 thao tác mới nhất', viewAll: { to: '/admin/audit-logs', label: 'Xem nhật ký' }, narrow: true, children: () => <RecentActivity/> }] : []),
+  ];
+
   return <DashboardLayout
     header={<DashboardHeader title="Quản trị ERP" refresh={() => { for (const query of [users, catalog, summary, backups]) if (query.isFetched) void query.refetch(); }} refreshing={users.isRefetching}/>}
     filters={users.data && companies.length > 0 && <DashboardFilterBar reset={() => setScope({ company: '', unit: '' })} applied={[
@@ -67,34 +82,27 @@ export function AdminHome() {
     kpis={<>
       {errors.length > 0 && <ErrorState message={errorText(errors[0].error)} retry={() => { for (const query of errors) void query.refetch(); }}/>}
       {!ready && !errors.length && <LoadingState label="Đang tải tổng quan"/>}
-      {users.data && <KpiGrid label="Số liệu tài khoản" columns={Math.min(6, 2 + modules.length + (summary.data ? 1 : 0) + (summary.data?.activeSessions != null ? 1 : 0))}>
-        <KpiCard label="Tài khoản" value={directory.length} note={count('active') + ' đang hoạt động'} to={accounts()}/>
-        <KpiCard label="Chưa có mật khẩu ERP" value={count('unprovisioned')} unit="tài khoản" note="Chưa đăng nhập được" tone={count('unprovisioned') ? 'warning' : undefined} to={accounts({ state: 'unprovisioned' })}/>
-        {modules.map(module => <KpiCard key={module.application.code} label={module.application.name}
+      {users.data && <KpiGrid label="Số liệu tài khoản">
+        <KpiCard icon="users" progress={directory.length ? count('active') / directory.length * 100 : null} label="Tài khoản" value={directory.length} note={count('active') + ' đang hoạt động'} to={accounts()}/>
+        <KpiCard icon="alert" label="Chưa có mật khẩu" value={count('unprovisioned')} unit="tài khoản" note="Chưa đăng nhập được" tone={count('unprovisioned') ? 'warning' : undefined} to={accounts({ state: 'unprovisioned' })}/>
+        {modules.map(module => <KpiCard icon={module.application.code === 'procurement' ? 'cart' : module.application.code === 'sales' ? 'sales' : 'layers'} key={module.application.code} label={module.application.name}
           value={directory.filter(user => matchesModule(user, module.application.code)).length} unit="tài khoản" note="Có quyền vào phân hệ" to={accounts({ module: module.application.code })}/>)}
-        {summary.data && <KpiCard label="Công ty / đơn vị" value={summary.data.companies + ' / ' + summary.data.units} note={whole ?? 'Đang hoạt động'} to="/admin/organizations"/>}
-        {summary.data?.activeSessions != null && <KpiCard label="Phiên đăng nhập" value={summary.data.activeSessions} note={whole ?? 'Còn hiệu lực'} to="/admin/security"/>}
+        {summary.data && <KpiCard icon="organization" label="Công ty / đơn vị" value={summary.data.companies + ' / ' + summary.data.units} note={whole ?? 'Đang hoạt động'} to="/admin/organizations"/>}
+        {summary.data?.activeSessions != null && <KpiCard icon="shield" label="Phiên đăng nhập" value={summary.data.activeSessions} note={whole ?? 'Còn hiệu lực'} to="/admin/security"/>}
       </KpiGrid>}
     </>}
     sections={<>
-      {access?.backups && <ExpandableReportSection id="admin-backups" title="Sao lưu và tệp lưu trữ" count={backups.data && 'Bản gần nhất ' + when(last?.createdAt)} warning={(problem || failedRun) && 'Cần xử lý'} viewAll={{ to: '/admin/backups', label: 'Quản lý sao lưu' }}>
-        {() => <Stack gap={1} sx={{ p: 1.75, maxWidth: 640 }}>
-          {backups.isPending ? <LoadingState compact/> : backups.error ? <ErrorState message={errorText(backups.error)} retry={() => backups.refetch()}/> : <>
-            <Row label="Bản sao lưu gần nhất">{when(last?.createdAt)}</Row>
-            <Row label="Bản đã khôi phục thử gần nhất">{when(backups.data.lastRecoverable?.createdAt)}</Row>
-            <Row label="Lần chạy tiếp theo">{backups.data.nextRun ? when(backups.data.nextRun) : 'Chưa bật lịch'}</Row>
-            <Row label="Đang lưu">{backups.data.count} bản, {bytes(backups.data.totalBytes)}</Row>
-          </>}
-          {summary.data && <Row label="Tệp lưu trữ">{files.reduce((sum, row) => sum + row.count, 0)} tệp, {bytes(files.reduce((sum, row) => sum + row.bytes, 0))}</Row>}
-        </Stack>}
-      </ExpandableReportSection>}
-      {access?.audit && <ExpandableReportSection id="admin-activity" title="Hoạt động gần đây" count="8 thao tác mới nhất" viewAll={{ to: '/admin/audit-logs', label: 'Xem nhật ký' }}>{() => <RecentActivity/>}</ExpandableReportSection>}
+      {reports.length > 0 && <ReportCenter reports={reports}/>}
       {!access?.users && access?.procurementProjects && <Typography>Bạn được quản lý quyền dự án. <Link component={RouterLink} to="/admin/procurement-projects">Mở quyền dự án Mua hàng</Link></Typography>}
     </>}>
-    <WorkQueue pending={!ready && !errors.length} empty="Không có việc tồn đọng về tài khoản và sao lưu."
+    <WorkQueue span={5} pending={!ready && !errors.length} empty="Không có việc tồn đọng về tài khoản và sao lưu."
       items={issues.map(issue => ({ key: issue.text, title: issue.text, detail: issue.detail, to: issue.to, tone: issue.tone, badge: issue.tone === 'danger' ? 'Khẩn' : issue.tone === 'warning' ? 'Cần xem' : 'Theo dõi' }))}/>
-    {users.data && <ChartCard title="Tài khoản theo trạng thái đăng nhập" note={directory.length + ' tài khoản trong phạm vi đang xem.'}>
-      <BarList label="Tài khoản theo trạng thái đăng nhập" bars={['active', 'reset', 'unprovisioned', 'locked', 'inactive'].map(state => ({ key: state, label: stateLabels[state], value: count(state), text: count(state), tone: stateTones[state], to: accounts({ state }) }))}/>
+    {users.data && <ChartCard span={4} title="Trạng thái đăng nhập" empty={!directory.length && 'Không có tài khoản trong phạm vi đang xem.'}>
+      <DonutChart label="Tài khoản theo trạng thái đăng nhập" center={directory.length} caption="tài khoản" size={132} slices={states.filter(([state]) => count(state)).map(([state, tone]) => ({ key: state, name: stateLabels[state], value: count(state), color: tones[tone].fill, to: accounts({ state }) }))}/>
+    </ChartCard>}
+    {users.data && modules.length > 0 && <ChartCard span={3} title="Tài khoản theo phân hệ" note="Một tài khoản có thể dùng nhiều phân hệ.">
+      <HorizontalBarChart label="Tài khoản theo phân hệ" bars={[...modules.map(module => ({ key: module.application.code, label: module.application.name, value: directory.filter(user => matchesModule(user, module.application.code)).length, to: accounts({ module: module.application.code }) })),
+        { key: 'none', label: 'Chưa cấp phân hệ', value: directory.filter(user => matchesModule(user, 'none')).length, tone: 'neutral' as const, to: accounts({ module: 'none' }) }].map(row => ({ ...row, of: directory.length, text: row.value }))}/>
     </ChartCard>}
   </DashboardLayout>;
 }

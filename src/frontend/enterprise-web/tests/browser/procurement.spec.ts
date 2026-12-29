@@ -184,9 +184,12 @@ test('operational overview and proposal entry reuse the authorized project scope
   await expect(page.getByRole('region', { name: 'Chỉ số mua hàng' })).toBeVisible();
   await expect(page.getByRole('search', { name: 'Bộ lọc tổng quan' }).getByRole('combobox', { name: 'Dự án', exact: true })).toHaveValue('Tất cả dự án (1)');
   const orders = page.getByRole('button', { name: /^Lệnh vật tư chưa hoàn thành/ });
-  await expect(orders).toHaveAttribute('aria-expanded', 'false');
   await orders.click();
-  await expect(page.getByRole('group', { name: 'Lọc theo tiến độ' })).toBeVisible();
+  const report = page.getByRole('dialog', { name: /^Lệnh vật tư chưa hoàn thành/ });
+  await expect(report.getByRole('group', { name: 'Lọc theo tiến độ' })).toBeVisible();
+  await expect(page).toHaveURL(/report=procurement-orders/);
+  await page.keyboard.press('Escape');
+  await expect(report).toHaveCount(0);
   if (info.project.name === 'mobile') await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('link', { name: 'Lập đề xuất', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Lập đề xuất mới', exact: true })).toHaveCount(0);
