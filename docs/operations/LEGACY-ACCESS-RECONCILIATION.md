@@ -2,7 +2,7 @@
 
 Dành cho người vận hành khi nối lại được máy chủ Staging. Công cụ chỉ đọc và chỉ lập kế hoạch. Không có lệnh áp dụng, không ghi vào Legacy, không kích hoạt tài khoản, không đổi mật khẩu.
 
-**Trạng thái 29/12/2026:** công cụ **PASS** với dữ liệu giả lập. Đối soát dữ liệu thật **BLOCKED**: máy Local chưa có cấu hình token chỉ đọc, máy chủ Staging mất kết nối khi kiểm tra lại. Snapshot cũ chỉ để tham khảo.
+**Trạng thái 29/12/2026:** công cụ **PASS** với dữ liệu giả lập. Đối soát dữ liệu thật **BLOCKED**: chưa có cấu hình token chỉ đọc. Máy chủ Staging đã kết nối lại. Snapshot cũ chỉ để tham khảo.
 
 ## Các bước
 

@@ -153,7 +153,7 @@ Cách 2 cần người vận hành duyệt câu lệnh trên bản sao trước.
 
 ## Trang chủ, vùng bấm và quay lui (29/12/2026)
 
-Trạng thái: hoàn tất trên Local. **Staging chưa được cập nhật**: máy chủ mất kết nối mạng trong lúc làm việc (SSH hết giờ chờ, địa chỉ công khai trả 502).
+Trạng thái: đã triển khai lên Staging cùng đợt nâng cấp giao diện, xem mục "Nâng cấp giao diện và bật sao lưu trên Staging".
 
 - Trang chủ theo mẫu Enterprise Compact: mỗi phân hệ một thẻ gồm biểu tượng và tên, bấm được toàn bộ, lấy từ danh sách API trả về. Phân hệ mới tự có thẻ với biểu tượng mặc định. "Việc cần xử lý" và "Thông báo chưa đọc" nằm cạnh nhau bên dưới.
 - Vùng bấm dùng chung: `recordDetails.ts` quyết định cú bấm nào mở hồ sơ. `DataTable` và `Register` áp dụng cho cả hàng; `LinkRow` cho dòng danh sách. Bấm ô chọn, nút, menu, giữ Ctrl hoặc bôi đen chữ không mở hồ sơ. Hàng không có đích đến không đổi con trỏ.
@@ -167,7 +167,6 @@ Trạng thái: hoàn tất trên Local. **Staging chưa được cập nhật**:
 | Tràn ngang với số tiền rất lớn, 53 trang ở 390 px và 1366 px | **PASS** |
 | Khả năng tiếp cận (axe), 57 trang ở 390 px và 1366 px | **PASS** |
 | Diễn tập quay lui trên cơ sở dữ liệu tạm (dữ liệu giả lập) | **PASS**, xem bên dưới |
-| Triển khai, sao lưu và kiểm thử vai trò trên Staging | **BLOCKED**, máy chủ mất kết nối |
 
 ### Quay lui về bản trước `8413696`
 
@@ -179,3 +178,24 @@ Bản cũ hơn `8413696` không đọc được hai quyền trực tiếp `Hando
 4. Khi quay lại bản mới: dừng dịch vụ, chạy [rollback-release.sql](../../infrastructure/staging/rollback-release.sql), rồi khởi động. Quyền bàn giao của người đã bị thu `TrackingWrite` trong thời gian quay lui được giữ lại để người quản trị quyết định, không tự cấp lại.
 
 Diễn tập với 48 quyền: bản cũ lỗi khi chưa giữ quyền, chạy bình thường sau khi giữ. Khi quay lại bản mới, quyền cấp thêm và quyền thu hồi trong thời gian quay lui đều còn nguyên, chỉ một quyền được giữ lại đúng quy tắc trên.
+
+## Nâng cấp giao diện và bật sao lưu trên Staging (29/12/2026)
+
+Staging chạy `976d1ed`. Không có migration. Quy ước giao diện: [Hệ thống giao diện](DESIGN-SYSTEM.md).
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Sao lưu trước nâng cấp | **PASS** |
+| Triển khai API, Worker, Web; 7 dịch vụ khỏe; container ngoài phạm vi giữ nguyên | **PASS** |
+| Số tài khoản và quyền trước, sau khi triển khai | **PASS**, không đổi |
+| Giám đốc 53 trang, Quản trị 24 trang ở 1366 px, chỉ xem | **PASS** |
+| Trang Sao lưu & khôi phục: chỉ Giám đốc mở được, Quản trị nhận 403 | **PASS** |
+| Sao lưu thủ công: 111 bảng, 22.949 dòng, 2 tệp | **PASS** |
+| Mã kiểm tra SHA-256 tính lại trên máy chủ | **PASS**, khớp |
+| Khôi phục thử vào PostgreSQL riêng | **PASS**, khớp 111/111 bảng và 2/2 tệp, không còn cơ sở dữ liệu tạm |
+| Lần chạy theo lịch 02:00 đầu tiên | **NOT RUN**, dự kiến 30/12/2026 |
+| Bản sao ngoài máy chủ | **BLOCKED**, chưa có nơi lưu được duyệt |
+| Kiểm thử các vai trò còn lại trên Staging | **BLOCKED**, chưa có tài khoản kiểm thử đăng nhập được |
+| Đối soát Legacy | **BLOCKED**, chưa có token chỉ đọc trong cấu hình private |
+
+Lịch: 02:00 giờ Việt Nam hằng ngày, khôi phục thử sau mỗi lần. Giữ 14 bản ngày, 8 bản tuần, 12 bản tháng; bản thủ công 90 ngày; bản trước nâng cấp 30 ngày. Bản sao lưu, khóa mã hóa và PostgreSQL khôi phục thử nằm ở ba nơi tách riêng trên máy chủ, đều chỉ dùng cho Staging. Khóa mã hóa mới có một bản trên máy chủ: cần cất thêm một bản ở nơi an toàn, mất khóa thì không mở được bản sao lưu.
