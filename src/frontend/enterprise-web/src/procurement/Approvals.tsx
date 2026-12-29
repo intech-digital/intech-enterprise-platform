@@ -14,7 +14,7 @@ import { permits, useProcurement, type Page, type Project } from './api';
 import { approvalReadActions, approvalSignActions } from './navigation';
 import { projectTypes, type WorkspaceScope } from './scope';
 import { Pagination, Pending, Pick, ProcurementIcon, Status, choice, money, number } from './shared';
-import { useKept } from '../ui';
+import { isFromDashboard, useKept } from '../ui';
 import { srOnly } from '../ui/tokens';
 import { useProcurementContext } from './Workspace';
 
@@ -162,7 +162,7 @@ export default function Approvals() {
   const [collapsed, setCollapsed] = useKept('approvals.collapsed', false);
   const [width, setWidth] = useKept('approvals.width', 27);
   const panel = useRef<HTMLDivElement>(null);
-  const [filters, setFilters] = useKept('approvals.filters', emptyFilters);
+  const [filters, setFilters] = useKept('approvals.filters', emptyFilters, isFromDashboard(params) ? emptyFilters : undefined);
   const [sort, setSort] = useState<SortField>('waiting');
   const [desc, setDesc] = useState(true);
   const [offset, setOffset] = useState(0);

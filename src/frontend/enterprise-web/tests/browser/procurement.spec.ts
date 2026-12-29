@@ -181,8 +181,12 @@ test('ERP sidebar keeps its preference across modules and browser reload', async
 test('operational overview and proposal entry reuse the authorized project scope', async ({ page }, info) => {
   await login(page, fixture.entryWriter);
   await page.goto('/procurement');
-  await expect(page.getByRole('region', { name: 'Công việc cần theo dõi' })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Dự án', exact: true })).toContainText('1');
+  await expect(page.getByRole('region', { name: 'Chỉ số mua hàng' })).toBeVisible();
+  await expect(page.getByRole('search', { name: 'Bộ lọc tổng quan' }).getByRole('combobox', { name: 'Dự án', exact: true })).toHaveValue('Tất cả dự án (1)');
+  const orders = page.getByRole('button', { name: /^Lệnh vật tư chưa hoàn thành/ });
+  await expect(orders).toHaveAttribute('aria-expanded', 'false');
+  await orders.click();
+  await expect(page.getByRole('group', { name: 'Lọc theo tiến độ' })).toBeVisible();
   if (info.project.name === 'mobile') await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('link', { name: 'Lập đề xuất', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Lập đề xuất mới', exact: true })).toHaveCount(0);
@@ -863,7 +867,7 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await expect(page.getByRole('table', { name: 'Chi tiết giá mua' })).toContainText('Vật tư kiểm thử');
 
   await page.goto('/procurement/reports' + scope);
-  await pick(page, 'Tiến độ', 'Hoàn thành');
+  await page.getByRole('group', { name: 'Lọc theo tiến độ' }).getByRole('button', { name: /^Hoàn thành/ }).click();
   await expect(page.getByRole('table', { name: 'Tiến độ đơn mua' })).toContainText('Hoàn thành');
   await expect(page.getByRole('table', { name: 'Chỉ số thời gian ký' })).toContainText('Synthetic Procurement');
   await expect(page.getByRole('region', { name: 'Thưởng đơn hàng hoàn thành' })).toContainText('1 đơn hoàn thành');

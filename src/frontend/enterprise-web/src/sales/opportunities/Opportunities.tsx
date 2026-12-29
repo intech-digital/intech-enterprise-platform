@@ -3,7 +3,7 @@ import { classificationLabel } from '../classification';
 import ListFilters from '../ListFilters';
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, Outlet, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
-import { Alert, Box, Button, Collapse, Divider, Drawer, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Collapse, Divider, Drawer, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useCapabilities, useCatalogs, useSalesQuery, queryString } from '../api';
 import { openRecordDetails, recordDetailsStyle } from '../../recordDetails';
 import type { Opportunity, OpportunityDetail, Page } from '../contracts';
@@ -73,7 +73,13 @@ export default function Opportunities() {
             </Stack>
           </Stack>
         </Collapse>
-        {!board && query.data && <StageNavigation groups={query.data.stages} selected={params.get('stage') || ''} onSelect={stage => filter('stage', stage)}/>}
+        {!board && query.data && <StageNavigation groups={query.data.stages} selected={params.get('stage') || ''} onSelect={stage => {
+          const next = new URLSearchParams(params);
+          if (stage) next.set('stage', stage); else next.delete('stage');
+          next.delete('activeOnly'); next.delete('page');
+          setParams(next);
+        }}/>}
+        {!board && params.get('activeOnly') === 'true' && <Chip size="small" sx={{ alignSelf: 'flex-start' }} label="Đang theo, gồm chờ xác nhận" onDelete={() => filter('activeOnly', '')}/>}
         {!board && <>
           <QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>
           {query.data && <Box ref={listAnchor} sx={{ position: 'relative', scrollMarginTop: { xs: 112, md: 72 } }}>

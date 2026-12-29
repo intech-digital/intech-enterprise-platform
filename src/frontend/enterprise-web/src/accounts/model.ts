@@ -40,6 +40,10 @@ export const matchesModule = (user: DirectoryUser, filter: string) => {
   return !filter || Object.hasOwn(modules, filter) || (filter === 'both' && Object.keys(modules).length >= 2)
     || (filter === 'none' && Object.keys(modules).length === 0);
 };
+/** Belongs to a company or unit by a data scope, or to a company by an affiliation. */
+export const inOrganization = (user: DirectoryUser, company: string, unit: string) => !(company || unit)
+  || user.memberships.some(grant => (!company || grant.companyId === company) && (!unit || grant.businessUnitId === unit))
+  || (!unit && Boolean(user.affiliations?.some(row => row.companyId === company)));
 export type EditorSection = 'overview' | 'profile' | 'access' | 'security' | 'history';
 const oldSections: Record<string, EditorSection> = { summary: 'overview', organization: 'profile', core: 'access', sales: 'access', procurement: 'access', legacy: 'history' };
 /** Links saved before the five-section layout keep working. */

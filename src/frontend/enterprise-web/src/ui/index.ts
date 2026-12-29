@@ -8,3 +8,5 @@ export * from './preferences';
 export * from './TableTools';
 export * from './progress';
 export * from './Page';
+export * from './format';
+export * from './dashboard';

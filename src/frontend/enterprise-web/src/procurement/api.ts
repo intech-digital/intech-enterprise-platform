@@ -93,7 +93,7 @@ export function query(params: Record<string, string | number | boolean | null | 
   return search.size ? '?' + search : '';
 }
 
-export function useProcurement<T>(path: string | null, enabled = true, { retryTransient = false } = {}) {
+export function useProcurement<T>(path: string | null, enabled = true, { retryTransient = false, keepPrevious = false } = {}) {
   const session = useSession();
   return useQuery({
     queryKey: ['procurement', session.data?.user.id, path], enabled: enabled && Boolean(path && session.data && !session.data.user.mustChangePassword),
@@ -101,6 +101,7 @@ export function useProcurement<T>(path: string | null, enabled = true, { retryTr
     retry: retryTransient
       ? (failures, error) => failures === 0 && (error instanceof ProcurementError ? error.status >= 500 : error instanceof TypeError)
       : false,
+    placeholderData: keepPrevious ? (previous, last) => last?.queryKey[1] === session.data?.user.id ? previous : undefined : undefined,
   });
 }
 

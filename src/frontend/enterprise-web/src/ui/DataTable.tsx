@@ -31,9 +31,10 @@ export function useOverflow() {
 
 /** Client-side when `paging.total` is absent; otherwise `rows` is already the requested page.
  *  A row opens with `onOpen`, or with the control in it marked `data-record-detail`. */
-export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sort, onSort, selection, loading, empty, storageKey, toolbar, summary }: {
+export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sort, onSort, selection, loading, empty, storageKey, toolbar, summary, stickyFirst }: {
   label: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; onOpen?: (row: T) => void; paging?: Paging;
   sort?: Sort; onSort?: (sort: Sort) => void; loading?: boolean; empty?: ReactNode; storageKey?: string; toolbar?: ReactNode; summary?: ReactNode;
+  stickyFirst?: boolean;
   selection?: { selected: ReadonlySet<string>; onChange: (selected: Set<string>) => void; can?: (row: T) => boolean; label: (row: T) => string };
 }) {
   const [preference, setPreference] = useState(() => storageKey ? readHidden(storageKey) : undefined);
@@ -71,6 +72,8 @@ export function DataTable<T>({ label, rows, columns, rowKey, onOpen, paging, sor
       <Table size="small" aria-label={label} aria-busy={loading || undefined} sx={{
         '& th': { whiteSpace: 'nowrap', ...(!overflow && { position: 'sticky', top: 'var(--erp-sticky-top, 0px)', zIndex: 2 }) },
         '& td': { verticalAlign: 'middle', overflowWrap: 'anywhere' }, '& td .MuiButton-root': { whiteSpace: 'nowrap' }, '& tbody tr:last-of-type td': { borderBottom: paging ? undefined : 0 },
+        ...(stickyFirst && { '& td.MuiTableCell-alignRight': { whiteSpace: 'nowrap' } }),
+        ...(stickyFirst && overflow && { '@media(min-width:701px)': { '& th:first-of-type, & td:first-of-type': { position: 'sticky', left: 0, zIndex: 1, borderRight: `1px solid ${color.line}` }, '& td:first-of-type': { bgcolor: 'background.paper' } } }),
         '@media(max-width:700px)': {
           '& thead': { display: 'none' }, '& tbody tr': { display: 'block', py: 1, borderBottom: `1px solid ${color.line}` },
           '& td': { display: 'grid', gridTemplateColumns: '112px minmax(0,1fr)', gap: 1, border: 0, py: .5, textAlign: 'left' },

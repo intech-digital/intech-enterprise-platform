@@ -5,7 +5,7 @@ import { permits, query, useProcurement, type Page, type Project } from './api';
 import { Participant } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
 import { DetailDrawer, DetailButton, DecimalField, CommandForm, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money } from './shared';
-import { StatTile, TileGrid, useKept } from '../ui';
+import { isFromDashboard, StatTile, TileGrid, useKept } from '../ui';
 import { useProcurementContext } from './Workspace';
 
 interface Order { revisionId: string; projectId: string; projectName: string; evaluationNumber: string | null; supplierId: string; supplier: string; outstanding?: number;
@@ -27,13 +27,14 @@ const kinds = [choice('tam-ung', 'Tạm ứng'), choice('thanh-toan', 'Thanh to�
 export default function Payments() {
   const { project, projects, company, unit, projectType } = useProcurementContext();
   const [params, update] = useSearchParams();
-  const [search, setSearch] = useKept('payments.search', '');
-  const [status, setStatus] = useKept('payments.status', 'open');
+  const linked = isFromDashboard(params);
+  const [search, setSearch] = useKept('payments.search', '', linked ? '' : undefined);
+  const [status, setStatus] = useKept('payments.status', 'open', linked ? params.get('status') === 'overdue' ? 'overdue' : 'open' : undefined);
   const [offset, page] = useState(0);
   const [create, showing] = useState(false);
   const [ledger, chooseLedger] = useState<Order | null>(null);
-  const [supplierId, setSupplier] = useState('');
-  const [grouped, setGrouped] = useKept('payments.grouped', false);
+  const [supplierId, setSupplier] = useState(params.get('supplier') ?? '');
+  const [grouped, setGrouped] = useKept('payments.grouped', false, linked ? false : undefined);
   const [legacyOffset, setLegacyOffset] = useState(0);
   const [legacyId, setLegacyId] = useState('');
   const requestId = params.get('request');

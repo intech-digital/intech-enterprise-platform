@@ -12,11 +12,12 @@ test('01 authenticated dashboard reconciles the persisted synthetic fixture and 
   const dashboard=await api<Dashboard>(page,'/api/sales/dashboard?year=2026&month=12'); expect(dashboard.status).toBe(200); expect(dashboard.data.customerCount).toBe(24); expect(dashboard.data.explicitWonYear).toBe('5695000000.00');
   const lookup=(await api<Lookups>(page,'/api/sales/lookups')).data; const all=(await api<SalesPage<Opportunity>>(page,'/api/sales/opportunities?size=100')).data; expect(all.total).toBe(45);
   const co2=lookup.companies.find(c=>c.code==='INSTI')!.id; const cross=all.items.find(d=>d.companyId===co2)!; saveRecords({crossOpportunity:cross.id,crossCustomer:cross.customerId});
+  await page.getByRole('button',{name:/^Chỉ tiêu và kết quả từng nhân viên/}).click();
   const golden=JSON.parse(fs.readFileSync(path.resolve('../../../tests/fixtures/sales-kpi.golden.json'),'utf8')) as {periods:{asOf:string;team:{name:string;mAct:number;yAct:number;mTg:number;yTg:number}[]}[]};
   for(const row of golden.periods.find(p=>p.asOf==='2026-12-16')!.team){const tableRow=page.getByRole('table',{name:'Doanh số nhân viên'}).getByRole('row').filter({hasText:row.name}); await expect(tableRow).toContainText(money(String(row.mAct))); await expect(tableRow).toContainText(money(String(row.yAct))); await expect(tableRow).toContainText(money(String(row.yTg)));}
   await shot(page,'desktop-dashboard');
   await page.getByRole('group', { name: 'Công ty kinh doanh' }).getByRole('button', { name: 'INSTI', exact: true }).click();
-  await expect(page.getByText('6 khách hàng trong phạm vi', { exact: true })).toBeVisible();
+  await expect(page.getByText('Năm 2026 · 6 khách hàng trong phạm vi', { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('companyId')).toBe(co2);
   await page.goto('/sales/trends?year=2026&month=12'); await expect(page.getByRole('heading',{name:'Xu hướng khách hàng',exact:true})).toBeVisible(); await shot(page,'desktop-trends');
 });

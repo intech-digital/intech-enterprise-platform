@@ -10,6 +10,8 @@ Cập nhật 29/12/2026. Không ghi credential, địa chỉ máy chủ hoặc d
 
 **Giao diện dùng chung.** `src/ui/` (tokens, DataTable, FilterBar, FileField, StatTile, layout, hộp thoại). Mua hàng dùng `Register`/`Section`, Kinh doanh dùng `Panel`/`DataTable` trong `shared.tsx`, đều lấy màu từ `ui/tokens.ts`. Không viết mã màu trong trang, không thêm thư viện UI. Quy ước và danh mục thành phần: [Hệ thống giao diện](operations/DESIGN-SYSTEM.md).
 
+**Dashboard.** Mọi trang tổng quan dùng `src/ui/dashboard.tsx`: một thanh lọc, tối đa 6 chỉ số, báo cáo chi tiết thu gọn và chỉ tải khi mở. Chỉ số phải khớp danh sách nó mở. Quy tắc: [mục Dashboard](operations/DESIGN-SYSTEM.md#dashboard).
+
 **Sao lưu.** `Intech.BuildingBlocks/Backup`, trang `/admin/backups`, [hướng dẫn](operations/BACKUP-RESTORE.md).
 
 **Legacy.** `kiem-soat-mua-hang` (prefix `kmh:`) và `Quan-ly-kinh-doanh` (prefix `qlkd:`) chỉ đọc, kể cả mã nguồn. Đọc dữ liệu chỉ bằng token Read Only qua CLI trích xuất có sẵn, kết quả để ở `.local`. Đối soát quyền: [quy trình](operations/LEGACY-ACCESS-RECONCILIATION.md).

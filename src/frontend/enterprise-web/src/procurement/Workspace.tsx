@@ -11,6 +11,9 @@ import { useSession } from '../session';
 
 export interface WorkspaceContext extends WorkspaceScope {
   workspace: Workspace; project: Project | undefined; availableProjects: Project[]; recentProjects: string[];
+  /** Changes one part of the project scope; '' clears it. */
+  setScope: (key: 'company' | 'unit' | 'projectType' | 'project', value: string) => void;
+  clearScope: () => void;
   chooseProject: (id: string, values?: Record<string, string>, replace?: boolean) => void;
 }
 export const useProcurementContext = () => useOutletContext<WorkspaceContext>();
@@ -73,6 +76,11 @@ export default function ProcurementWorkspace() {
     }
     change(next, { replace: true });
   }
+  function clearScope() {
+    const next = new URLSearchParams(params);
+    for (const key of ['company', 'unit', 'projectType', 'project']) next.delete(key);
+    change(next, { replace: true });
+  }
   function chooseProject(id: string, values: Record<string, string> = {}, replace = false) {
     const picked = availableProjects.find(row => row.id === id);
     if (!picked) return;
@@ -90,12 +98,14 @@ export default function ProcurementWorkspace() {
     <Alert severity="warning">Công trình này không nằm trong phạm vi hiện tại. Chọn công trình khác để tiếp tục.</Alert></Stack>;
 
   const quotation = quotationWorkspace(location.pathname, params);
-  const showScope = !quotation && !approvalInbox && !accountSignature && !page?.coreAdmin && page?.id !== 'mat-khau';
+  // These two pages carry the project scope in their own filter bar.
+  const dashboard = page?.id === 'tong-quan' || page?.id === 'bao-cao';
+  const showScope = !dashboard && !quotation && !approvalInbox && !accountSignature && !page?.coreAdmin && page?.id !== 'mat-khau';
   return <Stack sx={{ pb: approvalInbox || quotation ? 0 : 4, minWidth: 0, ...((approvalInbox || quotation) && { flex: 1, minHeight: 0 }) }}>
     <ScopedPage scope={showScope && <Stack component="section" className="no-print" aria-label="Phạm vi mua hàng" sx={{ minWidth: 0, width: { xs: '100%', sm: 'auto' } }}>
       <ChoiceFilters allProjects={availableProjects} scope={scope} set={select} recent={remembered}/>
-    </Stack>}><Outlet key={[user?.id, approvalInbox ? 'approvals' : [company, unit, projectType, projectId].join('/')].join('/')}
-      context={{ workspace: workspace.data, ...scope, project, availableProjects, recentProjects: remembered, chooseProject } satisfies WorkspaceContext}/></ScopedPage>
+    </Stack>}><Outlet key={[user?.id, approvalInbox ? 'approvals' : dashboard ? page?.id : [company, unit, projectType, projectId].join('/')].join('/')}
+      context={{ workspace: workspace.data, ...scope, project, availableProjects, recentProjects: remembered, setScope: select, clearScope, chooseProject } satisfies WorkspaceContext}/></ScopedPage>
   </Stack>;
 }
 

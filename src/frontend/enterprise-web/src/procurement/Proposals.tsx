@@ -6,7 +6,7 @@ import { canCreateProposal, permits, query, useProcurement, type Choice, type Ou
 import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, useEvidence, useParticipants, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
 import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
-import { ToolbarGroup, useKept } from '../ui';
+import { isFromDashboard, ToolbarGroup, useKept } from '../ui';
 import { ProjectPickerDialog } from './scope';
 import { Quotations, Tracking } from './Fulfillment';
 import { quotationWorkspace } from './quotationWorkspace';
@@ -74,11 +74,12 @@ function ProposalRegister({ view }: { view: string }) {
   const [params, setParams] = useSearchParams();
   const stock = (useLocation().state as { stock?: StockDraft } | null)?.stock;
   const initial = view === 'mine' && stock && project?.id === stock.projectId && permits(project, 'proposal.write', true) ? stock : undefined;
+  const linked = isFromDashboard(params);
   const [offset, setOffset] = useState(0);
-  const [search, setSearch] = useKept('proposals.search.' + view, '');
-  const [list, setList] = useKept('proposals.list.' + view, 'open');
-  const [mine, setMine] = useKept('proposals.mine.' + view, false);
-  const [worklistState, setWorklistState] = useKept('proposals.state.' + view, '');
+  const [search, setSearch] = useKept('proposals.search.' + view, '', linked ? '' : undefined);
+  const [list, setList] = useKept('proposals.list.' + view, 'open', linked ? 'open' : undefined);
+  const [mine, setMine] = useKept('proposals.mine.' + view, false, linked ? false : undefined);
+  const [worklistState, setWorklistState] = useKept('proposals.state.' + view, '', linked ? params.get('state') ?? '' : undefined);
   const [open, setOpen] = useState('');
   const [projectPicker, showProjectPicker] = useState(false);
   const [selected, selectProposal] = useState<{ id: string; projectId: string; title: string; revision?: string }>();

@@ -267,7 +267,7 @@ export function Layout() {
           display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0,
           '@media print': { display: 'block' },
         }) }}>{deniedModule ? <Alert severity="error">Tài khoản chưa được cấp quyền vào phân hệ này.</Alert> : <ToastProvider>
-          {canUseSales ? <ScopedPage scope={supportsSalesScope(location.pathname) && <Box component="section" aria-label="Phạm vi kinh doanh" className="no-print" sx={{ minWidth: 0 }}>
+          {canUseSales ? <ScopedPage scope={location.pathname !== '/sales' && supportsSalesScope(location.pathname) && <Box component="section" aria-label="Phạm vi kinh doanh" className="no-print" sx={{ minWidth: 0 }}>
             <SalesScope onlySales={location.pathname === '/sales/targets'}/></Box>}><Outlet/></ScopedPage> : <PlainPage><Outlet/></PlainPage>}</ToastProvider>}</Box>
     </Box>
     <ScrollRestoration getKey={scrollKey}/>

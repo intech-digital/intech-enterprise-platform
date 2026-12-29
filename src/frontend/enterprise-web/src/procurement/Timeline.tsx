@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Alert, Button, Chip, Stack, Tab, Tabs, TextField } from '@mui/material';
 import { permits, query, useProcurement, type Page } from './api';
-import { useKept } from '../ui';
+import { useSearchParams } from 'react-router-dom';
+import { isFromDashboard, useKept } from '../ui';
 import { choice, date, DetailDrawer, number, PageHeader, Pagination, Pending, Pick, Register } from './shared';
 import { useProcurementContext } from './Workspace';
 import SigningTimeline from './SigningTimeline';
@@ -10,13 +11,16 @@ import { ProposalDeliveryLines, ProposalReference } from './Proposals';
 
 export default function Timeline() {
   const { project, projects, company, unit, projectType } = useProcurementContext();
-  const [status, setStatus] = useKept('timeline.status', '');
-  const [search, setSearch] = useKept('timeline.search', '');
-  const [term, setTerm] = useKept('timeline.term', '');
+  const [params] = useSearchParams();
+  const linked = isFromDashboard(params);
+  const none = linked ? '' : undefined;
+  const [status, setStatus] = useKept('timeline.status', '', none);
+  const [search, setSearch] = useKept('timeline.search', '', none);
+  const [term, setTerm] = useKept('timeline.term', '', none);
   const [offset, paginate] = useState(0);
-  const [timelineView, setView] = useState('open');
+  const [timelineView, setView] = useState(linked && params.get('step') === 'receive' ? 'receive' : 'open');
   const [expanded, expand] = useState('');
-  const [surface, setSurface] = useState<'signing' | 'fulfillment'>('signing');
+  const [surface, setSurface] = useState<'signing' | 'fulfillment'>(linked ? 'fulfillment' : 'signing');
   const canSignRead = (project ? [project] : projects).some(row => permits(row, 'report.read', true));
   const canRead = (project ? [project] : projects).some(row => permits(row, 'report.read', true) && permits(row, 'proposal.read'));
   const result = useProcurement<Page<TimelineItem> & { asOf: string }>(canRead && surface === 'fulfillment' ? '/reports/dashboard' + query({

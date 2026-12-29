@@ -1,29 +1,110 @@
-import DashboardPriorities from './DashboardPriorities';
-import ReportFilters from './ReportFilters';
-export { default as ReportFilters } from './ReportFilters';
 import { useSearchParams } from 'react-router-dom';
-import { Alert, Box, Button, Stack, Typography } from '@mui/material';
-import { useSalesQuery, queryString } from '../api';
-import type { Dashboard as DashboardData } from '../contracts';
-import { LinkRow } from '../../ui';
-import { DataTable, Heading, Money, Panel, QueryState, sourceLabels, stageLabels, useNames } from '../shared';
-import { vietnamToday } from '../money';
+import { Alert } from '@mui/material';
+import { useSession } from '../../session';
+import { BarList, ChartCard, DashboardHeader, DashboardLayout, KpiCard, KpiGrid, openReport, WorkQueue, type Tone } from '../../ui';
+import { queryString, salesError, useSalesQuery } from '../api';
+import type { Dashboard as DashboardData, Page } from '../contracts';
+import { businessDate, compactMoney, fromMoneyCents, money, moneyCents, vietnamToday } from '../money';
+import { QueryState, stageLabels, useNames } from '../shared';
+import DashboardFilters from './DashboardFilters';
+import { DashboardReports, reportId } from './DashboardReports';
+export { default as ReportFilters } from './ReportFilters';
 
-export function useDashboard() { const [params] = useSearchParams(); const today = vietnamToday(); const filters = { year: params.get('year') || today.slice(0, 4), month: params.get('month') || today.slice(5, 7), companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') }; return useSalesQuery<DashboardData>(['dashboard', filters], '/dashboard' + queryString(filters)); }
-export default function Dashboard({ mode = 'dashboard' }: { mode?: 'dashboard' | 'results' | 'salespeople' | 'reports' }) {
-  const query = useDashboard(); const names = useNames(); const d = query.data;
-  const title = mode === 'results' ? 'Doanh số từng sale' : mode === 'salespeople' ? 'Tình trạng sale' : mode === 'reports' ? 'Báo cáo kinh doanh' : 'Tổng quan kinh doanh';
-  return <Stack gap={2}><Heading title={title} description="Số liệu được tổng hợp từ dữ liệu đã lưu trên hệ thống." actions={<Button variant="outlined" onClick={() => { void query.refetch(); }}>Làm mới</Button>}/><Box component="details" sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}><Box component="summary" sx={{ cursor: 'pointer', color: 'primary.main', fontSize: 13 }}>Kỳ kết quả &amp; đơn vị</Box><Box mt={1.5}><ReportFilters/></Box></Box><QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>{d && <>
-    {mode === 'dashboard' && <DashboardPriorities dashboard={d}/>}
-    {mode !== 'dashboard' && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm:'repeat(2,minmax(0,1fr))', lg: 'repeat(4,minmax(0,1fr))' }, gap: 1.25 }}>{[['Khách hàng', String(d.customerCount), 'Snapshot hiện tại'], ['Giá trị đang theo', <Money key="v" value={d.activePipeline}/>, 'Không gồm chờ xác nhận'], ['Trúng trong tháng', <Money key="v" value={d.wonValue}/>, `${d.won} cơ hội · ${d.lost} cơ hội mất`], ['Tỷ lệ trúng', d.winRate == null ? '—' : d.winRate + '%', 'Trúng / (Trúng + Mất) trong kỳ']].map(([label, value, note]) => <Box key={String(label)} sx={{ bgcolor: 'white', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.75, minWidth: 0 }}><Typography fontSize={12} color="text.secondary">{label}</Typography><Typography fontSize={{ xs: 18, md: 22 }} fontWeight={700} my={.5} sx={{ overflowWrap: 'anywhere' }}>{value}</Typography><Typography variant="caption" color="text.secondary">{note}</Typography></Box>)}</Box>}
-    {mode !== 'dashboard' && <Alert severity="info">Kết quả Trúng/Mất theo kỳ. Giá trị trúng là giá trị cơ hội.</Alert>}
-    {mode === 'dashboard' && <Panel title="Pipeline theo giai đoạn"><Stack component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>{Object.entries(stageLabels).map(([stage, label]) => { const row = d.stages.find(s => s.key === stage); return <Box component="li" key={stage} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}><LinkRow to={'/sales/opportunities?stage=' + stage} inset={1}>
-      <Typography component="span" sx={{ flex: 1, minWidth: 0, fontWeight: 600, color: 'primary.main' }}>{label}</Typography><Typography component="span" variant="body2" sx={{ width: 40, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{row?.count || 0}</Typography>
-      <Typography component="span" variant="body2" sx={{ flex: '0 1 42%', minWidth: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><Money value={row?.value || '0'}/></Typography></LinkRow></Box>; })}</Stack></Panel>}
-    <Panel title="Chỉ tiêu và kết quả từng nhân viên"><DataTable rows={d.salespeople.map(p => ({ ...p, id: p.ownerId }))} label="Doanh số nhân viên" columns={[{ label: 'Nhân viên', render: p => names.person(p.ownerId) }, { label: 'Tháng: đạt / chỉ tiêu', render: p => <><Money value={p.monthActual}/><Typography variant="caption" display="block" color="text.secondary">/ <Money value={p.monthTarget}/></Typography></>, right: true }, { label: 'Lũy kế: đạt / chỉ tiêu', render: p => <><Money value={p.ytdActual}/><Typography variant="caption" display="block" color="text.secondary">/ <Money value={p.ytdTarget}/></Typography></>, right: true }, { label: 'Cả năm: đạt / chỉ tiêu', render: p => <><Money value={p.yearActual}/><Typography variant="caption" display="block" color="text.secondary">/ <Money value={p.yearTarget}/></Typography></>, right: true }, { label: 'Đang theo / chậm', render: p => <>{p.open} / {p.slow}<Typography variant="caption" display="block">{p.load || '—'} · TB {p.idle} ngày</Typography></> }, { label: 'Nguy cơ lũy kế', render: p => p.risk === 'high' ? 'Cao' : p.risk === 'mid' ? 'Cần theo dõi' : p.risk === 'low' ? 'Đã đạt' : 'Chưa đặt chỉ tiêu' }]}/></Panel>
-    <Panel title="Theo công ty"><DataTable rows={d.blocks.map(b => ({ ...b, id: b.companyId }))} columns={[{ label: 'Công ty', render: b => names.company(b.companyId) }, { label: 'Đang theo', render: b => <>{b.open} cơ hội · <Money value={b.pipeline}/></> }, { label: 'Tháng: đạt / chỉ tiêu', render: b => <><Money value={b.monthActual}/> / <Money value={b.monthTarget}/></>, right: true }, { label: 'Lũy kế: đạt / chỉ tiêu', render: b => <><Money value={b.ytdActual}/> / <Money value={b.ytdTarget}/></>, right: true }, { label: 'Chậm', render: b => b.slow, right: true }]}/></Panel>
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', xl: '1fr 1fr' }, gap: 2 }}>{[['Dịch vụ', d.serviceStats], ['Nguồn khách hàng', d.sourceStats]].map(([label, rows]) => <Panel key={String(label)} title={label === 'Dịch vụ' ? 'Hiệu quả ngành hàng – theo loại dịch vụ' : 'Theo nguồn khách hàng'}><DataTable rows={rows as DashboardData['serviceStats']} columns={[{ label: String(label), render: r => sourceLabels[r.key] || r.key }, { label: 'Đang theo', render: r => r.open, right: true }, { label: 'Trúng / Mất', render: r => `${r.won} / ${r.lost}`, right: true }, { label: 'Giá trị trúng', render: r => <Money value={r.wonValue}/>, right: true }, { label: 'Tỷ lệ trúng', render: r => r.winRate == null ? '—' : r.winRate + '%', right: true }]}/></Panel>)}</Box>
-    {d.businessUnits.length > 0 && <Panel title="Theo đơn vị kinh doanh"><DataTable rows={d.businessUnits} columns={[{ label: 'Đơn vị', render: r => names.unit(r.key === 'unassigned' ? null : r.key) }, { label: 'Số cơ hội', render: r => r.count, right: true }, { label: 'Giá trị trúng', render: r => <Money value={r.value}/>, right: true }]}/></Panel>}
-    {mode === 'reports' && <Alert severity="info">Đây là báo cáo dữ liệu kinh doanh. Cấu hình lịch gửi và người nhận cần quyền quản lý.</Alert>}
-  </>}</Stack>;
+type Action = { id: string; name: string; ownerId: string; nextAction: string; nextDate: string | null; closeDate: string | null; overdueFollowup: boolean; overdueClose: boolean; inactive: boolean };
+const openStages = ['moi', 'khao_sat', 'bao_gia', 'cham_soc', 'thuong_thao', 'ket_thuc'];
+const sum = (values: string[]) => values.reduce((total, value) => total + moneyCents(value), 0n);
+
+export function useDashboard() {
+  const [params] = useSearchParams();
+  const today = vietnamToday();
+  const filters = { year: params.get('year') || today.slice(0, 4), month: params.get('month') || today.slice(5, 7), companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') };
+  return useSalesQuery<DashboardData>(['dashboard', filters], '/dashboard' + queryString(filters), true, false, key => key[2] === 'dashboard');
+}
+const useScope = () => {
+  const [params] = useSearchParams();
+  return { companyId: params.get('companyId'), businessUnitId: params.get('businessUnitId'), ownerId: params.get('ownerId') };
+};
+
+export default function Dashboard({ mode = 'dashboard' }: { mode?: 'dashboard' | 'reports' }) {
+  const query = useDashboard();
+  const scope = useScope();
+  const data = query.data;
+  const reports = mode === 'reports';
+  return <DashboardLayout busy={query.isPlaceholderData}
+    header={<DashboardHeader title={reports ? 'Báo cáo kinh doanh' : 'Tổng quan kinh doanh'} refresh={query.refetch} refreshing={query.isRefetching && !query.isPlaceholderData}/>}
+    filters={<DashboardFilters/>}
+    kpis={<><QueryState pending={query.isPending} error={query.error} retry={query.refetch}/>{data && (reports ? <ReportFigures data={data}/> : <Figures data={data} scope={scope}/>)}</>}
+    sections={data && <><DashboardReports data={data} scope={scope} expanded={reports}/>
+      {reports && <Alert severity="info">Đây là báo cáo dữ liệu kinh doanh. Cấu hình lịch gửi và người nhận cần quyền quản lý.</Alert>}</>}>
+    {data && !reports && <Priorities data={data} scope={scope}/>}
+  </DashboardLayout>;
+}
+
+type Scope = ReturnType<typeof useScope>;
+const useActions = (kind: 'over' | 'due', scope: Scope) => useSalesQuery<Page<Action>>(['dashboard-actions', kind, scope], '/actions' + queryString({ ...scope, kind, size: 5 }));
+const stageCount = (data: DashboardData, stage: string) => data.stages.find(row => row.key === stage)?.count ?? 0;
+
+function Figures({ data, scope }: { data: DashboardData; scope: Scope }) {
+  const over = useActions('over', scope).data?.total;
+  const due = useActions('due', scope).data?.total;
+  const waiting = stageCount(data, 'ket_thuc');
+  // Same records as the list it opens: everything not yet won, lost or dropped.
+  const open = openStages.reduce((total, stage) => total + stageCount(data, stage), 0);
+  const openValue = fromMoneyCents(sum([data.activePipeline, data.waitingValue]));
+  const actual = sum(data.salespeople.map(row => row.ytdActual));
+  const target = sum(data.salespeople.map(row => row.ytdTarget));
+  // The yearly figure counts deals with a recorded win date; the revenue page also places the others by their last stage date.
+  const undated = sum(data.salespeople.map(row => row.yearActual)) - moneyCents(data.explicitWonYear);
+  const thisYear = Number(vietnamToday().slice(0, 4));
+  const period = undated !== 0n ? null : data.year === thisYear ? 'year' : data.year === thisYear - 1 ? 'previous-year' : null;
+  const alerts = '/sales/alerts' + queryString(scope);
+  const tone = (count: number | undefined, value: Tone) => count ? value : undefined;
+  return <KpiGrid label="Chỉ số kinh doanh" columns={6}>
+    <KpiCard label="Đang mở" value={compactMoney(openValue)} exact={money(openValue)} unit={open + ' cơ hội'} note={waiting ? `Gồm ${waiting} chờ xác nhận` : 'Mọi giai đoạn đang theo'}
+      to={'/sales/opportunities' + queryString({ ...scope, activeOnly: true, sort: 'value' })}/>
+    <KpiCard label="Chờ xác nhận" value={compactMoney(data.waitingValue)} exact={money(data.waitingValue)} unit={waiting + ' cơ hội'} note="Cần chốt Trúng hoặc Mất" tone={tone(waiting, 'warning')}
+      to={'/sales/opportunities' + queryString({ ...scope, stage: 'ket_thuc' })}/>
+    <KpiCard label={'Trúng năm ' + data.year} value={compactMoney(data.explicitWonYear)} exact={money(data.explicitWonYear)} tone="success"
+      note={undated > 0n ? `${compactMoney(fromMoneyCents(undated))} thiếu ngày trúng` : `Tháng ${data.month}: ${compactMoney(data.wonValue)}`}
+      {...(period ? { to: '/sales/results' + queryString({ ...scope, period }) } : { onClick: () => openReport(reportId.people) })}/>
+    <KpiCard label={`Chỉ tiêu đến T${data.month}/${data.year}`} unit="đã đạt" value={target ? (Number(actual * 1000n / target) / 10).toLocaleString('vi-VN') + '%' : '—'}
+      note={target ? `${compactMoney(fromMoneyCents(actual))} / ${compactMoney(fromMoneyCents(target))}` : 'Chưa đặt chỉ tiêu'} onClick={() => openReport(reportId.people)}/>
+    <KpiCard label="Quá hạn" value={over ?? '—'} unit="cơ hội" note="Tính đến hôm nay" tone={tone(over, 'danger')} to={alerts}/>
+    <KpiCard label="Sắp đến hạn" value={due ?? '—'} unit="cơ hội" note="Theo ngưỡng của đơn vị" tone={tone(due, 'info')} to={alerts}/>
+  </KpiGrid>;
+}
+
+function ReportFigures({ data }: { data: DashboardData }) {
+  return <KpiGrid label="Chỉ số báo cáo" columns={4}>
+    <KpiCard label="Khách hàng" value={data.customerCount} note="Hiện tại"/>
+    <KpiCard label="Giá trị đang theo" value={compactMoney(data.activePipeline)} exact={money(data.activePipeline)} note="Hiện tại, không gồm chờ xác nhận"/>
+    <KpiCard label={`Trúng tháng ${data.month}/${data.year}`} value={compactMoney(data.wonValue)} exact={money(data.wonValue)} note={`${data.won} cơ hội · ${data.lost} cơ hội mất`}/>
+    <KpiCard label="Tỷ lệ trúng" value={data.winRate == null ? '—' : data.winRate + '%'} note={`Trúng / (Trúng + Mất) trong tháng ${data.month}`}/>
+  </KpiGrid>;
+}
+
+function Priorities({ data, scope }: { data: DashboardData; scope: Scope }) {
+  const names = useNames();
+  const role = useSession().data?.user.role;
+  const over = useActions('over', scope);
+  const due = useActions('due', scope);
+  const total = openStages.reduce((sum, stage) => sum + stageCount(data, stage), 0);
+  const rows = [...over.data?.items ?? [], ...(due.data?.items ?? []).filter(row => !over.data?.items.some(item => item.id === row.id))].slice(0, 5);
+  const failed = over.error ?? due.error;
+  const pipeline = <ChartCard key="pipeline" title="Pipeline theo giai đoạn" note={`${total} cơ hội hiện tại. Độ dài theo số cơ hội.`}>
+    <BarList label="Pipeline theo giai đoạn" bars={openStages.map(stage => {
+      const row = data.stages.find(item => item.key === stage);
+      return { key: stage, label: stageLabels[stage], value: row?.count ?? 0, tone: stage === 'ket_thuc' ? 'warning' : undefined, title: money(row?.value ?? '0'),
+        text: <>{row?.count ?? 0} · {compactMoney(row?.value ?? '0')}</>, to: '/sales/opportunities' + queryString({ ...scope, stage }) };
+    })}/>
+  </ChartCard>;
+  const work = <WorkQueue key="work" title="Việc cần làm ngay" pending={over.isPending || due.isPending} error={failed ? salesError(failed) : undefined}
+    retry={() => { void over.refetch(); void due.refetch(); }} empty="Không có cơ hội quá hạn hoặc sắp đến hạn."
+    items={rows.map(row => {
+      const late = row.overdueClose || row.overdueFollowup || row.inactive;
+      return { key: row.id, title: row.name, detail: `${names.person(row.ownerId)} · ${businessDate(row.nextDate || row.closeDate)} · ${row.nextAction || 'Chưa có kế hoạch'}`,
+        badge: late ? 'Quá hạn' : 'Sắp đến hạn', tone: late ? 'danger' : 'warning', to: '/sales/opportunities/' + row.id + queryString(scope).replace(/^\?$/, '') };
+    })}/>;
+  // Whoever follows deals starts from the work; whoever oversees starts from the pipeline. The figures are the same.
+  return role === 'sale' ? <>{work}{pipeline}</> : <>{pipeline}{work}</>;
 }

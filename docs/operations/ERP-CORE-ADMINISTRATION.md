@@ -145,7 +145,7 @@ Cách 2 cần người vận hành duyệt câu lệnh trên bản sao trước.
 | Diễn tập trên bản sao | **PASS** 107 bảng đối chiếu. Chỉ bảng vai trò và hai bảng lịch sử migration thay đổi, thêm 4 bảng sao lưu. Chạy lại migration không đổi gì. |
 | Sao lưu trước nâng cấp | **PASS** database và cấu hình, mã hóa trên máy chủ Staging |
 | Chạy thật | **PASS** 7/7 dịch vụ khỏe, 21 container ngoài dự án giữ nguyên, 0 lỗi 5xx |
-| Trình duyệt | **PASS** 21 trang ở 1366 và 390 px bằng tài khoản Giám đốc kiểm thử, chỉ xem. `/sales` ở 390 px tràn 5 px do một bản ghi thử có giá trị 27 triệu tỷ. |
+| Trình duyệt | **PASS** 21 trang ở 1366 và 390 px bằng tài khoản Giám đốc kiểm thử, chỉ xem. `/sales` ở 390 px tràn 5 px do tổng giá trị cơ hội 27 triệu tỷ (đính chính bên dưới). |
 | Sao lưu tự động trên Staging | **NOT RUN**, chưa bật trong cấu hình máy chủ |
 | Quay lui | Bản cũ chạy được trên schema mới khi chưa có quyền trực tiếp `HandoverWrite` hoặc `ContractValueRead`. Lệnh quay lui **NOT RUN**. |
 
@@ -159,6 +159,7 @@ Trạng thái: đã triển khai lên Staging cùng đợt nâng cấp giao di�
 - Vùng bấm dùng chung: `recordDetails.ts` quyết định cú bấm nào mở hồ sơ. `DataTable` và `Register` áp dụng cho cả hàng; `LinkRow` cho dòng danh sách. Bấm ô chọn, nút, menu, giữ Ctrl hoặc bôi đen chữ không mở hồ sơ. Hàng không có đích đến không đổi con trỏ.
 - Muốn cả hàng của một bảng mở hồ sơ: truyền `onOpen`, hoặc gắn `data-record-detail` cho liên kết chính trong hàng.
 - Số tiền từ 1.000 tỷ trong danh sách và báo cáo hiện dạng rút gọn (`27,22 triệu tỷ`), giá trị đầy đủ nằm trong chú thích. Dữ liệu không đổi.
+- **Đính chính về 27,22 triệu tỷ trên Staging.** Đơn vị (đồng) và phép cộng đúng. Theo ảnh chụp trang doanh số đã lưu, giá trị đến từ cơ hội của hai người phụ trách: khoảng 9,01 triệu tỷ là bản ghi kiểm thử độ chính xác số (xem PHASE-10.3), khoảng 18,21 triệu tỷ nằm trong 5 cơ hội của một người khác, nhiều khả năng do nhập sai và cần người phụ trách xác nhận. Chưa xác định bản ghi cụ thể: **NOT RUN**, chưa truy cập Staging. Không sửa hoặc xóa dữ liệu. Dashboard hiện cảnh báo khi tổng giá trị đang mở từ 1 triệu tỷ.
 
 | Kiểm tra | Kết quả |
 | --- | --- |

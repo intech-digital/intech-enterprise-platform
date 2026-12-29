@@ -72,18 +72,23 @@ export function RequiredProject({ projects, recent, choose, description }: {
   </Stack>;
 }
 
+/** Company, unit and project type with only the choices that lead to a project the person can see. */
+export function scopeFilters(allProjects: Project[], scope: Pick<WorkspaceScope, 'company' | 'unit' | 'projectType'>) {
+  const companies = [...new Map(allProjects.map(row => [row.companyId, { id: row.companyId, name: row.company ?? 'Công ty' }])).values()];
+  const units = [...new Map(allProjects.filter(row => row.businessUnitId && (!scope.company || scope.company === row.companyId))
+    .map(row => [row.businessUnitId!, { id: row.businessUnitId!, name: row.unit ?? 'Đơn vị' }])).values()];
+  return [
+    { key: 'company' as const, label: 'Công ty', value: scope.company, choices: companies, all: 'Tất cả công ty' },
+    { key: 'unit' as const, label: 'Đơn vị', value: scope.unit, choices: units, all: 'Tất cả đơn vị' },
+    { key: 'projectType' as const, label: 'Loại dự án', value: scope.projectType, choices: projectTypes, all: 'Mọi loại dự án' },
+  ];
+}
+
 export function ChoiceFilters({ allProjects, scope, set, recent }: {
   allProjects: Project[]; scope: WorkspaceScope; set: (key: string, value: string) => void; recent: string[];
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const companies = [...new Map(allProjects.map(row => [row.companyId, { id: row.companyId, name: row.company ?? 'Công ty' }])).values()];
-  const units = [...new Map(allProjects.filter(row => row.businessUnitId && (!scope.company || scope.company === row.companyId))
-    .map(row => [row.businessUnitId!, { id: row.businessUnitId!, name: row.unit ?? 'Đơn vị' }])).values()];
-  const filters = [
-    { key: 'company', label: 'Công ty', value: scope.company, choices: companies, all: 'Tất cả công ty' },
-    { key: 'unit', label: 'Đơn vị', value: scope.unit, choices: units, all: 'Tất cả đơn vị' },
-    { key: 'projectType', label: 'Loại dự án', value: scope.projectType, choices: projectTypes, all: 'Mọi loại dự án' },
-  ];
+  const filters = scopeFilters(allProjects, scope);
   const applied = filters.filter(filter => filter.value);
   return <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" sx={{ minWidth: 0 }}>
       <Stack sx={{ flex: { xs: '1 1 200px', sm: '0 1 auto' }, minWidth: 0, width: { sm: 320, xl: 400 } }}>

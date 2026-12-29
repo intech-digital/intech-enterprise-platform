@@ -1,17 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
-import { Box, Button, Divider, Link, Stack, Typography } from '@mui/material';
+import { Box, Divider, Link, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { coreApi } from '../core-api';
 import { useSession } from '../session';
 import LoadingState from '../LoadingState';
-import { Card, EmptyState, ErrorState, LinkRow, PageHeader, StatTile, StatusIndicator, TileGrid, type Tone } from '../ui';
-import { WorkspaceIcon } from '../WorkspaceIcon';
+import { BarList, ChartCard, DashboardFilterBar, DashboardHeader, DashboardLayout, EmptyState, ErrorState, ExpandableReportSection, KpiCard, KpiGrid, useKept, vietnamToday, WorkQueue, type Tone } from '../ui';
+import { Pick } from '../procurement/shared';
 import { actionLabel, auditModules, outcomes, when } from './audit-labels';
 import { bytes, backupProblem, type BackupOverview } from './backup-model';
-import { errorText, loginState, matchesModule, userModules } from './model';
+import { errorText, inOrganization, loginState, matchesModule, stateLabels, userModules } from './model';
 import { useAccountDirectory, useAdministrationSummary, useAdminCatalog, useAuditSearch } from './queries';
 
 type Issue = { tone: Tone; text: string; detail: string; to: string };
+const stateTones: Record<string, Tone | undefined> = { reset: 'info', unprovisioned: 'warning', locked: 'danger', inactive: 'neutral' };
 
 export function AdminHome() {
   const session = useSession().data;
@@ -19,72 +20,94 @@ export function AdminHome() {
   const users = useAccountDirectory(access?.users === true);
   const catalog = useAdminCatalog(access?.modules === true);
   const summary = useAdministrationSummary(access?.audit === true);
-  const recent = useAuditSearch(new URLSearchParams({ size: '8' }), access?.audit === true);
+  const [scope, setScope] = useKept('admin.dashboard.scope', { company: '', unit: '' });
   const backups = useQuery({ queryKey: ['backups', 'overview'], queryFn: () => coreApi<BackupOverview>('/api/core/backups'), enabled: access?.backups === true, retry: false });
-  const directory = users.data ?? [];
+  const everyone = users.data ?? [];
+  const directory = everyone.filter(user => inOrganization(user, scope.company, scope.unit));
+  const distinct = (rows: [string, string][]) => [...new Map(rows)].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  const grants = everyone.flatMap(user => user.memberships);
+  const companies = distinct(grants.map(row => [row.companyId, row.company ?? 'Công ty']));
+  const units = distinct(grants.flatMap(row => row.businessUnitId && (!scope.company || row.companyId === scope.company) ? [[row.businessUnitId, row.unit ?? 'Đơn vị'] as [string, string]] : []));
+  const accounts = (extra: Record<string, string> = {}) => '/admin/users?' + new URLSearchParams(Object.entries({ ...scope, ...extra }).filter(([, value]) => value));
   const count = (state: string) => directory.filter(user => loginState(user) === state).length;
   const noModule = directory.filter(user => user.active && Object.keys(userModules(user)).length === 0).length;
   const noScope = directory.filter(user => user.active && user.role !== 'director' && user.memberships.length === 0).length;
   const problem = backups.data && backupProblem(backups.data);
   const failedRun = backups.data?.lastRun?.status === 'failed';
+  // The audit log filters by day, so the last 24 hours start at yesterday's date.
+  const yesterday = new Date(Date.parse(vietnamToday()) - 86_400_000).toISOString().slice(0, 10);
   const issues: Issue[] = [
     ...(problem ? [{ tone: 'danger' as const, text: 'Sao lưu chưa sẵn sàng', detail: problem, to: '/admin/backups' }] : []),
     ...(!problem && failedRun ? [{ tone: 'danger' as const, text: 'Lần sao lưu gần nhất bị lỗi', detail: 'Xem nguyên nhân trong lịch sử sao lưu.', to: '/admin/backups?tab=jobs' }] : []),
     ...(backups.data && !problem && !backups.data.lastRecoverable ? [{ tone: 'warning' as const, text: 'Chưa có bản sao lưu nào được khôi phục thử', detail: 'Bản sao lưu chỉ chắc chắn dùng được sau khi khôi phục thử thành công.', to: '/admin/backups' }] : []),
     ...(backups.data && !problem && !backups.data.policy.enabled ? [{ tone: 'warning' as const, text: 'Lịch sao lưu tự động đang tắt', detail: 'Bật lịch để hệ thống tự sao lưu hằng ngày.', to: '/admin/backups?tab=policy' }] : []),
-    ...(count('locked') ? [{ tone: 'warning' as const, text: count('locked') + ' tài khoản đang bị khóa đăng nhập', detail: 'Kiểm tra và mở khóa khi cần.', to: '/admin/users?state=locked' }] : []),
-    ...(count('unprovisioned') ? [{ tone: 'warning' as const, text: count('unprovisioned') + ' tài khoản hoạt động chưa có mật khẩu ERP', detail: 'Người dùng chưa đăng nhập được.', to: '/admin/users?state=unprovisioned' }] : []),
-    ...(noModule ? [{ tone: 'info' as const, text: noModule + ' tài khoản hoạt động chưa được cấp phân hệ', detail: 'Người dùng đăng nhập nhưng chưa có chức năng nghiệp vụ.', to: '/admin/users?module=none' }] : []),
-    ...(noScope ? [{ tone: 'info' as const, text: noScope + ' tài khoản chưa có phạm vi tổ chức', detail: 'Cần gán công ty hoặc đơn vị.', to: '/admin/users' }] : []),
-    ...(summary.data?.loginsDenied ? [{ tone: 'info' as const, text: summary.data.loginsDenied + ' lượt đăng nhập bị từ chối trong 24 giờ', detail: 'Có thể do nhập sai mật khẩu hoặc tài khoản bị khóa.', to: '/admin/audit-logs?action=login&outcome=denied' }] : []),
+    ...(count('locked') ? [{ tone: 'warning' as const, text: count('locked') + ' tài khoản đang bị khóa đăng nhập', detail: 'Kiểm tra và mở khóa khi cần.', to: accounts({ state: 'locked' }) }] : []),
+    ...(count('unprovisioned') ? [{ tone: 'warning' as const, text: count('unprovisioned') + ' tài khoản hoạt động chưa có mật khẩu ERP', detail: 'Người dùng chưa đăng nhập được.', to: accounts({ state: 'unprovisioned' }) }] : []),
+    ...(noModule ? [{ tone: 'info' as const, text: noModule + ' tài khoản hoạt động chưa được cấp phân hệ', detail: 'Người dùng đăng nhập nhưng chưa có chức năng nghiệp vụ.', to: accounts({ module: 'none' }) }] : []),
+    ...(noScope ? [{ tone: 'info' as const, text: noScope + ' tài khoản chưa có phạm vi tổ chức', detail: 'Cần gán công ty hoặc đơn vị.', to: accounts() }] : []),
+    ...(summary.data?.loginsDenied ? [{ tone: 'info' as const, text: summary.data.loginsDenied + ' lượt đăng nhập bị từ chối trong 24 giờ', detail: 'Mở nhật ký từ đầu ngày hôm qua.', to: '/admin/audit-logs?action=login&outcome=denied&from=' + yesterday }] : []),
   ];
-  const errors = [users, catalog, summary, recent].filter(query => query.error);
+  const errors = [users, catalog, summary].filter(query => query.error);
   const ready = users.isSuccess || !access?.users;
   const last = backups.data?.lastSuccess;
 
-  return <Stack gap={2}>
-    <PageHeader title="Quản trị ERP">Tình trạng tài khoản, phân hệ và dữ liệu trong phạm vi bạn quản lý.</PageHeader>
-    {errors.length > 0 && <ErrorState message={errorText(errors[0].error)} retry={() => { for (const query of errors) void query.refetch(); }}/>}
-    {!ready && !errors.length && <LoadingState label="Đang tải tổng quan"/>}
-    {users.data && <TileGrid label="Số liệu tài khoản">
-      <StatTile label="Tài khoản" value={directory.length} hint={count('active') + ' đăng nhập được'} to="/admin/users"/>
-      {catalog.data?.modules.filter(module => module.active).map(module => <StatTile key={module.application.code} label={module.application.name}
-        value={directory.filter(user => matchesModule(user, module.application.code)).length} hint="tài khoản có quyền vào" to={'/admin/users?module=' + module.application.code}/>)}
-      {summary.data && <StatTile label="Công ty & đơn vị" value={summary.data.companies + ' / ' + summary.data.units} hint="đang hoạt động" to="/admin/organizations"/>}
-      {summary.data?.activeSessions != null && <StatTile label="Phiên đăng nhập" value={summary.data.activeSessions} hint="còn hiệu lực" to="/admin/security"/>}
-      {summary.data && <StatTile label="Tệp lưu trữ" value={summary.data.files.reduce((sum, row) => sum + row.count, 0)} hint={bytes(summary.data.files.reduce((sum, row) => sum + row.bytes, 0))}/>}
-    </TileGrid>}
-    <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0,1.25fr) minmax(0,1fr)' } }}>
-      <Card title="Việc cần xử lý" flush>
-        {ready && !issues.length ? <EmptyState title="Không có việc tồn đọng">Tài khoản và sao lưu trong phạm vi của bạn đang bình thường.</EmptyState>
-          : <Stack divider={<Divider/>}>{issues.map(issue => <LinkRow key={issue.text} to={issue.to}>
-            <Box component="span" sx={{ flex: 1, minWidth: 0 }}><Typography component="span" display="block" fontWeight={600}>{issue.text}</Typography><Typography component="span" display="block" variant="body2" color="text.secondary">{issue.detail}</Typography></Box>
-            <StatusIndicator tone={issue.tone}>{issue.tone === 'danger' ? 'Khẩn' : issue.tone === 'warning' ? 'Cần xem' : 'Theo dõi'}</StatusIndicator>
-            <WorkspaceIcon name="chevron" size={16}/>
-          </LinkRow>)}</Stack>}
-      </Card>
-      <Stack gap={2}>
-        {access?.backups && <Card title="Sao lưu" action={<Button size="small" component={RouterLink} to="/admin/backups">Quản lý sao lưu</Button>}>
-          {backups.isPending ? <LoadingState compact/> : backups.error ? <ErrorState message={errorText(backups.error)} retry={() => backups.refetch()}/> : <Stack gap={1}>
+  const files = summary.data?.files ?? [];
+  const modules = catalog.data?.modules.filter(module => module.active) ?? [];
+  const whole = scope.company || scope.unit ? 'Toàn hệ thống' : undefined;
+
+  return <DashboardLayout
+    header={<DashboardHeader title="Quản trị ERP" refresh={() => { for (const query of [users, catalog, summary, backups]) if (query.isFetched) void query.refetch(); }} refreshing={users.isRefetching}/>}
+    filters={users.data && companies.length > 0 && <DashboardFilterBar reset={() => setScope({ company: '', unit: '' })} applied={[
+      ...(scope.company ? [{ key: 'company', label: 'Công ty: ' + (companies.find(row => row.id === scope.company)?.name ?? '—'), remove: () => setScope({ company: '', unit: '' }) }] : []),
+      ...(scope.unit ? [{ key: 'unit', label: 'Đơn vị: ' + (units.find(row => row.id === scope.unit)?.name ?? '—'), remove: () => setScope({ ...scope, unit: '' }) }] : []),
+    ]}>
+      <Pick label="Công ty" value={scope.company} choices={companies} all="Tất cả công ty" set={company => setScope({ company, unit: '' })}/>
+      <Pick label="Đơn vị" value={scope.unit} choices={units} all="Tất cả đơn vị" set={unit => setScope({ ...scope, unit })}/>
+    </DashboardFilterBar>}
+    kpis={<>
+      {errors.length > 0 && <ErrorState message={errorText(errors[0].error)} retry={() => { for (const query of errors) void query.refetch(); }}/>}
+      {!ready && !errors.length && <LoadingState label="Đang tải tổng quan"/>}
+      {users.data && <KpiGrid label="Số liệu tài khoản" columns={Math.min(6, 2 + modules.length + (summary.data ? 1 : 0) + (summary.data?.activeSessions != null ? 1 : 0))}>
+        <KpiCard label="Tài khoản" value={directory.length} note={count('active') + ' đang hoạt động'} to={accounts()}/>
+        <KpiCard label="Chưa có mật khẩu ERP" value={count('unprovisioned')} unit="tài khoản" note="Chưa đăng nhập được" tone={count('unprovisioned') ? 'warning' : undefined} to={accounts({ state: 'unprovisioned' })}/>
+        {modules.map(module => <KpiCard key={module.application.code} label={module.application.name}
+          value={directory.filter(user => matchesModule(user, module.application.code)).length} unit="tài khoản" note="Có quyền vào phân hệ" to={accounts({ module: module.application.code })}/>)}
+        {summary.data && <KpiCard label="Công ty / đơn vị" value={summary.data.companies + ' / ' + summary.data.units} note={whole ?? 'Đang hoạt động'} to="/admin/organizations"/>}
+        {summary.data?.activeSessions != null && <KpiCard label="Phiên đăng nhập" value={summary.data.activeSessions} note={whole ?? 'Còn hiệu lực'} to="/admin/security"/>}
+      </KpiGrid>}
+    </>}
+    sections={<>
+      {access?.backups && <ExpandableReportSection id="admin-backups" title="Sao lưu và tệp lưu trữ" count={backups.data && 'Bản gần nhất ' + when(last?.createdAt)} warning={(problem || failedRun) && 'Cần xử lý'} viewAll={{ to: '/admin/backups', label: 'Quản lý sao lưu' }}>
+        {() => <Stack gap={1} sx={{ p: 1.75, maxWidth: 640 }}>
+          {backups.isPending ? <LoadingState compact/> : backups.error ? <ErrorState message={errorText(backups.error)} retry={() => backups.refetch()}/> : <>
             <Row label="Bản sao lưu gần nhất">{when(last?.createdAt)}</Row>
             <Row label="Bản đã khôi phục thử gần nhất">{when(backups.data.lastRecoverable?.createdAt)}</Row>
             <Row label="Lần chạy tiếp theo">{backups.data.nextRun ? when(backups.data.nextRun) : 'Chưa bật lịch'}</Row>
             <Row label="Đang lưu">{backups.data.count} bản, {bytes(backups.data.totalBytes)}</Row>
-          </Stack>}
-        </Card>}
-        {access?.audit && <Card title="Hoạt động gần đây" flush action={<Button size="small" component={RouterLink} to="/admin/audit-logs">Xem nhật ký</Button>}>
-          {recent.isPending && <LoadingState compact/>}
-          {recent.data?.items.length === 0 && <EmptyState title="Chưa có hoạt động"/>}
-          <Stack component="ol" divider={<Divider component="li" aria-hidden/>} sx={{ m: 0, p: 0, listStyle: 'none' }}>{recent.data?.items.map(item => <Stack component="li" key={item.id} direction="row" justifyContent="space-between" gap={1.5} sx={{ px: 2, py: 1 }}>
-            <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={600}>{actionLabel(item.action)}{item.outcome !== 'success' && ' · ' + (outcomes[item.outcome]?.label ?? item.outcome)}</Typography>
-              <Typography variant="caption" color="text.secondary">{item.actor?.name ?? 'Hệ thống'} · {auditModules[item.module] ?? item.module}</Typography></Box>
-            <Typography variant="caption" color="text.secondary" noWrap>{when(item.at)}</Typography>
-          </Stack>)}</Stack>
-        </Card>}
-      </Stack>
-    </Box>
-    {!access?.users && access?.procurementProjects && <Typography>Bạn được quản lý quyền dự án. <Link component={RouterLink} to="/admin/procurement-projects">Mở quyền dự án Mua hàng</Link></Typography>}
-  </Stack>;
+          </>}
+          {summary.data && <Row label="Tệp lưu trữ">{files.reduce((sum, row) => sum + row.count, 0)} tệp, {bytes(files.reduce((sum, row) => sum + row.bytes, 0))}</Row>}
+        </Stack>}
+      </ExpandableReportSection>}
+      {access?.audit && <ExpandableReportSection id="admin-activity" title="Hoạt động gần đây" count="8 thao tác mới nhất" viewAll={{ to: '/admin/audit-logs', label: 'Xem nhật ký' }}>{() => <RecentActivity/>}</ExpandableReportSection>}
+      {!access?.users && access?.procurementProjects && <Typography>Bạn được quản lý quyền dự án. <Link component={RouterLink} to="/admin/procurement-projects">Mở quyền dự án Mua hàng</Link></Typography>}
+    </>}>
+    <WorkQueue pending={!ready && !errors.length} empty="Không có việc tồn đọng về tài khoản và sao lưu."
+      items={issues.map(issue => ({ key: issue.text, title: issue.text, detail: issue.detail, to: issue.to, tone: issue.tone, badge: issue.tone === 'danger' ? 'Khẩn' : issue.tone === 'warning' ? 'Cần xem' : 'Theo dõi' }))}/>
+    {users.data && <ChartCard title="Tài khoản theo trạng thái đăng nhập" note={directory.length + ' tài khoản trong phạm vi đang xem.'}>
+      <BarList label="Tài khoản theo trạng thái đăng nhập" bars={['active', 'reset', 'unprovisioned', 'locked', 'inactive'].map(state => ({ key: state, label: stateLabels[state], value: count(state), text: count(state), tone: stateTones[state], to: accounts({ state }) }))}/>
+    </ChartCard>}
+  </DashboardLayout>;
+}
+
+function RecentActivity() {
+  const recent = useAuditSearch(new URLSearchParams({ size: '8' }));
+  if (!recent.data) return recent.error ? <ErrorState message={errorText(recent.error)} retry={recent.refetch}/> : <LoadingState compact/>;
+  if (!recent.data.items.length) return <EmptyState title="Chưa có hoạt động"/>;
+  return <Stack component="ol" divider={<Divider component="li" aria-hidden/>} sx={{ m: 0, p: 0, listStyle: 'none' }}>{recent.data.items.map(item => <Stack component="li" key={item.id} direction="row" justifyContent="space-between" gap={1.5} sx={{ px: 1.75, py: .75 }}>
+    <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={600}>{actionLabel(item.action)}{item.outcome !== 'success' && ' · ' + (outcomes[item.outcome]?.label ?? item.outcome)}</Typography>
+      <Typography variant="caption" color="text.secondary">{item.actor?.name ?? 'Hệ thống'} · {auditModules[item.module] ?? item.module}</Typography></Box>
+    <Typography variant="caption" color="text.secondary" noWrap>{when(item.at)}</Typography>
+  </Stack>)}</Stack>;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {

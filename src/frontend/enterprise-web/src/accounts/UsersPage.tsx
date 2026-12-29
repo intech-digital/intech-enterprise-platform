@@ -8,7 +8,7 @@ import { useSession } from '../session';
 import { normalizeVietnamese } from '../sales/liveFilters';
 import LoadingState from '../LoadingState';
 import { ConfirmDialog, DataTable, EmptyState, ErrorState, FilterBar, PageHeader, StatTile, StatusIndicator, TileGrid, useToast, type Column } from '../ui';
-import { accountUrl, editorSection, errorText, legacyState, loginState, matchesModule, moduleEditorTabs, moduleRoles, roleLabel, stateLabels, userModules, type DirectoryUser } from './model';
+import { accountUrl, editorSection, errorText, inOrganization, legacyState, loginState, matchesModule, moduleEditorTabs, moduleRoles, roleLabel, stateLabels, userModules, type DirectoryUser } from './model';
 import { loginTone } from './permissions';
 import { ProjectRoleDialog } from './ProjectRoleDialog';
 import { useAccountDirectory, useAdminCatalog, useOrganizations } from './queries';
@@ -74,8 +74,7 @@ function Directory() {
   const term = normalizeVietnamese(search.trim());
   const visible = directory.filter(user =>
     normalizeVietnamese([user.username, user.displayName, user.email, user.employeeCode, user.position, user.procurementRole, ...(user.affiliations ?? []).flatMap(row => [row.department, row.position])].join(' ')).includes(term)
-    && (!(values.company || values.unit) || user.memberships.some(grant => (!values.company || grant.companyId === values.company) && (!values.unit || grant.businessUnitId === values.unit))
-      || (!values.unit && user.affiliations?.some(row => row.companyId === values.company)))
+    && inOrganization(user, values.company, values.unit)
     && (!(values.department || values.positionId) || user.affiliations?.some(row => (!values.company || row.companyId === values.company)
       && (!values.department || row.departmentId === values.department) && (!values.positionId || row.positionId === values.positionId)))
     && (!values.role || user.role === values.role) && (!values.state || loginState(user) === values.state) && matchesModule(user, values.module)

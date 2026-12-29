@@ -21,7 +21,7 @@ export default function ContactChart({ dashboard }: { dashboard: Dashboard }) {
         <Typography variant="caption">{item.name} ({rows.reduce((sum, row) => sum + row[item.key], 0)})</Typography>
       </Stack>)}
     </Stack>
-    <Box role="img" aria-label="Biểu đồ khách hàng và cơ hội mới theo 12 tháng. Bảng số liệu có thể mở phía dưới." sx={{ display: 'grid', gridTemplateColumns: 'repeat(12,minmax(0,1fr))', gap: .35, height: 220, mb: 1 }}>
+    <Box role="img" aria-label="Biểu đồ khách hàng và cơ hội mới theo 12 tháng. Bảng số liệu có thể mở phía dưới." sx={{ display: 'grid', gridTemplateColumns: 'repeat(12,minmax(0,1fr))', gap: .35, height: 150, mb: 1 }}>
       {rows.map(row => <Stack key={row.key} minWidth={0}>
         <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={.25} sx={{ flex: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
           {groups.map(item => <Box key={item.key} title={`${item.name}: ${row[item.key]}`} sx={{ position: 'relative', bgcolor: item.color, width: '45%', maxWidth: 20, borderRadius: '3px 3px 0 0', height: row[item.key] / maximum * 90 + '%' }}>
