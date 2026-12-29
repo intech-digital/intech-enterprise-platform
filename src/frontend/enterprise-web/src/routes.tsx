@@ -10,10 +10,11 @@ import LoadingState from './LoadingState';
 import './fonts.css';
 import '@fontsource-variable/inter/wght.css';
 
-function CompatibilityRoute({ path, module }: { path: string; module?: string }) {
+function CompatibilityRoute({ path, module, view }: { path: string; module?: string; view?: string }) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
   if (module) params.set('module', module);
+  if (view) params.set('view', view);
   return <Navigate to={{ pathname: path, search: params.toString() }} replace/>;
 }
 
@@ -28,34 +29,41 @@ const router = createBrowserRouter([{ element: <Layout/>, hydrateFallbackElement
   { path: '/audit', element: <CompatibilityRoute path="/admin/audit-logs"/> },
   { path: '/sales/employees', element: <CompatibilityRoute path="/admin/users" module="sales"/> },
   { path: '/procurement/employees', element: <CompatibilityRoute path="/admin/users" module="procurement"/> },
-  { path: '/procurement/companies', element: <CompatibilityRoute path="/admin/organizations"/> },
+  { path: '/procurement/companies', element: <CompatibilityRoute path="/admin/organizations" view="companies"/> },
   { path: '/procurement/password', element: <CompatibilityRoute path="/account/password"/> },
   { path: '/sales/password', element: <CompatibilityRoute path="/account/password"/> },
   { element: <CoreGuard capability="any"/>, children: [
-    { path: '/admin', lazy: async () => ({ Component: (await import('./accounts/AdminPages')).AdminHome }) },
+    { path: '/admin', lazy: async () => ({ Component: (await import('./accounts/Dashboard')).AdminHome }) },
   ] },
   { element: <CoreGuard capability="users"/>, children: [
-    { path: '/admin/users/:id?', lazy: async () => ({ Component: (await import('./accounts/UsersPage')).default }) },
+    { path: '/admin/users', lazy: async () => ({ Component: (await import('./accounts/UsersPage')).default }) },
+    { path: '/admin/users/:id', lazy: async () => ({ Component: (await import('./accounts/AccountPage')).default }) },
+    { path: '/admin/legacy-reconciliation', lazy: async () => ({ Component: (await import('./accounts/LegacyPage')).default }) },
+    { path: '/admin/files', lazy: async () => ({ Component: (await import('./StoragePages')).FilesPage }) },
+    { path: '/admin/file-policy', lazy: async () => ({ Component: (await import('./StoragePages')).SettingsPage }) },
   ] },
   { element: <CoreGuard capability="roles"/>, children: [
-    { path: '/admin/roles', lazy: async () => ({ Component: (await import('./accounts/AdminPages')).AdminRoles }) },
+    { path: '/admin/roles', lazy: async () => ({ Component: (await import('./accounts/RolesPage')).default }) },
   ] },
   { element: <CoreGuard capability="modules"/>, children: [
-    { path: '/admin/modules', lazy: async () => ({ Component: (await import('./accounts/AdminPages')).AdminModules }) },
+    { path: '/admin/modules', lazy: async () => ({ Component: (await import('./accounts/ModulesPage')).default }) },
   ] },
   { element: <CoreGuard capability="organizations"/>, children: [
-    { path: '/admin/organizations', lazy: async () => ({ Component: (await import('./CorePages')).OrganizationPage }) },
+    { path: '/admin/organizations', lazy: async () => ({ Component: (await import('./accounts/OrganizationPage')).default }) },
     { path: '/admin/departments', lazy: async () => ({ Component: (await import('./accounts/OrganizationDirectory')).DepartmentsPage }) },
     { path: '/admin/positions', lazy: async () => ({ Component: (await import('./accounts/OrganizationDirectory')).PositionsPage }) },
   ] },
   { element: <CoreGuard capability="security"/>, children: [
-    { path: '/admin/security', lazy: async () => ({ Component: (await import('./accounts/AdminPages')).AdminSecurity }) },
+    { path: '/admin/security', lazy: async () => ({ Component: (await import('./accounts/SecurityPage')).default }) },
   ] },
   { element: <CoreGuard capability="audit"/>, children: [
-    { path: '/admin/audit-logs', lazy: async () => ({ Component: (await import('./CorePages')).AuditPage }) },
+    { path: '/admin/audit-logs', lazy: async () => ({ Component: (await import('./accounts/AuditPage')).default }) },
+  ] },
+  { element: <CoreGuard capability="backups"/>, children: [
+    { path: '/admin/backups', lazy: async () => ({ Component: (await import('./accounts/BackupsPage')).default }) },
   ] },
   { element: <CoreGuard capability="procurementProjects"/>, children: [
-    { path: '/admin/procurement-projects/:id?', lazy: async () => ({ Component: (await import('./procurement/Administration')).AdminProcurementProjects }) },
+    { path: '/admin/procurement-projects/:id?', lazy: async () => ({ Component: (await import('./accounts/ProjectAccessPage')).default }) },
   ] },
   { element: <CoreGuard/>, children: [
     { path: '/procurement', lazy: async () => ({ Component: (await import('./procurement/Workspace')).default }), children: [
@@ -104,8 +112,8 @@ const router = createBrowserRouter([{ element: <Layout/>, hydrateFallbackElement
   ] },
   { element: <CoreGuard admin/>, children: [
     { path: '/sales/personnel-care', lazy: async () => ({ Component: (await import('./sales/assistance/Assistant')).PersonnelCare }) },
-    { path: '/settings', lazy: async () => ({ Component: (await import('./StoragePages')).SettingsPage }) },
-    { path: '/files', lazy: async () => ({ Component: (await import('./StoragePages')).FilesPage }) },
+    { path: '/settings', element: <CompatibilityRoute path="/admin/file-policy"/> },
+    { path: '/files', element: <CompatibilityRoute path="/admin/files"/> },
     { path: '/sales/transfer', lazy: async () => ({ Component: (await import('./sales/configuration/Transfer')).default }) },
   ] },
 ] }]);

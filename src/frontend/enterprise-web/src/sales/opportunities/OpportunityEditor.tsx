@@ -133,7 +133,7 @@ function OpportunityForm({ opportunity, onSaved, lookup, catalog }: { opportunit
       <QueryState error={error}/>
       {error && <Alert severity="info">Nội dung vẫn được giữ để bạn đối chiếu và sửa.</Alert>}
       <Stack direction="row" justifyContent="flex-end" sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', py: 1, zIndex: 1 }}>
-        <Button variant="contained" color="success" type="submit" disabled={pending || uploading || loadingCustomer || scopeMismatch || missingOwner || form.changedOnServer}>
+        <Button variant="contained" type="submit" disabled={pending || uploading || loadingCustomer || scopeMismatch || missingOwner || form.changedOnServer}>
           {pending ? 'Đang lưu…' : opportunity ? 'Lưu cơ hội' : 'Tạo cơ hội'}
         </Button>
       </Stack>

@@ -30,11 +30,12 @@ test('repairs an incomplete draft, defaults to the creator, and retains an eligi
   expect(draftScopeFilter(lookup, null, 'unit-b')).toEqual({ companyId: 'second', businessUnitId: 'unit-b' });
 });
 
-test('unit-scoped sales sees its unit and own eligible owner without a company-wide option', () => {
+test('sales staff may register a customer for a colleague but opens opportunities as their own without a company-wide option', () => {
   const sale = { ...lookup, companies: lookup.companies.slice(0, 1), units: lookup.units.slice(0, 1),
     currentUser: { id: 'sale-a', role: 'sale', displayName: 'Sale A', companyWideIds: [] } };
-  const scope = restoreFormScope(sale, { companyId: 'first', businessUnitId: '', ownerId: 'director' });
-  expect(scope).toEqual({ companyId: 'first', businessUnitId: 'unit-a', ownerId: 'sale-a' });
+  expect(restoreFormScope(sale, { companyId: 'first', businessUnitId: '', ownerId: 'director' }).ownerId).toBe('director');
+  const scope = restoreFormScope(sale, { customerId: '', companyId: 'first', businessUnitId: '', ownerId: 'director' });
+  expect(scope).toEqual({ customerId: '', companyId: 'first', businessUnitId: 'unit-a', ownerId: 'sale-a' });
   const specs = scopeFields(sale, scope);
   expect(specs.find(spec => spec.name === 'businessUnitId')?.options).toEqual([{ value: 'unit-a', label: 'Đơn vị A' }]);
   expect(specs.find(spec => spec.name === 'ownerId')?.options).toEqual([{ value: 'sale-a', label: 'Sale A' }]);

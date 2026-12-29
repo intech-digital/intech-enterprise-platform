@@ -1,7 +1,7 @@
 export interface User { id: string; username: string; displayName: string; role: string; active: boolean; mustChangePassword: boolean; version: number }
 export interface Grant { companyId: string; businessUnitId: string | null }
 export interface ErpApplication { code: string; name: string; description: string; path: string; icon: string }
-export interface AdministrationAccess { users: boolean; roles: boolean; modules: boolean; organizations: boolean; security: boolean; audit: boolean; procurementProjects: boolean }
+export interface AdministrationAccess { users: boolean; roles: boolean; modules: boolean; organizations: boolean; security: boolean; audit: boolean; procurementProjects: boolean; backups?: boolean }
 export interface Session { user: User; memberships: Grant[]; moduleAccess?: Record<string, boolean>; applications?: ErpApplication[];
   profile?: { employeeCode: string | null; email: string | null; phone: string | null; position: string | null } | null;
   administration?: AdministrationAccess; salesRole?: string | null; salesMemberships?: Grant[] | null }

@@ -19,7 +19,8 @@ public sealed class ReportAccess(FoundationDbContext core,SalesDbContext db)
     {
         var user = await core.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id && u.Active);
         var actor = user is null ? null : await SalesIdentity.Resolve(core, user, correlation, inheritedAccess: true);
-        return actor ?? throw new SalesFault(403, "report_actor_inactive", "Tài khoản không còn hiệu lực");
+        return actor ?? throw new SalesFault(403, "report_actor_inactive", user is { MustChangePassword: true }
+            ? $"{user.DisplayName} cần đổi mật khẩu lần đầu trước khi nhận báo cáo" : "Tài khoản không còn hiệu lực");
     }
     public static void Manage(SalesActor a,Guid company,Guid? unit)=>SalesService.Demand((a.User.Role is "director" or "admin" or "manager")&&CorePolicy.InScope(a.User,a.Grants,company,unit));
     public IQueryable<ReportConfiguration> Configurations(SalesActor a)
@@ -34,7 +35,7 @@ public sealed class ReportAccess(FoundationDbContext core,SalesDbContext db)
     }
     public async Task<Guid[]> Recipients(ReportDefinition d)
     {
-        var ids=await core.Users.Where(u=>u.Active&&u.Role!="viewer"&&(d.RecipientIds.Contains(u.Id)||d.CcIds.Contains(u.Id)||d.RecipientRoles.Contains(u.Role))).Select(u=>u.Id).Take(501).ToArrayAsync();if(ids.Length>500)throw new SalesFault(409,"recipient_limit","Tối đa500người nhận; thu hẹp cấu hình");
+        var ids=await core.Users.Where(u=>u.Active&&(d.RecipientIds.Contains(u.Id)||d.CcIds.Contains(u.Id)||u.Role=="director"&&d.RecipientRoles.Contains(u.Role)||SalesIdentity.Seats(core).Any(s=>s.UserId==u.Id&&d.RecipientRoles.Contains(s.Role)))).Select(u=>u.Id).Take(501).ToArrayAsync();if(ids.Length>500)throw new SalesFault(409,"recipient_limit","Tối đa500người nhận; thu hẹp cấu hình");
         var valid=new List<Guid>();foreach(var id in ids){try{await Recipient(id,d,"recipient-selection");valid.Add(id);}catch(SalesFault f)when(f.Status==403){}}
         return valid.Distinct().ToArray();
     }
@@ -42,7 +43,8 @@ public sealed class ReportAccess(FoundationDbContext core,SalesDbContext db)
     {
         Manage(actor,company,unit);
         if(!await core.Companies.AnyAsync(c=>c.Id==company&&c.Active)||unit!=null&&!await core.BusinessUnits.AnyAsync(b=>b.Id==unit&&b.CompanyId==company&&b.Active))throw new SalesFault(400,"report_scope","Đơn vị không hợp lệ");
-        var rows=await core.Users.AsNoTracking().Where(u=>u.Active&&u.Role!="viewer"&&(u.Role=="director"||core.Memberships.Any(g=>g.UserId==u.Id&&g.CompanyId==company&&(g.BusinessUnitId==null||core.BusinessUnits.Any(b=>b.Id==g.BusinessUnitId&&b.Active))&&(unit==null||g.BusinessUnitId==null||g.BusinessUnitId==unit)))).OrderBy(u=>u.DisplayName).ThenBy(u=>u.Id).Select(u=>new{u.Id,u.DisplayName,u.Role}).Take(501).ToArrayAsync();
+        var seats=SalesIdentity.Seats(core).Where(s=>s.Role!="viewer"&&s.CompanyId==company&&(unit==null||s.BusinessUnitId==null||s.BusinessUnitId==unit));
+        var rows=await core.Users.AsNoTracking().Where(u=>u.Active&&!u.MustChangePassword&&(u.Role=="director"||seats.Any(s=>s.UserId==u.Id))).OrderBy(u=>u.DisplayName).ThenBy(u=>u.Id).Select(u=>new{u.Id,u.DisplayName,Role=u.Role=="director"?u.Role:seats.Where(s=>s.UserId==u.Id).Select(s=>s.Role).First()}).Take(501).ToArrayAsync();
         if(rows.Length>500)throw new SalesFault(409,"recipient_limit","Thu hẹp phạm vi; tối đa500người nhận Local");return rows.Cast<object>().ToArray();
     }
     public static string Stamp(SalesActor actor,ReportDefinition d)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{actor.User.Id,actor.User.Role,actor.User.SessionVersion,d.CompanyId,d.BusinessUnitId,grants=actor.Grants.OrderBy(g=>g.CompanyId).ThenBy(g=>g.BusinessUnitId).Select(g=>new{g.CompanyId,g.BusinessUnitId})},Json))));

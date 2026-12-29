@@ -40,7 +40,11 @@ export const matchesModule = (user: DirectoryUser, filter: string) => {
   return !filter || Object.hasOwn(modules, filter) || (filter === 'both' && Object.keys(modules).length >= 2)
     || (filter === 'none' && Object.keys(modules).length === 0);
 };
-export const accountUrl = (id: string, section: string, filters?: URLSearchParams) => {
+export type EditorSection = 'overview' | 'profile' | 'access' | 'security' | 'history';
+const oldSections: Record<string, EditorSection> = { summary: 'overview', organization: 'profile', core: 'access', sales: 'access', procurement: 'access', legacy: 'history' };
+/** Links saved before the five-section layout keep working. */
+export const editorSection = (value: string | null): EditorSection => oldSections[value ?? ''] ?? (['profile', 'access', 'security', 'history'].includes(value ?? '') ? value as EditorSection : 'overview');
+export const accountUrl = (id: string, section: EditorSection, filters?: URLSearchParams) => {
   const params = new URLSearchParams(filters);
   params.delete('account');
   params.set('section', section);

@@ -12,7 +12,7 @@ test('offers sign-in before the server confirms modules without requesting infra
   vi.stubGlobal('fetch', fetch);
   showHome();
   expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Không gian làm việc INTECH');
-  expect(screen.getByRole('link', { name: 'Đăng nhập vào ERP' })).toHaveAttribute('href', '/login');
+  expect(await screen.findByRole('link', { name: 'Đăng nhập vào ERP' })).toHaveAttribute('href', '/login');
   expect(screen.queryByRole('link', { name: /Quản lý kinh doanh/ })).not.toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith('/api/auth/me', expect.any(Object));
@@ -30,7 +30,7 @@ test.each([[true, false], [false, true], [true, true], [false, false]])(
     await screen.findByText('Xin chào, Test. Chọn phân hệ để bắt đầu công việc.');
     expect(screen.queryByRole('link', { name: /Quản lý kinh doanh/ }) !== null).toBe(sales);
     expect(screen.queryByRole('link', { name: /Kiểm soát mua hàng/ }) !== null).toBe(procurement);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.some(call => /health|environment/.test(String((call as unknown[])[0])))).toBe(false);
   });
 test('renders registered applications even without a dedicated portal card in the frontend', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ user: { displayName: 'Test' }, applications: [

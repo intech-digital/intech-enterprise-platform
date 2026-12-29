@@ -19,7 +19,7 @@ export function validMoney(value: string): boolean { return /^(0|[1-9]\d{0,17})(
 export function money(value?: string | null): string {
   if (value == null || !/^\d{1,29}(?:\.\d{1,2})?$/.test(value)) return '—';
   const [whole, fraction = ''] = value.split('.');
-  return new Intl.NumberFormat('vi-VN').format(BigInt(whole)) + (fraction && /[1-9]/.test(fraction) ? ',' + fraction.padEnd(2, '0') : '') + ' ₫';
+  return new Intl.NumberFormat('vi-VN').format(BigInt(whole)) + (fraction && /[1-9]/.test(fraction) ? ',' + fraction.padEnd(2, '0') : '') + '\u00a0₫';
 }
 export function moneyCents(value: string): bigint {
   const [whole, fraction = ''] = value.split('.');
@@ -36,7 +36,7 @@ export function compactMoney(value: string): string {
   const denomination = billion ? 1_000_000_000n : 1_000_000n;
   const hundredths = (cents + denomination / 2n) / denomination;
   const remainder = (hundredths % 100n).toString().padStart(2, '0').replace(/0+$/, '');
-  return new Intl.NumberFormat('vi-VN').format(hundredths / 100n) + (remainder ? ',' + remainder : '') + (billion ? ' tỷ' : ' tr');
+  return new Intl.NumberFormat('vi-VN').format(hundredths / 100n) + (remainder ? ',' + remainder : '') + (billion ? '\u00a0tỷ' : '\u00a0tr');
 }
 export function businessDate(value?: string | null): string {
   if (!value) return '—';

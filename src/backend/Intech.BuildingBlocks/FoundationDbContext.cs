@@ -23,6 +23,10 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<StoredFile> Files => Set<StoredFile>();
     public DbSet<FilePolicySetting> FilePolicies => Set<FilePolicySetting>();
+    public DbSet<BackupPolicy> BackupPolicies => Set<BackupPolicy>();
+    public DbSet<BackupPackage> BackupPackages => Set<BackupPackage>();
+    public DbSet<BackupJob> BackupJobs => Set<BackupJob>();
+    public DbSet<BackupRunnerState> BackupRunners => Set<BackupRunnerState>();
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<CoreUser>(e => {
@@ -116,7 +120,33 @@ public sealed class FoundationDbContext(DbContextOptions<FoundationDbContext> op
             e.Property(x => x.ResourceType).HasDefaultValue("core-admin");
         });
         b.Entity<FilePolicySetting>(e => { e.ToTable("file_policy", "storage"); e.HasKey(x => x.Id); e.HasIndex(x => x.CompanyId).IsUnique().AreNullsDistinct(false); e.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict); });
-        foreach (var type in new[] { typeof(CoreUser), typeof(Company), typeof(BusinessUnit), typeof(OrganizationEntry), typeof(StoredFile), typeof(FilePolicySetting) }) b.Entity(type).Property(nameof(Versioned.Version)).IsConcurrencyToken();
+        b.Entity<BackupPolicy>(e => {
+            e.ToTable("backup_policy", "storage", table => table.HasCheckConstraint("ck_backup_policy_schedule",
+                "\"Frequency\" IN ('hourly','daily','weekly') AND \"MinuteOfDay\" BETWEEN 0 AND 1439 AND \"DayOfWeek\" BETWEEN 0 AND 6"));
+            e.Property(x => x.Frequency).HasMaxLength(16);
+        });
+        b.Entity<BackupPackage>(e => {
+            e.ToTable("backup_packages", "storage");
+            e.HasIndex(x => x.FileName).IsUnique(); e.HasIndex(x => x.CreatedAt);
+            e.Property(x => x.FileName).HasMaxLength(128); e.Property(x => x.Trigger).HasMaxLength(20);
+            e.Property(x => x.Environment).HasMaxLength(40); e.Property(x => x.Instance).HasMaxLength(80);
+            e.Property(x => x.KeyId).HasMaxLength(16); e.Property(x => x.Note).HasMaxLength(300);
+            e.Property(x => x.State).HasMaxLength(16); e.Property(x => x.Sha256).HasMaxLength(64);
+            e.Property(x => x.SchemaVersion).HasMaxLength(150);
+        });
+        b.Entity<BackupJob>(e => {
+            e.ToTable("backup_jobs", "storage");
+            e.HasIndex(x => x.SlotKey).IsUnique(); e.HasIndex(x => new { x.Status, x.NotBefore }); e.HasIndex(x => x.CreatedAt);
+            e.Property(x => x.Kind).HasMaxLength(20); e.Property(x => x.Trigger).HasMaxLength(20); e.Property(x => x.Status).HasMaxLength(16);
+            e.Property(x => x.Stage).HasMaxLength(40); e.Property(x => x.SlotKey).HasMaxLength(60); e.Property(x => x.Note).HasMaxLength(300);
+            e.Property(x => x.ErrorCode).HasMaxLength(60); e.Property(x => x.Report).HasColumnType("jsonb");
+            e.HasOne<BackupPackage>().WithMany().HasForeignKey(x => x.PackageId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<BackupRunnerState>(e => {
+            e.ToTable("backup_runner", "storage");
+            e.Property(x => x.Problem).HasMaxLength(60); e.Property(x => x.KeyId).HasMaxLength(16);
+        });
+        foreach (var type in new[] { typeof(CoreUser), typeof(Company), typeof(BusinessUnit), typeof(OrganizationEntry), typeof(StoredFile), typeof(FilePolicySetting), typeof(BackupPolicy) }) b.Entity(type).Property(nameof(Versioned.Version)).IsConcurrencyToken();
     }
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

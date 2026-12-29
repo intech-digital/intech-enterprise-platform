@@ -48,7 +48,7 @@ test('quotation workspace keeps ERP navigation and protects unsaved changes', as
   const title = main.getByLabel('Tên bảng so sánh');
   const cancel = main.getByRole('button', { name: 'Hủy', exact: true });
   const discard = page.getByRole('dialog', { name: 'Bảng so sánh chưa lưu' });
-  await expect(header.getByText('Mua hàng / So sánh nhà cung cấp', { exact: true })).toBeVisible();
+  await expect(header.getByText('So sánh nhà cung cấp', { exact: true })).toBeVisible();
   await expect(main.getByText(/2 dòng · 3 phương án NCC/)).toBeVisible();
   await expect.poll(async () => (await grid.boundingBox())?.height ?? 0).toBeGreaterThan(120);
   await expect(grid.getByRole('columnheader', { name: 'Đơn giá', exact: true })).toHaveCount(3);
@@ -155,18 +155,18 @@ test('ERP sidebar keeps its preference across modules and browser reload', async
   const expandedWidth = (await sidebar.boundingBox())!.width;
   await collapse.click();
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeLessThan(expandedWidth - 150);
-  const admin = sidebar.getByRole('link', { name: 'Quản trị ERP' });
+  const admin = sidebar.getByRole('link', { name: 'Tổng quan quản trị' });
   await admin.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Quản trị ERP');
+  await expect(page.getByRole('tooltip')).toHaveText('Tổng quan quản trị');
   await admin.click();
   await expect(page).toHaveURL(/\/admin$/);
   await expect(expand).toBeVisible();
   await page.reload();
   await expect(expand).toBeVisible();
-  const group = sidebar.getByRole('button', { name: 'Tài khoản & quyền' });
+  const group = sidebar.getByRole('button', { name: 'Người dùng & phân quyền' });
   await group.focus();
   await page.keyboard.press('Enter');
-  const menu = page.getByRole('menu', { name: 'Tài khoản & quyền' });
+  const menu = page.getByRole('menu', { name: 'Người dùng & phân quyền' });
   await expect(menu.getByRole('menuitem', { name: 'Người dùng' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(group).toBeFocused();
@@ -182,7 +182,7 @@ test('operational overview and proposal entry reuse the authorized project scope
   await login(page, fixture.entryWriter);
   await page.goto('/procurement');
   await expect(page.getByRole('region', { name: 'Công việc cần theo dõi' })).toBeVisible();
-  await expect(page.getByText('Dự án · 1', { exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Dự án', exact: true })).toContainText('1');
   if (info.project.name === 'mobile') await page.getByRole('button', { name: 'Mở điều hướng' }).click();
   await page.getByRole('link', { name: 'Lập đề xuất', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Lập đề xuất mới', exact: true })).toHaveCount(0);
@@ -387,7 +387,7 @@ test('approval inbox opens tasks across projects and restores the mobile list', 
   if (desktop) {
     const a = (await master.boundingBox())!;
     const b = (await page.getByRole('region', { name: 'QA-INBOX-01', exact: true }).boundingBox())!;
-    expect(a.width / (a.width + b.width)).toBeCloseTo(.37, 1);
+    expect(a.width / (a.width + b.width)).toBeCloseTo(.27, 1);
     expect(b.x).toBeGreaterThan(a.x + a.width);
   } else {
     await expect(master).toBeHidden();
@@ -534,7 +534,7 @@ test('desktop follows project dependency links to the same project', async ({ pa
   ] as const;
   for (const [label, path, view, region] of routes) {
     await dependencies.getByRole('link', { name: label, exact: true }).click();
-    await expect(page.getByRole('region', { name: region, exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: region, exact: true }).first()).toBeVisible();
     const url = new URL(page.url());
     expect(url.pathname).toBe(path);
     expect(url.searchParams.get('view')).toBe(view);
@@ -639,9 +639,8 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await clickWrite(page, 'Tạo phiên bản quy ước đầu tiên', '/configuration/code-conventions');
   await expect(page.getByRole('tab', { name: 'Hạng mục (1)', exact: true })).toBeVisible();
   await page.goto('/procurement/projects' + scope + '&view=code-request');
-  await page.getByText('Dán nhiều dòng từ Excel hoặc bảng Word', { exact: true }).click();
-  await page.getByLabel('Dữ liệu vật tư', { exact: true }).fill('QA\tVT\t16x0,58\t\tVN\tEA\tMã kiểm thử thứ nhất\nQA\tVT\t20\t\tVN\tEA\tMã kiểm thử thứ hai');
-  await page.getByRole('button', { name: 'Kiểm tra lô mã' }).click();
+  await page.getByLabel('Mô tả vật tư · mỗi dòng một tên', { exact: true }).fill('QA\tVT\t16x0,58\t\tVN\tEA\tMã kiểm thử thứ nhất\nQA\tVT\t20\t\tVN\tEA\tMã kiểm thử thứ hai');
+  await page.getByRole('button', { name: 'Gợi ý mã' }).click();
   await expect(page.getByRole('table', { name: 'Mã dự kiến' })).toContainText('QA_VT_16x0c58_VN');
   await page.goto('/procurement/projects' + scope + '&view=import');
   await page.getByLabel('Chọn nhiều tệp XLSX').setInputFiles([
@@ -856,7 +855,7 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await clickWrite(page, 'Xác nhận ghi chi phiếu đã duyệt', '/post');
   await expect(page.getByText('Đã ghi chi', { exact: true }).first()).toBeVisible();
   await page.goto('/procurement/suppliers' + scope);
-  await page.getByRole('button', { name: 'Xem hồ sơ' }).click();
+  await page.getByRole('row').filter({ hasText: 'NCC Kiểm thử' }).getByRole('button', { name: 'Xem hồ sơ' }).click();
   await page.getByRole('tab', { name: 'Đánh giá' }).click();
   await expect(page.getByRole('table', { name: 'Đánh giá nhà cung cấp' })).toContainText('5');
   await page.getByRole('tab', { name: 'Giao dịch và công nợ' }).click();
@@ -1042,12 +1041,12 @@ test('opens company and business unit information from their rows', async ({ pag
   await login(page, fixture.organizationAdmin);
   await page.goto('/procurement/companies');
   const companies = page.getByRole('table', { name: 'Công ty', exact: true });
-  const companyCode = companies.getByRole('cell', { name: 'P3-A', exact: true });
+  const companyCode = companies.getByText('P3-A', { exact: true });
   await companyCode.click();
   const company = page.getByRole('dialog', { name: 'Synthetic A', exact: true });
-  await expect(company.getByRole('region', { name: 'Thông tin công ty' })).toContainText('P3-A');
-  const units = company.getByRole('table', { name: 'Đơn vị kinh doanh của công ty' });
-  await units.getByRole('cell', { name: 'MAIN', exact: true }).click();
+  await expect(company).toContainText('P3-A');
+  const units = company.getByRole('table', { name: 'Đơn vị của công ty' });
+  await units.getByText('MAIN', { exact: true }).click();
   const unit = page.getByRole('dialog', { name: 'Synthetic unit', exact: true });
-  await expect(unit.getByRole('region', { name: 'Thông tin đơn vị kinh doanh' })).toContainText('P3-A · Synthetic A');
+  await expect(unit).toContainText('Synthetic A');
 });

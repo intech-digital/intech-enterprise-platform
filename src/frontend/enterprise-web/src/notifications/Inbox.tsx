@@ -19,15 +19,15 @@ export default function Inbox(){
     <Panel><Stack direction="row" gap={1} flexWrap="wrap"><TextField select label="Nhóm thông báo" value={category} sx={{minWidth:190}} onChange={e=>{setCategory(e.target.value);setPage(1);}}><MenuItem value="">Tất cả nhóm</MenuItem>{categories.map(([id,label])=><MenuItem key={id} value={id}>{label}</MenuItem>)}</TextField><TextField select label="Trạng thái đọc" value={read} sx={{minWidth:170}} onChange={e=>{setRead(e.target.value);setPage(1);}}><MenuItem value="">Tất cả</MenuItem><MenuItem value="false">Chưa đọc</MenuItem><MenuItem value="true">Đã đọc</MenuItem></TextField>{[['Từ ngày',from,setFrom],['Đến ngày',to,setTo]].map(([label,value,set])=><TextField key={label as string} label={label as string} type="date" value={value} onChange={e=>{(set as (value:string)=>void)(e.target.value);setPage(1);}} slotProps={{inputLabel:{shrink:true}}}/>)}</Stack></Panel>
     <QueryState pending={query.isPending} error={query.error||mark.error||all.error} retry={query.refetch}/>{all.data&&<Typography role="status">Đã đánh dấu {all.data.updated} thông báo phù hợp bộ lọc.</Typography>}
     {query.data?.items.length===0&&<Panel><Typography fontWeight={600}>Không có thông báo phù hợp</Typography><Typography color="text.secondary">Thông báo mới sẽ xuất hiện khi Worker phát hiện lần cảnh báo mới và bạn có quyền nhận.</Typography></Panel>}
-    {query.data?.items.map(item=><Box component="article" key={item.id} onClick={openRecordDetails}
-      sx={{...recordDetailsStyle,p:2,borderRadius:1.5,border:'1px solid',borderColor:'divider',bgcolor:'background.paper'}}>
-      <Box sx={{borderLeft:'3px solid',borderColor:item.readAt?'divider':'primary.main',pl:2}}>
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap"><Typography color="text.secondary" variant="body2">{businessDate(item.createdAt)}</Typography><Chip size="small" label={item.readAt?'Đã đọc':'Chưa đọc'} color={item.readAt?'default':'primary'} variant="outlined"/></Stack>
-        <Typography component="h2" fontWeight={700} mt={1}>{codeLabels[item.code]||'Cơ hội cần xử lý'}</Typography>
-        <Typography variant="body2" color="text.secondary" mt={.5}>Mở thông báo để xem trạng thái điều kiện và chuyển tới hồ sơ hiện có.</Typography>
-        <Stack direction="row" gap={1} mt={1}><Button data-record-detail component={RouterLink} to={'/notifications/'+item.id}>Mở thông báo</Button>{!item.readAt&&<Button disabled={mark.isPending} onClick={()=>mark.mutate(item.id)}>Đánh dấu đã đọc</Button>}</Stack>
-      </Box>
-    </Box>)}
+    {!!query.data?.items.length&&<Panel><Stack sx={{mx:-2,my:-2}}>{query.data.items.map((item,index)=><Stack component="article" key={item.id} onClick={openRecordDetails} direction={{xs:'column',sm:'row'}} gap={{xs:.5,sm:2}} alignItems={{sm:'center'}}
+      sx={{...recordDetailsStyle,px:2,py:1.25,borderTop:index?1:0,borderColor:'divider'}}>
+      <Stack direction="row" gap={1.25} alignItems="baseline" sx={{flex:1,minWidth:0}}>
+        <Box component="span" aria-hidden sx={{width:8,height:8,borderRadius:'50%',flex:'none',bgcolor:item.readAt?'transparent':'primary.main'}}/>
+        <Box sx={{minWidth:0}}><Typography component="h2" fontWeight={item.readAt?500:600}>{codeLabels[item.code]||'Cơ hội cần xử lý'}</Typography>
+          <Typography variant="caption" color="text.secondary">{businessDate(item.createdAt)} · {categories.find(([id])=>id===item.category)?.[1]??'Khác'} · {item.readAt?'Đã đọc':'Chưa đọc'}</Typography></Box>
+      </Stack>
+      <Stack direction="row" gap={1} sx={{flex:'none',pl:{xs:2.25,sm:0}}}>{!item.readAt&&<Button size="small" color="inherit" sx={{color:'text.secondary'}} disabled={mark.isPending} onClick={()=>mark.mutate(item.id)}>Đánh dấu đã đọc</Button>}<Button size="small" data-record-detail component={RouterLink} to={'/notifications/'+item.id}>Mở thông báo</Button></Stack>
+    </Stack>)}</Stack></Panel>}
     {query.data&&<Pager page={page} size={12} total={query.data.total} onPage={setPage}/>}<Dialog open={confirm} onClose={()=>setConfirm(false)}><DialogTitle>Đánh dấu các thông báo đã đọc?</DialogTitle><DialogContent>Chỉ áp dụng cho thông báo của bạn còn được phép xem và phù hợp bộ lọc hiện tại, trên tất cả các trang. Thao tác này không xử lý hay giải quyết cảnh báo nghiệp vụ.</DialogContent><DialogActions><Button onClick={()=>setConfirm(false)}>Hủy</Button><Button disabled={all.isPending} onClick={()=>all.mutate()}>Xác nhận đánh dấu đã đọc</Button></DialogActions></Dialog>
   </Stack>;
 }

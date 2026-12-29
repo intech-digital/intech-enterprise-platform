@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { Alert, Button, LinearProgress, Link, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Alert, Button, LinearProgress, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Page } from './api';
 import { choice, date, DetailButton, DetailDrawer, ExportButton, number, PageHeader, Pagination, Pending, Pick, procLink, Register, Section, Status } from './shared';
 import { useProcurementContext } from './Workspace';
 import { ProposalReference } from './Proposals';
+import { StatTile, TileGrid } from '../ui';
 import { ImagePreview, isPreviewImage } from '../ImagePreview';
 
 const kinds = { proposal: 'Đề xuất', quotation: 'Báo giá', receipt: 'Biên bản giao nhận' };
@@ -140,16 +141,13 @@ function CoverageSection({ missing }: { missing: boolean }) {
   return <Section title={missing ? 'Chứng từ còn thiếu' : 'Theo dự án'}>
     <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
     {result.data && <>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
+      <TileGrid label="Tình hình chứng từ">
         {([
           ['Chứng từ đã có', totals.completed], ['Chứng từ còn thiếu', totals.needed - totals.completed],
           ['Dự án còn thiếu chứng từ', all.filter(row => row.completed < row.needed).length],
           ['Dự án hoàn thành', all.filter(row => row.needed > 0 && row.completed === row.needed).length],
-        ] as const).map(([label, value]) => <Paper key={label} variant="outlined" sx={{ p: 1.5, flex: 1 }}>
-          <Typography variant="body2" color="text.secondary">{label}</Typography>
-          <Typography variant="h6" fontWeight={800}>{number(value)}</Typography>
-        </Paper>)}
-      </Stack>
+        ] as const).map(([label, value]) => <StatTile minor key={label} label={label} value={value}/>)}
+      </TileGrid>
       <Stack direction="row" flexWrap="wrap" gap={2}>
         {coverageKinds.map(([key, label]) =>
           <Typography key={key} variant="body2">{label} · Còn thiếu {number(all.reduce((sum, row) => sum + row[key].needed - row[key].completed, 0))}</Typography>)}

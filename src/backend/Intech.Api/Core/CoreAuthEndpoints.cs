@@ -103,7 +103,7 @@ public static class CoreAuthEndpoints
                 .Select(row => new { row.EmployeeCode, row.Email, row.Phone, row.Position }).SingleOrDefaultAsync(ct) : null;
             return Results.Ok(new { user = UserView(u), profile, memberships = grants.Select(m => new { m.CompanyId, m.BusinessUnitId }), moduleAccess, applications,
                 administration = new { users = coreAdministration, organizations = coreAdministration, roles = coreAdministration,
-                    modules = coreAdministration, security = coreAdministration, audit = coreAdministration, procurementProjects = projectAdministration },
+                    modules = coreAdministration, security = coreAdministration, audit = coreAdministration, backups = ready && CorePolicy.FullAuthority(u), procurementProjects = projectAdministration },
                 salesRole = sales?.User.Role, salesMemberships = sales?.Grants.Select(m => new { m.CompanyId, m.BusinessUnitId }) });
         }).RequireAuthorization();
         auth.MapPost("/logout", async (FoundationDbContext db, Intech.Notifications.NotificationDevices devices, HttpContext ctx) => {

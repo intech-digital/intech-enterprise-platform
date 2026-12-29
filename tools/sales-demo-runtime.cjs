@@ -155,9 +155,20 @@ async function prepare(file,test=false){
   if (!test) console.log(command.stdout.trim());
   return { ...m, storage };
 }
+// The key stays outside the package folder, as the backup service requires.
+function backupEnvironment(m, directory) {
+  const packages = path.join(directory, 'backups');
+  const key = path.join(directory, 'backup.key');
+  fs.mkdirSync(packages, { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(key)) {
+    if (fs.readdirSync(packages).length) throw new DemoDockerError('Thiếu khóa của các bản sao lưu Demo hiện có. Khôi phục tệp backup.key trước khi khởi động.');
+    fs.writeFileSync(key, crypto.randomBytes(32).toString('base64') + '\n', { flag: 'wx', mode: 0o600 });
+  }
+  return { Backup__Enabled: 'true', Backup__Directory: packages, Backup__KeyFile: key, Backup__Container: m.container };
+}
 async function serve(file,test=false){
   const m=await prepare(file,test);const env=shellEnv();Object.assign(env,{DOTNET_ENVIRONMENT:test?'Test':'Demo',ASPNETCORE_ENVIRONMENT:test?'Test':'Demo',ASPNETCORE_URLS:'http://127.0.0.1:'+m.apiPort,ConnectionStrings__Postgres:m.connectionString,Redis__Enabled:'false',Storage__Enabled:'false',Storage__RuntimeVerified:'false',Reporting__Transport:'SyntheticFake',Reporting__WorkerEnabled:'true',Notifications__Transport:'SyntheticFake',Notifications__WorkerEnabled:'true',Notifications__VapidKeyFile:path.join(path.dirname(file),'push-keys.json'),Notifications__KeyRingPath:path.join(path.dirname(file),'notification-keyring')});
-  if (!test) Object.assign(env, m.storage, { Procurement__AccessEnabled: 'true', Procurement__NotificationsEnabled: 'true' });
+  if (!test) Object.assign(env, m.storage, backupEnvironment(m, path.dirname(file)), { Procurement__AccessEnabled: 'true', Procurement__NotificationsEnabled: 'true' });
   const runtimeFile=path.join(path.dirname(file),'runtime.json');const restartFile=path.join(path.dirname(file),'restart-request');let stopping=false,restarting=false,restartCount=0,workerRestartCount=0;
   const spawnApi=()=>cp.spawn('dotnet',[path.join(root,'src/backend/Intech.Api/bin/Debug/net10.0/Intech.Api.dll')],{cwd:root,env,stdio:'inherit',windowsHide:true});let api=spawnApi();
   const spawnWorker=()=>cp.spawn('dotnet',[path.join(root,'src/backend/Intech.Worker/bin/Debug/net10.0/Intech.Worker.dll')],{cwd:root,env,stdio:'inherit',windowsHide:true});let worker=spawnWorker();let changingTransport=false;const outcomeFile=path.join(path.dirname(file),'report-outcome');

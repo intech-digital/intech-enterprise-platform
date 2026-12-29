@@ -161,7 +161,7 @@ internal static class AccountAdministration
         Demand(actor.Role == "director" && target.Role != "director" && CorePolicy.CanManage(actor, target));
         Match(http, target.Version);
         if (!ErpModules.SalesRoles.Contains(input.Role) || input.Scopes is null
-            || input.Scopes.Length > 50 || input.Enabled && input.Scopes.Length == 0 || input.Scopes.Any(row => row is null)
+            || input.Scopes.Length > 50 || input.Enabled && input.Role != "admin" && input.Scopes.Length == 0 || input.Scopes.Any(row => row is null)
             || input.Scopes.Distinct().Count() != input.Scopes.Length)
             throw new CoreFault(400, "Vai trò hoặc phạm vi Kinh doanh không hợp lệ");
         foreach (var scope in input.Scopes)

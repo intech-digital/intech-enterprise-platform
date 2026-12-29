@@ -51,7 +51,7 @@ export default function DraftCreateForm({ initial, fields, base, label, submit, 
     </Box>}
     <QueryState error={error}/>
     <Stack direction="row" gap={1} flexWrap="wrap">
-      {draft.ready && <Button type="submit" variant="contained" color="success" disabled={pending || unavailable}>{pending ? 'Đang lưu…' : submit}</Button>}
+      {draft.ready && <Button type="submit" variant="contained" disabled={pending || unavailable}>{pending ? 'Đang lưu…' : submit}</Button>}
       {onClose && <Button type="button" disabled={pending} onClick={() => {
         if (!draft.dirty) { onClose(); return; }
         void run(async () => { await draft.save(); onClose(); });

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Chip, FormControlLabel, LinearProgress, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Checkbox, Chip, FormControlLabel, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import { useSession } from '../session';
 import { permits, query, useProcurement } from './api';
-import { DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, number } from './shared';
+import { DetailDrawer, ExportButton, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money, number, statusLabel } from './shared';
+import { StatTile, TileGrid } from '../ui';
 import { useProcurementContext } from './Workspace';
-import { DashboardOverview, type Overview } from './DashboardOverview';
+import { compactMoney, DashboardOverview, type Overview } from './DashboardOverview';
 import { ProposalDeliveryLines, ProposalReference } from './Proposals';
 import { procurementScreens } from './navigation';
 
@@ -76,37 +77,31 @@ export function ProgressReport({ title, overview = false }: { title: string; ove
       <FormControlLabel label="Đơn tôi phụ trách" control={<Checkbox checked={mine} onChange={event => { setMine(event.target.checked); setOffset(0); }}/>}/>
       {buyer && !mine && <Chip label="Bỏ lọc người mua" onDelete={() => { setBuyer(''); setOffset(0); }} size="small"/>}
     </Stack><Pending loading={report.isPending} error={report.error} retry={() => void report.refetch()}/></>}
-    {overview && (data?.work || canSign || canReadDebt) && <Section title="Công việc cần theo dõi">
-      <Stack direction="row" flexWrap="wrap" gap={1}>
+    {overview && (data?.work || canSign || canReadDebt) && <>
+      <TileGrid label="Công việc cần theo dõi" min={150}>
+        {signing.data && <StatTile minor label="Cần tôi ký" value={signing.data.count} tone={signing.data.count ? 'warning' : undefined} to="/procurement/approvals"/>}
         {data?.work && <>
-          <Chip label={`Dự án · ${visibleProjects.length}`}/>
-          <Chip label={`Đang thực hiện · ${data.work.active}`}/>
-          <Chip label={`Chậm tiến độ · ${data.work.late}`}/>
-          <Chip label={`Bị trả lại · ${data.work.rejected}`}/>
-          <Chip label={`Tôi phụ trách · ${data.work.assigned}`} onClick={() => {
-            setMine(true); setBuyer(''); setOffset(0);
-          }}/>
+          <StatTile minor label="Tôi phụ trách" value={data.work.assigned} selected={mine} onClick={() => { setMine(!mine); setBuyer(''); setOffset(0); }}/>
+          <StatTile minor label="Đang thực hiện" value={data.work.active}/>
+          <StatTile minor label="Chậm tiến độ" value={data.work.late} tone={data.work.late ? 'danger' : undefined}/>
+          <StatTile minor label="Bị trả lại" value={data.work.rejected} tone={data.work.rejected ? 'warning' : undefined}/>
+          <StatTile minor label="Dự án" value={visibleProjects.length}/>
         </>}
-        {signing.data && <Chip color="primary" label={`Cần tôi ký · ${signing.data.count}`}/>}
-        {debt.data && <Chip label={`Còn phải trả · ${new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(debt.data.totals.remaining)}`}/>}
-      </Stack>
+        {debt.data && <StatTile minor label="Còn phải trả" value={compactMoney(debt.data.totals.remaining)} exact={money(debt.data.totals.remaining)}/>}
+      </TileGrid>
       {canSign && <Pending loading={signing.isPending} error={signing.error} retry={() => void signing.refetch()}/>}
       {canReadDebt && <Pending loading={debt.isPending} error={debt.error} retry={() => void debt.refetch()}/>}
-    </Section>}
+    </>}
     {overview && data && !data.workflow.length && <Alert severity="info">Chưa có đề xuất trong phạm vi và thời gian đang xem.</Alert>}
     {data && overview && data.summary && <DashboardOverview value={data.summary} month={month} changeMonth={setMonth}
       changeBuyer={id => { setMine(false); setBuyer(id); setOffset(0); }} scope={{ company, unit, projectType }} projects={projects}>
       {progressSection}
     </DashboardOverview>}
     {data && !overview && <>
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
-        {data.workflow.map(row => <Paper key={row.status} variant="outlined" sx={{ flex: '1 1 130px', px: 1.5, py: 1.25, borderRadius: 2 }}>
-          <Status value={row.status}/><Typography variant="h4" fontWeight={800} mt={.75}>{row.count}</Typography>
-        </Paper>)}
-        {data.available != null && <Paper variant="outlined" sx={{ flex: '1 1 170px', px: 1.5, py: 1.25, borderRadius: 2 }}>
-          <Typography variant="body2" color="text.secondary">Mã vật tư có sẵn</Typography><Typography variant="h4" fontWeight={800} mt={.75}>{data.available}</Typography>
-        </Paper>}
-      </Stack>
+      <TileGrid label="Đề xuất theo trạng thái" min={140}>
+        {data.workflow.map(row => <StatTile key={row.status} minor label={statusLabel(row.status)} value={row.count}/>)}
+        {data.available != null && <StatTile minor label="Mã vật tư có sẵn" value={data.available}/>}
+      </TileGrid>
       <Section title="Tiến độ theo người mua">
         <Register sticky title="Người mua phụ trách" rows={data.summary.buyers} rowKey={row => row.id}
           headings={['Người mua', 'Đề xuất', 'Dòng vật tư', 'Đã đặt', 'Đã giao', 'Trễ', 'Vượt giá ĐM', 'Thiếu chứng từ']}

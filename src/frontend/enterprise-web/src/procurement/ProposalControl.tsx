@@ -11,7 +11,7 @@ const labels = {
 type Filter = keyof typeof labels;
 type LineControl = NonNullable<ProposalDetail['control']>[number];
 const schedule = ['requestedOn', 'orderedOn', 'committedOn', 'promisedOn'] as const;
-const documents = ['quoteStamped', 'invoiceReceived', 'handover'] as const;
+const documents = ['quoteStamped', 'invoiceReceived'] as const;
 const fields: Record<string, string> = {
   requestedOn: 'Ngày giao yêu cầu', orderedOn: 'Ngày đặt hàng', committedOn: 'Ngày cam kết với giám sát',
   promisedOn: 'Ngày NCC hẹn giao', deliveredOn: 'Ngày giao thực tế',
@@ -59,6 +59,7 @@ export default function ProposalControl({ id, data, project, current, createQuot
       ...(data.mayTrack ? (control?.mayTrack ? schedule : !isLegacy ? schedule.filter(field => field === 'requestedOn' || field === 'committedOn') : []) : []),
       ...(control?.mayTrack && data.mayDeliver ? ['deliveredOn'] : []),
       ...(control?.mayTrack && data.mayUpdateDocuments ? line.deliveredOn ? documents : ['quoteStamped'] : []),
+      ...(control?.mayTrack && data.mayHandover && line.deliveredOn ? ['handover'] : []),
     ] : [];
     return { line, control, allowed, checked: selected.includes(line.id), flags: warnings(line, control, day, data) };
   });

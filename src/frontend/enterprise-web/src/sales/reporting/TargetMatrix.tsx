@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Box, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { color } from '../../ui/tokens';
 import { fromMoneyCents, money, moneyCents } from '../money';
 
 export interface TargetRow {
@@ -83,7 +84,7 @@ function MatrixRow({ row, month, editing, pending, draft, scope, onChange }: { r
   const suffix = `${row.name} · ${scope}`;
 
   return <TableRow hover>
-    <TableCell component="th" scope="row" sx={{ position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderInlineEnd: '1px solid #dde3eb' }}>
+    <TableCell component="th" scope="row" sx={{ position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderInlineEnd: '1px solid ' + color.line }}>
       <Typography variant="body2" fontWeight={700}>{row.name}</Typography>
       <Typography variant="caption" display="block" color="text.secondary">{scope}</Typography>
     </TableCell>

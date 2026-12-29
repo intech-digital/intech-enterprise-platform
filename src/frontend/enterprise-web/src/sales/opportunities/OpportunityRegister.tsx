@@ -18,23 +18,23 @@ export function StageNavigation({ groups, selected, onSelect }: { groups: Group[
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(3,minmax(0,1fr))', lg: 'repeat(6,minmax(0,1fr))' }, gap: .65 }}>
       {stages.map((stage, index) => {
         const active = selected === stage;
-        return <Button key={stage} aria-pressed={active} onClick={() => onSelect(stage)} aria-label={label(stage)} sx={{
+        return <Button key={stage} aria-pressed={active} onClick={() => onSelect(stage)} sx={{
           position: 'relative', isolation: 'isolate', minHeight: 48, minWidth: 0, px: { xs: 1.25, lg: 1.6 }, gap: .75,
           justifyContent: { xs: 'flex-start', lg: 'center' }, textAlign: 'left', lineHeight: 1.3,
           color: active ? '#fff' : 'text.primary', '&:hover': { bgcolor: 'transparent' },
           '&::before': {
             content: '""', position: 'absolute', inset: 0, zIndex: -1, borderRadius: 1,
-            bgcolor: active ? '#173641' : '#e9eff2',
+            bgcolor: active ? 'primary.main' : 'primary.light',
             transition: 'background-color 140ms ease',
             '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
             clipPath: { xs: 'none', lg: index === 0
               ? 'polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%)'
               : 'polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%)' },
           },
-          '&:hover::before': { bgcolor: active ? '#204954' : '#dbe9e9' },
+          '&:hover::before': { bgcolor: active ? 'primary.dark' : '#d3ebe6' },
           '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 },
         }}>
-          <Box component="span" aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', flexShrink: 0, borderRadius: '50%', width: 21, height: 21, fontSize: 12, bgcolor: active ? '#d5f5e8' : '#fff', color: '#173641' }}>{index + 1}</Box>
+          <Box component="span" aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', flexShrink: 0, borderRadius: '50%', width: 21, height: 21, fontSize: 12, bgcolor: '#fff', color: 'primary.dark' }}>{index + 1}</Box>
           {label(stage)}
         </Button>;
       })}

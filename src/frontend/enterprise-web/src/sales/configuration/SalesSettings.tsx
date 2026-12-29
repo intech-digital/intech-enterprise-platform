@@ -17,13 +17,13 @@ type SettingsSection = {
 
 function SettingsGroup({ title, icon, destinations }: SettingsSection) {
   return <Paper component="section" variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', height: '100%' }}>
-    <Stack direction="row" alignItems="center" gap={1.25} sx={{ px: 2, py: 1.5, bgcolor: '#f4f8f7', borderBottom: '1px solid', borderColor: 'divider' }}>
+    <Stack direction="row" alignItems="center" gap={1.25} sx={{ px: 2, py: 1.5, bgcolor: 'action.hover', borderBottom: '1px solid', borderColor: 'divider' }}>
       <Box sx={{ display: 'flex', p: 1, borderRadius: 1.25, color: 'primary.dark', bgcolor: 'primary.light' }}><WorkspaceIcon name={icon}/></Box>
       <Typography component="h2" variant="h6">{title}</Typography>
     </Stack>
     <Box component="ul" sx={{ listStyle: 'none', p: .75, m: 0 }}>
       {destinations.map(([url, label, description]) => <Box component="li" key={url}>
-        <ButtonBase component={RouterLink} to={url} aria-label={'Mở ' + label} sx={{
+        <ButtonBase component={RouterLink} to={url} sx={{
           display: 'flex', width: '100%', justifyContent: 'space-between', textAlign: 'left', py: 1.4, px: 1.25, gap: 1,
           borderRadius: 1.25, '&:hover': { bgcolor: 'action.hover' },
           '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
@@ -62,13 +62,13 @@ export default function SalesSettings() {
   const administration: Destination[] = [];
   if (access?.users) administration.push(['/admin/users?module=sales', 'Nhân viên Kinh doanh', 'Xem tài khoản và quyền Kinh doanh trong phạm vi quản lý.']);
   if (access?.organizations) administration.push(['/admin/organizations', 'Công ty & đơn vị', 'Quản lý cơ cấu và đơn vị kinh doanh.']);
-  if (access?.audit) administration.push(['/admin/audit-logs', 'Nhật ký kiểm toán', 'Tra cứu các thay đổi đã ghi nhận.']);
+  if (access?.audit) administration.push(['/admin/audit-logs', 'Nhật ký quản trị', 'Tra cứu các thay đổi đã ghi nhận.']);
   if (administration.length) sections.push({ title: 'Tài khoản & tổ chức', icon: 'organization', destinations: administration });
   if (admin && accountAdmin) sections.push(
     { title: 'Dữ liệu & tệp', icon: 'data', destinations: [
           ['/sales/transfer', 'Xuất & nhập dữ liệu', 'Xuất dữ liệu trong phạm vi và xem trước tệp nhập mẫu.'],
-          ['/settings', 'Chính sách tệp', 'Chọn loại và dung lượng tệp được phép tải lên.'],
-          ['/files', 'Tệp quản trị', 'Xem các tệp được cấp quyền.'],
+          ['/admin/file-policy', 'Chính sách tệp', 'Chọn loại và dung lượng tệp được phép tải lên.'],
+          ['/admin/files', 'Tệp quản trị', 'Xem các tệp được cấp quyền.'],
     ] },
   );
   const filter = normalizeVietnamese(search);
@@ -119,7 +119,7 @@ function ThresholdEditor({ company, unit, rule }: { company: string; unit: strin
         {thresholds.map(({ key, label, min, max }) => <TextField key={key} required type="number" label={label} value={values[key]} slotProps={{ htmlInput: { min, max, step: 1 } }} onChange={event => { setValues(old => ({ ...old, [key]: event.target.value })); setSaved(false); }} helperText={`${min}–${max}`} disabled={command.isPending}/>) }
       </Box>
       <Stack direction="row" gap={1} flexWrap="wrap">
-        <Button type="submit" variant="contained" color="success" disabled={command.isPending}>Lưu ngưỡng cảnh báo</Button>
+        <Button type="submit" variant="contained" disabled={command.isPending}>Lưu ngưỡng cảnh báo</Button>
         <Button variant="outlined" disabled={scan.isPending || command.isPending} onClick={() => scan.mutate({ path: '/alerts/scan', method: 'POST', body: { companyId: company, businessUnitId: unit || null, ...rule.rules } })}>Đối soát cảnh báo</Button>
       </Stack>
       <QueryState error={command.error || scan.error}/>

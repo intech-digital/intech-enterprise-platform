@@ -1,7 +1,8 @@
 import type { KeyboardEventHandler, ReactNode } from 'react';
 import { Table, TableContainer } from '@mui/material';
+import { tones } from '../ui/tokens';
 
-export const quoteSelected = '#fff2bf';
+export const quoteSelected = tones.success.soft;
 const materialColumns = [218, 64, 88];
 const entryMaterialColumns = [58, 84, 92, 106, 120];
 const entrySupplierColumns = [150, 78, 160];

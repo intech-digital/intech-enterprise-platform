@@ -75,10 +75,10 @@ internal static class ScopedRoleAdministration
         var ids = assigned.Select(row => row.ScopeId).Distinct().ToArray();
         var projects = await procurement.Set<Project>().Where(row => ids.Contains(row.Id)).ToDictionaryAsync(row => row.Id, ct);
         return Results.Ok(new { target.Version, Editable = CorePolicy.FullAuthority(actor) && CorePolicy.CanManage(actor, target),
-            Items = assigned.Where(row => CorePolicy.FullAuthority(actor) || visible.Contains(row.ScopeId)).Select(row => new
+            Items = assigned.Where(row => CorePolicy.FullAuthority(actor) || row.ScopeId == ProcurementAccess.AllProjects || visible.Contains(row.ScopeId)).Select(row => new
             {
                 row.Id, row.ScopeId, row.RoleId, row.Name, row.Active, row.Permissions,
-                Project = projects.GetValueOrDefault(row.ScopeId)?.Name
+                AllProjects = row.ScopeId == ProcurementAccess.AllProjects, Project = projects.GetValueOrDefault(row.ScopeId)?.Name
             }) });
     }
 
@@ -89,16 +89,17 @@ internal static class ScopedRoleAdministration
         var now = time.GetUtcNow();
         var role = await ProcurementRoles(db).SingleOrDefaultAsync(row => row.Id == input.RoleId && row.Active, ct)
             ?? throw new CoreFault(404, "Không tìm thấy vai trò đang hoạt động");
-        var project = await procurement.Set<Project>().SingleOrDefaultAsync(row => row.Id == input.ScopeId && row.ArchivedAt == null, ct)
-            ?? throw new CoreFault(404, "Không tìm thấy dự án đang hoạt động");
-        Demand(target.Active && await db.Companies.AnyAsync(row => row.Id == project.CompanyId && row.Active, ct)
+        var enrolled = await ProcurementAccess.CurrentEnrollments(procurement, now).AnyAsync(row => row.UserId == id, ct);
+        var project = input.ScopeId == ProcurementAccess.AllProjects ? null
+            : await procurement.Set<Project>().SingleOrDefaultAsync(row => row.Id == input.ScopeId && row.ArchivedAt == null, ct)
+                ?? throw new CoreFault(404, "Không tìm thấy dự án đang hoạt động");
+        Demand(target.Active && enrolled && (project is null || await db.Companies.AnyAsync(row => row.Id == project.CompanyId && row.Active, ct)
             && (project.BusinessUnitId is not Guid unit || await db.BusinessUnits.AnyAsync(row => row.Id == unit && row.Active && row.CompanyId == project.CompanyId, ct))
-            && (await Grants(db, id)).Any(row => row.CompanyId == project.CompanyId && (row.BusinessUnitId is null || row.BusinessUnitId == project.BusinessUnitId))
-            && await ProcurementAccess.CurrentEnrollments(procurement, now).AnyAsync(row => row.UserId == id, ct));
-        var assignment = new ErpScopedRoleAssignment { RoleId = role.Id, ScopeId = project.Id, UserId = id, GrantedBy = actor.Id, GrantedAt = now };
+            && (await Grants(db, id)).Any(row => row.CompanyId == project.CompanyId && (row.BusinessUnitId is null || row.BusinessUnitId == project.BusinessUnitId))));
+        var assignment = new ErpScopedRoleAssignment { RoleId = role.Id, ScopeId = input.ScopeId, UserId = id, GrantedBy = actor.Id, GrantedAt = now };
         db.ScopedRoleAssignments.Add(assignment);
         db.Entry(target).Property(row => row.UpdatedAt).IsModified = true;
-        Audit(db, http, "identity.scoped_role_assigned", "user", id, company: project.CompanyId,
+        Audit(db, http, "identity.scoped_role_assigned", "user", id, company: project?.CompanyId,
             details: new { assignment.RoleId, assignment.ScopeId, role.Permissions });
         await db.SaveChangesAsync(ct);
         return Results.NoContent();

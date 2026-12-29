@@ -280,11 +280,17 @@ internal static partial class ProcurementDocuments
             var allowed = await access.ProjectIds(http.User, evidence ? ProcurementAction.SignatureRead : attachment, ct);
             return ids.All(id => payment.Contains(id) && allowed.Contains(id));
         }
+        if (kind == "receipt" && write)
+        {
+            var delivery = await db.Set<ProposalRevision>().Where(row => row.Id == target).Select(row => (Guid?)row.ProposalId).SingleOrDefaultAsync(ct);
+            return delivery is Guid id && await access.CanConfirmReceipt(http.User, id, ct)
+                && await access.Proposals(actor, await access.Scope(http.User, attachment, ct)).AnyAsync(row => row.Id == id && row.ProjectId == project, ct);
+        }
         var permission = kind switch
         {
             "proposal" => write ? ProcurementAction.ProposalWrite : ProcurementAction.ProposalRead,
             "quotation" => write ? ProcurementAction.EvaluationWrite : ProcurementAction.EvaluationRead,
-            "receipt" => write ? ProcurementAction.ReceiptConfirm : ProcurementAction.ProposalRead,
+            "receipt" => ProcurementAction.ProposalRead,
             _ => (ProcurementAction?)null
         };
         if (!permission.HasValue) return false;

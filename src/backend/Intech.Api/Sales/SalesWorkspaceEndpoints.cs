@@ -29,15 +29,19 @@ public static class SalesWorkspaceEndpoints
             var explicitlyScopedPeople = from m in db.SalesScopes
                 join u in db.Users on m.UserId equals u.Id
                 join access in db.SalesAccess on u.Id equals access.UserId
-                where u.Active && !u.MustChangePassword && access.Enabled && visibleCompanies.Any(c => c.Id == m.CompanyId)
+                where u.Active && !u.MustChangePassword && access.Enabled && (access.Role != "admin" || u.Role == "director") && visibleCompanies.Any(c => c.Id == m.CompanyId)
                     && (m.BusinessUnitId == null
                         || db.BusinessUnits.Any(unit => unit.Id == m.BusinessUnitId && unit.Active)
                         && (director || wide.Contains(m.CompanyId) || units.Contains(m.BusinessUnitId.Value)))
                 select new { u.Id, u.DisplayName, access.Role, m.CompanyId, m.BusinessUnitId };
+            var salesAdministrators = from c in visibleCompanies from access in db.SalesAccess
+                join u in db.Users on access.UserId equals u.Id
+                where u.Active && !u.MustChangePassword && u.Role != "director" && access.Enabled && access.Role == "admin"
+                select new { u.Id, u.DisplayName, access.Role, CompanyId = c.Id, BusinessUnitId = (Guid?)null };
             var directors = from c in visibleCompanies from u in db.Users
                 where u.Active && u.Role == "director" && !db.SalesAccess.Any(row => row.UserId == u.Id)
                 select new { u.Id, u.DisplayName, u.Role, CompanyId = c.Id, BusinessUnitId = (Guid?)null };
-            var people = await scopedPeople.Concat(explicitlyScopedPeople).Concat(directors).OrderBy(p => p.DisplayName).ThenBy(p => p.Id)
+            var people = await scopedPeople.Concat(explicitlyScopedPeople).Concat(salesAdministrators).Concat(directors).OrderBy(p => p.DisplayName).ThenBy(p => p.Id)
                 .ThenBy(p => p.CompanyId).ThenBy(p => p.BusinessUnitId).Take(1001).ToArrayAsync();
             var owners = sales.Customers(a).Where(row => row.OwnerId.HasValue)
                 .Select(row => new { Id = row.OwnerId!.Value, row.CompanyId })
@@ -72,7 +76,7 @@ public static class SalesWorkspaceEndpoints
                     catch (SalesFault fault) { actions.Add(new(next, false, fault.Message, !open)); }
                 }
             }
-            return Results.Ok(new SalesCapabilities(a.User.Role != "viewer", writable && open, canArchive && record?.Archived == false, canArchive && record?.Archived == true, writable && privileged, writable && (open || privileged), privileged, a.User.Role is "director" or "admin", actions, writable && record is Opportunity { Stage: "moi" }, writable && record is Opportunity { Stage: "khao_sat" }));
+            return Results.Ok(new SalesCapabilities(a.User.Role != "viewer", writable && open, canArchive && record?.Archived == false, canArchive && record?.Archived == true, record == null ? writable && privileged : SalesService.CanReassign(a, record), writable && (open || privileged), privileged, a.User.Role is "director" or "admin", actions, writable && record is Opportunity { Stage: "moi" }, writable && record is Opportunity { Stage: "khao_sat" }));
         });
         group.MapGet("/storage-status", (IConfiguration config) => Results.Ok(new { configured = config.GetValue<bool>("Storage:Enabled"), available = config.GetValue<bool>("Storage:Enabled") && config.GetValue<bool>("Storage:RuntimeVerified"), message = "Kho tệp chỉ được sử dụng khi cấu hình và kiểm chứng runtime hoàn tất." }));
     }

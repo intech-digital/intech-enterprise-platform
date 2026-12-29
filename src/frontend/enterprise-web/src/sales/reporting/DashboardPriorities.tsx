@@ -5,6 +5,7 @@ import type { Dashboard, Opportunity, Page } from '../contracts';
 import { businessDate, compactMoney, money } from '../money';
 import { DataTable, DetailLink, Panel, QueryState, Stage, useNames } from '../shared';
 import { openRecordDetails, recordDetailsStyle } from '../../recordDetails';
+import { StatTile, TileGrid } from '../../ui';
 import ContactChart from './ContactChart';
 
 type Action = { id: string; name: string; stage: string; ownerId: string; nextAction: string; nextDate: string | null; closeDate: string | null; overdueFollowup: boolean; overdueClose: boolean; inactive: boolean; dueSoon: boolean };
@@ -18,20 +19,16 @@ export default function DashboardPriorities({ dashboard }: { dashboard: Dashboar
   const top = useSalesQuery<Page<Opportunity & { customerName: string }>>(['dashboard-biggest', scope], '/opportunities' + queryString({ ...scope, size: 6, activeOnly: true, sort: 'value' }));
   const stageCount = (stage: string) => dashboard.stages.find(row => row.key === stage)?.count ?? 0;
   const cards = [
-    { label: 'Đang theo, chưa chốt', display: compactMoney(dashboard.activePipeline), full: money(dashboard.activePipeline), detail: `${['moi', 'khao_sat', 'bao_gia', 'cham_soc', 'thuong_thao'].reduce((total, stage) => total + stageCount(stage), 0)} cơ hội`, border: '#0f6b5c' },
-    { label: 'Chờ xác nhận Trúng / Mất', display: compactMoney(dashboard.waitingValue), full: money(dashboard.waitingValue), detail: `${stageCount('ket_thuc')} cơ hội`, border: '#a86100' },
-    { label: 'Trúng năm ' + dashboard.year, display: compactMoney(dashboard.explicitWonYear), full: money(dashboard.explicitWonYear), detail: 'Giá trị cơ hội trúng', border: '#15803d' },
-    { label: 'Quá hạn', display: over.data?.total.toString() ?? '—', detail: 'Cơ hội cần xử lý', color: 'error.main', border: '#b42318' },
-    { label: 'Sắp đến hạn', display: due.data?.total.toString() ?? '—', detail: 'Theo ngưỡng của đơn vị', border: '#dde3eb' },
+    { label: 'Đang theo, chưa chốt', display: compactMoney(dashboard.activePipeline), full: money(dashboard.activePipeline), detail: `${['moi', 'khao_sat', 'bao_gia', 'cham_soc', 'thuong_thao'].reduce((total, stage) => total + stageCount(stage), 0)} cơ hội` },
+    { label: 'Chờ xác nhận Trúng / Mất', display: compactMoney(dashboard.waitingValue), full: money(dashboard.waitingValue), detail: `${stageCount('ket_thuc')} cơ hội`, tone: 'warning' as const },
+    { label: 'Trúng năm ' + dashboard.year, display: compactMoney(dashboard.explicitWonYear), full: money(dashboard.explicitWonYear), detail: 'Giá trị cơ hội trúng', tone: 'success' as const },
+    { label: 'Quá hạn', display: over.data?.total.toString() ?? '—', detail: 'Cơ hội cần xử lý', tone: over.data?.total ? 'danger' as const : undefined, to: '/sales/alerts' + queryString(scope) },
+    { label: 'Sắp đến hạn', display: due.data?.total.toString() ?? '—', detail: 'Theo ngưỡng của đơn vị', tone: due.data?.total ? 'info' as const : undefined, to: '/sales/alerts' + queryString(scope) },
   ];
   return <>
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2,minmax(0,1fr))', lg: 'repeat(5,minmax(0,1fr))' }, gap: 1 }}>
-      {cards.map(card => <Box key={card.label} sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderInlineStart: '4px solid', borderInlineStartColor: card.border, borderRadius: 1, p: 1.5 }}>
-        <Typography variant="caption" color="text.secondary">{card.label}</Typography>
-        <Typography fontSize={23} fontWeight={700} color={card.color} title={card.full} sx={{ overflowWrap: 'anywhere' }}>{card.display}</Typography>
-        <Typography variant="caption" color="text.secondary">{card.detail}</Typography>
-      </Box>)}
-    </Box>
+    <TileGrid label="Chỉ số kinh doanh" min={190}>
+      {cards.map(({ label, display, full, detail, tone, to }) => <StatTile key={label} label={label} value={display} exact={full} hint={detail} tone={tone} to={to}/>)}
+    </TileGrid>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(2,minmax(0,1fr))' }, gap: 2, alignItems: 'start' }}>
     <Panel title={`Khách hàng và cơ hội mới · ${dashboard.year}`}>
       <Typography variant="caption" color="text.secondary" display="block" mb={1}>{dashboard.customerCount} khách hàng trong phạm vi</Typography>

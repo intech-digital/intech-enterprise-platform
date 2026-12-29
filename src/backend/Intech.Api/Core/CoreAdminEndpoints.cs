@@ -24,6 +24,9 @@ public static class CoreAdminEndpoints
         core.MapAccountAdministration(enforceProcurementIsolation, procurementEnabled);
         core.MapOrganizationDirectory();
         core.MapScopedRoles(procurementEnabled);
+        core.MapProjectAccess(procurementEnabled);
+        core.MapAuditSearch();
+        core.MapAdministrationSummary();
         core.MapGet("/companies", async (FoundationDbContext db, HttpContext ctx) => {
             var actor = await Current(db, ctx); var grants = await Grants(db, actor.Id);
             return Results.Ok((await db.Companies.OrderBy(c => c.Code).ToArrayAsync()).Where(c => actor.Role == "director" || grants.Any(g => g.CompanyId == c.Id)));

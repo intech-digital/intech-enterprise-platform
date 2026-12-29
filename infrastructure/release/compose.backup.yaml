@@ -1,0 +1,11 @@
+# Opt-in overlay: docker compose -f compose.deployment.yaml -f compose.backup.yaml ...
+# BACKUP_DIRECTORY must be an existing private directory owned by 1654:1654, off the database volume.
+services:
+  intech-api:
+    volumes: ['${BACKUP_DIRECTORY:?Required private backup directory}:/var/intech/backups']
+  intech-worker:
+    volumes: ['${BACKUP_DIRECTORY}:/var/intech/backups']
+    secrets:
+      - {source: backup-key, target: backup.key}
+secrets:
+  backup-key: {file: '${PRIVATE_DIR}/backup.key'}

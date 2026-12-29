@@ -28,10 +28,14 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     }
     public static void Demand(bool condition) { if (!condition) throw new SalesFault(403, "sales_forbidden", "Không có quyền thực hiện"); }
     public static void Match(long expected, long actual) { if (expected != actual) throw new SalesFault(412, "version_conflict", "Bản ghi đã thay đổi; cần tải lại"); }
-    public static void Write(SalesActor a, SalesRecord d) => Demand(CorePolicy.CanResource(a.User, a.Grants, d.CompanyId, d.BusinessUnitId, d.OwnerId, true) && !d.Archived);
+    public static void Write(SalesActor a, SalesRecord d) => Demand(CanEdit(a, d));
+    // Sales staff may work on, and take, an opportunity nobody is responsible for yet.
+    public static bool Unassigned(SalesRecord record) => record is Opportunity { OwnerId: null };
+    public static bool CanReassign(SalesActor actor, SalesRecord record) => CanEdit(actor, record)
+        && (actor.User.Role is "director" or "admin" or "manager" || Unassigned(record));
     public static bool CanEdit(SalesActor actor, SalesRecord record) => !record.Archived && (record is Customer
         ? actor.User.Role != "viewer" && CorePolicy.InScope(actor.User, actor.Grants, record.CompanyId, record.BusinessUnitId)
-        : CorePolicy.CanResource(actor.User, actor.Grants, record.CompanyId, record.BusinessUnitId, record.OwnerId, true));
+        : CorePolicy.CanResource(actor.User, actor.Grants, record.CompanyId, record.BusinessUnitId, Unassigned(record) ? actor.User.Id : record.OwnerId, true));
     public static bool CanArchive(SalesActor actor, SalesRecord record, bool archive) => (!archive || actor.User.Role != "sale")
         && CorePolicy.CanResource(actor.User, actor.Grants, record.CompanyId, record.BusinessUnitId, record.OwnerId, true);
     public async Task<Customer> Customer(Guid id, SalesActor a, bool write = false)
@@ -90,7 +94,7 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
         if (i.CustomerId is not Guid customerId) throw new SalesFault(400, "customer_required", "Cần chọn khách hàng");
         var c = await Customer(customerId, a); if (c.Archived || c.CompanyId != i.CompanyId || c.BusinessUnitId != i.BusinessUnitId) throw new SalesFault(400, "customer_scope_mismatch", "Khách hàng không cùng phạm vi hoặc đã lưu trữ");
         var now = clock.GetUtcNow(); var d = new Opportunity { CustomerId = c.Id, CompanyId = i.CompanyId, BusinessUnitId = i.BusinessUnitId, ScopeKey = i.BusinessUnitId ?? Guid.Empty, OwnerId = i.OwnerId, ReceivedBy = a.User.Id, ReceivedDate = SalesRules.VietnamDate(now), StageDate = SalesRules.VietnamDate(now), CreatedAt = now, CreatedBy = a.User.Id };
-        Write(a, d); await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); OpportunityFields(d, i); db.Opportunities.Add(d);
+        Demand(d.OwnerId != null || a.User.Role != "sale"); Write(a, d); await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); OpportunityFields(d, i); db.Opportunities.Add(d);
         db.Intakes.Add(new Intake { OpportunityId = d.Id, CustomerName = c.Name, ContactName = d.ContactName, ContactPosition = d.ContactPosition, ContactPhone = d.ContactPhone, ContactEmail = d.ContactEmail, Source = d.Source, Service = d.Service, Value = d.Value, Request = d.Request, Note = d.Note });
         await Save(d, a, "opportunity_created", next: "moi"); return d;
     }
@@ -166,7 +170,7 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     public async Task<SalesRecord> Reassign(Guid id, bool customer, ReassignInput i, long version, SalesActor a)
     {
         SalesRecord d = customer ? await Customer(id, a, true) : await Opportunity(id, a, true); Match(version, d.Version);
-        Demand(a.User.Role is "director" or "admin" or "manager"); Reason(i.Reason); await Owner(i.OwnerId, d.CompanyId, d.BusinessUnitId); d.OwnerId = i.OwnerId; await Save(d, a, "owner_reassigned", i.Reason); return d;
+        Demand(CanReassign(a, d)); if (a.User.Role != "sale" || i.OwnerId != a.User.Id) Reason(i.Reason); await Owner(i.OwnerId, d.CompanyId, d.BusinessUnitId); d.OwnerId = i.OwnerId; await Save(d, a, "owner_reassigned", i.Reason); return d;
     }
     public async Task<SalesRecord> Archive(Guid id, bool customer, ArchiveInput i, long version, SalesActor a)
     {

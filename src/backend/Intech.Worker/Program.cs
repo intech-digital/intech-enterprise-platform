@@ -1,4 +1,5 @@
 using Intech.BuildingBlocks;
+using Intech.BuildingBlocks.Backup;
 using Intech.BuildingBlocks.Core;
 using Intech.Notifications;
 using Intech.Procurement;
@@ -48,7 +49,16 @@ if (procurementNotices)
 }
 builder.Services.AddScoped<INotificationSource>(sp => new PlatformNotificationSource(sp.GetRequiredService<SalesNotificationSource>(),
     procurementNotices ? sp.GetRequiredService<ProcurementNotificationSource>() : null));
+builder.Services.AddObjectStorage();
+builder.Services.AddBackups(builder.Environment.EnvironmentName);
+if (args.Contains("--backup-now") || args.Contains("--backup-restore"))
+{
+    using var host = builder.Build();
+    Environment.ExitCode = await BackupCommand.Run(host.Services, args);
+    return;
+}
 builder.Services.AddHostedService<PlatformWorker>();
+builder.Services.AddHostedService<BackupWorker>();
 using var cancellation=new CancellationTokenSource();if(args.Contains("--smoke"))cancellation.CancelAfter(TimeSpan.FromSeconds(1));
 await builder.Build().RunAsync(cancellation.Token);
 

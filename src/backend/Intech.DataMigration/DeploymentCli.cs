@@ -21,7 +21,7 @@ public static class DeploymentCli
         try
         {
             var environment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
-            if (command is not ("migrate" or "procurement-migrate" or "seed" or "status" or "storage-smoke" or "storage-fingerprint" or "key-proof-write" or "key-proof-read") || environment is not ("Staging" or "Production")) throw new ArgumentException();
+            if (command is not ("migrate" or "procurement-migrate" or "seed" or "status" or "access-export" or "storage-smoke" or "storage-fingerprint" or "key-proof-write" or "key-proof-read") || environment is not ("Staging" or "Production")) throw new ArgumentException();
             var config = new ConfigurationManager(); PackagingSafety.Load(config, environment); DeploymentSafety.Validate(config, environment);
             if (command == "procurement-migrate") return await MigrateProcurementUat(config, environment);
             var productionLoopback = DeploymentSafety.IsProductionLoopback(config, environment);
@@ -50,6 +50,13 @@ public static class DeploymentCli
                     if (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value))) != json.RootElement.GetProperty("sha256").GetString()) throw new ArgumentException();
                     Console.WriteLine("{\"status\":\"PASS\",\"restoredKeyDecryptsOriginalProof\":true}");
                 }
+                return 0;
+            }
+            if (command == "access-export")
+            {
+                phase = "access_export";
+                // The caller redirects this private document to a protected file; it holds usernames but no verifier.
+                Console.WriteLine(JsonSerializer.Serialize(await LegacyAccessCli.ReadInventory(connection)));
                 return 0;
             }
             await using var core = new FoundationDbContext(new DbContextOptionsBuilder<FoundationDbContext>().UseNpgsql(connection).Options);

@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Alert, Button, Chip, LinearProgress, Paper, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, LinearProgress, Stack, Typography } from '@mui/material';
 import { permits, query, useProcurement } from './api';
 import { ExportButton, PageHeader, Pending, Pick, Register, Section, choice, date, money, number } from './shared';
 import { stages } from './timelineLabels';
 import { ProposalReference } from './Proposals';
+import { StatTile, TileGrid } from '../ui';
 import { useProcurementContext } from './Workspace';
 
 interface Requester {
@@ -18,6 +19,8 @@ interface Result {
   count: number; urgent: number; averageLead: number | null; loss: number | null; awaitingReceipt: number; groups: Requester[]; orders: Order[];
   months?: { month: string; count: number; urgent: number }[];
 }
+const ProjectNames = ({ names }: { names: string[] }) => names.length <= 3 ? <>{names.join(', ')}</>
+  : <Box component="details" sx={{ minWidth: 220 }}><Box component="summary" sx={{ cursor: 'pointer' }}>{names.length} dự án</Box>{names.join(', ')}</Box>;
 const monthValue = (day: Date) => day.toISOString().slice(0, 7);
 
 export default function ConstructionReport() {
@@ -55,14 +58,12 @@ export default function ConstructionReport() {
       </Stack>
       <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
       {summary && <>
-        <Stack direction={{ xs: 'column', md: 'row' }} flexWrap="wrap" gap={2}>
+        <TileGrid label="Tổng hợp thi công">
           {[
-            ['Đơn đề xuất', number(summary.count)], ['Đơn gấp / sát ngày', number(summary.urgent)], ['Đặt trước trung bình', number(summary.averageLead)],
+            ['Đơn đề xuất', number(summary.count)], ['Đơn gấp / sát ngày', number(summary.urgent)], ['Đặt trước trung bình', summary.averageLead == null ? '—' : summary.averageLead.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' ngày'],
             ['Chi phí thất thoát', money(summary.loss)], ['Chưa xác nhận nhận hàng', number(summary.awaitingReceipt)],
-          ].map(([label, value]) => <Paper variant="outlined" key={label} sx={{ p: 1.5, flex: { md: '1 1 150px' } }}>
-            <Typography variant="body2" color="text.secondary">{label}</Typography><Typography variant="h6" fontWeight={800}>{value}</Typography>
-          </Paper>)}
-        </Stack>
+          ].map(([label, value]) => <StatTile minor key={label} label={label} value={value}/>)}
+        </TileGrid>
         {months.length > 1 && <Section title="Đề xuất theo tháng">
           <Register title="Tổng đơn và đơn gấp theo tháng" rows={months} rowKey={row => row.month}
             headings={['Tháng', 'Đơn đề xuất', 'Đơn gấp / sát ngày']}
@@ -80,12 +81,12 @@ export default function ConstructionReport() {
           <Register sticky title="Theo giám sát / người đề xuất" rows={summary.groups} rowKey={row => row.authorId ?? row.author}
             headings={['Người đề xuất', 'Dự án', 'Số đơn', 'Đơn gấp', 'Tỷ lệ gấp', 'Sát ngày (0–3 ngày)', 'Đề xuất sau ngày cần',
               'Đặt trước TB (ngày)', 'Vượt / ngoài ĐM', 'Chi phí thất thoát (đ)', 'Chưa xác nhận', 'Đánh giá']}
-            render={row => [row.author, row.projects.join(', '), number(row.count), number(row.urgent),
+            render={row => [row.author, <ProjectNames names={row.projects}/>, number(row.count), number(row.urgent),
               <Stack key="rate" gap={.5} sx={{ minWidth: 72 }}>
                 <LinearProgress color={row.rate >= .5 ? 'error' : row.rate >= .25 ? 'warning' : 'primary'}
                   variant="determinate" value={row.rate * 100} aria-label={'Tỷ lệ gấp của ' + row.author}/>
                 <Typography variant="caption">{number(Math.round(row.rate * 100))}%</Typography>
-              </Stack>, number(row.near), number(row.late), number(row.averageLead), number(row.outside), money(row.loss), number(row.awaitingReceipt),
+              </Stack>, number(row.near), number(row.late), number(row.averageLead == null ? null : Math.round(row.averageLead * 10) / 10), number(row.outside), money(row.loss), number(row.awaitingReceipt),
               <Chip key="grade" size="small" variant="outlined" color={row.grade === 'Tốt' ? 'success' : row.grade === 'Cần chú ý' ? 'warning' : 'error'} label={row.grade}/>]}/>
         </Section>
         <Section title="Danh sách đơn gấp / sát ngày">

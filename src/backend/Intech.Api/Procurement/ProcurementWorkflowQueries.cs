@@ -217,17 +217,20 @@ internal static class ProcurementWorkflowQueries
             var mayReadPrice = await Can(ProcurementAction.PriceRead);
             var mayTrack = active && await Can(ProcurementAction.TrackingWrite);
             var mayDeliver = active && await Can(ProcurementAction.DeliveryConfirm);
-            var mayUpdateDocuments = mayTrack && canReadDocuments && await Can(ProcurementAction.AttachmentWrite);
+            var mayWriteDocuments = canReadDocuments && await Can(ProcurementAction.AttachmentWrite);
+            var mayUpdateDocuments = mayTrack && mayWriteDocuments;
+            var mayHandover = active && mayWriteDocuments && await Can(ProcurementAction.HandoverWrite);
+            var mayReceive = active && mayWriteDocuments && revision.LegacyState is null && await access.CanConfirmReceipt(http.User, id, ct);
             var mayLifecycle = latest && revision.LegacyState is null && await Can(ProcurementAction.ProposalArchive);
             var control = await ProcurementControl.Read(db, actor, revisionId, revision.ProjectId,
-                mayDraftEvaluation, mayTrack || mayDeliver, mayReadEvaluation, mayReadPrice, ct);
+                mayDraftEvaluation, mayTrack || mayDeliver || mayHandover, mayReadEvaluation, mayReadPrice, ct);
             var mayWithdraw = latest && state == "pending" && revision.LegacyState is null && current.Length == 1
                 && current[0].SubmittedBy == actor && !steps.Any(step => step.RoundId == current[0].Id && step.Outcome != null)
                 && await Can(ProcurementAction.ProposalWrite);
             var hasNorm = await db.Set<Project>().Where(row => row.Id == revision.ProjectId).Select(row => row.HasNorm).SingleAsync(ct);
             return Results.Ok(new { revision, lines, state,
                 mayRevise, mayAssign, mayEvaluate, mayDraftEvaluation, mayReadEvaluation, mayReadPrice, mayTrack, mayDeliver,
-                mayUpdateDocuments, mayLifecycle, mayWithdraw, control,
+                mayUpdateDocuments, mayHandover, mayReceive, mayLifecycle, mayWithdraw, control,
                 hasNorm, mayReadDocuments = canReadDocuments,
                 businessDate = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)).DateTime),
                 requester = attribution?.RequestedByName ?? (authorId.HasValue ? names.GetValueOrDefault(authorId.Value) : null),

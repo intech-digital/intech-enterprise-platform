@@ -47,7 +47,7 @@ internal static class ProcurementCatalogCommands
                     project.Address = OptionalText(input.Address, 400);
                 if (input.ContractAfterVat.HasValue || input.ClearContract)
                 {
-                    await c.ProjectPermission(id, ProcurementAction.PriceRead);
+                    await c.ProjectPermission(id, ProcurementAction.ContractValueRead);
                     Require(!input.ClearContract || !input.ContractAfterVat.HasValue, "invalid_contract_amount");
                     project.ContractAfterVat = input.ContractAfterVat.HasValue ? Amount(input.ContractAfterVat.Value) : null;
                 }

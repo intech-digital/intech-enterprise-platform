@@ -150,9 +150,9 @@ internal static class ProcurementQuotationCommands
                 return await ProcurementRounds.Decide(c, current.Round!, stepId, decision, proposal.ProjectId);
             }));
         group.MapPost("/proposals/{id:guid}/evaluations/{evaluationId:guid}/rating", (Guid id, Guid evaluationId, RatingInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "supplier.rate", evaluationId, new { id, input }, c => c.ProposalPermission(id, ProcurementAction.ReceiptConfirm), async c =>
+            commands.Run(http, "supplier.rate", evaluationId, new { id, input }, c => c.ReceiptPermission(id), async c =>
             {
-                var proposal = await c.ProposalPermission(id, ProcurementAction.ReceiptConfirm);
+                var proposal = await c.ReceiptPermission(id);
                 ProcurementProposalCommands.Active(proposal);
                 var revision = await LatestEvaluation(c, id, evaluationId, input.RevisionId);
                 var quote = await ApprovedQuote(c, revision.Id, proposal.ProjectId, requireProfile: false);

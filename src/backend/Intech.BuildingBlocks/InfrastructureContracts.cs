@@ -1,5 +1,7 @@
 using Amazon.S3;
 using Amazon.S3.Model;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis;
 
 namespace Intech.BuildingBlocks;
@@ -25,6 +27,21 @@ public sealed class RedisConnection(string host, int port, bool tls = false, str
     public async ValueTask DisposeAsync()
     {
         if (connection is not null) { await connection.CloseAsync(); connection.Dispose(); }
+    }
+}
+
+public static class ObjectStorageServices
+{
+    public static void AddObjectStorage(this IServiceCollection services)
+    {
+        services.AddSingleton<IAmazonS3>(sp => Client(sp.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<IObjectStorage>(sp => new S3ObjectStorage(sp.GetRequiredService<IAmazonS3>(), sp.GetRequiredService<IConfiguration>()["Storage:Bucket"] ?? "intech-local"));
+    }
+    public static AmazonS3Client Client(IConfiguration config)
+    {
+        if (!config.GetValue<bool>("Storage:Enabled")) throw new InvalidOperationException("Storage is disabled.");
+        return new AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(config["Storage:AccessKey"], config["Storage:SecretKey"]),
+            new AmazonS3Config { ServiceURL = config["Storage:Endpoint"], ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
     }
 }
 

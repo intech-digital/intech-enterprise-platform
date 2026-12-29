@@ -222,7 +222,7 @@ test('Sales workspace keeps care input while navigating and shows scoped trends 
   const assistant = page.getByRole('region', { name: 'Trợ lý INTECH', exact: true });
   await assistant.getByRole('button', { name: 'Dự án của tôi', exact: true }).click();
   await expect(assistant.getByText(/cơ hội đang theo dõi do bạn phụ trách/)).toBeVisible();
-  await page.getByRole('link', { name: 'Cơ hội & chăm sóc', exact: true }).click();
+  await page.getByRole('link', { name: /^Cơ hội & chăm sóc/ }).click();
   await expect(page.getByRole('heading', { name: 'Cơ hội & chăm sóc', exact: true })).toBeVisible();
   await expect(assistant).toBeVisible();
   const intakeStage = page.getByRole('button', { name: /^Tiếp nhận \(/ });
@@ -248,11 +248,11 @@ test('Sales workspace keeps care input while navigating and shows scoped trends 
   await expect(page).toHaveURL(`/sales/alerts?companyId=${company}`);
   await page.getByRole('link', { name: 'Cài đặt', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Cài đặt', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Mở Đổi mật khẩu', exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: /^Đổi mật khẩu/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Tài khoản & tổ chức', exact: true })).toHaveCount(0);
   await page.getByRole('searchbox', { name: 'Tìm cài đặt' }).fill('doi mat khau');
-  await expect(page.getByRole('link', { name: 'Mở Đổi mật khẩu', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Mở Thông báo cá nhân', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('main').getByRole('link', { name: /^Đổi mật khẩu/ })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: /^Thông báo cá nhân/ })).toHaveCount(0);
   await shot(page, 'desktop-workspace-settings');
 });
 async function outcome(value:'Accepted'|'Rejected'|'Retryable'|'Ambiguous'){
@@ -279,7 +279,7 @@ test('P05-02 concurrent autosave preserves local text and interrupted save can b
 });
 
 test('P05-03 report editor preview manual delivery failed transport retry and alert configuration use persisted APIs',async({page})=>{
-  test.setTimeout(180000);await login(page,'manager-isv-demo');const lookups=(await api<Lookups>(page,'/api/sales/lookups')).data;const sale=lookups.people.find(p=>p.role==='sale')!;await page.goto('/sales/reports');await page.getByRole('button',{name:'Tạo cấu hình báo cáo',exact:true}).click();await field(page,'Tên cấu hình').fill('P05 synthetic automation report');await select(page,'Công ty báo cáo','ISV');
+  test.setTimeout(180000);await login(page,'manager-isv-demo');const lookups=(await api<Lookups>(page,'/api/sales/lookups')).data;const sale=(await api<Lookups['people']>(page,'/api/sales/reporting/recipient-options?companyId='+lookups.companies.find(c=>c.code==='ISV')!.id)).data.find(p=>p.role==='sale')!;await page.goto('/sales/reports');await page.getByRole('button',{name:'Tạo cấu hình báo cáo',exact:true}).click();await field(page,'Tên cấu hình').fill('P05 synthetic automation report');await select(page,'Công ty báo cáo','ISV');
   await page.getByRole('combobox',{name:/^Người nhận chọn thêm/}).click();await page.getByRole('option',{name:sale.displayName,exact:true}).click();await page.keyboard.press('Escape');await page.getByRole('button',{name:'Thêm khối báo cáo',exact:true}).click();await field(page,'Tên khối 1').fill('Khối tổng hợp giả lập');await page.getByRole('combobox',{name:/^Thành viên khối 1/}).click();await page.getByRole('option',{name:sale.displayName,exact:true}).click();await page.keyboard.press('Escape');await shot(page,'desktop-report-editor');
   const saved=page.waitForResponse(r=>r.url().endsWith('/api/sales/reporting/configurations')&&r.request().method()==='POST');await page.getByRole('button',{name:'Lưu cấu hình báo cáo',exact:true}).click();expect((await saved).status()).toBe(200);await expect(page.getByRole('button',{name:'Sửa cấu hình báo cáo',exact:true})).toBeVisible();await select(page,'Người nhận xem trước',sale.displayName);await expect(page.getByTitle('Nội dung xem trước báo cáo')).toBeVisible();await expect(page.frameLocator('iframe[title="Nội dung xem trước báo cáo"]').getByRole('heading',{name:'INTECH · Báo cáo kinh doanh',exact:true})).toBeVisible();const selectedMonth=await page.getByRole('combobox',{name:/^Tháng báo cáo/}).innerText();
   const nextMonth=selectedMonth.trim()==='Tháng 1'?2:1;
@@ -301,5 +301,5 @@ test('P05-04 viewer report and alert mutations are denied and drafts never appea
 
 test('P05-05 a new browser process recovers the server draft and logout clears identity-scoped data',async({page})=>{
   await login(page,'sale-isv-01');await page.goto('/sales/opportunities/new');await field(page,'Tên cơ hội / dự án').fill('P05 browser restart recovery');await expect(page.getByRole('status')).toContainText('Đã tự lưu');const url=page.url();const id=new URL(url).searchParams.get('draft');await page.close();
-  const fresh=await chromium.launch();try{const context=await fresh.newContext({baseURL:'http://127.0.0.1:5185'});const recovered=await context.newPage();await login(recovered,'sale-isv-01');await recovered.goto('/sales/opportunities/new');await expect(field(recovered,'Tên cơ hội / dự án')).toHaveValue('P05 browser restart recovery');await recovered.goto('/sales/drafts');await recovered.getByRole('button',{name:'Đăng xuất',exact:true}).click();await expect(recovered.getByRole('heading',{name:'Đăng nhập',exact:true})).toBeVisible();await login(recovered,'sale-isv-02');await recovered.goto('/sales/opportunities/new');await expect(field(recovered,'Tên cơ hội / dự án')).toHaveValue('');expect((await api(recovered,'/api/sales/drafts/'+id)).status).toBe(404);await context.close();}finally{await fresh.close();}
+  const fresh=await chromium.launch();try{const context=await fresh.newContext({baseURL:'http://127.0.0.1:5185'});const recovered=await context.newPage();await login(recovered,'sale-isv-01');await recovered.goto('/sales/opportunities/new');await expect(field(recovered,'Tên cơ hội / dự án')).toHaveValue('P05 browser restart recovery');await recovered.goto('/sales/drafts');await recovered.getByRole('banner').locator('button[aria-haspopup="menu"]').last().click();await recovered.getByRole('menuitem',{name:'Đăng xuất',exact:true}).click();await expect(recovered.getByRole('heading',{name:'Đăng nhập',exact:true})).toBeVisible();await login(recovered,'sale-isv-02');await recovered.goto('/sales/opportunities/new');await expect(field(recovered,'Tên cơ hội / dự án')).toHaveValue('');expect((await api(recovered,'/api/sales/drafts/'+id)).status).toBe(404);await context.close();}finally{await fresh.close();}
 });

@@ -366,7 +366,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await scenario.Grant(writer, project, ProcurementAction.ProjectConfigure, ProcurementAction.CatalogMaintain,
             ProcurementAction.CatalogRead, ProcurementAction.NormWrite, ProcurementAction.NormRead, ProcurementAction.ProposalWrite,
             ProcurementAction.ProposalRead, ProcurementAction.ProposalArchive, ProcurementAction.BusinessConfigWrite, ProcurementAction.ReportRead,
-            ProcurementAction.ProposalSignDirector);
+            ProcurementAction.ProposalSignDirector, ProcurementAction.NormPrice, ProcurementAction.PriceRead);
         await scenario.Grant(controller, project, ProcurementAction.NormApprove, ProcurementAction.ProposalSignController);
         await scenario.Grant(lead, project, ProcurementAction.ProposalSignSiteLead);
         await scenario.Grant(director, project, ProcurementAction.ProposalSignDirector);
@@ -383,7 +383,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var material = Id(await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/materials", new { code = "TEST-A", name = "Vật tư A", unitId = unit }));
         var materialPage = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/materials?search=TEST");
         Assert.Equal(1, materialPage.GetProperty("count").GetInt32());
-        var norm = Id(await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/norms", new { lines = new[] { new { materialId = material, quantity = 10m } } }));
+        var norm = Id(await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/norms",
+            new { lines = new[] { new { materialId = material, quantity = 10m, referencePrice = 123.45678901m } } }));
         var normRound = Id(await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/norms/{norm}/submit", new { signers = new[] { controller.Id } }));
         var normStep = (await Steps(scenario, normRound))[0].Id;
         await Execute(controllerBrowser, HttpMethod.Post, $"/projects/{project.Id}/norms/{norm}/rounds/{normRound}/steps/{normStep}/decision",
@@ -395,7 +396,11 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await Execute(browser, HttpMethod.Post, reasonsPath, new { expectedRevision = 0, reasons = new[] { "Synthetic reason" },
             classification = new Dictionary<string, bool> { ["Synthetic reason"] = true } });
         var register = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/norm-register?projectId={project.Id}&state=approved");
-        Assert.Equal(norm, Assert.Single(register.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var registeredNorm = Assert.Single(register.GetProperty("items").EnumerateArray());
+        Assert.Equal(norm, registeredNorm.GetProperty("id").GetGuid());
+        Assert.Equal(1234.5678901m, registeredNorm.GetProperty("amount").GetDecimal());
+        var details = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/norms/{norm}");
+        Assert.Equal(1234.5678901m, Assert.Single(details.GetProperty("lines").EnumerateArray()).GetProperty("amountSnapshot").GetDecimal());
         Assert.Equal(HttpStatusCode.NotFound, (await controllerBrowser.GetAsync($"/api/procurement/norm-register?projectId={project.Id}")).StatusCode);
         var createKey = Guid.NewGuid();
         var missingContact = await Execute(browser, HttpMethod.Post, $"/projects/{project.Id}/proposals",
@@ -518,7 +523,11 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             ProcurementAction.PriceRead, ProcurementAction.TrackingWrite, ProcurementAction.DeliveryConfirm, ProcurementAction.ReceiptConfirm,
             ProcurementAction.AttachmentWrite, ProcurementAction.InventoryWrite, ProcurementAction.InventoryRead, ProcurementAction.PaymentWrite,
             ProcurementAction.PaymentPost, ProcurementAction.PaymentRead, ProcurementAction.ReportRead, ProcurementAction.ReportExport,
-            ProcurementAction.ProposalRead, ProcurementAction.SupplierRead);
+            ProcurementAction.ProposalRead, ProcurementAction.SupplierRead, ProcurementAction.HandoverWrite);
+        var colleague = await scenario.AddUser();
+        await scenario.Grant(colleague, project, ProcurementAction.ProposalRead, ProcurementAction.TrackingWrite, ProcurementAction.DeliveryConfirm,
+            ProcurementAction.ReceiptConfirm, ProcurementAction.AttachmentRead, ProcurementAction.AttachmentWrite);
+        using var colleagueBrowser = await Session(scenario, colleague);
         await scenario.Grant(buyer, secondProject, ProcurementAction.SupplierWrite, ProcurementAction.EvaluationWrite,
             ProcurementAction.PaymentWrite, ProcurementAction.PaymentPost, ProcurementAction.PaymentRead, ProcurementAction.PriceRead,
             ProcurementAction.ReportRead, ProcurementAction.ReportExport, ProcurementAction.ProposalRead, ProcurementAction.EvaluationRead,
@@ -599,6 +608,15 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
             new { revisionId = first.RevisionId, expectedVersion = 0, deliveredOn = "2026-12-01" });
         var receiptKey = Guid.NewGuid();
         var receipt = new { revisionId = first.RevisionId, lineIds = new[] { first.LineId }, assetIds = new[] { evidence.Id } };
+        // Legacy rules kept by decision: only the requester confirms, and the handover record is its own right.
+        await Execute(colleagueBrowser, HttpMethod.Post, $"/proposals/{first.ProposalId}/receipts", receipt, expected: HttpStatusCode.Forbidden);
+        var handoverPath = $"/proposals/{first.ProposalId}/lines/{first.LineId}/document-status";
+        await Execute(colleagueBrowser, HttpMethod.Put, handoverPath,
+            new { revisionId = first.RevisionId, expectedVersion = 1, quoteStamped = false, invoiceReceived = false, handover = true }, expected: HttpStatusCode.NotFound);
+        var colleagueView = await colleagueBrowser.GetFromJsonAsync<JsonElement>($"/api/procurement/proposals/{first.ProposalId}/revisions/{first.RevisionId}");
+        Assert.False(colleagueView.GetProperty("mayReceive").GetBoolean());
+        Assert.False(colleagueView.GetProperty("mayHandover").GetBoolean());
+        Assert.True(colleagueView.GetProperty("mayTrack").GetBoolean());
         var otherReceiptKey = Guid.NewGuid();
         var receipts = await Task.WhenAll(
             Send(browser, HttpMethod.Post, $"/proposals/{first.ProposalId}/receipts", receipt, receiptKey),
@@ -772,7 +790,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var buyer = await scenario.AddUser();
         var reviewer = await scenario.AddUser();
         var director = await scenario.AddUser();
-        await scenario.Grant(buyer, project, ProcurementAction.SupplierWrite, ProcurementAction.EvaluationWrite,
+        await scenario.Grant(buyer, project, ProcurementAction.SupplierWrite, ProcurementAction.ProposalRead, ProcurementAction.EvaluationWrite,
             ProcurementAction.PaymentWrite, ProcurementAction.PaymentPost);
         await scenario.Grant(reviewer, project, ProcurementAction.EvaluationApprove, ProcurementAction.PaymentApprove);
         await scenario.Grant(director, project, ProcurementAction.EvaluationApprove, ProcurementAction.PaymentApprove);
@@ -864,7 +882,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         await scenario.Enroll(creator);
         await scenario.Grant(other, scenario.Project, ProcurementAction.ProjectRead, ProcurementAction.NormRead);
         var template = scenario.Project;
-        string[] actions = ["project.read", "project.configure", "project.access.manage", "price.read", "norm.read", "norm.write",
+        string[] actions = ["project.read", "project.configure", "project.access.manage", "price.read", "contract.read", "norm.read", "norm.write",
             "inventory.read", "proposal.read", "proposal.write", "attachment.read", "supplier.read", "payment.read", "report.read"];
         scenario.Db.Add(new ProjectCreationGrant
         {
@@ -1200,9 +1218,9 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var project = scenario.Project;
         var writer = await scenario.AddUser();
         var reviewer = await scenario.AddUser();
-        await scenario.Grant(writer, project, ProcurementAction.SupplierWrite, ProcurementAction.EvaluationWrite,
+        await scenario.Grant(writer, project, ProcurementAction.SupplierWrite, ProcurementAction.ProposalRead, ProcurementAction.EvaluationWrite,
             ProcurementAction.EvaluationRead, ProcurementAction.PriceRead);
-        await scenario.Grant(reviewer, project, ProcurementAction.EvaluationWrite, ProcurementAction.EvaluationApprove);
+        await scenario.Grant(reviewer, project, ProcurementAction.ProposalRead, ProcurementAction.EvaluationWrite, ProcurementAction.EvaluationApprove);
         using var client = await Session(scenario, writer);
         using var other = await Session(scenario, reviewer);
         var signature = await scenario.File(reviewer.Id, "procurement-signature");

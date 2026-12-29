@@ -50,10 +50,10 @@ function HistoryWorkspace({ scope }: { scope: Scope }) {
             {query.data.items.map(customer => <Box component="li" key={customer.id} sx={{ minWidth: 0 }}>
               <ButtonBase type="button" aria-pressed={current?.id === customer.id} onClick={() => setSelection(customer.id)} sx={{
                 display: 'block', textAlign: 'left', width: '100%', px: 1, py: .85, borderRadius: .75, minHeight: 44,
-                border: '1px solid', borderColor: 'divider', borderInlineStart: '3px solid transparent', overflowWrap: 'anywhere',
+                border: '1px solid', borderColor: 'divider', overflowWrap: 'anywhere',
                 '&:hover': { bgcolor: 'background.default' },
-                '&[aria-pressed="true"]': { bgcolor: 'primary.light', borderInlineStartColor: '#0f6b5c' },
-                '&.Mui-focusVisible': { outline: '2px solid #0f6b5c', outlineOffset: -2 },
+                '&[aria-pressed="true"]': { bgcolor: 'primary.light', borderColor: 'primary.main' },
+                '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
               }}>
                 <Typography component="span" variant="body2" display="block" fontWeight={700}>{customer.name}</Typography>
                 <Typography component="span" display="block" variant="caption" color="text.secondary" mt={.25}>

@@ -53,6 +53,21 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
     }
 
     [Fact]
+    public async Task Access_inventory_reports_effective_rights_without_changing_data()
+    {
+        await using var scenario = await Scenario.Create(fixture);
+        var employee = await scenario.AddUser(mustChange: true);
+        await scenario.Grant(employee, scenario.Project, ProcurementAction.ProposalRead, ProcurementAction.HandoverWrite);
+        await using var connection = new NpgsqlConnection(scenario.Db.Database.GetConnectionString());
+        await connection.OpenAsync();
+        var row = (await Intech.DataMigration.LegacyAccessCli.ReadInventory(connection)).Accounts.Single(account => account.Id == employee.Id);
+        Assert.Equal(["handover.write", "proposal.read"], row.Procurement!.Projects[scenario.Project.Id]);
+        Assert.Empty(row.Procurement.Everywhere);
+        var access = new ProcurementAccess(scenario.Db, scenario.Core, TimeProvider.System);
+        Assert.Empty(await access.WorkspaceActions(employee.Id, default));
+    }
+
+    [Fact]
     public async Task Erp_director_needs_no_module_enrollment_and_role_assignments_keep_permissions_on_their_own_projects()
     {
         await using var scenario = await Scenario.Create(fixture);
@@ -499,9 +514,7 @@ public sealed class ProcurementAccessTests(ProcurementFixture fixture) : IClassF
         var prices = $"/api/procurement/evaluation-revisions/{purchase.Evaluation.Id}/prices";
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(proposal)).StatusCode);
         await scenario.Grant(user, scenario.Project, ProcurementAction.ProposalRead, ProcurementReach.Assigned);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(proposal)).StatusCode);
-        scenario.Db.Add(new ProposalBuyer { ProposalId = purchase.Proposal.Id, BuyerId = user.Id });
-        await scenario.Db.SaveChangesAsync();
+        // Procurement staff see every record of a granted project, not only the ones assigned to them.
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(proposal)).StatusCode);
 
         var ownerOnly = await scenario.AddUser();

@@ -18,7 +18,7 @@ function draftHarness(ui: React.ReactNode, cache = new QueryClient()) {
 }
 test('money preserves the JSON source before Number rounds it and formats exact VND', () => {
   const result = decodeSalesJson('{"value":9007199254740993.01,"version":3,"months":[9007199254740993.01,0.1],"count":2}') as { value: string; version: number; months: string[] };
-  expect(result.value).toBe('9007199254740993.01'); expect(result.months).toEqual(['9007199254740993.01','0.1']); expect(result.version).toBe(3); expect(money(result.value)).toBe('9.007.199.254.740.993,01 ₫'); expect(money('0')).toBe('0 ₫');
+  expect(result.value).toBe('9007199254740993.01'); expect(result.months).toEqual(['9007199254740993.01','0.1']); expect(result.version).toBe(3); expect(money(result.value)).toBe('9.007.199.254.740.993,01\u00a0₫'); expect(money('0')).toBe('0\u00a0₫');
 });
 test('money rejects precision overflow and business dates handle Vietnam midnight', () => {
   expect(validMoney('0.001')).toBe(false); expect(validMoney('1000000000000000000')).toBe(false); expect(validMoney('1e3')).toBe(false); expect(money('invalid')).toBe('—'); expect(businessDate('2026-12-31T17:00:00Z')).toBe('01/01/2027'); expect(businessDate('2026-12-31')).toBe('31/12/2026');

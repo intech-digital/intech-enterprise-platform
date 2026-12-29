@@ -73,21 +73,22 @@ internal static class ProcurementWorkspace
                                 where grant.ProjectId == id && grant.CompanyId == project.CompanyId && grant.BusinessUnitId == project.BusinessUnitId
                                     && grant.Action == action && grant.RevokedAt == null && grant.GrantedAt <= now
                                     && enrollment.RevokedAt == null && enrollment.GrantedAt <= now
-                                    && (grant.Reach == ProcurementReach.Project || kind == "buyer" && grant.Reach == ProcurementReach.Assigned)
+                                    && (grant.Reach == ProcurementReach.Project || (kind == "buyer" || kind == "pricer") && grant.Reach == ProcurementReach.Assigned)
                                 select grant.UserId).Distinct().ToArrayAsync(ct);
         var permission = Keys[action];
         var delegated = await (from assignment in core.ScopedRoleAssignments
                                join role in core.ScopedRoles on assignment.RoleId equals role.Id
-                               where assignment.ScopeId == id && assignment.GrantedAt <= now && role.Active
+                               where (assignment.ScopeId == id || assignment.ScopeId == ProcurementAccess.AllProjects) && assignment.GrantedAt <= now && role.Active
                                    && role.Module == ProcurementAccess.RoleModule && role.ScopeKind == ProcurementAccess.RoleScope
                                    && role.Permissions.Contains(permission) && enrollments.Contains(assignment.UserId)
-                               select assignment.UserId).Distinct().ToArrayAsync(ct);
-        var candidates = direct.Concat(delegated).Distinct().ToArray();
+                               select new { assignment.UserId, assignment.ScopeId }).Distinct().ToArrayAsync(ct);
+        var everywhere = delegated.Where(row => row.ScopeId == ProcurementAccess.AllProjects).Select(row => row.UserId).Distinct().ToArray();
+        var candidates = direct.Concat(delegated.Select(row => row.UserId)).Distinct().ToArray();
         var independentSigner = kind is "controller" or "site-lead" or "director" or "quotation";
         var people = await core.Users.Where(user => candidates.Contains(user.Id) && user.Active && !user.MustChangePassword
                 && (!independentSigner || user.Id != actor)
-                && core.Memberships.Any(member => member.UserId == user.Id && member.CompanyId == project.CompanyId
-                    && (member.BusinessUnitId == null || member.BusinessUnitId == project.BusinessUnitId)))
+                && (everywhere.Contains(user.Id) || core.Memberships.Any(member => member.UserId == user.Id && member.CompanyId == project.CompanyId
+                    && (member.BusinessUnitId == null || member.BusinessUnitId == project.BusinessUnitId))))
             .OrderBy(user => user.DisplayName).ThenBy(user => user.Id).Take(200).Select(user => new { user.Id, user.DisplayName }).ToArrayAsync(ct);
         return Results.Ok(people);
     }
@@ -120,7 +121,7 @@ internal static class ProcurementWorkspace
                 ProcurementAction.CatalogApprove, ProcurementAction.EvaluationApprove, ProcurementAction.PaymentApprove])
                 || grants.Contains(ProcurementAction.InspectionApprove) && grants.Contains(ProcurementAction.SignatureWrite)
                 => ProcurementApprovalAccess.SignatureResource,
-            "receipt" when grants.Contains(ProcurementAction.ReceiptConfirm) && grants.Contains(ProcurementAction.AttachmentWrite) => "procurement-receipt",
+            "receipt" when (grants.Contains(ProcurementAction.ReceiptConfirm) || grants.Contains(ProcurementAction.ProposalWrite)) && grants.Contains(ProcurementAction.AttachmentWrite) => "procurement-receipt",
             "inspection" when grants.Contains(ProcurementAction.InspectionWrite) && grants.Contains(ProcurementAction.AttachmentWrite) => "procurement-inspection",
             _ => null
         };

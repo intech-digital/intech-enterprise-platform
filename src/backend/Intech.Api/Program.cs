@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
-using Amazon.S3;
+using Intech.BuildingBlocks.Backup;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Intech.Api.Core;
 using Intech.BuildingBlocks.Core;
@@ -86,14 +86,8 @@ builder.Services.AddSingleton<ICacheConnection>(sp =>
     var config = sp.GetRequiredService<IConfiguration>();
     return new RedisConnection(config["Redis:Host"]!, config.GetValue<int>("Redis:Port"), config.GetValue<bool>("Redis:Tls"), config["Redis:Password"], config["Redis:User"]);
 });
-builder.Services.AddSingleton<IAmazonS3>(sp =>
-{
-    var config = sp.GetRequiredService<IConfiguration>();
-    if (!config.GetValue<bool>("Storage:Enabled")) throw new InvalidOperationException("Storage is disabled.");
-    return new AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(config["Storage:AccessKey"], config["Storage:SecretKey"]),
-        new AmazonS3Config { ServiceURL = config["Storage:Endpoint"], ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
-});
-builder.Services.AddSingleton<IObjectStorage>(sp => new S3ObjectStorage(sp.GetRequiredService<IAmazonS3>(), sp.GetRequiredService<IConfiguration>()["Storage:Bucket"] ?? "intech-local"));
+builder.Services.AddObjectStorage();
+builder.Services.AddBackups(builder.Environment.EnvironmentName);
 builder.Services.AddHealthChecks().AddCheck("self", () => HealthCheckResult.Healthy());
 builder.Services.AddErpModules();
 var app = builder.Build();
@@ -163,6 +157,7 @@ app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken 
 app.MapCoreAuth(enforceProcurementIsolation, procurementEnabled);
 app.MapCoreAdmin(enforceProcurementIsolation, procurementEnabled);
 app.MapCoreStorage();
+app.MapBackups();
 app.MapSales();
 app.MapSalesFiles();
 app.MapOpportunityAttachments();

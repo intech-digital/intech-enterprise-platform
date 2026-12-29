@@ -1,0 +1,24 @@
+import type { Tone } from '../ui';
+
+export type Rule = { id: string; module: 'sales' | 'procurement'; topic: string; legacy: string; erp: string; result: 'match' | 'stricter' | 'wider' | 'gap'; basis?: string };
+export const ruleResults: Record<Rule['result'], { label: string; tone: Tone }> = { match: { label: 'Tương đương', tone: 'success' }, stricter: { label: 'ERP chặt hơn', tone: 'info' }, wider: { label: 'ERP rộng hơn', tone: 'warning' }, gap: { label: 'Chưa ánh xạ', tone: 'danger' } };
+/** Compared from the source code of both Legacy systems and the ERP. Company-specific overrides stored in Legacy are not part of this table. */
+export const legacyRules: Rule[] = [
+  { id: 'p-access', module: 'procurement', topic: 'Xem dữ liệu dự án', legacy: 'Mọi tài khoản đăng nhập nhận toàn bộ dữ liệu, giao diện chỉ ẩn bớt.', erp: 'Máy chủ chỉ trả dự án mà tài khoản được cấp.', result: 'stricter' },
+  { id: 'p-write', module: 'procurement', topic: 'Ghi dữ liệu nghiệp vụ', legacy: 'Mọi tài khoản đăng nhập có thể ghi qua API.', erp: 'Cần đúng quyền ghi trên đúng dự án.', result: 'stricter' },
+  { id: 'p-import', module: 'procurement', topic: 'Quyền sau khi chuyển sang ERP', legacy: 'Theo chức danh, gồm lập phiếu, ký, xem giá, mua, kho và thanh toán.', erp: 'Chỉ chuyển quyền xem dự án, đề xuất, định mức và vật tư. Quyền còn lại cấp bằng vai trò dự án.', result: 'gap' },
+  { id: 'p-bgd', module: 'procurement', topic: 'Ban giám đốc không phải Giám đốc ERP', legacy: 'Xem và xử lý mọi dự án.', erp: 'Cấp vai trò trên mọi dự án của mọi công ty, gồm cả dự án tạo sau. Không suy từ chức danh.', result: 'match', basis: 'Ban Giám đốc truy cập mọi dự án của mọi công ty' },
+  { id: 'p-director', module: 'procurement', topic: 'Giám đốc của một công ty', legacy: 'Giao diện giới hạn theo công ty.', erp: 'Vai trò Giám đốc quản lý mọi công ty.', result: 'wider', basis: 'Giám đốc quản lý dữ liệu của mọi công ty' },
+  { id: 'p-assigned', module: 'procurement', topic: 'Nhân viên mua hàng theo phân công', legacy: 'Chỉ làm trên hồ sơ được phân công.', erp: 'Xem và xử lý toàn bộ hồ sơ trong dự án được cấp. Quyền ký vẫn theo người được chọn.', result: 'wider', basis: 'Nhân viên mua hàng xử lý toàn dự án được cấp' },
+  { id: 'p-price', module: 'procurement', topic: 'Xem giá và giá trị hợp đồng', legacy: 'Hai quyền riêng. Giá trị hợp đồng chỉ Giám đốc, Quản trị và Ban giám đốc xem.', erp: 'Xem giá và xem giá trị hợp đồng là hai quyền.', result: 'match', basis: 'Giữ như hệ thống cũ' },
+  { id: 'p-receipt', module: 'procurement', topic: 'Xác nhận nhận hàng', legacy: 'Người đề xuất xác nhận, hoặc người quản lý. Cần có biên bản nhận.', erp: 'Người đề xuất xác nhận. Người quản lý dự án có quyền nhận hàng được xác nhận thay. Cần có biên bản nhận.', result: 'match', basis: 'Giữ như hệ thống cũ' },
+  { id: 'p-handover', module: 'procurement', topic: 'Bàn giao', legacy: 'Quyền riêng.', erp: 'Quyền riêng, tách khỏi theo dõi đặt hàng.', result: 'match', basis: 'Giữ như hệ thống cũ' },
+  { id: 'p-sign', module: 'procurement', topic: 'Ký mã vật tư, định mức và thanh toán', legacy: 'Mã vật tư và định mức 1–2 người, thanh toán 1–3 người, được tự ký. Đề xuất, giá định mức và so sánh giá không được tự ký.', erp: 'Giữ thứ tự, số người ký và quy tắc tự ký của hệ thống cũ. Người ký cần thêm quyền duyệt trên dự án.', result: 'stricter', basis: 'Giữ như hệ thống cũ' },
+  { id: 'p-payment', module: 'procurement', topic: 'Thanh toán', legacy: 'Lập và ghi sổ cùng một quyền.', erp: 'Lập và ghi sổ là hai quyền.', result: 'stricter' },
+  { id: 'p-evaluation', module: 'procurement', topic: 'Duyệt so sánh giá', legacy: 'Người có quyền duyệt.', erp: 'Người có quyền duyệt trên dự án.', result: 'match' },
+  { id: 's-customer', module: 'sales', topic: 'Nhân viên sửa khách hàng', legacy: 'Trong công ty hoặc đơn vị được cấp.', erp: 'Trong công ty hoặc đơn vị được cấp.', result: 'match' },
+  { id: 's-create', module: 'sales', topic: 'Nhân viên tạo khách hàng cho người khác', legacy: 'Được phép trong phạm vi.', erp: 'Được phép trong phạm vi.', result: 'match', basis: 'Giữ như hệ thống cũ' },
+  { id: 's-unassigned', module: 'sales', topic: 'Nhân viên nhận cơ hội chưa phân công', legacy: 'Sửa được cơ hội chưa có người phụ trách.', erp: 'Sửa và nhận được cơ hội chưa có người phụ trách trong phạm vi.', result: 'match', basis: 'Giữ như hệ thống cũ' },
+  { id: 's-target', module: 'sales', topic: 'Chỉ tiêu và cấu hình báo cáo', legacy: 'Giám đốc và Quản trị.', erp: 'Thêm Quản lý trong phạm vi được cấp.', result: 'wider', basis: 'Quản lý được giao chỉ tiêu và cấu hình báo cáo trong phạm vi' },
+  { id: 's-admin', module: 'sales', topic: 'Quản trị Kinh doanh', legacy: 'Mọi công ty.', erp: 'Quyền Quản trị Kinh doanh quản lý mọi công ty, không kèm Mua hàng hay quản trị ERP.', result: 'match', basis: 'Quản trị Kinh doanh quản lý mọi công ty' },
+];

@@ -1,10 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CoreGuard } from './CorePages';
 import { coreApi, clearCsrf, CoreError } from './core-api';
 import UsersPage from './accounts/UsersPage';
+import AccountPage from './accounts/AccountPage';
 afterEach(() => { vi.unstubAllGlobals(); clearCsrf(); });
 test.each(['viewer', 'forced', 'expired'])('protected routes handle %s without trusting UI role input', async scenario => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ user: { role: 'viewer', mustChangePassword: scenario === 'forced' }, memberships: [] }), { status: scenario === 'expired' ? 401 : 200 })));
@@ -52,7 +53,8 @@ test.each(['unavailable', 'network'])('session %s preserves the protected URL an
   expect(screen.getByTestId('location')).toHaveTextContent('/users');
 });
 
-test('account directory includes dual-module users in module filters and keeps the current page when closing a draft', async () => {
+test('account directory includes dual-module users in module filters and returns to the same page after leaving a draft', async () => {
+  vi.stubGlobal('scrollTo', vi.fn());
   const records = Array.from({ length: 29 }, (_, index) => ({ id: `fixture-${index}`, username: `user-${index}`, displayName: `Synthetic user ${index}`,
     role: 'viewer', active: true, mustChangePassword: false, version: 1, canEdit: true, locked: false, hasCredential: true,
     employeeCode: `ID-${index}`, position: null, sales: true, procurement: index % 2 === 0, salesRole: 'sale', procurementRole: null,
@@ -62,24 +64,33 @@ test('account directory includes dual-module users in module filters and keeps t
     if (path === '/api/core/account-directory') return Response.json(records);
     if (path === '/api/core/account-directory/options') return Response.json({ coreRoles: ['viewer', 'director'], salesRoles: ['viewer', 'sale'] });
     if (path.endsWith('/account-details')) return Response.json({ user: records[25], canEdit: true, memberships: [], sales: null, locked: false, links: [], events: [] });
+    if (path.endsWith('/affiliations') || path.endsWith('/procurement-roles')) return Response.json({ version: 1, editable: false, items: [] });
+    if (path.endsWith('/procurement-access') || path === '/api/core/project-access') return Response.json({ enrolled: false, revoked: false, projects: [], permissions: [] });
     return Response.json([]);
   }));
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={['/users?username=user-28']}><UsersPage/></MemoryRouter></QueryClientProvider>);
+  const router = createMemoryRouter([{ path: '/admin/users', element: <UsersPage/> }, { path: '/admin/users/:id', element: <AccountPage/> }], { initialEntries: ['/admin/users?username=user-28'] });
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router}/></QueryClientProvider>);
   expect(await screen.findByText('1 / 29 tài khoản')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Xóa tất cả bộ lọc' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Mua hàng · 15' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Mua hàng\s*15/ }));
   expect(screen.getByText('15 / 29 tài khoản')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Tổng tài khoản · 29' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Tổng tài khoản\s*29/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Sửa user-25' }));
-  await screen.findByLabelText(/Họ tên hiển thị/);
-  const drawer = screen.getByRole('dialog', { name: 'Synthetic user 25' });
-  expect(within(drawer).getByRole('button', { name: 'Lưu thay đổi' })).toBeDisabled();
-  fireEvent.change(within(drawer).getByLabelText(/Họ tên hiển thị/), { target: { value: 'Draft name' } });
-  fireEvent.click(within(drawer).getByRole('button', { name: 'Hủy' }));
-  const confirm = await screen.findByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' });
-  fireEvent.click(within(confirm).getByRole('button', { name: 'Bỏ thay đổi' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Sửa user-25' })).toBeVisible());
+  fireEvent.click(screen.getByRole('link', { name: 'Phân quyền user-25' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Hồ sơ & tổ chức' }));
+  expect(screen.queryByRole('button', { name: 'Lưu thay đổi' })).not.toBeInTheDocument();
+  fireEvent.change(await screen.findByLabelText(/Họ tên hiển thị/), { target: { value: 'Draft name' } });
+  expect(screen.getByRole('button', { name: 'Lưu thay đổi' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Về danh sách' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })).getByRole('button', { name: 'Bỏ thay đổi' }));
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Phân quyền user-25' })).toBeVisible());
   expect(screen.getByRole('button', { name: 'Trang sau' })).toBeDisabled();
 }, 18000);
+
+test('saved links to the previous account drawer open the matching section', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/auth/me' ? Response.json({ user: { id: 'admin', role: 'director' }, memberships: [] }) : Response.json([])));
+  const router = createMemoryRouter([{ path: '/admin/users', element: <UsersPage/> }, { path: '/admin/users/:id', element: <span>Account workspace</span> }], { initialEntries: ['/admin/users?account=fixture-1&section=legacy&role=sale'] });
+  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router}/></QueryClientProvider>);
+  expect(await screen.findByText('Account workspace')).toBeInTheDocument();
+  expect(router.state.location.pathname + router.state.location.search).toBe('/admin/users/fixture-1?section=history&role=sale');
+});

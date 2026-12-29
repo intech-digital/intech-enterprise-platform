@@ -127,6 +127,28 @@ public sealed class SalesPlatformTests(CoreFixture f) : IClassFixture<CoreFixtur
         Assert.Equal(HttpStatusCode.Unauthorized, (await manager.GetAsync("/api/sales/customers")).StatusCode);
     }
     [Fact]
+    public async Task Targets_and_report_recipients_follow_the_effective_sales_role()
+    {
+        var granted = await f.User("viewer"); var withdrawn = await f.User(); var pending = await f.User(); var manager = await f.User("manager");
+        await using (var db = f.Db())
+        {
+            db.SalesAccess.AddRange(new SalesModuleAccess { UserId = granted.Id, Enabled = true, Role = "sale" }, new SalesModuleAccess { UserId = withdrawn.Id, Enabled = false, Role = "sale" });
+            db.SalesScopes.Add(new SalesModuleScope { UserId = granted.Id, CompanyId = Co });
+            (await db.Users.SingleAsync(u => u.Id == pending.Id)).MustChangePassword = true;
+            await db.SaveChangesAsync();
+        }
+        using var c = await f.Client(manager.Username, f.Initial);
+        Intech.Api.Sales.TargetUpdate Target(Guid owner) => new(new TargetInput(Co, null, owner, 2027, Enumerable.Repeat(1m, 12).ToArray()), new long[12]);
+        await Created<TargetYear>(await c.PutAsJsonAsync("/api/sales/targets", Target(granted.Id)));
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/sales/targets", Target(withdrawn.Id))).StatusCode);
+        var matrix = await c.GetStringAsync($"/api/sales/targets/matrix?year=2027&companyId={Co}&ownerId={granted.Id}");
+        Assert.Contains(granted.Id.ToString(), matrix, StringComparison.OrdinalIgnoreCase);
+        var recipients = await c.GetStringAsync($"/api/sales/reporting/recipient-options?companyId={Co}");
+        Assert.Contains(granted.Id.ToString(), recipients, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(withdrawn.Id.ToString(), recipients, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(pending.Id.ToString(), recipients, StringComparison.OrdinalIgnoreCase);
+    }
+    [Fact]
     public async Task Targets_reassignment_terminal_correction_and_archive_are_controlled()
     {
         var sale = await f.User(); var manager = await f.User("manager"); var viewer = await f.User("viewer"); using var owner = await f.Client(sale.Username, f.Initial); using var c = await f.Client(manager.Username, f.Initial); using var readOnly = await f.Client(viewer.Username, f.Initial);

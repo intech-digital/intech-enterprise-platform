@@ -228,14 +228,11 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
         var director = actor.User.Role == "director";
         var wide = actor.Grants.Where(m => m.BusinessUnitId == null).Select(m => m.CompanyId).ToArray();
         var allowedUnits = actor.Grants.Where(m => m.BusinessUnitId != null).Select(m => m.BusinessUnitId!.Value).ToArray();
-        var memberships = from grant in core.Memberships.AsNoTracking()
-                          join person in core.Users.AsNoTracking() on grant.UserId equals person.Id
-                          where person.Active && person.Role == "sale" && (company == null || grant.CompanyId == company) && (owner == null || person.Id == owner)
+        var memberships = from grant in SalesIdentity.Seats(core)
+                          where grant.Role == "sale" && (company == null || grant.CompanyId == company) && (owner == null || grant.UserId == owner)
                               && (unit == null || grant.BusinessUnitId == null || grant.BusinessUnitId == unit)
                               && (director || wide.Contains(grant.CompanyId) || unit != null || grant.BusinessUnitId != null && allowedUnits.Contains(grant.BusinessUnitId.Value))
-                              && core.Companies.Any(c => c.Id == grant.CompanyId && c.Active)
-                              && (grant.BusinessUnitId == null || core.BusinessUnits.Any(b => b.Id == grant.BusinessUnitId && b.Active))
-                          select new { grant.CompanyId, BusinessUnitId = unit ?? grant.BusinessUnitId, OwnerId = person.Id, Name = person.DisplayName };
+                          select new { grant.CompanyId, BusinessUnitId = unit ?? grant.BusinessUnitId, OwnerId = grant.UserId, Name = grant.DisplayName };
         var available = await memberships.Distinct().Take(1001).ToArrayAsync(ct);
         var stored = Targets(actor).Where(t => t.Year == year);
         if (company != null) stored = stored.Where(t => t.CompanyId == company);
@@ -361,7 +358,7 @@ public sealed class SalesReports(SalesDbContext db, FoundationDbContext core, Sa
     {
         SalesService.Demand((a.User.Role is "director" or "admin" or "manager") && CorePolicy.InScope(a.User, a.Grants, i.CompanyId, i.BusinessUnitId));
         if (i.Year is < 2000 or > 2200 || i.Months is null || i.Months.Length != 12 || versions.Length != 12) throw new SalesFault(400, "invalid_target", "Cần 12 tháng và phiên bản tương ứng");
-        if (!await core.Users.AnyAsync(u => u.Id == i.OwnerId && u.Active && u.Role == "sale") || !await core.Memberships.AnyAsync(m => m.UserId == i.OwnerId && m.CompanyId == i.CompanyId && (m.BusinessUnitId == null || m.BusinessUnitId == i.BusinessUnitId))) throw new SalesFault(400, "invalid_target_owner", "Chỉ giao chỉ tiêu cho nhân viên kinh doanh trong phạm vi");
+        if (!await SalesIdentity.Seats(core).AnyAsync(seat => seat.UserId == i.OwnerId && seat.Role == "sale" && seat.CompanyId == i.CompanyId && (seat.BusinessUnitId == null || seat.BusinessUnitId == i.BusinessUnitId))) throw new SalesFault(400, "invalid_target_owner", "Chỉ giao chỉ tiêu cho nhân viên kinh doanh trong phạm vi");
         var existing = await db.Targets.Where(t => t.CompanyId == i.CompanyId && t.BusinessUnitId == i.BusinessUnitId && t.OwnerId == i.OwnerId && t.Year == i.Year).OrderBy(t => t.Month).ToListAsync();
         for (var month = 1; month <= 12; month++) { var t = existing.SingleOrDefault(t => t.Month == month); SalesService.Match(versions[month - 1], t?.Version ?? 0); if (t == null) { t = new SalesTarget { CompanyId = i.CompanyId, BusinessUnitId = i.BusinessUnitId, OwnerId = i.OwnerId, Year = i.Year, Month = month }; db.Targets.Add(t); existing.Add(t); } t.Amount = SalesRules.Money(i.Months[month - 1]); db.Entry(t).Property(t => t.UpdatedAt).CurrentValue = clock.GetUtcNow(); }
         db.Set<AuditEvent>().Add(new AuditEvent { ActorId = a.User.Id, Action = "sales_target_updated", ResourceType = "sales_target", ResourceId = i.OwnerId, CompanyId = i.CompanyId, CorrelationId = a.CorrelationId }); await db.SaveChangesAsync();

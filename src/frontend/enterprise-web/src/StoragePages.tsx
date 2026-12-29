@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import LoadingState from './LoadingState';
 import { Alert, Box, Button, Checkbox, FormControlLabel, Link, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { coreApi, CoreError, uploadCoreFile, type Company } from './core-api';
 import { useSession } from './CorePages';
 import { Heading, Panel, QueryState } from './sales/shared';
+import { EmptyState, FileField } from './ui';
 import { ImagePreview, isPreviewImage, LocalImagePreview } from './ImagePreview';
 interface Policy { companyId: string | null; maxUploadBytes: number; allowedTypes: string[]; version: number }
 interface FileMetadata { id: string; name: string; contentType: string; bytes: number; sha256: string; state: string; version: number }
@@ -38,8 +38,7 @@ export function SettingsPage() {
   const query = company ? '?companyId=' + encodeURIComponent(company) : '';
   const policy = useQuery({ queryKey: ['file-policy', company], queryFn: () => coreApi<Policy>('/api/core/settings/file-policy' + query), enabled: session.data?.user.role === 'director' || !!company, retry: false });
   return <Stack spacing={2.5}>
-    <Heading title="Chính sách tệp" description="Quy định dung lượng và định dạng tệp cho từng công ty."
-      actions={<Button component={RouterLink} to="/sales/settings">Về Cài đặt</Button>}/>
+    <Heading title="Chính sách tệp" description="Quy định dung lượng và định dạng tệp cho từng công ty."/>
     <Panel title="Áp dụng cho">
       <TextField select label="Công ty" value={company} onChange={e => setCompany(e.target.value)} sx={{ minWidth: 220, maxWidth: '100%' }}>
         <MenuItem value="">{session.data?.user.role === 'director' ? 'Toàn hệ thống' : 'Chọn công ty'}</MenuItem>
@@ -59,12 +58,12 @@ export function FilesPage() {
   const files = useQuery({ queryKey: ['files'], queryFn: () => coreApi<FileMetadata[]>('/api/core/files') });
   const upload = useMutation({ mutationFn: () => { if (!file || !company) throw new Error(); return uploadCoreFile(company, file); }, onSuccess: async () => { setFile(null); await cache.invalidateQueries({ queryKey: ['files'] }); } });
   const change = useMutation({ mutationFn: ({ f, reconcile }: { f: FileMetadata; reconcile: boolean }) => coreApi('/api/core/files/' + f.id + (reconcile ? '/reconcile' : ''), reconcile ? 'POST' : 'DELETE', undefined, f.version), onSuccess: () => cache.invalidateQueries({ queryKey: ['files'] }) });
-  return <Stack spacing={3}><Heading title="Tệp quản trị" description="Tải lên và tra cứu tệp dùng cho công việc quản trị." actions={<Button component={RouterLink} to="/sales/settings">Về Cài đặt</Button>}/><Paper variant="outlined" sx={{ p: 3 }}><Stack spacing={2}>
-    <TextField select label="Công ty sở hữu file" value={company} onChange={e => setCompany(e.target.value)}><MenuItem value="">Chọn công ty</MenuItem>{companies.data?.filter(c => c.active).map(c => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}</TextField><TextField type="file" label="File PDF, PNG hoặc JPEG" slotProps={{ inputLabel: { shrink: true }, htmlInput: { accept: 'application/pdf,image/png,image/jpeg' } }} onChange={e => setFile((e.target as HTMLInputElement).files?.[0] ?? null)}/><Button variant="contained" disabled={!company || !file || upload.isPending} onClick={() => upload.mutate()}>Tải file lên</Button>{upload.isError && <Alert severity="error">{message(upload.error)}</Alert>}
+  return <Stack spacing={3}><Heading title="Tệp quản trị" description="Tải lên và tra cứu tệp dùng cho công việc quản trị."/><Paper variant="outlined" sx={{ p: 3 }}><Stack spacing={2}>
+    <TextField select label="Công ty sở hữu file" value={company} onChange={e => setCompany(e.target.value)}><MenuItem value="">Chọn công ty</MenuItem>{companies.data?.filter(c => c.active).map(c => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}</TextField><FileField label="File PDF, PNG hoặc JPEG" accept="application/pdf,image/png,image/jpeg" file={file?.name} onPick={setFile}/><Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={!company || !file || upload.isPending} onClick={() => upload.mutate()}>Tải file lên</Button>{upload.isError && <Alert severity="error">{message(upload.error)}</Alert>}
     <LocalImagePreview file={file} alt="Ảnh quản trị đã chọn"/>
   </Stack></Paper>{change.isError && <Alert severity="error">{message(change.error)}</Alert>}{files.isError && <Alert severity="error">{message(files.error)}</Alert>}
     {files.isPending && <LoadingState label="Đang tải tệp quản trị"/>}
-    {files.data?.length === 0 && <Typography color="text.secondary">Chưa có tệp quản trị.</Typography>}
+    {files.data?.length === 0 && <Paper variant="outlined"><EmptyState title="Chưa có tệp quản trị."/></Paper>}
     {files.data?.map(f => <Paper variant="outlined" key={f.id} sx={{ p: 2 }}>
       <Typography fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{f.name}</Typography>
       <Typography variant="body2" color="text.secondary">{Math.ceil(f.bytes / 1024)} KB · {f.state === 'Ready' ? 'Sẵn sàng' : f.state === 'Archived' ? 'Đã gỡ' : 'Chưa hoàn tất'}</Typography>

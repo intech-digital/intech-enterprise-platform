@@ -14,6 +14,7 @@ import { permits, useProcurement, type Page, type Project } from './api';
 import { approvalReadActions, approvalSignActions } from './navigation';
 import { projectTypes, type WorkspaceScope } from './scope';
 import { Pagination, Pending, Pick, ProcurementIcon, Status, choice, number } from './shared';
+import { srOnly } from '../ui/tokens';
 import { useProcurementContext } from './Workspace';
 
 const tabs: Record<InboxTab, string> = {
@@ -117,9 +118,10 @@ function RecordList({ rows, mode, projects, groupScope, selected, select, now, b
   const list = (records: ApprovalRecord[]) => <List disablePadding>
     {records.map(row => <ListItem key={row.roundId} disablePadding divider>
       <ListItemButton component="button" type="button" selected={row.roundId === selected} aria-pressed={row.roundId === selected}
-        onClick={() => select(row.roundId)} disabled={busy} aria-label={'Xem bước ký · ' + approvalTitle(row) + ' · ' + workflowLabel(row.workflow)}
-        sx={{ py: .75, px: 1.25, minHeight: 74, width: '100%', textAlign: 'left', borderLeft: 3, borderColor: 'transparent',
-          '&.Mui-selected': { borderColor: 'primary.main' } }}>
+        onClick={() => select(row.roundId)} disabled={busy}
+        sx={{ py: .75, px: 1.25, minHeight: 74, width: '100%', textAlign: 'left',
+          '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'primary.light' } }}>
+        <Box component="span" sx={srOnly}>Xem bước ký · </Box>
         <Stack sx={{ width: '100%', minWidth: 0 }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" gap={.5}>
             <Typography noWrap title={approvalTitle(row)} variant="body2" fontWeight={750}>{approvalTitle(row)}</Typography>

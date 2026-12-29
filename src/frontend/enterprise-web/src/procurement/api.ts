@@ -52,6 +52,7 @@ export class ProcurementError extends Error {
       project_norm_policy_unresolved: 'Dự án chưa xác định có áp dụng định mức hay không.',
       signature_required: 'Chọn chữ ký cá nhân hiện hành rồi gửi lại.',
       supplier_bank_profile_required: 'Nhà cung cấp còn thiếu tài khoản hoặc ngân hàng.',
+      receipt_requester_only: 'Chỉ người lập đề xuất hoặc người quản lý dự án được xác nhận nhận hàng.',
       line_already_received: 'Vật tư này đã được xác nhận nhận hàng.',
       approved_quote_unresolved: 'Dòng vật tư cần có đúng một báo giá đã duyệt.',
       approved_quote_overlap: 'Số lượng của bảng vượt phần còn lại sau khi tính các bảng đã duyệt. Sửa số lượng mua hoặc giữ bảng để đối chiếu.',

@@ -44,8 +44,8 @@ function AssistantConversation({ onNavigate }: { onNavigate?: () => void }) {
       <Button size="small" onClick={() => { setTopic(null); setMessage(''); setLastQuestion(''); setReviewing(false); }}>Trao đổi mới</Button>
     </Stack>
     {reviewing ? <SummaryForm onClose={() => setReviewing(false)}/> : <>
-      <Box sx={{ bgcolor: '#f3f8f6', border: '1px solid', borderColor: '#dcebe5', p: { xs: 1.5, sm: 2 }, borderRadius: 2, minHeight: 155, overflowWrap: 'anywhere' }} aria-live="polite">
-        {lastQuestion && <Typography variant="body2" mb={1.5} sx={{ bgcolor: '#dcefe8', color: 'primary.dark', ml: 'auto', width: 'fit-content', p: 1, borderRadius: 1.5 }}><strong>Bạn</strong> · {lastQuestion}</Typography>}
+      <Box sx={{ bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', p: { xs: 1.5, sm: 2 }, borderRadius: 2, minHeight: 155, overflowWrap: 'anywhere' }} aria-live="polite">
+        {lastQuestion && <Typography variant="body2" mb={1.5} sx={{ bgcolor: 'primary.light', color: 'primary.dark', ml: 'auto', width: 'fit-content', p: 1, borderRadius: 1.5 }}><strong>Bạn</strong> · {lastQuestion}</Typography>}
         {!topic && <Typography variant="body2">{lastQuestion ? 'Tôi có thể giúp bạn tra cứu dự án, việc cần xử lý và hướng dẫn sử dụng. Hãy chọn một chủ đề bên dưới.' : `Xin chào ${session.data?.user.displayName ?? 'bạn'}. Bạn muốn xem dự án, việc cần xử lý hay hướng dẫn sử dụng?`}</Typography>}
         {topic === 'projects' && <>
           <QueryState pending={projects.isPending} error={projects.error} retry={projects.refetch}/>
@@ -79,7 +79,7 @@ function AssistantConversation({ onNavigate }: { onNavigate?: () => void }) {
         setMessage('');
       }}>
         <TextField label="Hỏi trợ lý" fullWidth value={message} onChange={event => setMessage(event.target.value)} slotProps={{ htmlInput: { maxLength: 300 } }} sx={{ '& .MuiInputBase-root': { borderRadius: 2 } }}/>
-        <Button variant="contained" color="success" type="submit" disabled={!message.trim()} sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>Tra cứu</Button>
+        <Button variant="contained" type="submit" disabled={!message.trim()} sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>Tra cứu</Button>
       </Stack>
       <Typography variant="caption" color="text.secondary">Tra cứu nội bộ. Câu hỏi chỉ hiện trong cửa sổ này.</Typography>
     </>}
@@ -115,7 +115,7 @@ function SummaryForm({ onClose }: { onClose: () => void }) {
     </TextField>}
     <TextField required label="Bản tóm tắt đã duyệt" multiline minRows={3} value={summary} disabled={send.isPending} onChange={event => { setSummary(event.target.value); setConsent(false); }} slotProps={{ htmlInput: { maxLength: 3000 } }}/>
     <FormControlLabel label="Tôi đã xem nội dung và đồng ý chia sẻ bản tóm tắt với cấp quản trị trong phạm vi" control={<Checkbox checked={consent} disabled={send.isPending} onChange={event => setConsent(event.target.checked)}/>}/>
-    <Stack direction="row" gap={1} flexWrap="wrap"><Button variant="contained" color="success" type="submit" disabled={!canSend || send.isPending}>Gửi bản tóm tắt đã duyệt</Button><Button onClick={onClose} disabled={send.isPending}>Quay lại</Button></Stack>
+    <Stack direction="row" gap={1} flexWrap="wrap"><Button variant="contained" type="submit" disabled={!canSend || send.isPending}>Gửi bản tóm tắt đã duyệt</Button><Button onClick={onClose} disabled={send.isPending}>Quay lại</Button></Stack>
     <QueryState error={send.error}/>
     {send.isSuccess && <Alert severity="success">Bản tóm tắt đã được lưu.</Alert>}
   </Stack>;
@@ -216,7 +216,7 @@ export function AssistantWidget({ anchor, onClose }: { anchor: RefObject<HTMLEle
           setDragging(false);
         }
       }}
-      sx={{ background: 'linear-gradient(110deg, #112b34, #145045)', color: 'white', px: { xs: 1.25, sm: 1.5 }, py: .75,
+      sx={{ bgcolor: 'primary.dark', color: 'white', px: { xs: 1.25, sm: 1.5 }, py: .75,
         flexShrink: 0, cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none', userSelect: 'none' }}>
       <Stack direction="row" gap={.75} alignItems="center">
         <Box sx={{ display: 'flex', p: .75, borderRadius: 1, bgcolor: '#ffffff24' }}><WorkspaceIcon name="chat"/></Box>

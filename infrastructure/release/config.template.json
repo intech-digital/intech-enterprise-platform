@@ -13,6 +13,7 @@
   "ConnectionStrings": { "Postgres": "Host=REPLACE_POSTGRES_HOST;Database=intech_REPLACE_ENVIRONMENT;Username=REPLACE_USER;Password=REPLACE_SECRET;SSL Mode=VerifyFull;Root Certificate=/run/secrets/postgres-ca.crt" },
   "Redis": { "Enabled": true, "Host": "REPLACE_REDIS_HOST", "Port": 6380, "Tls": true, "User": "REPLACE_ACL_USER", "Password": "REPLACE_SECRET" },
   "Storage": { "Enabled": false, "RuntimeVerified": false, "Endpoint": "https://REPLACE_S3_HOST", "Bucket": "REPLACE_PRIVATE_BUCKET", "AccessKey": "REPLACE_SECRET", "SecretKey": "REPLACE_SECRET" },
+  "Backup": { "Enabled": false, "Directory": "/var/intech/backups", "KeyFile": "/run/secrets/backup.key", "OffsiteDirectory": null, "RestoreConnection": "Host=REPLACE_REHEARSAL_POSTGRES_HOST;Database=postgres;Username=REPLACE_USER;Password=REPLACE_SECRET;SSL Mode=VerifyFull;Root Certificate=/run/secrets/postgres-ca.crt" },
   "DataProtection": { "Path": "/var/intech/keys/core", "CertificateFile": "/run/secrets/protection.pfx", "CertificatePassword": "REPLACE_SECRET" },
   "Reporting": { "Transport": "Disabled", "WorkerEnabled": false },
   "Notifications": { "Transport": "Disabled", "WorkerEnabled": false, "KeyRingPath": "/var/intech/keys/notifications", "VapidKeyFile": null },

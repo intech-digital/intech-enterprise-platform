@@ -7,6 +7,7 @@ import { CommandForm, DataTable, Panel, QueryState, useCommand, useNames, type F
 import { businessDate, money, vietnamToday } from '../money';
 import DraftCreateForm from '../DraftCreateForm';
 import { ownersForScope } from '../formScope';
+import { FileField } from '../../ui';
 import { ImagePreview, isPreviewImage, LocalImagePreview } from '../../ImagePreview';
 
 export function QuoteSection({ detail, capabilities }: { detail: OpportunityDetail; capabilities: Capabilities }) {
@@ -62,10 +63,7 @@ function QuoteFiles({ opportunity: d, quote: q, writable }: { opportunity: Oppor
     ]}/>}
     <QueryState error={upload.error || command.error}/>
     {writable && status.data?.available && <Stack mt={2} gap={1}>
-      <Box component="label" sx={{ fontSize: 13 }}>Chọn PDF, PNG hoặc JPEG
-        <input aria-label={'Tệp cho báo giá ' + q.ordinal} type="file" accept="application/pdf,image/png,image/jpeg"
-          onChange={e => setFile(e.target.files?.[0] || null)} style={{ display: 'block', width: '100%', marginTop: 8 }}/>
-      </Box>
+      <FileField label={'Tệp cho báo giá ' + q.ordinal} hint="PDF, PNG hoặc JPEG" accept="application/pdf,image/png,image/jpeg" file={file?.name} onPick={setFile}/>
       <LocalImagePreview file={file} alt="Ảnh báo giá đã chọn"/>
       <Button disabled={!file || upload.isPending} onClick={() => upload.mutate()}>Tải tệp lên</Button>
     </Stack>}
@@ -88,7 +86,7 @@ export function CareSection({ detail, capabilities }: { detail: OpportunityDetai
   };
   const creating = editing != null && !care;
   return <Stack gap={2}>
-    <Panel title="Việc tiếp theo hiện tại" action={capabilities.canEdit && <Button variant="contained" color="success" disabled={creating || !catalog.data || !names.lookup.data} onClick={() => setEditing({ care: null, version: d.version })}>Thêm chăm sóc</Button>}>
+    <Panel title="Việc tiếp theo hiện tại" action={capabilities.canEdit && <Button variant="contained" disabled={creating || !catalog.data || !names.lookup.data} onClick={() => setEditing({ care: null, version: d.version })}>Thêm chăm sóc</Button>}>
       <Typography>{d.nextAction || 'Chưa có việc tiếp theo'}</Typography>
       <Typography variant="body2" color="text.secondary">Hạn: {businessDate(d.nextDate)}</Typography>
     </Panel>

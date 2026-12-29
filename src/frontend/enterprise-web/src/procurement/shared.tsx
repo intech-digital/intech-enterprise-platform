@@ -1,27 +1,25 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Alert, Box, Button, Chip, Divider, Drawer, GlobalStyles, IconButton, Link, MenuItem, Paper, Stack, SvgIcon, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography, type TextFieldProps } from '@mui/material';
+import { Alert, Box, Button, Divider, Drawer, GlobalStyles, IconButton, Link, MenuItem, Paper, Stack, SvgIcon, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography, type TextFieldProps } from '@mui/material';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import LoadingState from '../LoadingState';
+import { EmptyState, StatusIndicator } from '../ui/feedback';
+import { useOverflow } from '../ui/DataTable';
+import { srOnly, type Tone } from '../ui/tokens';
 import { openRecordDetails, recordDetailsStyle } from '../recordDetails';
 import { command, download, ProcurementError, type Choice, type Outcome, type Request } from './api';
 
-export function PageHeader({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
-  return <Stack component="header" direction={{ xs: 'column', sm: 'row' }} gap={1.25} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ minWidth: 0 }}>
-    <Stack gap={.35}><Typography component="h1" variant="h4" fontWeight={800}>{title}</Typography>
-      {children && <Typography variant="body2" color="text.secondary">{children}</Typography>}</Stack>
-    {actions && <Stack direction="row" flexWrap="wrap" gap={1}>{actions}</Stack>}
-  </Stack>;
-}
+export { PageHeader } from '../ui/layout';
 
-export function Section({ title, children, anchor }: { title: string; children: ReactNode; anchor?: string }) {
+/** `repeated` hides the heading bar when the page title already says the same; the section keeps its accessible name. */
+export function Section({ title, children, anchor, repeated }: { title: string; children: ReactNode; anchor?: string; repeated?: boolean }) {
   const id = useId();
   return <Paper component="section" id={anchor} tabIndex={anchor ? -1 : undefined} aria-labelledby={id} variant="outlined"
     sx={{ borderRadius: 2, overflow: 'hidden', minWidth: 0, scrollMarginTop: 16 }}>
-    <Typography id={id} component="h2" variant="h6" fontWeight={750} sx={{ px: { xs: 1.5, md: 2 }, py: 1.25 }}>
+    <Typography id={id} component="h2" variant="h6" sx={repeated ? srOnly : { px: { xs: 1.75, md: 2 }, py: 1.25 }}>
       {title}
     </Typography>
-    <Divider/><Stack gap={2} sx={{ p: { xs: 1.75, md: 2 } }}>{children}</Stack>
+    {!repeated && <Divider/>}<Stack gap={2} sx={{ p: { xs: 1.75, md: 2 } }}>{children}</Stack>
     {anchor && <SectionNavigation anchor={anchor}/>}
   </Paper>;
 }
@@ -69,7 +67,7 @@ export function DetailDrawer({ title, subtitle, badge, open, close, wide, worksp
     root: { className: printable ? 'procurement-print-drawer' : undefined }, paper: {
     role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, sx: { width: { xs: '100%', sm: navigation || workspace ? '100%' : wide ? 860 : 620,
         md: workspace ? 1360 : navigation ? 1040 : wide ? 860 : 620 },
-      maxWidth: { sm: navigation ? '100vw' : '92vw', md: '94vw' }, bgcolor: 'background.default', ...(navigation && { overflow: 'hidden' }) },
+      '--erp-sticky-top': navigation ? '0px' : subtitle ? '71px' : '59px', maxWidth: { sm: navigation ? '100vw' : '92vw', md: '94vw' }, bgcolor: 'background.default', ...(navigation && { overflow: 'hidden' }) },
   } }}>
     {printable && open && <GlobalStyles styles={{ '@media print': {
       'body': { overflow: 'visible !important' },
@@ -80,7 +78,7 @@ export function DetailDrawer({ title, subtitle, badge, open, close, wide, worksp
       '.procurement-print-drawer .MuiBackdrop-root, .procurement-print-drawer .no-print, .procurement-print-drawer button': { display: 'none' },
     } }}/>}
     <Stack component="header" direction="row" gap={1} justifyContent="space-between" alignItems="flex-start"
-      sx={{ position: 'sticky', top: 0, zIndex: 1, px: { xs: 2, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
+      sx={{ position: 'sticky', top: 0, zIndex: 4, px: { xs: 2, md: 3 }, py: 1.5, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
       <Box>
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
           <Typography component="h2" id={id} variant="h6" fontWeight={800} sx={{ overflowWrap: 'anywhere' }}>{title}</Typography>{badge}
@@ -110,25 +108,40 @@ export function Pending({ loading, error, retry }: { loading?: boolean; error?: 
     : retry && <Button color="inherit" onClick={retry}>Tải lại</Button>}>{error.message}</Alert>;
 }
 
+const isAmount = (cell: ReactNode) => typeof cell === 'number' || typeof cell === 'string' && /^-?[\d.]+(?:,\d+)?(?:\s?(?:₫|%))?$/.test(cell) && !/^(?:0\d|\d{7,}$)/.test(cell);
+const isCode = (cell: ReactNode) => typeof cell === 'string' && /^[\p{Lu}\d]+(?:[-/.][\p{Lu}\d]+)+$/u.test(cell) && cell.length <= 24;
+
 export function Register<T>({ title, rows, headings, render, rowKey, sticky, stickyFirst = true, compact, editable }: {
   title: string; rows: T[]; headings: string[]; render: (row: T, index: number) => ReactNode[]; rowKey: (row: T) => string;
   sticky?: boolean; stickyFirst?: boolean; compact?: boolean; editable?: { widths: (number | undefined)[]; minWidth: number };
 }) {
-  if (!rows.length) return <Alert severity="info" variant="outlined">Chưa có dữ liệu trong phạm vi này.</Alert>;
+  const { ref, overflow } = useOverflow();
+  // Without horizontal overflow the page scrolls and the header sticks to it; otherwise keep one bounded scroll area.
+  const free = !overflow && !editable;
+  const cells = rows.map(render);
+  // Amounts and counts line up on the right when every filled cell of the column is a number.
+  const numeric = headings.map((_, index) => !editable && index > 0 && cells.some(row => isAmount(row[index])) && cells.every(row => row[index] == null || row[index] === '—' || isAmount(row[index])));
+  if (!rows.length) return <Box ref={ref} sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5 }}><EmptyState title="Chưa có dữ liệu trong phạm vi này."/></Box>;
   const firstColumn = sticky && stickyFirst ? { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider' } : {};
-  return <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5, maxHeight: sticky ? '65vh' : undefined, minWidth: 0,
+  return <TableContainer ref={ref} sx={{ border: free ? 0 : 1, borderColor: 'divider', borderRadius: free ? 0 : 1.5, maxHeight: sticky && !free ? '70vh' : undefined, minWidth: 0,
+    ...(free && { overflow: 'visible', '& .MuiTableCell-stickyHeader': { top: 'var(--erp-sticky-top, 0px)' } }),
     '@media print': { maxHeight: 'none', overflow: 'visible', '& .MuiTableCell-stickyHeader, & th:first-of-type, & td:first-of-type': { position: 'static' } },
   }} tabIndex={0} role="region" aria-label={title}>
     <Table stickyHeader={sticky} size="small" aria-label={title}
       sx={editable ? { minWidth: editable.minWidth, tableLayout: 'fixed' } : undefined}>
       {editable && <colgroup>{editable.widths.map((width, index) => <col key={index} style={{ width }}/>)}</colgroup>}
-      <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
-      {headings.map((label, index) => <TableCell key={index} sx={{ fontWeight: 750, whiteSpace: 'nowrap', ...(index === 0 && sticky ? { ...firstColumn, zIndex: 3 } : {}) }}>{label}</TableCell>)}
+      <TableHead><TableRow>
+      {headings.map((label, index) => <TableCell key={index} align={numeric[index] ? 'right' : undefined} sx={{ whiteSpace: 'nowrap', ...(index === 0 && sticky ? { ...firstColumn, zIndex: 3 } : {}) }}>{label}</TableCell>)}
     </TableRow></TableHead><TableBody>{rows.map((row, rowIndex) => <TableRow key={rowKey(row)}
       onClick={editable ? undefined : openRecordDetails} sx={editable ? undefined : recordDetailsStyle}>
-      {render(row, rowIndex).map((cell, index) => <TableCell key={index} sx={{ py: compact ? .5 : .9, verticalAlign: 'middle',
+      {cells[rowIndex].map((cell, index) => <TableCell key={index} align={numeric[index] ? 'right' : undefined} sx={{ py: compact ? .5 : .9, verticalAlign: 'middle',
+        // Long text keeps a readable width; the table scrolls instead of squeezing it into one word per line.
+        ...(!editable && typeof cell === 'string' && cell.length > 24 && { minWidth: cell.length > 60 ? 260 : 170 }),
+        ...(!editable && { '& > .MuiButton-root, & .MuiChip-root': { whiteSpace: 'nowrap' } }),
         '& > .MuiFormControl-root': { minWidth: editable ? 0 : '9rem', width: editable ? '100%' : undefined, my: compact ? 0 : .5 },
         ...(editable && { '& .MuiInputBase-root': { minHeight: 40 }, '& .MuiFormHelperText-root': { mx: 0 } }),
+        ...(!editable && (isCode(cell) || typeof cell === 'string' && cell.length <= 18) && { whiteSpace: 'nowrap' }),
+        ...(numeric[index] && { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }),
         ...(index === 0 ? firstColumn : {}) }}>
         {typeof cell === 'number' ? number(cell) : cell ?? '—'}
       </TableCell>)}
@@ -168,15 +181,15 @@ const statuses: Record<string, string> = {
 };
 export const statusLabel = (value: string | null | undefined) => value ? statuses[value] ?? value : '—';
 export function Status({ value }: { value?: string | null }) {
-  const color = value === 'approved' || value === 'done' || value === 'paid' || value === 'posted' ? 'success'
-    : value === 'late' || value === 'overdue' || value === 'rejected' || value === 'out' ? 'error'
-      : value === 'pending' || value === 'risk' || value === 'low' || value === 'soon' ? 'warning' : 'default';
-  return <Chip size="small" color={color} variant={color === 'default' ? 'outlined' : 'filled'} label={statusLabel(value)}/>;
+  const tone: Tone = value === 'approved' || value === 'done' || value === 'paid' || value === 'posted' ? 'success'
+    : value === 'late' || value === 'overdue' || value === 'rejected' || value === 'out' ? 'danger'
+      : value === 'pending' || value === 'pricing' || value === 'risk' || value === 'low' || value === 'soon' ? 'warning' : value === 'open' ? 'info' : 'neutral';
+  return <StatusIndicator tone={tone}>{statusLabel(value)}</StatusIndicator>;
 }
 
 const vietnameseNumber = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 8 });
 export const number = (value?: number | null) => value == null ? '—' : vietnameseNumber.format(value);
-export const money = (value?: number | null) => value == null ? '—' : number(value) + ' ₫';
+export const money = (value?: number | null) => value == null ? '—' : number(value) + '\u00a0₫';
 export const date = (value?: string | null) => !value ? '—' : value.slice(0, 10).split('-').reverse().join('/');
 export const procLink = (to: string, text: ReactNode, rowAction = false) =>
   <Link data-record-detail={rowAction || undefined} component={RouterLink} to={to} underline="hover">{text}</Link>;

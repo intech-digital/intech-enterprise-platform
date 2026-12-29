@@ -90,7 +90,7 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         var summary = body.GetProperty("summary");
         var metrics = summary.GetProperty("totals");
-        Assert.Equal(2500, metrics.GetProperty("contract").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, metrics.GetProperty("contract").ValueKind);
         Assert.Equal(600, metrics.GetProperty("budget").GetDecimal());
         Assert.Equal(150, metrics.GetProperty("committed").GetDecimal());
         Assert.Equal(150, metrics.GetProperty("forecast").GetDecimal());
@@ -101,6 +101,10 @@ public sealed class ProcurementLegacyImportTests(ProcurementFixture fixture) : I
         Assert.Equal(1, metrics.GetProperty("missingDocuments").GetInt32());
         Assert.Equal(1, summary.GetProperty("distribution").GetProperty("urgent").GetInt32());
         Assert.Equal(1, summary.GetProperty("daily")[0].GetProperty("late").GetInt32());
+
+        await first.Grant(reviewer, project, ProcurementAction.ContractValueRead);
+        var withContract = await client.GetFromJsonAsync<JsonElement>($"/api/procurement/reports/dashboard?month=2025-03-01&companyId={company}&projectType=xay-lap");
+        Assert.Equal(2500, withContract.GetProperty("summary").GetProperty("totals").GetProperty("contract").GetDecimal());
 
         var exportPath = $"/api/procurement/reports/construction/export?projectId={project.Id}&fromDate=2025-03-01&toDate=2025-03-31";
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(exportPath)).StatusCode);

@@ -23,11 +23,11 @@ internal sealed partial class ProcurementDemoSetup(FoundationDbContext core, Pro
     private static readonly ProcurementAction[] Read = [ProjectRead, CatalogRead, NormRead, ProposalRead, SupplierRead, ReportRead];
     private static readonly ProcurementAction[] Director = [.. Read, ProjectConfigure, ProjectAccessManage, CatalogRequest, CatalogApprove,
         NormWrite, NormApprove, NormPrice, ProposalWrite, ProposalAssign, ProposalArchive, ProposalSignDirector,
-        SupplierWrite, SupplierBankingRead, EvaluationRead, PriceRead, EvaluationApprove, InventoryRead, InspectionApprove,
+        SupplierWrite, SupplierBankingRead, EvaluationRead, PriceRead, ContractValueRead, HandoverWrite, EvaluationApprove, InventoryRead, InspectionApprove,
         PaymentRead, PaymentApprove, ReportExport, AttachmentRead, SignatureRead, SignatureWrite, NotificationRead, BusinessConfigWrite];
     private static readonly string[] DirectorCreationActions = ProcurementPermissions.Catalog.Where(permission => Director.Contains(permission.Action))
         .Select(permission => permission.Key).ToArray();
-    private static readonly ProcurementAction[] Buyer = [.. Read, EvaluationRead, EvaluationWrite, PriceRead, TrackingWrite, DeliveryConfirm,
+    private static readonly ProcurementAction[] Buyer = [.. Read, EvaluationRead, EvaluationWrite, PriceRead, TrackingWrite, HandoverWrite, DeliveryConfirm,
         AttachmentRead, AttachmentWrite, SignatureRead, SignatureWrite, NotificationRead];
     private static readonly Persona[] Personas =
     [

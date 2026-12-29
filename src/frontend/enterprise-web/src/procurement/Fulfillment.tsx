@@ -562,7 +562,7 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
   const compare = useProcurement<Comparison>(viewed && mayRead ? '/evaluation-revisions/' + viewed + '/comparison' : null);
   const selectedQuote = compare.data?.quotes.find(row => row.selected);
   const purchased = compare.data?.lines.filter(line => line.quoteId === selectedQuote?.id) ?? [];
-  const canRate = canRead && evaluation?.isLatest && current && !legacy && !historical && permits(project, 'receipt.confirm') && compare.data?.state === 'approved'
+  const canRate = canRead && evaluation?.isLatest && current && !legacy && !historical && data.mayReceive && compare.data?.state === 'approved'
     && purchased.length > 0 && purchased.every(line => data.lines.some(item => item.id === line.proposalLineId && item.received));
   const matchesRevision = !evaluation?.proposalRevisionId || evaluation.proposalRevisionId === data.revision.id;
   const canContinue = canRead && canWrite && evaluation?.isLatest && matchesRevision && !historical && compare.data?.mayContinue === true;
@@ -743,13 +743,13 @@ function TrackingDates({ id, data, line }: { id: string; data: ProposalDetail; l
     })}>
       <TextField label="Ngày thực giao" size="small" type="date" value={delivered} onChange={e => deliver(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}/>
     </CommandForm>}
-    {data.mayUpdateDocuments && <CommandForm
+    {(data.mayUpdateDocuments || data.mayHandover) && <CommandForm
       label="Lưu tình trạng chứng từ" request={() => ({
         path: path + '/document-status', method: 'PUT', body: { ...refs, quoteStamped: stamped, invoiceReceived: invoice, handover },
       })}>
-      <FormControlLabel label="Báo giá có dấu" control={<Checkbox checked={stamped} onChange={event => setStamped(event.target.checked)}/>}/>
-      <FormControlLabel label="Hóa đơn" control={<Checkbox checked={invoice} disabled={!line.deliveredOn} onChange={event => setInvoice(event.target.checked)}/>}/>
-      <FormControlLabel label="Biên bản bàn giao" control={<Checkbox checked={handover} disabled={!line.deliveredOn || line.received}
+      <FormControlLabel label="Báo giá có dấu" control={<Checkbox checked={stamped} disabled={!data.mayUpdateDocuments} onChange={event => setStamped(event.target.checked)}/>}/>
+      <FormControlLabel label="Hóa đơn" control={<Checkbox checked={invoice} disabled={!data.mayUpdateDocuments || !line.deliveredOn} onChange={event => setInvoice(event.target.checked)}/>}/>
+      <FormControlLabel label="Biên bản bàn giao" control={<Checkbox checked={handover} disabled={!data.mayHandover || !line.deliveredOn || line.received}
         onChange={event => setHandover(event.target.checked)}/>}/>
     </CommandForm>}
   </Stack>;
@@ -761,7 +761,7 @@ export function Tracking({ id, data, project, current }: { id: string; data: Pro
   const [note, setNote] = useState('');
   const track = useProcurement<Page<TrackingEvent>>('/proposals/' + id + '/revisions/' + data.revision.id + '/tracking');
   const eligible = data.lines.filter(row => row.deliveredOn && !row.received);
-  const receipt = current && !data.revision.legacyState && data.state === 'approved' && permits(project, 'receipt.confirm') && permits(project, 'attachment.write');
+  const receipt = current && !data.revision.legacyState && data.state === 'approved' && data.mayReceive === true;
   return <Stack gap={2}>
     <Section title="Đặt hàng và giao nhận">
       <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
@@ -769,7 +769,7 @@ export function Tracking({ id, data, project, current }: { id: string; data: Pro
       <Register title="Tiến độ dòng vật tư" rows={data.lines} rowKey={row => row.id}
         headings={['Vật tư', 'Số lượng', 'Ngày đặt', 'NCC hẹn', 'Đã giao', 'Xác nhận nhận']}
         render={row => [row.description, number(row.requestedQuantity), date(row.orderedOn), date(row.promisedOn), date(row.deliveredOn), row.received ? 'Đã nhận' : 'Chưa nhận']}/>
-      {current && (data.mayTrack || data.mayDeliver) && data.control?.some(row => row.mayTrack)
+      {current && (data.mayTrack || data.mayDeliver || data.mayHandover) && data.control?.some(row => row.mayTrack)
         && <TrackingEditor id={id} data={data}/>}
     </Section>
     {receipt && eligible.length > 0 && <Section title="Xác nhận đã nhận hàng">
@@ -782,7 +782,7 @@ export function Tracking({ id, data, project, current }: { id: string; data: Pro
         <TextField size="small" label="Ghi chú bàn giao" value={note} onChange={e => setNote(e.target.value)}/>
       </CommandForm>
     </Section>}
-    <Documents key={data.revision.id} project={project.id} targetId={data.revision.id} kind="receipt"/>
+    <Documents key={data.revision.id} project={project.id} targetId={data.revision.id} kind="receipt" readOnly={!data.mayReceive}/>
     <Section title="Lịch sử giao nhận">
       <Pending loading={track.isPending} error={track.error}/>
       {track.data && <Register title="Lịch sử giao nhận" rows={track.data.items} rowKey={row => row.id}

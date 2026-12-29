@@ -41,10 +41,10 @@ internal static class ProcurementFulfillmentCommands
                     async c =>
                     {
                         await c.ProposalPermission(id, ProcurementAction.AttachmentWrite, allowLegacy: true);
-                        await c.ProposalPermission(id, ProcurementAction.TrackingWrite, allowLegacy: true);
+                        await DocumentStatusPermission(c, id, lineId, input);
                     }, async c =>
                     {
-                        await FulfillableLine(c, id, input.RevisionId, lineId, ProcurementAction.TrackingWrite);
+                        await FulfillableLine(c, id, input.RevisionId, lineId, await DocumentStatusPermission(c, id, lineId, input));
                         var row = await Tracking(c, lineId, input.ExpectedVersion);
                         Require(row.DeliveredOn.HasValue || !input.InvoiceReceived && !input.Handover, "documents_require_delivery", 409);
                         if (!input.Handover && row.HandedOverAt.HasValue)
@@ -56,7 +56,7 @@ internal static class ProcurementFulfillmentCommands
                         return new(lineId, Version: input.ExpectedVersion + 1);
                     }));
         group.MapPost("/proposals/{id:guid}/receipts", (Guid id, ReceiveInput input, HttpContext http, ProcurementCommands commands) =>
-            commands.Run(http, "receipt.confirm", id, input, c => c.ProposalPermission(id, ProcurementAction.ReceiptConfirm), c => Receive(c, id, input)));
+            commands.Run(http, "receipt.confirm", id, input, c => c.ReceiptPermission(id), c => Receive(c, id, input)));
 
         group.MapPost("/projects/{id:guid}/inventory/movements", (Guid id, MovementInput input, HttpContext http, ProcurementCommands commands) =>
             commands.Run(http, "stock.record", id, input, c => c.ProjectPermission(id, ProcurementAction.InventoryWrite), async c =>
@@ -157,13 +157,26 @@ internal static class ProcurementFulfillmentCommands
         var permission = field switch
         {
             "deliveredOn" => ProcurementAction.DeliveryConfirm,
-            "requestedOn" or "orderedOn" or "committedOn" or "promisedOn" or "quoteStamped" or "invoiceReceived" or "handover"
+            "handover" => ProcurementAction.HandoverWrite,
+            "requestedOn" or "orderedOn" or "committedOn" or "promisedOn" or "quoteStamped" or "invoiceReceived"
                 => ProcurementAction.TrackingWrite,
             _ => throw new ProcurementCommandFault(400, "invalid_tracking_field")
         };
         await c.ProposalPermission(id, permission, allowLegacy: true);
         if (field is "quoteStamped" or "invoiceReceived" or "handover")
             await c.ProposalPermission(id, ProcurementAction.AttachmentWrite, allowLegacy: true);
+    }
+
+    // Order documents and the handover record are separate rights, so only the changed part is checked.
+    private static async Task<ProcurementAction> DocumentStatusPermission(ProcurementCommandContext c, Guid id, Guid lineId, DocumentStatusInput input)
+    {
+        var current = await c.Db.Set<PurchaseTracking>().AsNoTracking().Where(row => row.ProposalLineId == lineId)
+            .Select(row => new { row.QuoteStamped, row.InvoiceReceived, row.HandedOverAt }).SingleOrDefaultAsync(c.Ct);
+        var handover = input.Handover != (current?.HandedOverAt).HasValue;
+        var documents = input.QuoteStamped != (current?.QuoteStamped ?? false) || input.InvoiceReceived != (current?.InvoiceReceived ?? false);
+        if (handover) await c.ProposalPermission(id, ProcurementAction.HandoverWrite, allowLegacy: true);
+        if (documents || !handover) await c.ProposalPermission(id, ProcurementAction.TrackingWrite, allowLegacy: true);
+        return handover ? ProcurementAction.HandoverWrite : ProcurementAction.TrackingWrite;
     }
 
     private static async Task<CommandOutcome> UpdateBulk(ProcurementCommandContext c, Guid id, BulkTrackingInput input)
@@ -218,7 +231,7 @@ internal static class ProcurementFulfillmentCommands
 
     private static async Task<CommandOutcome> Receive(ProcurementCommandContext c, Guid proposalId, ReceiveInput input)
     {
-        var proposal = await c.ProposalPermission(proposalId, ProcurementAction.ReceiptConfirm);
+        var proposal = await c.ReceiptPermission(proposalId);
         ProcurementProposalCommands.Active(proposal);
         await ProcurementQuotationCommands.RequireApprovedProposal(c, proposalId, input.RevisionId);
         await c.ProposalPermission(proposalId, ProcurementAction.AttachmentWrite);

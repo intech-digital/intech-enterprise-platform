@@ -184,7 +184,7 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
   const [dependencies, show] = useState(false);
   const [editing, edit] = useState(false);
   const canConfigure = permits(project, 'project.configure', true);
-  const canReadPrice = permits(project, 'price.read', true);
+  const canReadContract = permits(project, 'contract.read', true);
   const canReadWarehouses = permits(project, 'inventory.read', true);
   const savedType = value ? value.projectType : project.projectType;
   const warehouses = useProcurement<Page<Choice>>(canReadWarehouses ? '/projects/' + project.id + '/warehouses' : null);
@@ -199,8 +199,8 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
   if (value) {
     facts.push(['Mã số thuế', value.taxCode], ['Địa chỉ dự án', value.address]);
     facts.push(['Áp định mức', value.hasNorm == null ? 'Chưa cấu hình' : value.hasNorm ? 'Có' : 'Không']);
-    if (canReadPrice || project.createdByMe)
-      facts.push(['Hợp đồng sau VAT', canReadPrice ? money(value.contractAfterVat) : 'Cần quyền xem giá']);
+    if (canReadContract || project.createdByMe)
+      facts.push(['Hợp đồng sau VAT', canReadContract ? money(value.contractAfterVat) : 'Cần quyền xem giá trị hợp đồng']);
   }
   return <Stack gap={2}>
     <Section title="Thông tin dự án">
@@ -210,11 +210,11 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
       {canConfigure && value && editing && <CommandForm label="Lưu cấu hình" onDone={() => edit(false)} disabled={!name.trim() || invalidTax || (!!contract && (!Number.isFinite(Number(contract)) || Number(contract) < 0))} request={() => ({
         path: '/projects/' + project.id + '/configuration', method: 'PUT', body: { expectedVersion: value.version, name, hasNorm, projectType,
           taxCode: taxCode.trim(), address: address.trim(),
-          ...(canReadPrice && contract !== (value.contractAfterVat?.toString() ?? '') ? { contractAfterVat: contract ? Number(contract) : null, clearContract: contract === '' } : {}) },
+          ...(canReadContract && contract !== (value.contractAfterVat?.toString() ?? '') ? { contractAfterVat: contract ? Number(contract) : null, clearContract: contract === '' } : {}) },
       })}><TextField label="Tên dự án" size="small" value={name} onChange={e => setName(e.target.value)} required/>
         <FormGrid>
           <Pick label="Loại dự án" value={projectType} set={setType} choices={projectTypes} all="Chưa chọn"/>
-          {canReadPrice && <DecimalField label="Hợp đồng sau VAT (VND)" size="small" value={contract} change={setContract}/>}
+          {canReadContract && <DecimalField label="Hợp đồng sau VAT (VND)" size="small" value={contract} change={setContract}/>}
         </FormGrid>
         <FormGrid>
           <TextField label="Mã số thuế" size="small" value={taxCode} onChange={event => setTaxCode(event.target.value)}
@@ -754,7 +754,7 @@ function NormRegister() {
         <Pick label="Trạng thái hồ sơ" value={state} set={value => { setState(value); page(0); }}
           choices={(register.data?.summary ?? []).map(row => choice(row.state, statusLabel(row.state) + ' (' + row.count + ')'))} all="Tất cả"/>
       </Stack>
-      <Pending loading={register.isPending} error={register.error}/>
+      <Pending loading={register.isPending} error={register.error} retry={() => void register.refetch()}/>
       {register.data && <>
         <Register sticky title="Hồ sơ định mức" rows={register.data.items} rowKey={row => row.id}
           headings={['Hồ sơ', 'Dự án', 'Người lập', 'Ngày ghi', 'Số dòng', 'Tổng vật tư', 'Trạng thái', 'Hiệu lực']}
@@ -863,7 +863,7 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
     </Section>}
     {tab === 'materials' && canRead && <Section title="Vật tư định mức">
       <TextField type="search" size="small" label="Tìm mã hoặc tên vật tư trong định mức" value={search} onChange={event => setSearch(event.target.value)}/>
-      <Pending loading={Boolean(revision) && detail.isPending} error={detail.error}/>
+      <Pending loading={Boolean(revision) && detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
       {detail.data && <Register sticky title="Dòng định mức" rows={matches} rowKey={row => row.id}
         headings={['Mã hàng', 'Nội dung', 'ĐVT', 'Định mức', ...(canSeePrice ? ['Đơn giá', 'Thành tiền'] : [])]}
         render={row => [row.materialId ? row.materialCode : row.legacyCatalogCode

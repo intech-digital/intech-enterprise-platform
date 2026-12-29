@@ -63,10 +63,10 @@ internal static class ProcurementEndpoints
                 || (await access.ProjectIds(http.User, ProcurementAction.ProjectConfigure, ct)).Contains(id)
                 || (await access.CreatedProjectIds(actor, ct)).Contains(id);
             if (!canRead) return Results.NotFound();
-            var canReadPrice = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
+            var canReadContract = (await access.ProjectIds(http.User, ProcurementAction.ContractValueRead, ct)).Contains(id);
             var item = await db.Set<Project>().Where(row => row.Id == id && row.ArchivedAt == null)
                 .Select(row => new { row.Id, row.Code, row.Name, row.HasNorm, row.ProjectType, row.Version, row.TaxCode, row.Address,
-                    ContractAfterVat = canReadPrice ? row.ContractAfterVat : null }).SingleOrDefaultAsync(ct);
+                    ContractAfterVat = canReadContract ? row.ContractAfterVat : null }).SingleOrDefaultAsync(ct);
             return item is null ? Results.NotFound() : Results.Ok(item);
         });
 

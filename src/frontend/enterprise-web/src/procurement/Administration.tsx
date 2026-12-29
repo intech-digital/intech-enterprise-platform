@@ -1,25 +1,13 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Stack, TextField, Typography } from '@mui/material';
-import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom';
+import { Checkbox, Stack, TextField, Typography } from '@mui/material';
+import { useSearchParams } from 'react-router-dom';
 import { permits, query, useProcurement, useWorkspace, type Project } from './api';
-import { CommandForm, DetailButton, DetailDrawer, PageHeader, Pending, Pick, Register, Section, choice, procLink } from './shared';
+import { CommandForm, DetailButton, DetailDrawer, Pending, Pick, Register, Section, choice, procLink } from './shared';
 
 interface Account { id: string; displayName: string; role: string; enrolled: boolean; enrollmentVersion: number | null;
   grants: { id: string; action: string; version: number; reach: string; revocable: boolean }[] }
 interface Access { canEnroll: boolean; permissions: { key: string; meaning: string }[]; items: Account[] }
 const roles: Record<string, string> = { director: 'Giám đốc', admin: 'Quản trị', manager: 'Quản lý', viewer: 'Chỉ xem', sale: 'Nhân viên kinh doanh' };
-
-export function AdminProcurementProjects() {
-  const { id } = useParams();
-  const workspace = useWorkspace();
-  const project = workspace.data?.projects.find(row => row.id === id && permits(row, 'project.access.manage', true));
-  return <Stack gap={2}>
-    <PageHeader title={project?.name ?? 'Quyền dự án Mua hàng'} actions={id && <Button component={RouterLink} to="/admin/procurement-projects">Danh sách dự án</Button>}/>
-    {!id ? <AccessMatrix administration/> : project ? <Administration key={project.id} project={project}/>
-      : workspace.isPending || workspace.error ? <Pending loading={workspace.isPending} error={workspace.error}/>
-        : <Alert severity="error">Dự án nằm ngoài phạm vi quản trị.</Alert>}
-  </Stack>;
-}
 
 export function AccessMatrix({ administration = false }: { administration?: boolean } = {}) {
   const workspace = useWorkspace();

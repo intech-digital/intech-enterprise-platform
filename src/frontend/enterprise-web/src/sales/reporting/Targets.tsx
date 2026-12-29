@@ -80,7 +80,7 @@ export default function Targets() {
         {query.data && query.data.total > pageSize && <Pager page={page} size={pageSize} total={query.data.total} onPage={value => filter('page', String(value))}/>}
         {editing && <>
           <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
-            <Button variant="contained" color="success" disabled={updating || !payload.length || !valid || payload.length > batchLimit} onClick={async () => {
+            <Button variant="contained" disabled={updating || !payload.length || !valid || payload.length > batchLimit} onClick={async () => {
               try {
                 await command.mutateAsync({ path: '/targets/batch', body: payload.map(({ edit, months }) => ({
                   target: { companyId: edit.row.companyId, businessUnitId: edit.row.businessUnitId, ownerId: edit.row.ownerId, year: Number(edit.year), months },

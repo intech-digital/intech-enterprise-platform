@@ -23,6 +23,7 @@ public static class Program
             return ProcurementLegacyCli.Run(args, Console.In, Console.Out).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--packaging") return PackagingCli.Run(args[1]).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--deploy-migrate") return DeploymentCli.Run(args[1]).GetAwaiter().GetResult();
+        if (args.Length > 0 && args[0] == "--legacy-access") return LegacyAccessCli.Run(args, Console.Out).GetAwaiter().GetResult();
         if (args.Length > 0 && args[0] == "--phase08") return Phase08Cli.Run(args).GetAwaiter().GetResult();
         if (args.Length > 0 && args[0] == "--phase081") return Phase081Cli.Run(args).GetAwaiter().GetResult();
         try

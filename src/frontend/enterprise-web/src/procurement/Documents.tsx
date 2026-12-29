@@ -24,8 +24,8 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
   const scope = workspace.data?.projects.find(row => row.id === project);
   const path = kind === 'signature' ? '/my-signatures' : targetId ? '/projects/' + project + '/documents/' + kind + '/' + targetId : null;
   const canWrite = !readOnly && (kind === 'signature' ? Boolean(actor) :
-    permits(scope, 'attachment.write') && permits(scope, ({ proposal: 'proposal.write', quotation: 'evaluation.write',
-      receipt: 'receipt.confirm', inspection: 'inspection.write', payment: 'payment.write', stocktake: 'inspection.write' })[kind]));
+    permits(scope, 'attachment.write') && (kind === 'receipt' || permits(scope, ({ proposal: 'proposal.write', quotation: 'evaluation.write',
+      inspection: 'inspection.write', payment: 'payment.write', stocktake: 'inspection.write' })[kind])));
   const canRead = kind === 'signature' ? canWrite : permits(scope, 'attachment.read');
   const list = useProcurement<DocumentRow[]>(path, canRead && !selected);
   const cache = useQueryClient();

@@ -22,9 +22,17 @@ EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s CMD ["dotnet", "Intech.Api.dll", "--container-health"]
 ENTRYPOINT ["dotnet", "Intech.Api.dll"]
 
+# pg_dump and pg_restore must match the PostgreSQL major version of the server.
+FROM postgres:17.12-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8 AS postgres-client
+RUN mkdir -p /client/bin /client/client-lib /client-data && cp /usr/lib/postgresql/17/bin/pg_dump /usr/lib/postgresql/17/bin/pg_restore /client/bin/ \
+    && ldd /client/bin/pg_dump /client/bin/pg_restore | awk '$2 == "=>" { print $3 }' | sort -u | grep -vE '/(libc|libm|libresolv)\.so' | xargs -I{} cp -L {} /client/client-lib/
+
 FROM runtime AS worker
 COPY --from=build --chown=1654:1654 /out/worker/ ./
+COPY --from=postgres-client /client/ /opt/postgresql/
+COPY --from=postgres-client --chown=1654:1654 /client-data/ /var/intech/backups/
 ENV INTECH_HEARTBEAT_PATH=/tmp/intech-worker-heartbeat
+ENV Backup__PgBin=/opt/postgresql/bin
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s CMD ["dotnet", "Intech.Worker.dll", "--container-health"]
 ENTRYPOINT ["dotnet", "Intech.Worker.dll"]
 

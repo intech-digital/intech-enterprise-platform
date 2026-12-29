@@ -53,7 +53,7 @@ export default function Opportunities() {
             <TextField select label="Sắp xếp" value={params.get('sort') || 'updated'} onChange={event => filter('sort', event.target.value)} sx={{ minWidth: 150 }}>
               <MenuItem value="updated">Mới cập nhật</MenuItem><MenuItem value="value">Giá trị giảm dần</MenuItem><MenuItem value="close">Ngày chốt</MenuItem>
             </TextField>
-            {caps.data?.canCreate && <Button variant="contained" color="success" component={RouterLink} to={{ pathname: 'new', search: params.toString() }}>Thêm cơ hội</Button>}
+            {caps.data?.canCreate && <Button variant="contained" component={RouterLink} to={{ pathname: 'new', search: params.toString() }}>Thêm cơ hội</Button>}
           </Stack>
         }/>
         {!board && query.data && <StageNavigation groups={query.data.stages} selected={params.get('stage') || ''} onSelect={stage => filter('stage', stage)}/>}

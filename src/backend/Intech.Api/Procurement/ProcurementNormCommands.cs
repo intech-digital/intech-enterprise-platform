@@ -61,7 +61,7 @@ internal static class ProcurementNormCommands
                                          where match.NormLineId == row.Id
                                          select catalog.Code).FirstOrDefault(),
                     ReferencePrice = prices ? row.ReferencePrice : null,
-                    AmountSnapshot = prices ? row.AmountSnapshot ?? row.Quantity * row.ReferencePrice : null }).ToArrayAsync(ct);
+                    AmountSnapshot = prices ? row.AmountSnapshot : null }).ToArrayAsync(ct);
             var canReadSignatures = (await access.ProjectIds(http.User, ProcurementAction.SignatureRead, ct)).Contains(id);
             var signedRounds = canReadSignatures ? await db.Set<ApprovalRound>().Where(round => round.NormRevisionId == revisionId
                 && db.Set<ApprovalStep>().Any(step => step.RoundId == round.Id && db.Set<ApprovalDecision>().Any(decision =>
@@ -78,7 +78,12 @@ internal static class ProcurementNormCommands
                 : await ProcurementSigningTimeline.ReadNames(core, signers.Select(row => row.AssigneeId), ct);
             var signedBy = signers.Select(row => row.AssigneeId.HasValue ? names.GetValueOrDefault(row.AssigneeId.Value) ?? row.RoleSnapshot
                 : row.RoleSnapshot).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
-            return Results.Ok(new { revision, lines, signedRounds, signedBy });
+            return Results.Ok(new { revision, lines = lines.Select(row => new
+            {
+                row.Id, row.MaterialId, row.MaterialCode, row.DescriptionSnapshot, row.UnitSnapshot, row.Quantity,
+                row.LegacyCatalogCode, row.ReferencePrice,
+                AmountSnapshot = NormAmount(row.AmountSnapshot, row.Quantity, row.ReferencePrice)
+            }), signedRounds, signedBy });
         });
     }
 
@@ -108,20 +113,47 @@ internal static class ProcurementNormCommands
         var filtered = revisions.Where(row => state == null || Status(row.Id) == state).ToArray();
         var page = filtered.Skip(Math.Max(0, offset ?? 0)).Take(25).ToArray();
         var ids = page.Select(row => row.Id).ToArray();
-        var lines = await db.Set<NormLine>().Where(row => ids.Contains(row.RevisionId)).GroupBy(row => row.RevisionId)
-            .Select(group => new { Id = group.Key, Count = group.Count(), Priced = group.Count(row => row.ReferencePrice != null && row.Quantity != null),
-                Amount = group.Sum(row => row.AmountSnapshot ?? row.Quantity * row.ReferencePrice) }).ToDictionaryAsync(row => row.Id, ct);
+        var counts = await db.Set<NormLine>().Where(row => ids.Contains(row.RevisionId)).GroupBy(row => row.RevisionId)
+            .Select(group => new { Id = group.Key, Count = group.Count() }).ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+        var pricedIds = page.Where(row => pricing.Contains(row.ProjectId)).Select(row => row.Id).ToArray();
+        var values = await db.Set<NormLine>().Where(row => pricedIds.Contains(row.RevisionId))
+            .Select(row => new { row.RevisionId, row.Quantity, row.ReferencePrice, row.AmountSnapshot }).ToArrayAsync(ct);
+        var totals = values.GroupBy(row => row.RevisionId).ToDictionary(group => group.Key,
+            group => NormTotal(group.Select(row => row.Quantity.HasValue && row.ReferencePrice.HasValue
+                ? NormAmount(row.AmountSnapshot, row.Quantity, row.ReferencePrice) : null)));
         var people = page.Select(row => row.RecordedBy).OfType<Guid>().Distinct().ToArray();
         var names = await core.Users.Where(row => people.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
         return Results.Ok(new { count = filtered.Length, summary = revisions.GroupBy(row => Status(row.Id)).Select(group => new { state = group.Key, count = group.Count() }),
             items = page.Select(row =>
             {
-                var detail = lines.GetValueOrDefault(row.Id);
                 return new { row.Id, row.ProjectId, row.Code, row.Name, row.Revision, row.SourceNumber, row.RecordedAt,
                     author = row.RecordedBy.HasValue ? names.GetValueOrDefault(row.RecordedBy.Value) : null,
-                    state = Status(row.Id), effective = effective.Contains(row.Id), lines = detail?.Count ?? 0,
-                    amount = pricing.Contains(row.ProjectId) && detail?.Count == detail?.Priced ? detail?.Amount : null };
+                    state = Status(row.Id), effective = effective.Contains(row.Id), lines = counts.GetValueOrDefault(row.Id),
+                    amount = totals.GetValueOrDefault(row.Id) };
             }) });
+    }
+
+    // PostgreSQL multiplies the scale-16 operands at scale 32. Read the stored operands
+    // first so Npgsql never has to materialize that intermediate value as a CLR decimal.
+    private static decimal? NormAmount(decimal? snapshot, decimal? quantity, decimal? price)
+    {
+        try { return snapshot ?? quantity * price; }
+        catch (OverflowException) { return null; }
+    }
+
+    private static decimal? NormTotal(IEnumerable<decimal?> amounts)
+    {
+        try
+        {
+            decimal total = 0;
+            foreach (var amount in amounts)
+            {
+                if (!amount.HasValue) return null;
+                total += amount.Value;
+            }
+            return total;
+        }
+        catch (OverflowException) { return null; }
     }
 
     internal static async Task<NormRevision> Latest(ProcurementCommandContext c, Guid project, Guid revisionId)

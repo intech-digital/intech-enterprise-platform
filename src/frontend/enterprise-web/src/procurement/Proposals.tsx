@@ -24,7 +24,7 @@ export interface ProposalDetail {
     engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null };
   lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[]; mayRevise?: boolean; mayAssign?: boolean;
   buyerAssignments?: Choice[]; mayEvaluate?: boolean; mayDraftEvaluation?: boolean; mayReadEvaluation?: boolean; mayReadPrice?: boolean;
-  mayTrack?: boolean; mayDeliver?: boolean;
+  mayTrack?: boolean; mayDeliver?: boolean; mayHandover?: boolean; mayReceive?: boolean;
   mayUpdateDocuments?: boolean; mayReadDocuments?: boolean; mayLifecycle?: boolean; mayWithdraw?: boolean; businessDate?: string; hasNorm?: boolean;
   control?: { id: string; mayQuote: boolean; quoteBlock?: string | null; mayTrack: boolean; hasSelection: boolean; evaluationRevisionId: string | null;
     supplier: string | null; normPrice: number | null; unitPrice: number | null; quantity: number | null; remainingToApprove?: number | null;
@@ -145,7 +145,7 @@ function ProposalRegister({ view }: { view: string }) {
     <DetailDrawer open={Boolean(project && open === 'xlsx' && canImport)} close={() => setOpen('')} wide title="Nhập lệnh đề xuất" subtitle={project?.name}>
       {project && open === 'xlsx' && canImport && <WorkbookForm key={project.id} id={project.id} kind="proposal" done={toDetail}/>}
     </DetailDrawer>
-    <Section title={view === 'mine' ? 'Đề xuất vật tư' : title}>
+    <Section title={view === 'mine' ? 'Đề xuất vật tư' : title} repeated>
       {canSeeActive && <Tabs value={list} aria-label="Phạm vi đề xuất" variant="scrollable" onChange={(_, value: string) => { setList(value); setOffset(0); }}>
         <Tab value="open" label="Đang xử lý"/><Tab value="authored" label="Đề xuất tôi đã lập"/>
       </Tabs>}
@@ -156,7 +156,7 @@ function ProposalRegister({ view }: { view: string }) {
         <Tab value="revoked" label="Lệnh đã thu hồi"/>
       </Tabs>}
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
-        <TextField size="small" type="search" label={activeList ? 'Tìm số đề xuất, người đề xuất hoặc người mua' : 'Tìm theo số đề xuất'}
+        <TextField size="small" type="search" sx={{ minWidth: { sm: activeList ? 340 : 220 } }} label={activeList ? 'Tìm số đề xuất, người đề xuất hoặc người mua' : 'Tìm theo số đề xuất'}
           slotProps={{ htmlInput: { maxLength: 120 } }} value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }}/>
         {activeList && <FormControlLabel label="Chỉ liên quan đến tôi"
           control={<Checkbox checked={mine} onChange={e => { setMine(e.target.checked); setOffset(0); }}/>}/>}
@@ -467,7 +467,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
     if (!drawer && canonicalProjectId && canonicalProjectId !== projectId) chooseProject(canonicalProjectId, {}, true);
   }, [drawer, canonicalProjectId, chooseProject, projectId]);
   const chosenTab = drawer ? details.tab : params.get('tab');
-  const canTrack = ['proposal.read', 'tracking.write', 'delivery.confirm', 'receipt.confirm'].some(p => permits(project, p));
+  const canTrack = ['proposal.read', 'tracking.write', 'handover.write', 'delivery.confirm', 'receipt.confirm'].some(p => permits(project, p));
   const view = params.get('view');
   const control = !drawer && (view === 'control' || view === 'quotes');
   const canDocuments = !data?.revision.legacyState && (permits(project, 'attachment.read') || permits(project, 'attachment.write'));

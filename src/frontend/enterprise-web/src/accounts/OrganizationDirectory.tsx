@@ -5,6 +5,7 @@ import { coreApi, type Company } from '../core-api';
 import LoadingState from '../LoadingState';
 import { DetailDrawer, FormGrid, PageHeader, Register, Section } from '../procurement/shared';
 import { useSession } from '../session';
+import { OrganizationTabs } from './OrganizationTabs';
 import { errorText } from './model';
 
 type Kind = 'department' | 'position';
@@ -50,6 +51,7 @@ function DirectoryPage({ kind }: { kind: Kind }) {
     && (row.code + ' ' + row.name).toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
   return <Stack gap={2}>
     <PageHeader title={labels[kind]} actions={companyChoices.length > 0 && <Button variant="contained" onClick={() => open('new')}>Thêm {labels[kind].toLocaleLowerCase('vi')}</Button>}/>
+    <OrganizationTabs value={kind === 'department' ? 'departments' : 'positions'}/>
     <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5}>
       <TextField size="small" label="Tìm theo mã hoặc tên" value={search} onChange={event => setSearch(event.target.value)}/>
       <TextField size="small" select label="Công ty" value={company} onChange={event => setCompany(event.target.value)} sx={{ minWidth: 200 }}>

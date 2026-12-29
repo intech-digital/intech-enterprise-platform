@@ -46,7 +46,9 @@ public enum ProcurementAction
     SignatureRead,
     SignatureWrite,
     NotificationRead,
-    BusinessConfigWrite
+    BusinessConfigWrite,
+    HandoverWrite,
+    ContractValueRead
 }
 
 public sealed record ProcurementPermission(ProcurementAction Action, string Key, string Meaning, string ParityRules);
@@ -80,9 +82,11 @@ public static class ProcurementPermissions
         new(ProcurementAction.EvaluationWrite, "evaluation.write", "Lập, sửa hoặc trình bảng giá", "A06,A07"),
         new(ProcurementAction.EvaluationArchive, "evaluation.archive", "Lưu trữ bảng giá theo luồng", "A05,A06"),
         new(ProcurementAction.PriceRead, "price.read", "Đọc trường tiền và báo giá", "A06"),
+        new(ProcurementAction.ContractValueRead, "contract.read", "Xem giá trị hợp đồng của dự án", "A06"),
         new(ProcurementAction.EvaluationApprove, "evaluation.approve", "Ký bảng giá theo bước", "A07"),
         new(ProcurementAction.TrackingWrite, "tracking.write", "Cập nhật tiến độ đặt hàng", "A06"),
         new(ProcurementAction.DeliveryConfirm, "delivery.confirm", "Ghi nhận giao theo phạm vi", "A06,A08"),
+        new(ProcurementAction.HandoverWrite, "handover.write", "Cập nhật biên bản bàn giao", "A08"),
         new(ProcurementAction.ReceiptConfirm, "receipt.confirm", "Xác nhận nhận hàng theo tài nguyên", "A08"),
         new(ProcurementAction.InventoryRead, "inventory.read", "Đọc tồn kho trong phạm vi", "A09"),
         new(ProcurementAction.InventoryWrite, "inventory.write", "Ghi kho, hoàn tác hoặc quản lý ngưỡng", "A09"),

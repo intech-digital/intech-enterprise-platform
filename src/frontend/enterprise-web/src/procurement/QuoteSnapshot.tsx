@@ -75,7 +75,8 @@ export default function QuoteSnapshot({ quotes, lines, proposalId, revisionId, p
               {cell?.unitPrice != null && <Typography variant="caption" display="block">
                 {varied && number(cell.quantity) + ' · '}VAT {number(cell.taxRate)}% · {money(cell.quantity == null ? null : cell.quantity * cell.unitPrice)}
               </Typography>}
-              {above && <Typography variant="caption" color="error.main">Vượt giá ĐM</Typography>}
+              {low && <Typography variant="caption" display="block" color="success.dark" fontWeight={600}>Thấp nhất</Typography>}
+              {above && <Typography variant="caption" display="block" color="error.main">Vượt giá ĐM</Typography>}
             </TableCell>;
           })}
           <TableCell>{notes.length ? notes.join(' · ') : '—'}</TableCell>

@@ -6,6 +6,7 @@ import { useCapabilities, useCatalogs, useLookups, useSalesQuery, queryString } 
 import type { Customer, CustomerInput, Lookups, Page, Opportunity } from '../contracts';
 import { CommandForm, DataTable, DetailLink, Heading, HistoryPanel, Pager, Panel, QueryState, RecordActions, sourceLabels, Stage, toValues, useNames, type FieldSpec } from '../shared';
 import { businessDate, compactMoney, money } from '../money';
+import { StatusIndicator } from '../../ui';
 import { useUrlFilter } from '../liveFilters';
 import DraftCreateForm from '../DraftCreateForm';
 import { changeFormScope, defaultFormScope, draftScopeFilter, restoreFormScope, scopeFields } from '../formScope';
@@ -54,7 +55,7 @@ export default function Customers() {
           ] as const).map(([key, label, values]) => <TextField key={key} select label={label} value={params.get(key) || ''} onChange={event => filter(key, event.target.value)} sx={{ minWidth: 145, maxWidth: '100%' }}>
             <MenuItem value="">Tất cả</MenuItem>{values?.map(value => <MenuItem key={value} value={value}>{key === 'source' ? sourceLabels[value] || value : value}</MenuItem>)}
           </TextField>)}
-          {caps.data?.canCreate && <Button variant="contained" color="success" component={RouterLink} to={{ pathname: 'new', search: listParams.toString() }}>Thêm khách hàng</Button>}
+          {caps.data?.canCreate && <Button variant="contained" component={RouterLink} to={{ pathname: 'new', search: listParams.toString() }}>Thêm khách hàng</Button>}
         </Stack>}/>
         <Stack direction="row" gap={1.5} alignItems="center" justifyContent="space-between" flexWrap="wrap">
           <Typography variant="body2" color="text.secondary">{query.data ? `${query.data.total} khách hàng` : ''}</Typography>
@@ -76,7 +77,7 @@ export default function Customers() {
           <DataTable rows={query.data.items} label="Danh sách khách hàng" highlight={row => row.summary?.overdue === true} columns={[
             { label: 'Tên công ty', render: row => <><DetailLink to={row.id + queryString(Object.fromEntries(listParams))}>{row.name}</DetailLink>
               <Typography variant="caption" display="block" color="text.secondary">{[row.summary?.contactName, row.summary?.contactPhone].filter(Boolean).join(' · ')}</Typography>
-              {row.summary?.overdue && <Typography variant="caption" color="error.dark">Có cơ hội quá hạn hoặc chậm</Typography>}</> },
+              {row.summary?.overdue && <StatusIndicator tone="danger">Có cơ hội quá hạn</StatusIndicator>}</> },
             { label: 'Đơn vị', render: row => <Chip label={names.company(row.companyId)} size="small" sx={{ bgcolor: 'primary.light', color: 'primary.dark', fontWeight: 600 }}/> },
             { label: 'Mã số thuế', render: row => <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{row.taxCode || '—'}</Box> },
             { label: 'Điện thoại', render: row => <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{row.summary?.phone || '—'}</Box> },

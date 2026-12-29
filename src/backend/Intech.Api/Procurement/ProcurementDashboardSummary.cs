@@ -10,7 +10,7 @@ internal static partial class ProcurementOperationalReports
 {
     private static async Task<ReportSummary?> Summarize(ProcurementDbContext db, FoundationDbContext core,
         Project[] projects, ProposalRow[] proposals, TrackingLine[] lines, ProposalRow[] timeline,
-        ILookup<Guid, TrackingLine> timelineLines, ReportOrder[] orders, HashSet<Guid> priceIds,
+        ILookup<Guid, TrackingLine> timelineLines, ReportOrder[] orders, HashSet<Guid> priceIds, HashSet<Guid> contractIds,
         HashSet<Guid> documentIds, IQueryable<Proposal> quoteReadable, Dictionary<Guid, TimelineRowState> timelineStates,
         bool construction, DateOnly today, DateOnly month, CancellationToken ct)
     {
@@ -122,9 +122,10 @@ internal static partial class ProcurementOperationalReports
         {
             var group = byProjectLine[project.Id].ToArray();
             var price = priceIds.Contains(project.Id);
-            var budget = project.HasNorm == false ? project.ContractAfterVat
+            var contract = contractIds.Contains(project.Id) ? project.ContractAfterVat : null;
+            var budget = project.HasNorm == false ? contract
                 : budgetByProject[project.Id].Any(row => row.Amount.HasValue) ? budgetByProject[project.Id].Sum(row => row.Amount) : null;
-            return new ProjectSummary(project.Id, project.Code, project.Name, price ? project.ContractAfterVat : null, price ? budget : null,
+            return new ProjectSummary(project.Id, project.Code, project.Name, contract, price ? budget : null,
                 price ? group.Where(row => row.Committed.HasValue).Sum(row => row.Committed) : null,
                 price ? group.Where(row => row.Forecast.HasValue).Sum(row => row.Forecast) : null,
                 price ? overPrices.Where(row => row.Key.ProjectId == project.Id).Sum(row => row.Value) : null,

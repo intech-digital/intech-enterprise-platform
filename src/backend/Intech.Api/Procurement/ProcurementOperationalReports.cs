@@ -72,6 +72,7 @@ internal static partial class ProcurementOperationalReports
         reportIds = projects.Select(row => row.Id).ToArray();
         if (projectId.HasValue && reportIds.Length == 0) return Results.NotFound();
         var priceIds = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Intersect(reportIds).ToHashSet();
+        var contractIds = (await access.ProjectIds(http.User, ProcurementAction.ContractValueRead, ct)).Intersect(reportIds).ToHashSet();
         var documentIds = (await access.ProjectIds(http.User, ProcurementAction.AttachmentRead, ct)).Intersect(reportIds).ToHashSet();
         var inventoryIds = (await access.ProjectIds(http.User, ProcurementAction.InventoryRead, ct)).Intersect(reportIds)
             .Where(id => !projectId.HasValue || id == projectId.Value).ToArray();
@@ -190,7 +191,7 @@ internal static partial class ProcurementOperationalReports
             from item in db.Set<ProjectMaterial>() join project in db.Set<Project>() on item.ProjectId equals project.Id
             where inventoryIds.Contains(item.ProjectId) && project.HasNorm == true && item.IsAvailableFromStock == true select item.ProjectId).CountAsync(ct);
         var summary = await Summarize(db, core, projects, approved, activeLines,
-            timelineOrders, byOrder, orders, priceIds, documentIds, readableQuotes, timelineRows, construction == true, today, month ?? today, ct);
+            timelineOrders, byOrder, orders, priceIds, contractIds, documentIds, readableQuotes, timelineRows, construction == true, today, month ?? today, ct);
         if (summary is null) return Limit();
         if (exportConstruction && summary.Construction is { } report)
             return ConstructionWorkbook(report, today, fromDate, toDate, urgentAuthorId);

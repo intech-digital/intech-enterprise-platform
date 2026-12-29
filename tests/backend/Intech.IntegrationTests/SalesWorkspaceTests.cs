@@ -62,7 +62,9 @@ public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixtu
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/sales/opportunities", opportunity)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/sales/customers", Input(sibling.Id) with { BusinessUnitId = unit.Id })).StatusCode);
         using var sale = await f.Client(eligible.Username, f.Initial);
-        Assert.Equal(HttpStatusCode.Forbidden, (await sale.PostAsJsonAsync("/api/sales/customers", Input(wideOwner.Id) with { BusinessUnitId = unit.Id })).StatusCode);
+        // Legacy rule kept by decision: sales staff may create a customer for a colleague inside their own scope.
+        Assert.Equal(HttpStatusCode.OK, (await sale.PostAsJsonAsync("/api/sales/customers", Input(wideOwner.Id) with { BusinessUnitId = unit.Id, TaxCode = "0000000971" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await sale.PostAsJsonAsync("/api/sales/customers", Input(otherCompany.Id) with { BusinessUnitId = unit.Id, TaxCode = "0000000972" })).StatusCode);
     }
 
     [Fact]

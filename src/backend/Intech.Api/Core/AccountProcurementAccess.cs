@@ -49,7 +49,7 @@ internal static class AccountProcurementAccess
                     && catalog.ContainsKey(row.Action) && (row.GrantedAt <= now || manage)).Select(row => new
                 {
                     row.Id, row.Version, catalog[row.Action].Key, catalog[row.Action].Meaning, Reach = row.Reach.ToString(),
-                    Effective = effective.Contains(new(project.Id, row.Action, row.Reach)),
+                    Effective = effective.Contains(new(project.Id, row.Action, ProcurementAccess.EffectiveReach(row.Action, row.Reach))),
                     Source = row.GrantedBy == ProcurementEnrollment.LegacyImportIssuer ? "legacy" : "direct",
                     CanRevoke = manage && rights.Contains(row.Action) && row.Action != ProcurementAction.ProjectAccessManage
                 }).ToArray();

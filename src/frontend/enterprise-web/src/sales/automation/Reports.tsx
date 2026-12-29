@@ -27,7 +27,7 @@ export default function Reports(){
   const dayName = (day: number) => day === 7 ? 'Chủ nhật' : `Thứ ${day + 1}`;
   const transport = status.data?.transport;
   return <Stack gap={2}>
-    <Heading title="Báo cáo kinh doanh" actions={caps.data?.canManageTargets && !editing && !creating && <Button variant="contained" color="success" onClick={() => setCreating(true)}>Tạo cấu hình báo cáo</Button>}/>
+    <Heading title="Báo cáo kinh doanh" actions={caps.data?.canManageTargets && !editing && !creating && <Button variant="contained" onClick={() => setCreating(true)}>Tạo cấu hình báo cáo</Button>}/>
     <QueryState pending={caps.isPending || status.isPending || (!!caps.data?.canManageTargets && list.isPending)} error={caps.error || status.error || list.error}/>
     {status.data && <Alert severity={transport === 'Disabled' ? 'warning' : 'info'}>{transport === 'SyntheticFake' ? 'Báo cáo gửi thử chỉ xuất hiện trong môi trường kiểm thử.' : transport === 'LocalSmtpSink' ? 'Báo cáo gửi thử được chuyển tới hộp thư thử nghiệm.' : 'Tính năng gửi báo cáo chưa bật. Bạn vẫn có thể xem trước tại đây.'}</Alert>}
     {(creating || editing && row) ? <ReportEditor key={creating ? 'new' : row!.id + ':' + row!.version} existing={creating ? undefined : row}

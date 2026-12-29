@@ -131,7 +131,7 @@ public sealed class LegacyApplicationImportTests(MigrationFixture f):IClassFixtu
     {
         // This fixture owns this container/database; use its verified instance for the backup guard.
         var target=new ApplicationTarget(f.Target,Guid.NewGuid(),"LegacyApplicationImport");await LegacyApplicationImport.Migrate(target);var (vault,snapshot)=SyntheticSnapshot();var plan=LegacyPlanBuilder.Build(vault,snapshot);var approval=Approve(plan,target);await LegacyApplicationImport.Import(vault,plan,approval,target);await LegacyConfigurationMapping.Apply(vault,plan,approval,target);
-        var backup=await MigrationBackup.Rehearse(vault,f.Target);Assert.True(backup.LogicalTablesMatch);Assert.Equal(59,backup.TablesVerified);
+        var backup=await MigrationBackup.Rehearse(vault,f.Target);Assert.True(backup.LogicalTablesMatch);Assert.Equal(63,backup.TablesVerified);
         using var evidence=JsonDocument.Parse(vault.Read(backup.BackupId,"restore-evidence.protected"));var connection=new NpgsqlConnectionStringBuilder(f.Target.ConnectionString){Database=evidence.RootElement.GetProperty("restoredDatabase").GetString()};
         var restoredTables = await MigrationBackup.Fingerprints(connection.ConnectionString);
         Assert.Contains("organization.directory_entries", restoredTables.Keys);

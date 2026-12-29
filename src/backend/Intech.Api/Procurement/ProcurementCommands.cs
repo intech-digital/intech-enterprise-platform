@@ -51,6 +51,13 @@ internal sealed class ProcurementCommandContext(
         return proposal;
     }
 
+    public async Task<Proposal> ReceiptPermission(Guid id)
+    {
+        var proposal = await ProposalPermission(id, ProcurementAction.ProposalRead);
+        Require(await Access.CanConfirmReceipt(Actor, id, Ct), "receipt_requester_only", 403);
+        return proposal;
+    }
+
     public long Advance<T>(T entity, long expected) where T : class, IVersionedProcurementRecord
     {
         Version(entity, expected);

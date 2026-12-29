@@ -1,7 +1,8 @@
 import { Box, Stack, Typography } from '@mui/material';
+import { series } from '../../ui';
 
 export type TrendRow = { key: string; year: number; month: number; count: number };
-const colors = ['#1f8057', '#3268a3', '#ac701e', '#a34c46', '#785397', '#207c72', '#9a4f79', '#606d7c'];
+const colors = series;
 
 export default function TrendChart({ rows, year, month, months, label }: {
   rows: TrendRow[]; year: number; month: number; months: number; label: (key: string) => string;

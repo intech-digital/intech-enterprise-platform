@@ -83,7 +83,7 @@ public sealed class SalesImportTests(CoreFixture f) : IClassFixture<CoreFixture>
         var appliedCore = (await core.Database.GetAppliedMigrationsAsync()).ToArray();
         Assert.Equal(core.Database.GetMigrations(), appliedCore);
         Assert.Contains("20261228013809_ErpOrganizationDirectory", appliedCore);
-        Assert.Equal("20261228021145_ErpScopedRoles", appliedCore[^1]);
+        Assert.Equal("20261229044213_ErpLegacyParityRights", appliedCore[^1]);
         Assert.True(before.SequenceEqual(appliedCore.Take(5)));
         Assert.Equal(priorSales.Concat(["20261223012945_LegacyOptionalRelations", "20261223083742_OpportunityAttachments", "20261224020530_SalesFormDrafts"]),
             await db.Database.GetAppliedMigrationsAsync());

@@ -26,7 +26,7 @@ Các số liệu dùng snapshot và biên nhận nội bộ theo từng thời �
 
 ### Sai lệch quy tắc cần đối soát
 
-- Trong mã Kinh doanh Legacy, vai trò `sale` chịu kiểm tra người phụ trách khi sửa cơ hội. Khách hàng chịu kiểm tra công ty/đơn vị và quyền xóa. ERP áp dụng kiểm tra `OwnerId` cho thao tác ghi cả hai loại hồ sơ. Phạm vi khách hàng nhân viên từng được sửa cần xác nhận trước khi quyết định cách bảo toàn quyền cũ.
+- Trong mã Kinh doanh Legacy, vai trò `sale` chịu kiểm tra người phụ trách khi sửa cơ hội. Khách hàng chịu kiểm tra công ty/đơn vị và quyền xóa. ERP hiện áp dụng đúng như vậy từ đợt 28/12.
 - Mã Mua hàng Legacy xử lý các cờ `manageStaff`, `assignProj`, `manageOrg` và các danh sách dự án ký, dự án xem giá riêng. Một số quyền Legacy dựa trên mã công ty hoặc chức danh. Trong ERP quyền quản trị tài khoản, quản trị dự án, xem giá và ký được cấp riêng. Cần xác minh từng phạm vi trước khi ánh xạ các cờ Legacy thành quyền ERP.
 
 ## Kiểm thử Local
@@ -80,3 +80,61 @@ Tám ca từng lỗi đã được xác minh trong lượt tích hợp cuối.
 | Kiểm thử Local cuối | **PASS** 224 test đơn vị .NET, 187 integration PostgreSQL, 44 test frontend, 2 browser smoke và 2 browser Core. Ca Playwright Mua hàng được đánh dấu skipped trong lệnh integration mặc định và **PASS** khi chạy nhóm có trọng tâm với cờ riêng. Build, kiểm tra mô hình/SQL migration, audit dependency, kiểm tra bí mật và Worker/CLI smoke đều **PASS**. |
 
 Phạm vi còn thiếu gồm nguồn Redis cập nhật, đối chiếu từng cờ `manageStaff`, `assignProj`, `manageOrg` với quyền ERP hiện tại, danh tính Legacy chưa có đủ căn cứ ghép, và mô hình nhiều vai trò cấu hình cho Kinh doanh hoặc cấp ERP. Quan hệ trực thuộc đã có trang quản trị. Quan hệ quản lý vẫn cần mô hình riêng. Khi rollback, phục hồi cả hai image của release trước, giữ schema bổ sung và giao dịch phát sinh.
+
+## Đợt hoàn thiện quản trị ngày 29/12/2026
+
+Trạng thái: hoàn tất trên Local. Chưa đẩy Git, chưa triển khai Staging hoặc Production.
+
+| Nhóm menu | Trang |
+| --- | --- |
+| Tổng quan | `/admin`: số liệu thật, việc cần xử lý, sao lưu, hoạt động gần đây |
+| Người dùng & phân quyền | `/admin/users`, `/admin/users/:id` (5 mục), `/admin/roles`, `/admin/procurement-projects` |
+| Cơ cấu tổ chức | `/admin/organizations`, `/admin/departments`, `/admin/positions` |
+| Quản trị phân hệ | `/admin/modules` |
+| Quản trị dữ liệu | `/admin/backups`, `/admin/legacy-reconciliation`, `/admin/files`, `/admin/file-policy` |
+| Hệ thống | `/admin/security`, `/admin/audit-logs` |
+
+**Cấp quyền cho một nhân viên.** Mở Người dùng, chọn nhân viên, mục Phân hệ & quyền hạn. Chọn vai trò ERP và phạm vi, bật Kinh doanh và chọn vai trò nếu cần, cấp Mua hàng theo dự án. Khung bên phải cho thấy quyền hiệu lực trước khi lưu. Quyền Mua hàng lưu ngay sau khi xác nhận, các phần khác lưu bằng nút Lưu thay đổi. Cấp cho nhiều người cùng lúc bằng ô chọn ở danh sách.
+
+**Thay đổi hành vi có căn cứ.** Chỉ tiêu và người nhận báo cáo Kinh doanh nay lấy vai trò Kinh doanh hiệu lực thay cho vai trò ERP. Người chưa đổi mật khẩu lần đầu không còn xuất hiện trong danh sách nhận báo cáo, vì máy chủ vẫn luôn từ chối khi lưu.
+
+**Quy tắc nghiệp vụ đã được duyệt (29/12/2026).**
+
+| Quy tắc | Cách ERP thực thi |
+| --- | --- |
+| Ban Giám đốc truy cập mọi dự án của mọi công ty | Vai trò Mua hàng cấp với phạm vi **Mọi dự án**, gồm cả dự án tạo sau. Không suy từ chức danh. |
+| Giám đốc quản lý dữ liệu mọi công ty | Vai trò ERP Giám đốc. |
+| Nhân viên mua hàng xử lý toàn dự án được cấp | Phạm vi "được phân công" mở thành toàn dự án. Quyền ký vẫn theo người được chọn. |
+| Giá vật tư và giá trị hợp đồng | Hai quyền riêng: `price.read` và `contract.read`. |
+| Xác nhận nhận hàng | Người đề xuất, hoặc người quản lý dự án có quyền nhận hàng. Cần biên bản nhận. |
+| Bàn giao vật tư | Quyền riêng `handover.write`. |
+| Ký mã vật tư, định mức, bảng giá, thanh toán | Giữ người ký, thứ tự và quy tắc tự ký của Legacy. |
+| Nhân viên Kinh doanh | Tạo khách hàng cho đồng nghiệp trong phạm vi, nhận cơ hội chưa phân công. |
+| Quản lý Kinh doanh | Đặt chỉ tiêu và cấu hình báo cáo trong phạm vi quản lý. |
+| Quản trị Kinh doanh | Mọi công ty, chỉ trong phân hệ Kinh doanh. |
+
+**Migration.** Ba migration mới: `20261229025206_ErpBackups` thêm bốn bảng, `20261229044213_ErpLegacyParityRights` và `20261229044217_ProcurementLegacyParityRights` bổ sung hai quyền `handover.write`, `contract.read` cho người đang có quyền tương ứng.
+
+**Rollback.** Bản ứng dụng cũ không đọc được hai quyền mới trong bảng cấp quyền. Trước khi trả lại image cũ, chọn một trong hai cách:
+
+1. Khôi phục bản sao lưu tạo ngay trước khi nâng cấp vào database trống, rồi trỏ ERP sang đó. Dữ liệu nhập sau thời điểm sao lưu phải đối chiếu riêng.
+2. Giữ database, dừng API và Worker, sao lưu lại, rồi xóa các dòng có `Action` là `HandoverWrite` hoặc `ContractValueRead` trong `procurement.project_action_grants` và bỏ hai quyền đó khỏi `identity.scoped_roles` và `procurement.project_creation_grants`. Không chạy down migration.
+
+Cách 2 cần người vận hành duyệt câu lệnh trên bản sao trước.
+
+**Thứ tự triển khai.** Sao lưu bằng `backup.sh` và diễn tập khôi phục, chạy migration bằng image maintenance, cập nhật API, Worker, Web cùng lúc, kiểm tra `/health/ready`, đăng nhập thử từng nhóm người dùng, sau cùng bật sao lưu theo [hướng dẫn](BACKUP-RESTORE.md).
+
+**Kiểm thử Local cuối (29/12/2026).**
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Restore theo lockfile, build | **PASS**, 0 cảnh báo, 0 lỗi |
+| .NET đơn vị / tích hợp PostgreSQL | **PASS** 232/232 và 210/210. Ca trình duyệt Mua hàng chạy riêng. |
+| Frontend | **PASS** npm ci, typecheck, lint, 49/49 Vitest, build, audit |
+| Trình duyệt | **PASS** smoke 2/2, Core 2/2, Kinh doanh 32/32, Mua hàng máy tính và di động |
+| Trợ năng | **PASS** axe WCAG 2.2 AA trên 57 màn hình ở 1366 và 390 px sau khi sửa lỗi nhãn. Không tràn ngang. |
+| Dung lượng tải lần đầu | 256 KB gzip, trước đó 248 KB |
+| Mô hình EF, NuGet audit, Gitleaks, Worker và CLI smoke | **PASS** |
+| Dữ liệu Legacy thật, Staging, Production, GitHub Actions | **NOT RUN** |
+
+**Chưa thực hiện.** So sánh dữ liệu Legacy trực tiếp và quyền hiệu lực trên Staging: **NOT RUN**. Công cụ và quy trình đã sẵn sàng tại [Đối soát quyền Legacy](LEGACY-ACCESS-RECONCILIATION.md).

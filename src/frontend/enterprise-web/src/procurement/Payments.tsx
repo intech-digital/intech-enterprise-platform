@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Alert, Button, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Stack, TextField, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 import { permits, query, useProcurement, type Page, type Project } from './api';
 import { Participant } from './forms';
 import { Documents, SignatureEvidence } from './Documents';
 import { DetailDrawer, DetailButton, DecimalField, CommandForm, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, Register, Section, Status, choice, date, money } from './shared';
+import { StatTile, TileGrid } from '../ui';
 import { useProcurementContext } from './Workspace';
 
 interface Order { revisionId: string; projectId: string; projectName: string; evaluationNumber: string | null; supplierId: string; supplier: string; outstanding?: number;
@@ -67,12 +68,11 @@ export default function Payments() {
       <Pending loading={report.isPending} error={report.error} retry={() => void report.refetch()}/>
       {report.data && <>
         {Boolean(report.data.legacyUnderReview) && <Alert severity="warning">{report.data.legacyUnderReview} bảng giá Legacy đã duyệt đang chờ đối soát. Tổng tiền bên dưới chỉ gồm các bảng đã xác minh.</Alert>}
-        <Stack direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap">
+        <TileGrid label="Tổng công nợ" min={180}>
           {([['Giá trị đã duyệt', report.data.totals.total], ['Đã chi', report.data.totals.paid],
             ['Còn phải trả', report.data.totals.remaining], ['Quá hạn', report.data.totals.overdueAmount]] as const).map(([label, amount]) =>
-            <Paper key={label} variant="outlined" sx={{ px: 1.5, py: 1, flex: '1 1 165px' }}><Typography variant="body2">{label}</Typography>
-              <Typography variant="h6" fontWeight={800}>{money(amount)}</Typography></Paper>)}
-        </Stack>
+            <StatTile minor key={label} label={label} value={money(amount)} tone={label === 'Quá hạn' && amount ? 'danger' : undefined}/>)}
+        </TileGrid>
         <Typography variant="body2">Toàn phạm vi · {report.data.totals.suppliers} nhà cung cấp · {report.data.totals.orders} đơn · {report.data.totals.overdueOrders} đơn quá hạn</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
           <Button variant="outlined" onClick={() => { setGrouped(!grouped); setSupplier(''); page(0); }}>
