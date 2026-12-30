@@ -15,14 +15,8 @@ export function ownersForScope(lookup: Lookups, companyId: string, businessUnitI
   return [...new Map(people.map(person => [person.id, { value: person.id, label: person.displayName }])).values()];
 }
 
-function creationOwners(lookup: Lookups, companyId: string, businessUnitId: string, opportunity: boolean) {
-  const options = ownersForScope(lookup, companyId, businessUnitId || null);
-  // Sales staff may hand a new opportunity to a colleague in their scope; a new customer stays their own.
-  return !opportunity && lookup.currentUser.role === 'sale' ? options.filter(option => option.value === lookup.currentUser.id) : options;
-}
-
 function keepOrDefaultOwner(lookup: Lookups, values: Values) {
-  const options = creationOwners(lookup, values.companyId, values.businessUnitId, 'customerId' in values);
+  const options = ownersForScope(lookup, values.companyId, values.businessUnitId || null);
   if (options.some(owner => owner.value === values.ownerId)) return values;
   const ownerId = options.some(owner => owner.value === lookup.currentUser.id) ? lookup.currentUser.id : '';
   return { ...values, ownerId };
@@ -67,7 +61,7 @@ export function scopeFields(lookup: Lookups, values: Values, { editing = false, 
   const { companyId, businessUnitId, ownerId } = values;
   const units = lookup.units.filter(unit => unit.companyId === companyId).map(unit => ({ value: unit.id, label: unit.name }));
   const wide = companyWide(lookup, companyId);
-  const owners = editing ? ownersForScope(lookup, companyId, businessUnitId || null) : creationOwners(lookup, companyId, businessUnitId, 'customerId' in values);
+  const owners = ownersForScope(lookup, companyId, businessUnitId || null);
   if (editing && ownerId && !owners.some(option => option.value === ownerId)) {
     const person = lookup.historicalPeople?.find(person => person.id === ownerId);
     owners.push({ value: ownerId, label: person?.displayName || 'Người phụ trách hiện tại' });

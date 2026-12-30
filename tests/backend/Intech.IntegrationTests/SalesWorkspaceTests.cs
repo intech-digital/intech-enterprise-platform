@@ -62,7 +62,16 @@ public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixtu
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/sales/opportunities", opportunity)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/sales/customers", Input(sibling.Id) with { BusinessUnitId = unit.Id })).StatusCode);
         using var sale = await f.Client(eligible.Username, f.Initial);
-        Assert.Equal(HttpStatusCode.Forbidden, (await sale.PostAsJsonAsync("/api/sales/customers", Input(wideOwner.Id) with { BusinessUnitId = unit.Id })).StatusCode);
+        var handed = await sale.PostAsJsonAsync("/api/sales/customers", Input(wideOwner.Id) with { BusinessUnitId = unit.Id });
+        Assert.Equal(HttpStatusCode.OK, handed.StatusCode);
+        var given = (await handed.Content.ReadFromJsonAsync<Customer>())!;
+        Assert.Equal(wideOwner.Id, given.OwnerId); Assert.Equal(eligible.Id, given.CreatedBy);
+        // The creator still reads it, but only the owner may change it afterwards.
+        Assert.Equal(HttpStatusCode.OK, (await sale.GetAsync("/api/sales/customers/" + given.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SalesPlatformTests.Command(sale, HttpMethod.Put, "/api/sales/customers/" + given.Id, Input(wideOwner.Id) with { BusinessUnitId = unit.Id, TaxCode = given.TaxCode }, given.Version)).StatusCode);
+        foreach (var refused in new[] { sibling, otherCompany })
+            Assert.Equal(HttpStatusCode.BadRequest, (await sale.PostAsJsonAsync("/api/sales/customers", Input(refused.Id) with { BusinessUnitId = unit.Id })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await sale.PostAsJsonAsync("/api/sales/customers", Input(sibling.Id) with { BusinessUnitId = siblingUnit.Id })).StatusCode);
     }
 
     [Fact]

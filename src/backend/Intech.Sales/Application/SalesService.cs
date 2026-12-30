@@ -29,6 +29,9 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     public static void Demand(bool condition) { if (!condition) throw new SalesFault(403, "sales_forbidden", "Không có quyền thực hiện"); }
     public static void Match(long expected, long actual) { if (expected != actual) throw new SalesFault(412, "version_conflict", "Bản ghi đã thay đổi; cần tải lại"); }
     public static void Write(SalesActor a, SalesRecord d) => Demand(CorePolicy.CanResource(a.User, a.Grants, d.CompanyId, d.BusinessUnitId, d.OwnerId, true) && !d.Archived);
+    // Sales staff may create a record for a colleague in their own scope; later changes stay with its owner.
+    private static void CreateInScope(SalesActor a, SalesRecord d) =>
+        Demand(a.User.Role != "viewer" && CorePolicy.InScope(a.User, a.Grants, d.CompanyId, d.BusinessUnitId));
     public async Task<Customer> Customer(Guid id, SalesActor a, bool write = false)
     { var d = await Customers(a).SingleOrDefaultAsync(c => c.Id == id) ?? throw new SalesFault(404, "customer_not_found", "Không tìm thấy khách hàng"); if (write) Write(a, d); return d; }
     public async Task<Opportunity> Opportunity(Guid id, SalesActor a, bool write = false)
@@ -65,7 +68,7 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
     public async Task<Customer> ValidateCustomer(CustomerInput i, SalesActor a)
     {
         var d = new Customer { CompanyId = i.CompanyId, BusinessUnitId = i.BusinessUnitId, ScopeKey = i.BusinessUnitId ?? Guid.Empty, OwnerId = i.OwnerId, CreatedBy = a.User.Id, CreatedAt = clock.GetUtcNow() };
-        Write(a, d); await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); CustomerFields(d, i); return d;
+        CreateInScope(a, d); await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); CustomerFields(d, i); return d;
     }
     public async Task<Customer> CreateCustomer(CustomerInput i, SalesActor a)
     {
@@ -81,9 +84,7 @@ public sealed class SalesService(SalesDbContext db, FoundationDbContext core, Ti
         if (i.CustomerId is not Guid customerId) throw new SalesFault(400, "customer_required", "Cần chọn khách hàng");
         var c = await Customer(customerId, a); if (c.Archived || c.CompanyId != i.CompanyId || c.BusinessUnitId != i.BusinessUnitId) throw new SalesFault(400, "customer_scope_mismatch", "Khách hàng không cùng phạm vi hoặc đã lưu trữ");
         var now = clock.GetUtcNow(); var d = new Opportunity { CustomerId = c.Id, CompanyId = i.CompanyId, BusinessUnitId = i.BusinessUnitId, ScopeKey = i.BusinessUnitId ?? Guid.Empty, OwnerId = i.OwnerId, ReceivedBy = a.User.Id, ReceivedDate = SalesRules.VietnamDate(now), StageDate = SalesRules.VietnamDate(now), CreatedAt = now, CreatedBy = a.User.Id };
-        // Sales staff may hand a new opportunity to a colleague in their own scope; later changes stay with its owner.
-        Demand(a.User.Role != "viewer" && CorePolicy.InScope(a.User, a.Grants, d.CompanyId, d.BusinessUnitId));
-        await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); OpportunityFields(d, i); db.Opportunities.Add(d);
+        CreateInScope(a, d); await Owner(i.OwnerId ?? Guid.Empty, d.CompanyId, d.BusinessUnitId); OpportunityFields(d, i); db.Opportunities.Add(d);
         db.Intakes.Add(new Intake { OpportunityId = d.Id, CustomerName = c.Name, ContactName = d.ContactName, ContactPosition = d.ContactPosition, ContactPhone = d.ContactPhone, ContactEmail = d.ContactEmail, Source = d.Source, Service = d.Service, Value = d.Value, Request = d.Request, Note = d.Note });
         await Save(d, a, "opportunity_created", next: "moi"); return d;
     }
