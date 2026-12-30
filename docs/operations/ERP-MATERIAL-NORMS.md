@@ -1,6 +1,6 @@
 # Định mức vật tư dự án
 
-Cập nhật 30/12/2026. Trạng thái: đã triển khai và kiểm thử tại Local bằng dữ liệu synthetic. Chưa phát hành Staging.
+Cập nhật 30/12/2026. Trạng thái: đã kiểm thử tại Local bằng dữ liệu synthetic và đã phát hành Staging (`696c723`). Chưa phát hành Production.
 
 ## Cấu trúc dữ liệu
 
