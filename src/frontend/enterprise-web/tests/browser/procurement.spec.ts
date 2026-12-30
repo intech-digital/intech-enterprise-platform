@@ -139,7 +139,7 @@ test('proposal readers can open shared supplier comparisons', async ({ page }, i
   await expect(comparison.getByRole('columnheader', { name: /NCC bảng giá kiểm thử/ })).toBeVisible();
   await expect(comparison.getByText('100 ₫', { exact: true }).first()).toBeVisible();
   await expect(main.getByRole('button', { name: 'Lập bảng giá', exact: true })).toHaveCount(0);
-  await expect(main.getByRole('button', { name: 'Xuất bảng so sánh', exact: true })).toHaveCount(0);
+  await expect(main.getByRole('button', { name: 'Xuất Excel', exact: true })).toHaveCount(0);
 });
 
 test('ERP sidebar keeps its preference across modules and browser reload', async ({ page }, info) => {
@@ -536,10 +536,55 @@ test('project norm keeps the workbook structure from import to approval and purc
   await page.reload();
   await expect(grid.getByRole('row').filter({ has: page.locator('[data-column=code]') }).first()).toContainText('VT-01');
 
+  // A new code is created by saving, without an approval. One that was typed over is offered for creation.
+  for (const code of ['QA-MOI-01', 'QA-MOI-02']) {
+    await page.getByRole('button', { name: 'Thêm vật tư' }).click();
+    const material = page.getByRole('dialog', { name: 'Thêm vật tư' });
+    await material.getByRole('tab', { name: 'Mã mới, chưa có trong thư viện' }).click();
+    await material.getByLabel('Mã vật tư').fill(code);
+    await material.getByLabel('Đơn vị tính').fill('Thùng mẫu');
+    await material.getByLabel('KL BVTC được duyệt').fill('2');
+    await material.getByRole('button', { name: 'Thêm dòng' }).click();
+  }
+  const typed = grid.getByRole('row', { name: /QA-MOI-02/ }).locator('[data-column=code]');
+  await typed.focus();
+  await page.keyboard.press('Enter');
+  await grid.getByRole('textbox').or(grid.getByRole('combobox')).fill('QA-MOI-03');
+  await page.keyboard.press('Enter');
+  await clickWrite(page, 'Lưu nháp', '/norm-draft');
+  await expect(page.getByRole('tab', { name: /Kiểm tra \(1 mã mới, 0 lỗi/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Tạo 1 mã mới' }).click();
+  await clickWrite(page, 'Tạo 1 mã', '/norm-draft/codes');
+  await expect(page.getByRole('tab', { name: /Kiểm tra \(0 lỗi/ })).toBeVisible();
+
+  // The unit of a linked line can be changed. A slip is put right from the list of problems.
+  await grid.getByRole('row', { name: /TB-01/ }).first().locator('[data-column=unit]').focus();
+  await page.keyboard.press('Enter');
+  await grid.getByRole('textbox').fill('Hộp mẫu');
+  await page.keyboard.press('Enter');
+  await clickWrite(page, 'Lưu nháp', '/norm-draft');
+  await page.getByRole('tab', { name: /Kiểm tra \(1 lỗi/ }).click();
+  await page.getByRole('button', { name: /^Đổi sang .* TB-01$/ }).click();
+  await clickWrite(page, 'Lưu và kiểm tra lại', '/norm-draft');
+  await expect(page.getByRole('tab', { name: /Kiểm tra \(0 lỗi/ })).toBeVisible();
+  const footer = page.getByRole('contentinfo').filter({ hasText: 'Lưu nháp' }).or(page.locator('footer').filter({ hasText: 'Lưu nháp' }));
+  const [saveBox, submitBox] = [await footer.getByRole('button', { name: 'Lưu nháp' }).boundingBox(), await footer.getByRole('button', { name: 'Trình duyệt', exact: true }).boundingBox()];
+  expect(Math.abs(saveBox!.y - submitBox!.y)).toBeLessThan(2);
+
   await page.getByRole('button', { name: 'Trình duyệt', exact: true }).click();
   await pick(page, 'Người ký định mức', 'Synthetic Norm Signer');
   await page.getByRole('dialog').getByRole('button', { name: 'Trình duyệt', exact: true }).click();
   await expect(page.getByText(/Phiên bản 1 đang chờ duyệt/)).toBeVisible();
+
+  // While it waits, the content is readable and can be corrected and submitted again to the same signer.
+  await page.goto('/procurement/projects' + normScope + '&view=norm-request&edit=1');
+  await expect(page.getByRole('treegrid', { name: 'Dòng định mức' }).getByRole('row', { name: /VT-01/ }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Chỉnh sửa', exact: true }).click();
+  await expect(page.getByText(/Phiên bản 1 vẫn đang chờ duyệt/)).toBeVisible();
+  await page.getByRole('button', { name: 'Trình duyệt lại', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Người ký định mức' })).toContainText('Synthetic Norm Signer');
+  await page.getByRole('dialog').getByRole('button', { name: 'Trình duyệt', exact: true }).click();
+  await expect(page.getByText(/Phiên bản 2 đang chờ duyệt/)).toBeVisible();
 
   const signer = await browser.newPage();
   try {
@@ -878,8 +923,12 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await clickWrite(page, 'Trình ký giá', /\/evaluations\/.*\/submit$/);
   await expect(page.getByText('Mẫu so sánh E2E', { exact: true })).toBeVisible();
   const quoteExport = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Xuất bảng so sánh' }).click();
+  await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
   expect((await quoteExport).suggestedFilename()).toBe('Bang so sanh gia.xlsx');
+  const quotePdf = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất PDF', exact: true }).click();
+  expect((await quotePdf).suggestedFilename()).toMatch(/^Bang so sanh gia.*\.pdf$/);
+  await expect(page.getByRole('button', { name: 'In bảng so sánh', exact: true })).toBeEnabled();
   await page.getByRole('link', { name: 'Mở hồ sơ ký duyệt' }).click();
   await expect(page.getByRole('heading', { name: 'Ký duyệt', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ký duyệt', exact: true })).toHaveCount(0);

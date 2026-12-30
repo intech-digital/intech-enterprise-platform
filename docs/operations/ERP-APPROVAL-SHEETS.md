@@ -19,4 +19,12 @@ Nút "Tải phiếu PDF" có ở chi tiết hồ sơ ký duyệt và Timeline tr
 - Hồ sơ chưa duyệt đủ có dấu chìm "CHƯA DUYỆT XONG", "TỪ CHỐI" hoặc "ĐÃ THU HỒI" ở mọi trang.
 - Giá người tải không được xem hiện là "—".
 
+## Bảng so sánh giá một trang
+
+Màn hình So sánh NCC có ba nút: In bảng so sánh, Xuất PDF, Xuất Excel.
+
+- Bản in và PDF có đủ mọi NCC trong một bảng, trên đúng một trang: đơn giá, VAT, thành tiền, giá thấp nhất, giá vượt định mức, tổng tiền, điều khoản và chi phí đi kèm. NCC được chọn tô vàng.
+- Hệ thống tự chọn cỡ chữ và chiều giấy A4. Bảng quá dài khiến chữ dưới 6 pt thì chuyển sang A3 và báo cho người dùng.
+- Excel có sheet đầu "So sánh giá" gồm mọi NCC, đặt sẵn in vừa một trang A4 ngang. Xuất Excel cần quyền xuất báo cáo.
+
 PDF được tạo trên trình duyệt; không gửi dữ liệu ra dịch vụ ngoài và máy chủ không lưu bản sao. Đây là bản kết xuất, không phải chữ ký số.

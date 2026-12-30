@@ -91,14 +91,14 @@ export function MaterialDialog({ project, content, line, start, group, paths, cl
         : <Typography variant="body2" color="text.secondary">{['Dòng đang sửa: ' + (line.code || 'chưa có mã'), line.description, line.group ? paths.get(line.group) : unclassified].filter(Boolean).join(' · ')}</Typography>}
       {custom && <Tabs value={own ? 'new' : 'catalog'} onChange={(_, value: string) => { setTab(value); setProblem(''); }} aria-label="Nguồn vật tư" sx={{ flex: 'none', borderBottom: 1, borderColor: 'divider' }}><Tab value="catalog" label="Tìm trong thư viện"/><Tab value="new" label="Mã mới, chưa có trong thư viện"/></Tabs>}
       {own ? <Stack component="form" id="norm-new-line" gap={2} sx={{ overflow: 'auto', pt: 1 }} onSubmit={event => { event.preventDefault(); if (ready) add(false); }}>
-        <Stack direction="row" gap={1.5} flexWrap="wrap">{field('code', 'Mã vật tư', 240, { required: true })}{field('unit', 'Đơn vị tính', 120, { required: true })}{multiple && field('quantity', 'KL BVTC', 120)}</Stack>
+        <Stack direction="row" gap={1.5} flexWrap="wrap">{field('code', 'Mã vật tư', 240, { required: true })}{field('unit', 'Đơn vị tính', 120, { required: true })}{multiple && field('quantity', 'KL BVTC được duyệt', 170)}</Stack>
         <Box sx={{ display: 'flex' }}>{field('description', 'Nội dung', 300, { max: 2000 })}</Box>
         {multiple && <Stack direction="row" gap={1.5} flexWrap="wrap">{field('specification', 'Quy cách', 240, { max: 400, grow: true })}{field('brand', 'Hãng', 160)}{field('origin', 'Xuất xứ', 160)}</Stack>}
         {wording.length > 2 && Boolean(near.data?.items.length) && <Stack component="section" aria-label="Mã gần giống trong thư viện" gap={.5} sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1.5 }}>
-          <Typography variant="body2" fontWeight={600}>Thư viện đã có mã gần giống. Dùng lại thì không cần duyệt cấp mã.</Typography>
+          <Typography variant="body2" fontWeight={600}>Thư viện đã có mã gần giống. Nên dùng lại nếu cùng một vật tư.</Typography>
           {near.data!.items.map(row => <Stack key={materialKey(row)} direction="row" alignItems="center" gap={1}><Typography variant="body2" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><b>{row.code}</b> · {row.name}{row.unit && ' · ' + row.unit}</Typography>
             <Button size="small" variant="outlined" aria-label={'Dùng mã ' + row.code} onClick={() => { if (pick(row, { quantity: readQuantity(values.quantity) ? values.quantity : '', group: target, keepText }) && multiple) { setAdded(count => count + 1); setValues(blank); } }} sx={{ flex: 'none' }}>Dùng mã này</Button></Stack>)}</Stack>}
-        <Alert severity="info">Dòng được lưu ngay trong bản nháp. Mã mới cần được duyệt trước khi trình duyệt định mức, qua Đề nghị cấp mã.</Alert>
+        <Alert severity="info">Mã mới được tạo ngay khi bạn lưu nháp, không cần xin duyệt. Đơn vị tính chưa có cũng được tạo cùng mã.</Alert>
       </Stack> : <>
         <TextField autoFocus type="search" label="Tìm theo mã, tên, quy cách, hãng, xuất xứ" placeholder="Ví dụ: ong gio mem d100" value={search} inputRef={searchField} onFocus={event => event.target.select()} onChange={event => { setSearch(event.target.value); page(0); }} slotProps={{ htmlInput: { maxLength: 200 } }}/>
         {!multiple && Boolean(line.code && line.description) && <FormControlLabel label="Giữ nội dung, quy cách, hãng và xuất xứ đang có của dòng" control={<Checkbox checked={keepText} onChange={event => setKeepText(event.target.checked)}/>}/>}
@@ -106,7 +106,7 @@ export function MaterialDialog({ project, content, line, start, group, paths, cl
         {found.data && (found.data.items.length ? <Stack sx={{ flex: 1, minHeight: 160 }} gap={.5}>
           <Typography variant="body2" color="text.secondary" role="status">{found.data.approximate ? 'Không có mã khớp hoàn toàn. ' + number(found.data.count) + ' mã gần giống nhất:' : number(found.data.count) + ' mã' + (term ? ' phù hợp' : ' trong dự án và thư viện công ty')}</Typography>
           <Box role="region" tabIndex={0} aria-label="Kết quả tìm vật tư" sx={{ overflow: 'auto', flex: 1, minHeight: 0, border: 1, borderColor: 'divider', borderRadius: 1.5 }}><Table size="small" stickyHeader aria-label="Kết quả tìm vật tư">
-            <TableHead><TableRow>{['Mã vật tư', 'Nội dung', 'ĐVT', 'Trong định mức', ...(multiple ? ['KL BVTC'] : []), ''].map((label, index) => <TableCell key={index}>{label}</TableCell>)}</TableRow></TableHead>
+            <TableHead><TableRow>{['Mã vật tư', 'Nội dung', 'ĐVT', 'Trong định mức', ...(multiple ? ['KL BVTC được duyệt'] : []), ''].map((label, index) => <TableCell key={index}>{label}</TableCell>)}</TableRow></TableHead>
             <TableBody>{found.data.items.map(row => { const key = materialKey(row); const same = used.get(lineKey(row.code, row.unit)) ?? [];
               const detail = [...new Set([row.specification, row.brand, row.origin, ...same.flatMap(item => [item.specification, item.brand, item.origin])].filter(Boolean))].slice(0, 5).join(' · ');
               return <TableRow key={key} hover sx={{ '& td': { verticalAlign: 'middle' } }}>
@@ -114,7 +114,7 @@ export function MaterialDialog({ project, content, line, start, group, paths, cl
                 <TableCell sx={{ minWidth: 260 }}><Clip text={row.name}/>{detail && <Typography component="span" display="block" variant="caption" color="text.secondary">{detail}</Typography>}</TableCell><TableCell>{row.unit ?? '—'}</TableCell>
                 <TableCell sx={{ minWidth: 120 }}>{same.length ? <Typography component="span" variant="caption" title={[...new Set(same.map(item => item.group ? paths.get(item.group) : unclassified))].join('\n')}>{number(same.length)} dòng, {number(new Set(same.map(item => item.group)).size)} nhóm</Typography> : <Typography component="span" variant="caption" color="text.secondary">Chưa có</Typography>}</TableCell>
                 {multiple && <TableCell><TextField value={amounts[key] ?? ''} placeholder="KL" onChange={event => setAmounts(current => ({ ...current, [key]: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); take(row); } }} sx={{ width: 84 }}
-                  slotProps={{ htmlInput: { 'aria-label': 'KL BVTC của ' + row.code, maxLength: 60, style: { textAlign: 'right' } }, input: { notched: false } }}/></TableCell>}
+                  slotProps={{ htmlInput: { 'aria-label': 'KL BVTC được duyệt của ' + row.code, maxLength: 60, style: { textAlign: 'right' } }, input: { notched: false } }}/></TableCell>}
                 <TableCell align="right"><Button size="small" variant={multiple ? 'contained' : 'outlined'} aria-label={(multiple ? 'Thêm ' : 'Dùng mã ') + row.code} onClick={() => take(row)} sx={{ whiteSpace: 'nowrap' }}>{multiple ? 'Thêm' : 'Dùng mã'}</Button></TableCell></TableRow>; })}</TableBody></Table></Box>
           <Pagination size={50} offset={offset} count={found.data.count} change={page}/></Stack>
           : <Box sx={{ my: 'auto' }}><EmptyState title={term ? 'Không có vật tư phù hợp.' : 'Thư viện chưa có vật tư.'} action={custom && <Button variant="outlined" onClick={() => { setValues(current => ({ ...current, description: current.description || search.trim() })); setTab('new'); }}>Nhập mã mới</Button>}>{term && 'Thử ít từ hơn, hoặc gõ một phần của mã.'}</EmptyState></Box>)}</>}
@@ -158,17 +158,17 @@ export function GroupDialog({ content, group, parent, close, save }: { content: 
     <DialogActions><Button onClick={close}>Hủy</Button>{!group && <Button variant="outlined" disabled={!name.trim()} onClick={() => save1(true)}>Lưu và thêm tiếp</Button>}<Button type="submit" variant="contained" disabled={!name.trim()}>Lưu hạng mục</Button></DialogActions></Box></Dialog>;
 }
 
-const bulkFields = [['quantity', 'KL BVTC'], ['contract', 'KL hợp đồng'], ['unit', 'Đơn vị tính'], ['specification', 'Quy cách'], ['brand', 'Hãng'], ['origin', 'Xuất xứ'], ['category', 'Loại'], ['note', 'Ghi chú']] as const;
+const bulkFields = [['quantity', 'KL BVTC được duyệt'], ['contract', 'KL hợp đồng'], ['unit', 'Đơn vị tính'], ['specification', 'Quy cách'], ['brand', 'Hãng'], ['origin', 'Xuất xứ'], ['category', 'Hạng Mục'], ['note', 'Ghi chú']] as const;
 /** Writes one value into the same column of every selected line. */
-export function BulkDialog({ lines, price, close, apply }: { lines: NormLine[]; price: boolean; close: () => void; apply: (column: string, value: string) => string | undefined }) {
+export function BulkDialog({ lines, price, locked, close, apply }: { lines: NormLine[]; price: boolean; /** Lines with purchases keep their code and unit. */ locked: (line: NormLine) => boolean; close: () => void; apply: (column: string, value: string) => string | undefined }) {
   const [column, setColumn] = useState('');
   const [value, setValue] = useState('');
   const [problem, setProblem] = useState('');
-  const kept = column === 'unit' ? lines.filter(line => line.materialId).length : 0;
+  const kept = column === 'unit' ? lines.filter(locked).length : 0;
   return <ConfirmDialog open title={'Sửa hàng loạt ' + number(lines.length) + ' dòng'} confirmLabel={value.trim() ? 'Áp dụng' : 'Xóa giá trị'} disabled={!column || kept === lines.length} onClose={close} onConfirm={() => { const refused = apply(column, value); if (refused) setProblem(refused); }}>
     <Pick label="Cột cần sửa" value={column} set={next => { setColumn(next); setProblem(''); }} choices={[...bulkFields, ...(price ? [['price', 'Đơn giá'] as const] : [])].map(([id, name]) => choice(id, name))}/>
     <TextField label="Giá trị mới" value={value} error={Boolean(problem)} helperText={problem || 'Để trống để xóa giá trị. Có thể Hoàn tác trước khi lưu.'} onChange={event => { setValue(event.target.value); setProblem(''); }} slotProps={{ htmlInput: { maxLength: 2000 } }}/>
-    {kept > 0 && <Alert severity="info">{number(kept)} dòng đã liên kết danh mục giữ nguyên đơn vị tính của danh mục.</Alert>}
+    {kept > 0 && <Alert severity="info">{number(kept)} dòng đã có đề xuất mua hàng giữ nguyên đơn vị tính.</Alert>}
   </ConfirmDialog>;
 }
 
@@ -212,7 +212,7 @@ export function ReplaceDialog({ project, line, version, content, groups, price, 
       onClick={() => send.mutate({ path: '/projects/' + project.id + '/norm-draft/lines/' + line.key + '/replace', body: { expectedVersion: version, materialId: material!.id, code: material!.code, unit: material!.unit ?? line.unit, reason: reason.trim(), split: used > 0, keepText } }, { onSuccess: done })}>
       {used > 0 ? 'Tách dòng và thay mã' : 'Thay mã'}</Button></>}>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 28px 1fr' }, gap: 1, alignItems: 'stretch' }}>
-      <CodeCard title="Mã hiện tại" code={line.code} name={line.description} facts={[['ĐVT', line.unit], ['Quy cách', line.specification], ['Hãng', line.brand], ['Xuất xứ', line.origin], ['KL BVTC', line.quantityText ?? number(line.quantity)], ...(price ? [['Đơn giá', money(line.price)] as [string, string]] : [])]}/>
+      <CodeCard title="Mã hiện tại" code={line.code} name={line.description} facts={[['ĐVT', line.unit], ['Quy cách', line.specification], ['Hãng', line.brand], ['Xuất xứ', line.origin], ['KL BVTC được duyệt', line.quantityText ?? number(line.quantity)], ...(price ? [['Đơn giá', money(line.price)] as [string, string]] : [])]}/>
       <Box aria-hidden sx={{ display: { xs: 'none', sm: 'grid' }, placeItems: 'center', color: 'text.secondary' }}><ProcurementIcon path="M5 12h14M13 6l6 6-6 6"/></Box>
       {material ? <CodeCard fresh title="Mã mới" code={material.code} name={keepText ? line.description : material.name} facts={[['ĐVT', material.unit], ...(keepText ? [['Quy cách', line.specification], ['Hãng', line.brand], ['Xuất xứ', line.origin]] as [string, string | null][] : []), ...(price ? [['Đơn giá', 'Cần áp giá lại'] as [string, string]] : [])]} action={<Button size="small" onClick={() => showChoices(true)}>Chọn mã khác</Button>}/>
         : <Box sx={{ display: 'grid', placeItems: 'center', p: 2, border: '1px dashed', borderColor: tones.neutral.fill, borderRadius: 1.5 }}><Button variant="contained" onClick={() => showChoices(true)}>Chọn mã mới</Button></Box>}

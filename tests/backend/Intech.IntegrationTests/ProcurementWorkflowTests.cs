@@ -1283,10 +1283,20 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
         await scenario.Grant(writer, project, ProcurementAction.ReportExport);
         var result = ProcurementWorkbook.Read(await client.GetByteArrayAsync(export));
-        Assert.Equal(3, result.Count);
-        Assert.Equal(123m, decimal.Parse(result[1].At(2, "E")!.Value, CultureInfo.InvariantCulture));
-        Assert.Equal(125m, decimal.Parse(result[1].At(3, "E")!.Value, CultureInfo.InvariantCulture));
-        Assert.Equal(20m, decimal.Parse(result[2].At(2, "E")!.Value, CultureInfo.InvariantCulture));
+        Assert.Equal(["So sánh giá", "Nhà cung cấp", "Chi tiết vật tư", "Chi phí đi kèm"], result.Select(sheet => sheet.Name));
+        // The first sheet has every supplier and total beside each other and prints on one page.
+        Assert.Equal(123m, decimal.Parse(result[0].At(5, "G")!.Value, CultureInfo.InvariantCulture));
+        Assert.Equal(714m, decimal.Parse(result[0].Rows.Single(row => row.Value.GetValueOrDefault("A")?.Value == "TỔNG SAU THUẾ").Value["G"].Value, CultureInfo.InvariantCulture));
+        using (var archive = new System.IO.Compression.ZipArchive(new MemoryStream(await client.GetByteArrayAsync(export))))
+        using (var page = new StreamReader(archive.GetEntry("xl/worksheets/sheet1.xml")!.Open()))
+        {
+            var sheet = await page.ReadToEndAsync();
+            Assert.Contains("fitToPage=\"1\"", sheet);
+            Assert.Contains("orientation=\"landscape\" fitToWidth=\"1\" fitToHeight=\"1\"", sheet);
+        }
+        Assert.Equal(123m, decimal.Parse(result[2].At(2, "E")!.Value, CultureInfo.InvariantCulture));
+        Assert.Equal(125m, decimal.Parse(result[2].At(3, "E")!.Value, CultureInfo.InvariantCulture));
+        Assert.Equal(20m, decimal.Parse(result[3].At(2, "E")!.Value, CultureInfo.InvariantCulture));
         var values = await scenario.Db.Set<SupplierQuote>().SingleAsync(row => row.EvaluationRevisionId == revision);
         Assert.Equal(661m, values.Subtotal);
         Assert.Equal(714m, values.Total);

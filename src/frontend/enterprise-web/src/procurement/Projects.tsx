@@ -796,6 +796,7 @@ function Norms({ project, view }: { project: Project; view: 'norm' | 'norm-reque
         {head && <>{head.effective ? <StatusIndicator tone="success">Đang áp dụng</StatusIndicator> : <Status value={head.state}/>}
           <Typography variant="body2" color="text.secondary">{[head.sourceNumber && 'Số hồ sơ ' + head.sourceNumber, head.author && 'Người lập ' + head.author].filter(Boolean).join(' · ')}</Typography></>}
         <Stack direction="row" gap={1} flexWrap="wrap" sx={{ ml: { md: 'auto' } }}>
+          {canWrite && <Button variant="outlined" onClick={() => setTab('approval')}>Chỉnh sửa</Button>}
           <Button variant="outlined" onClick={() => open(revision)}>So sánh và lịch sử ký</Button>
           {permits(project, 'report.export', true) && <ExportButton path={root + '/norms/' + revision + '/workbook'} name={'Dinh muc ' + project.code + '.xlsx'}>Xuất Excel</ExportButton>}
         </Stack>

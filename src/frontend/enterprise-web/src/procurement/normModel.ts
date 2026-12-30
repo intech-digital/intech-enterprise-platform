@@ -257,8 +257,8 @@ export const detailContent = (detail: NormDetailData): NormContent => ({ groups:
   amount: row.amountSnapshot, note: row.note, sourceRow: null, legacyCode: row.legacyCatalogCode })) });
 
 export const issueText: Record<string, string> = {
-  missing_code: 'Thiếu mã vật tư', missing_unit: 'Thiếu đơn vị tính', unknown_material: 'Mã chưa có trong thư viện công ty', library_unit_mismatch: 'Thư viện công ty dùng ĐVT khác', unit_mismatch: 'Đơn vị khác danh mục',
-  ambiguous_material: 'Có nhiều vật tư cùng mã', unknown_unit: 'Đơn vị chưa có trong danh mục', code_pending: 'Mã đang chờ duyệt',
+  missing_code: 'Thiếu mã vật tư', missing_unit: 'Thiếu đơn vị tính', unknown_material: 'Mã mới, chưa có trong thư viện', library_unit_mismatch: 'Mã này trong thư viện dùng ĐVT khác', unit_mismatch: 'Mã này trong danh mục dùng ĐVT khác',
+  ambiguous_material: 'Có nhiều vật tư cùng mã', unknown_unit: 'Mã mới, ĐVT mới', code_pending: 'Mã mới, đang chờ duyệt cấp',
   missing_quantity: 'KL BVTC để trống', text_quantity: 'KL BVTC là chữ, không cộng vào tổng', text_contract_quantity: 'KL hợp đồng là chữ, không cộng vào tổng',
   contract_quantity_with_unit: 'KL hợp đồng ghi kèm đơn vị', code_unit_conflict: 'Cùng mã nhưng khác đơn vị tính', code_specification_conflict: 'Cùng mã nhưng khác quy cách',
   code_name_conflict: 'Cùng mã nhưng khác nội dung', quantity_unit_mismatch: 'Đơn vị ghi trong KL BVTC khác đơn vị tính',
@@ -270,9 +270,18 @@ export const issueText: Record<string, string> = {
 export const describeIssue = (issue: NormIssue) => (issueText[issue.code] ?? issue.code) + (issue.value && !['unknown_material', 'code_pending'].includes(issue.code) ? ': ' + issue.value : '');
 
 /** The cell a problem is about, so that it can be marked and opened for correction. */
-const issueColumn: Record<string, string> = { missing_unit: 'unit', unknown_unit: 'unit', unit_mismatch: 'unit', library_unit_mismatch: 'unit', code_unit_conflict: 'unit', missing_quantity: 'quantity', text_quantity: 'quantity', invalid_quantity: 'quantity',
+const issueColumn: Record<string, string> = { missing_unit: 'unit', unit_mismatch: 'unit', library_unit_mismatch: 'unit', code_unit_conflict: 'unit', missing_quantity: 'quantity', text_quantity: 'quantity', invalid_quantity: 'quantity',
   quantity_unit_mismatch: 'quantity', text_contract_quantity: 'contract', contract_quantity_with_unit: 'contract', contract_invalid_quantity: 'contract', contract_quantity_unit_mismatch: 'contract',
   invalid_price: 'price', amount_without_price: 'price', code_name_conflict: 'description', line_without_text: 'description', text_truncated: 'description', code_specification_conflict: 'specification' };
+/** A new code only has to be created. It is a step left to do, not a mistake in the norm. */
+const newCodes = new Set(['unknown_material', 'unknown_unit', 'code_pending']);
+export const isNewCode = (issue: NormIssue) => newCodes.has(issue.code);
+export const mustFix = (issue: NormIssue) => issue.severity === 'error' && !isNewCode(issue);
+/** The same code exists with another unit. The unit can be corrected, or a separate code created. */
+export const isOtherUnit = (issue: NormIssue) => issue.code === 'unit_mismatch' || issue.code === 'library_unit_mismatch';
+/** The shortest way to settle a problem on its own line. */
+export const fixLabel = (issue: NormIssue) => isNewCode(issue) ? 'Tạo mã' : isOtherUnit(issue) ? issue.value && !issue.value.includes(',') ? 'Đổi sang ' + issue.value : 'Sửa ĐVT'
+  : issue.code === 'missing_unit' ? 'Nhập ĐVT' : issue.code === 'missing_code' || issue.code === 'ambiguous_material' ? 'Chọn mã' : undefined;
 export const columnOf = (code: string) => issueColumn[code] ?? 'code';
 export function issuesByLine(issues: NormIssue[]) {
   const map = new Map<string, NormIssue[]>();
@@ -280,9 +289,9 @@ export function issuesByLine(issues: NormIssue[]) {
   return map;
 }
 
-/** Where a code stands: `missing` can be requested, `pending` is waiting for approval, `conflict` differs from the catalog, `incomplete` lacks a code or a known unit. */
+/** Where a code stands: `missing` can be created, `pending` was requested earlier and can be created as well, `conflict` exists with another unit, `incomplete` lacks a code, a unit or a choice. */
 export type CodeState = 'linked' | 'missing' | 'pending' | 'conflict' | 'incomplete';
-const codeStates: Record<string, CodeState> = { unknown_material: 'missing', library_unit_mismatch: 'missing', code_pending: 'pending', unit_mismatch: 'conflict', ambiguous_material: 'conflict', unknown_unit: 'incomplete', missing_unit: 'incomplete', missing_code: 'incomplete' };
+const codeStates: Record<string, CodeState> = { unknown_material: 'missing', unknown_unit: 'missing', code_pending: 'pending', library_unit_mismatch: 'conflict', unit_mismatch: 'conflict', ambiguous_material: 'incomplete', missing_unit: 'incomplete', missing_code: 'incomplete' };
 export interface CodeGroup { key: string; code: string; unit: string | null; state: CodeState; lines: NormLine[]; /** One line per different wording. */ names: NormLine[] }
 /** One entry per code and unit, however many lines use it. Repeated lines are valid and never ask for a second code. */
 export function groupCodes(lines: NormLine[], issues: Map<string, NormIssue[]>): CodeGroup[] {

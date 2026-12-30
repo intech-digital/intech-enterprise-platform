@@ -158,22 +158,29 @@ public sealed class ProcurementNormTests(ProcurementFixture fixture) : IClassFix
 
         var blocked = await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/submit", new { expectedVersion = 1, signers = new[] { s.Signer.Id } }, HttpStatusCode.Conflict);
         Assert.Equal("norm_draft_has_errors", blocked.GetProperty("code").GetString());
-        var requested = await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/code-requests", new { expectedVersion = 1, signers = new[] { s.Signer.Id } });
-        // Codes under approval are told apart from missing ones and cannot be requested twice.
-        var waiting = (await Draft(s))["issues"]!.AsArray().Select(row => row!["code"]!.GetValue<string>()).ToArray();
-        Assert.Contains("code_pending", waiting);
-        Assert.DoesNotContain("unknown_material", waiting);
-        var twice = await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/code-requests", new { expectedVersion = 1, signers = new[] { s.Signer.Id } }, HttpStatusCode.Conflict);
-        Assert.Equal("code_request_pending", twice.GetProperty("code").GetString());
+        // One of the new codes waits for approval in the older request flow. It is told apart, and can be created all the same.
+        var open = draft["lines"]!.AsArray().First(row => row!["materialId"] is null)!;
+        var unit = await s.Scenario.Db.Set<MaterialUnit>().FirstAsync(row => s.Scenario.Db.Set<Material>().Any(item => item.Id == s.Materials["VT-01"] && item.UnitId == row.Id));
+        var requested = await Execute(s.Writer, HttpMethod.Post, s.Root + "/code-requests",
+            new { code = open["code"]!.GetValue<string>(), description = "Vật tư đề nghị trước", unitId = unit.Id, signers = new[] { s.Signer.Id } });
+        Assert.Contains((await Draft(s))["issues"]!.AsArray(), row => row!["code"]!.GetValue<string>() == "code_pending");
+        var known = await s.Scenario.Db.Set<ProjectMaterial>().CountAsync(row => row.ProjectId == s.Scenario.Project.Id);
+        await Execute(s.Reader, HttpMethod.Post, s.Root + "/norm-draft/codes", new { expectedVersion = 1 }, HttpStatusCode.NotFound);
+        // Whoever writes the norm creates the missing codes without an approval.
+        await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/codes", new { expectedVersion = 1 });
+        draft = await Draft(s);
+        Assert.All(draft["lines"]!.AsArray(), row => Assert.NotNull(row!["materialId"]));
+        Assert.DoesNotContain(draft["issues"]!.AsArray(), row => row!["severity"]!.GetValue<string>() == "error");
+        var created = await s.Scenario.Db.Set<ProjectMaterial>().CountAsync(row => row.ProjectId == s.Scenario.Project.Id);
+        Assert.True(created > known);
+        Assert.Equal("norm_no_codes_to_create", (await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/codes", new { expectedVersion = 2 }, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        // The older request can still be approved. It uses the code that exists by now.
         var step = await Step(s, Id(requested));
         await Execute(s.Approver, HttpMethod.Post, $"{s.Root}/code-requests/{Related(requested)}/rounds/{Id(requested)}/steps/{step}/decision",
             new { expectedVersion = 0, approve = true, signatureId = s.Signature.Id });
-        // Approved codes are linked by code and unit without a separate step, and submission stores the links.
-        draft = await Draft(s);
-        Assert.True(draft["linked"]!.GetValue<int>() > 0);
-        Assert.DoesNotContain(draft["issues"]!.AsArray(), row => row!["severity"]!.GetValue<string>() == "error");
+        Assert.Equal(created, await s.Scenario.Db.Set<ProjectMaterial>().CountAsync(row => row.ProjectId == s.Scenario.Project.Id));
 
-        var revision = await SubmitDraft(s, 1);
+        var revision = await SubmitDraft(s, 2);
         var stored = await s.Reader.GetFromJsonAsync<JsonElement>($"/api/procurement{s.Root}/norms/{revision}");
         Assert.All(stored.GetProperty("lines").EnumerateArray(), row => Assert.Equal(JsonValueKind.String, row.GetProperty("materialId").ValueKind));
         Assert.Equal(keys, stored.GetProperty("lines").EnumerateArray().Select(row => row.GetProperty("lineKey").GetGuid()));
@@ -223,10 +230,26 @@ public sealed class ProcurementNormTests(ProcurementFixture fixture) : IClassFix
         var pending = await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/submit", submit with { expectedVersion = 2 });
         var second = Related(pending);
         Assert.Equal(first, (await s.Writer.GetFromJsonAsync<JsonElement>($"/api/procurement{s.Root}/norm-lines")).GetProperty("revisionId").GetGuid());
-        await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft", new { }, HttpStatusCode.Conflict);
-        await Execute(s.Writer, HttpMethod.Post, $"{s.Root}/norms/{second}/withdraw", new { revisionId = second, roundId = Id(pending), expectedVersion = 0, reason = "Sửa lại" });
+        // The submitted version can be corrected while it waits. Its signer keeps the submitted content until the correction is submitted.
+        await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft", new { });
+        var corrected = await Draft(s);
+        Assert.Equal(2, corrected["pending"]!.GetValue<int>());
+        Assert.Equal(s.Signer.Id, corrected["signers"]!.AsArray().Single()!.GetValue<Guid>());
+        Assert.Equal(Keys(saved), Keys(corrected));
+        corrected["lines"]!.AsArray()[0]!["quantity"] = 21m;
+        corrected["changeReason"] = "Sửa trong lúc chờ duyệt";
+        await Save(s, corrected, 0);
+        Assert.Equal(20m, (await s.Scenario.Db.Set<NormLine>().AsNoTracking().SingleAsync(row => row.RevisionId == second && row.Position == 0)).Quantity);
+        var replaced = await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/submit", submit with { expectedVersion = 1 });
+        var corrections = Related(replaced);
+        var outdated = await Step(s, Id(pending));
+        await Execute(s.Approver, HttpMethod.Post, $"{s.Root}/norms/{second}/rounds/{Id(pending)}/steps/{outdated}/decision",
+            new { expectedVersion = 1, approve = true, signatureId = s.Signature.Id }, HttpStatusCode.Conflict);
+        Assert.Equal(first, (await s.Writer.GetFromJsonAsync<JsonElement>($"/api/procurement{s.Root}/norm-lines")).GetProperty("revisionId").GetGuid());
+        await Execute(s.Writer, HttpMethod.Post, $"{s.Root}/norms/{corrections}/withdraw", new { revisionId = corrections, roundId = Id(replaced), expectedVersion = 0, reason = "Sửa lại" });
         await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft", new { });
         var reopened = await Draft(s);
+        Assert.Null(reopened["pending"]);
         Assert.Equal(Keys(saved), Keys(reopened));
         reopened["changeReason"] = "Trình lại";
         await Save(s, reopened, 0);
@@ -282,11 +305,24 @@ public sealed class ProcurementNormTests(ProcurementFixture fixture) : IClassFix
         saved = await Draft(s);
         Assert.DoesNotContain(saved["issues"]!.AsArray(), row => row!["severity"]!.GetValue<string>() == "error");
         Assert.Equal(4, await s.Scenario.Db.Set<ProjectMaterial>().CountAsync(row => row.ProjectId == s.Scenario.Project.Id && !s.Materials.Values.Contains(row.MaterialId)));
+        // A code entered as new is created by the save together with its unit, also where the library knows it in another unit. Others are only reported.
+        saved["lines"]!.AsArray().Add(Row("QA_MOI_01", "Thùng mẫu"));
+        saved["lines"]!.AsArray().Add(Row("QA_BANG_D300", "m"));
+        saved["lines"]!.AsArray().Add(Row("QA_MOI_02", "Thùng mẫu"));
+        var entered = saved["lines"]!.AsArray().TakeLast(3).Select(row => row!["key"]!.GetValue<Guid>()).ToArray();
+        var input = JsonSerializer.SerializeToNode(Input(saved, 2), new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+        input["newCodes"] = new JsonArray(entered[0], entered[1]);
+        await Execute(s.Writer, HttpMethod.Put, s.Root + "/norm-draft", input);
+        saved = await Draft(s);
+        Assert.Equal([true, true, false], entered.Select(key => Line(saved, key)["materialId"] is not null));
+        Assert.Equal("unknown_material", Assert.Single(saved["issues"]!.AsArray(), row => row!["severity"]!.GetValue<string>() == "error")!["code"]!.GetValue<string>());
+        Assert.Equal(1, await s.Scenario.Db.Set<MaterialUnit>().CountAsync(row => row.Code == "Thùng mẫu"));
+        await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft/codes", new { expectedVersion = 3, keys = new[] { entered[2] } });
         // A draft stored before the library was available is linked by submission.
         var untouched = await s.Scenario.Db.Set<NormDraft>().AsNoTracking().SingleAsync(row => row.ProjectId == s.Scenario.Project.Id);
-        Assert.Equal(2, untouched.Version);
-        var revision = await SubmitDraft(s, 2);
-        Assert.Equal(5, await s.Scenario.Db.Set<NormLine>().CountAsync(row => row.RevisionId == revision && row.MaterialId != null));
+        Assert.Equal(4, untouched.Version);
+        var revision = await SubmitDraft(s, 4);
+        Assert.Equal(8, await s.Scenario.Db.Set<NormLine>().CountAsync(row => row.RevisionId == revision && row.MaterialId != null));
     }
 
     [Fact]
@@ -316,12 +352,17 @@ public sealed class ProcurementNormTests(ProcurementFixture fixture) : IClassFix
 
         await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft", new { });
         var draft = await Draft(s);
-        // The spreadsheet cannot change the code of an approved line. The controlled replacement can.
+        // The code of a line with purchases changes only through the controlled replacement. Any other approved line is edited directly.
         var edited = draft.DeepClone().AsObject();
-        Line(edited, keys[2])["materialId"] = s.Materials["VT-02"];
+        Line(edited, keys[0])["materialId"] = s.Materials["VT-02"];
         Assert.Equal("norm_replace_required", (await Execute(s.Writer, HttpMethod.Put, s.Root + "/norm-draft", Input(edited, 0), HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        Assert.Contains(keys[0], draft["used"]!.AsArray().Select(row => row!.GetValue<Guid>()));
+        Assert.DoesNotContain(keys[2], draft["used"]!.AsArray().Select(row => row!.GetValue<Guid>()));
         var other = new { materialId = s.Materials["VT-02"], reason = "Đổi chủng loại theo CĐT" };
-        await Execute(s.Writer, HttpMethod.Post, $"{s.Root}/norm-draft/lines/{keys[2]}/replace", new { expectedVersion = 0, other.materialId, other.reason });
+        Line(draft, keys[2])["materialId"] = other.materialId;
+        await Save(s, draft.AsObject(), 0);
+        var direct = await s.Reader.GetFromJsonAsync<JsonElement>($"/api/procurement{s.Root}/norm-lines/{keys[2]}/changes");
+        Assert.Equal(("VT-01", "VT-02"), (direct[0].GetProperty("oldCode").GetString(), direct[0].GetProperty("newCode").GetString()));
         Assert.Equal("norm_replace_requires_split", (await Execute(s.Writer, HttpMethod.Post, $"{s.Root}/norm-draft/lines/{keys[0]}/replace",
             new { expectedVersion = 1, other.materialId, other.reason }, HttpStatusCode.Conflict)).GetProperty("code").GetString());
         var impact = await s.Writer.GetFromJsonAsync<JsonElement>($"/api/procurement{s.Root}/norm-lines/{keys[0]}/impact");

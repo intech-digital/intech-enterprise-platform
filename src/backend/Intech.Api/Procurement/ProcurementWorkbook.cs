@@ -23,7 +23,11 @@ internal static class ProcurementWorkbook
             ? cells.GetValueOrDefault(column) : null;
     }
 
-    internal sealed record ExportSheet(string Name, IEnumerable<object?[]> Rows, TemplateColumn[]? Columns = null, int HeaderRows = 0);
+    internal sealed record ExportSheet(string Name, IEnumerable<object?[]> Rows, TemplateColumn[]? Columns = null, int HeaderRows = 0,
+        bool OnePage = false, string[]? Merges = null);
+    /// <summary>A value with its own look, for sheets that are printed.</summary>
+    internal sealed record Styled(object? Value, CellLook Look);
+    internal enum CellLook { Title = 3, Text = 4, Number = 5, Head = 6, Chosen = 7, Total = 8, ChosenHead = 9, ChosenText = 10 }
     internal sealed record TemplateColumn(int Width, bool Text = false);
 
     internal static IReadOnlyList<Sheet> Read(byte[] bytes, bool readHighlights = false)
@@ -143,7 +147,7 @@ internal static class ProcurementWorkbook
         using var stream = new MemoryStream();
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
         {
-            var styled = sheets.Any(sheet => sheet.Columns != null || sheet.HeaderRows > 0);
+            var styled = sheets.Any(sheet => sheet.Columns != null || sheet.HeaderRows > 0 || sheet.OnePage);
             Add(zip, "[Content_Types].xml", new XElement(Types + "Types",
                 new XElement(Types + "Default", new XAttribute("Extension", "rels"), new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
                 new XElement(Types + "Default", new XAttribute("Extension", "xml"), new XAttribute("ContentType", "application/xml")),
@@ -163,6 +167,7 @@ internal static class ProcurementWorkbook
                 var sheet = sheets[i];
                 var columns = sheet.Columns;
                 Add(zip, $"xl/worksheets/sheet{i + 1}.xml", new XElement(Main + "worksheet",
+                    sheet.OnePage ? new XElement(Main + "sheetPr", new XElement(Main + "pageSetUpPr", new XAttribute("fitToPage", 1))) : null,
                     columns is null ? null : new XElement(Main + "cols", columns.Select((column, index) =>
                         new XElement(Main + "col", new XAttribute("min", index + 1), new XAttribute("max", index + 1),
                             new XAttribute("width", column.Width), new XAttribute("customWidth", 1),
@@ -170,15 +175,26 @@ internal static class ProcurementWorkbook
                     new XElement(Main + "sheetData", sheet.Rows.Select((row, index) =>
                         new XElement(Main + "row", new XAttribute("r", index + 1), row.Select((value, column) =>
                             ExportCell(value, column, index + 1, index < sheet.HeaderRows ? 2
-                                : columns is not null && column < columns.Length && columns[column].Text ? 1 : 0)))))));
+                                : columns is not null && column < columns.Length && columns[column].Text ? 1 : 0))))),
+                    sheet.Merges is { Length: > 0 } merges ? new XElement(Main + "mergeCells", new XAttribute("count", merges.Length),
+                        merges.Select(range => new XElement(Main + "mergeCell", new XAttribute("ref", range)))) : null,
+                    // Paper size 9 is A4. Fitting to one page keeps every column and row on it.
+                    sheet.OnePage ? new object[] { new XElement(Main + "printOptions", new XAttribute("horizontalCentered", 1)),
+                        new XElement(Main + "pageMargins", new XAttribute("left", "0.3"), new XAttribute("right", "0.3"), new XAttribute("top", "0.35"),
+                            new XAttribute("bottom", "0.35"), new XAttribute("header", "0.2"), new XAttribute("footer", "0.2")),
+                        new XElement(Main + "pageSetup", new XAttribute("paperSize", 9), new XAttribute("orientation", "landscape"),
+                            new XAttribute("fitToWidth", 1), new XAttribute("fitToHeight", 1)) } : null));
             }
         }
         return stream.ToArray();
     }
 
+    internal static string Letter(int column) => column < 26 ? ((char)('A' + column)).ToString() : $"{(char)('A' + column / 26 - 1)}{(char)('A' + column % 26)}";
+
     private static XElement ExportCell(object? value, int column, int row, int style)
     {
-        var letter = column < 26 ? ((char)('A' + column)).ToString() : $"{(char)('A' + column / 26 - 1)}{(char)('A' + column % 26)}";
+        if (value is Styled own) (value, style) = (own.Value, (int)own.Look);
+        var letter = Letter(column);
         var address = new XAttribute("r", letter + row.ToString(CultureInfo.InvariantCulture));
         var formatting = style == 0 ? null : new XAttribute("s", style);
         if (value is int or long or decimal)
@@ -191,15 +207,28 @@ internal static class ProcurementWorkbook
 
     private static XElement TemplateStyles() => XElement.Parse("""
         <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-          <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>
-            <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
-          <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
-            <fill><patternFill patternType="solid"><fgColor rgb="FF0F6B5C"/><bgColor indexed="64"/></patternFill></fill></fills>
-          <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+          <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.####"/></numFmts>
+          <fonts count="4"><font><sz val="11"/><name val="Calibri"/></font>
+            <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+            <font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><name val="Calibri"/></font></fonts>
+          <fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+            <fill><patternFill patternType="solid"><fgColor rgb="FF0F6B5C"/><bgColor indexed="64"/></patternFill></fill>
+            <fill><patternFill patternType="solid"><fgColor rgb="FFE9EEF5"/><bgColor indexed="64"/></patternFill></fill>
+            <fill><patternFill patternType="solid"><fgColor rgb="FFFFF3BF"/><bgColor indexed="64"/></patternFill></fill></fills>
+          <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>
+            <border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders>
           <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-          <cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+          <cellXfs count="11"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
             <xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
-            <xf numFmtId="49" fontId="1" fillId="2" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/></cellXfs>
+            <xf numFmtId="49" fontId="1" fillId="2" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>
+            <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+            <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+            <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+            <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+            <xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+            <xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+            <xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+            <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs>
           <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
         </styleSheet>
         """);

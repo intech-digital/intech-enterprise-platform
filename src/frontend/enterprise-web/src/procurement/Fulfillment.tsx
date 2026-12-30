@@ -11,11 +11,13 @@ import { ProposalContactFacts } from './Proposals';
 import { QuoteGrid, quoteEntryField } from './QuoteGrid';
 import QuoteSnapshot, { useQuoteReferences, type SnapshotLine, type SnapshotQuote } from './QuoteSnapshot';
 import type { QuotationMode } from './quotationWorkspace';
+import type { ComparisonSource } from './quotePdf';
+import { useToast } from '../ui';
 
 interface Evaluation { id: string; businessNumber: string | null; title: string | null; revisionId: string; proposalRevisionId: string; revision: number; version: number; recordedAt: string | null; legacyState: string | null; mayReadDraft: boolean; mayReadComparison: boolean; isLatest: boolean }
 interface Fee { id?: string; quoteId?: string; description: string; unit: string | null; quantity: number; unitPrice: number | null; taxRate: number; sourceRow: number | null }
 type FeeInput = Omit<Fee, 'quantity' | 'unitPrice' | 'taxRate'> & { quantity: string; unitPrice: string; taxRate: string };
-interface Comparison { revision?: { title: string | null; note: string | null; proposalRevisionId: string }; quotes: SnapshotQuote[]; lines: SnapshotLine[]; fees: Fee[]; state: string;
+interface Comparison { revision?: { title: string | null; note: string | null; proposalRevisionId: string; recordedAt?: string | null }; quotes: SnapshotQuote[]; lines: SnapshotLine[]; fees: Fee[]; state: string;
   mayContinue?: boolean; withdrawal?: { roundId: string; expectedVersion: number } | null;
   mayEditOwnDraft?: boolean; completedLines?: boolean;
   legacyApproval?: { submittedByName: string | null; submittedAt: string | null; approvedAt: string | null;
@@ -560,6 +562,7 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
     && revisions.data?.some(row => row.id === requested) ? requested : '');
   const viewed = historical || evaluation?.revisionId;
   const compare = useProcurement<Comparison>(viewed && mayRead ? '/evaluation-revisions/' + viewed + '/comparison' : null);
+  const shown = revisions.data?.find(row => row.id === viewed) ?? evaluation;
   const selectedQuote = compare.data?.quotes.find(row => row.selected);
   const purchased = compare.data?.lines.filter(line => line.quoteId === selectedQuote?.id) ?? [];
   const canRate = canRead && evaluation?.isLatest && current && !legacy && !historical && data.mayReceive && compare.data?.state === 'approved'
@@ -653,9 +656,11 @@ export function Quotations({ id, data, project, current, draftLines, workspaceMo
           headings={['Nội dung', 'NCC', 'Lượng', 'Đơn giá', 'VAT %', 'Dòng nguồn']}
           render={row => [row.description, compare.data?.quotes.find(quote => quote.id === row.quoteId)?.supplierSnapshot,
             number(row.quantity), money(row.unitPrice), number(row.taxRate), row.sourceRow]}/>}
-        <Button variant="outlined" sx={{ alignSelf: 'flex-start', '@media print': { display: 'none' } }} onClick={() => window.print()}>In bảng so sánh</Button>
-        {viewed && canRead && permits(project, 'report.export') && <ExportButton path={'/evaluation-revisions/' + viewed + '/comparison/export'}
-          name="Bang so sanh gia.xlsx">Xuất bảng so sánh</ExportButton>}
+        <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start" sx={{ '@media print': { display: 'none' } }}>
+          <ComparisonPrint project={project} data={data} comparison={compare.data} revision={shown?.revision ?? null} proposalId={id}/>
+          {viewed && canRead && permits(project, 'report.export') && <ExportButton path={'/evaluation-revisions/' + viewed + '/comparison/export'}
+            name="Bang so sanh gia.xlsx">Xuất Excel</ExportButton>}
+        </Stack>
         {compare.data.legacyApproval && <Section title="Ký duyệt từ Legacy">
           <Typography variant="body2">Người trình {compare.data.legacyApproval.submittedByName ?? 'Chưa đối soát'} · {date(compare.data.legacyApproval.submittedAt)}</Typography>
           {compare.data.state === 'pending' && <Alert severity={canContinue ? 'info' : 'warning'}>{canContinue
@@ -792,4 +797,27 @@ export function Tracking({ id, data, project, current }: { id: string; data: Pro
           date(row.orderedOn), date(row.promisedOn), date(row.deliveredOn)]}/>}
     </Section>
   </Stack>;
+}
+
+/** Prints or saves the comparison with every supplier on one page. */
+function ComparisonPrint({ project, data, comparison, revision, proposalId }: { project: Project; data: ProposalDetail; comparison: Comparison; revision: number | null; proposalId: string }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState('');
+  const references = useQuoteReferences(proposalId, comparison.revision?.proposalRevisionId ?? data.revision.id, data.mayReadPrice === true);
+  async function run(kind: 'print' | 'save') {
+    setBusy(kind);
+    try {
+      const pdf = await import('./quotePdf');
+      const items = new Map(data.lines.map(row => [row.id, row]));
+      const source: ComparisonSource = { company: project.company, project: project.code + ' · ' + project.name, proposal: data.revision.businessNumber ?? null, title: comparison.revision?.title ?? null, revision,
+        recordedAt: comparison.revision?.recordedAt ?? null, state: comparison.state, note: comparison.revision?.note ?? null, quotes: comparison.quotes, fees: comparison.fees,
+        lines: comparison.lines.map(row => ({ ...row, materialCode: row.materialCode ?? items.get(row.proposalLineId)?.code, unitSnapshot: row.unitSnapshot ?? items.get(row.proposalLineId)?.unitSnapshot ?? null, requestedQuantity: row.requestedQuantity ?? items.get(row.proposalLineId)?.requestedQuantity })),
+        norm: new Map(data.control?.map(row => [row.id, row.normPrice])), lowest: new Map(references.data?.map(row => [row.id, row.lowest])), printedAt: new Date() };
+      const paper = await (kind === 'print' ? pdf.printComparison(source) : pdf.saveComparison(source));
+      if (paper === 'A3') toast('Bảng quá dài cho khổ A4 nên trang dùng khổ A3. Máy in A4 chọn Vừa trang giấy để in gọn một trang.', 'info');
+    } catch (error) { toast(error instanceof Error ? error.message : 'Không tạo được bản in. Thử lại.', 'error'); } finally { setBusy(''); }
+  }
+  const disabled = !comparison.quotes.length || references.isLoading || Boolean(busy);
+  return <><Button variant="contained" loading={busy === 'print'} disabled={disabled} onClick={() => void run('print')}>In bảng so sánh</Button>
+    <Button variant="outlined" loading={busy === 'save'} disabled={disabled} onClick={() => void run('save')}>Xuất PDF</Button></>;
 }

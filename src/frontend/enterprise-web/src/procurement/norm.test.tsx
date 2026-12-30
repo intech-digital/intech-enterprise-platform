@@ -115,7 +115,7 @@ describe('norm grid', () => {
     const cell = document.querySelector<HTMLElement>('[data-row="A"] [data-column="quantity"]')!;
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: '7' });
-    const input = screen.getByRole('textbox', { name: 'KL BVTC · A' });
+    const input = screen.getByRole('textbox', { name: 'KL BVTC được duyệt · A' });
     expect(input).toHaveValue('7');
     fireEvent.change(input, { target: { value: '75' } });
     fireEvent.keyDown(input, { key: 'Enter' });

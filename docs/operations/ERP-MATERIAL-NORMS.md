@@ -11,7 +11,7 @@ Dự án → phiên bản định mức → hạng mục và nhóm (nhiều cấ
 | `norm_groups.GroupKey`, `norm_lines.LineKey` | Khóa ổn định của nhóm và dòng, giữ nguyên qua các phiên bản. Dùng để so sánh và để đề xuất mua trỏ về đúng dòng. |
 | `norm_lines.MaterialId` | Vật tư trong danh mục. Một vật tư được nằm ở nhiều dòng, kể cả trong cùng nhóm. |
 | `norm_drafts` | Một bản nháp cho mỗi dự án, có số phiên bản để phát hiện hai người cùng sửa. |
-| `norm_line_changes` | Mã cũ, mã mới, lý do, người và thời gian của mỗi lần thay mã. |
+| `norm_line_changes` | Mã cũ, mã mới, người và thời gian của mỗi lần đổi mã. Có lý do khi đổi qua Thay mã. |
 | `proposal_line_allocations` | Khối lượng một dòng đề xuất lấy từ từng dòng định mức. |
 
 Khối lượng giữ cả số và nội dung gốc. Ô trống, `Lot`, `Lot phụ kiện` khác với số 0 và không cộng vào tổng. Ô có đơn vị khác ĐVT của dòng được giữ nguyên văn bản kèm cảnh báo.
@@ -23,21 +23,25 @@ Dòng của phiên bản cũ không có nhóm hiện là "Chưa phân loại". H
 Nháp → trình duyệt → đã duyệt (áp dụng) hoặc trả về. Sửa định mức đã duyệt là lập bản điều chỉnh mới. Phiên bản đã duyệt không bị sửa.
 
 - Trong lúc bản điều chỉnh chờ duyệt, bản đã duyệt gần nhất vẫn là bản áp dụng cho mua hàng.
-- Người lập thu hồi được bản đang chờ duyệt để sửa tiếp.
+- Bản đang chờ duyệt vẫn xem và chỉnh sửa được. Người ký thấy nội dung đã trình cho đến khi người lập trình duyệt lại. Trình lại sẽ đóng lượt trình cũ, tạo phiên bản mới và người ký ký lại từ đầu.
+- Riêng bản chờ bổ sung hoặc chờ áp giá phải có kết quả hoặc được thu hồi trước khi sửa.
+- Người lập vẫn thu hồi được khi chưa ai ký.
 - Không trình được khi còn dòng thiếu mã, thiếu ĐVT hoặc chưa liên kết danh mục.
 
-## Kiểm tra và cấp mã
+## Kiểm tra và tạo mã
 
-Lỗi chặn trình duyệt, lưu ý thì không. Màn hình Kiểm tra gộp theo loại vấn đề và theo mã, nêu riêng số dòng và số mã.
+Màn hình Kiểm tra chia ba nhóm: mã mới cần tạo, dòng cần sửa, lưu ý. Hai nhóm đầu chặn trình duyệt. Mỗi dòng có nút xử lý ngay: Tạo mã, Đổi sang ĐVT của thư viện, Nhập ĐVT hoặc Chọn mã.
+
+Người có quyền lập định mức của dự án tạo mã được ngay, không cần xin duyệt. Mã được dùng chung trong công ty. Phiếu tạo mã mới ở mục Mã vật tư vẫn qua duyệt như cũ.
 
 | Tình trạng mã | Xử lý |
 |---|---|
 | Đã có trong danh mục, cùng ĐVT | Tự liên kết khi mở, lưu hoặc trình bản nháp. Không cần thao tác. |
 | Chưa thuộc dự án nhưng có trong thư viện công ty, cùng ĐVT | Dùng được ngay. Mã được đưa vào danh mục dự án và liên kết khi lưu, nhập Excel hoặc trình bản nháp. |
-| Có trong thư viện công ty nhưng khác ĐVT | Đổi ĐVT theo thư viện, chọn mã khác, hoặc đề nghị cấp mã cho ĐVT mới. |
-| Chưa có ở đâu | Đề nghị cấp mã, mỗi mã và ĐVT một đề nghị dù nằm ở bao nhiêu dòng. |
-| Đang chờ duyệt | Vẫn chặn trình duyệt. Không gửi được đề nghị thứ hai. |
-| Khác ĐVT với danh mục, thiếu mã hoặc thiếu ĐVT | Sửa dòng hoặc thay mã. Hệ thống không tự liên kết. |
+| Có trong thư viện công ty nhưng khác ĐVT | Đổi ĐVT theo thư viện, chọn mã khác, hoặc tạo mã riêng cho ĐVT này. Mặc định không chọn sẵn để tránh tạo nhầm. |
+| Chưa có ở đâu | Tạo mã, mỗi mã và ĐVT một mã dù nằm ở bao nhiêu dòng. ĐVT chưa có được tạo cùng mã. |
+| Đang chờ duyệt cấp từ trước | Tạo luôn được. Khi phiếu cũ được duyệt, hệ thống dùng lại mã đã có. |
+| Thiếu mã, thiếu ĐVT hoặc nhiều vật tư cùng mã | Bổ sung hoặc chọn mã. |
 
 ## Tìm, chọn, đổi và xóa mã
 
@@ -46,10 +50,10 @@ Thư viện công ty gồm danh mục nhập từ hệ thống cũ (chỉ đọc
 - Tìm theo mã, tên, quy cách, hãng, xuất xứ; không cần dấu, các từ không cần đúng thứ tự. Không có mã khớp hết thì hiện mã gần giống và ghi rõ như vậy.
 - Gõ ngay trong ô Mã hoặc Nội dung để có gợi ý. Chọn mã sẽ điền cả nội dung và ĐVT.
 - Cửa sổ Thêm vật tư giữ mở sau mỗi lần bấm Thêm.
-- Mỗi dòng có nút Đổi mã và Xóa. Dòng đã duyệt đổi mã qua Thay mã, có lý do.
-- Mã đang chờ duyệt cấp không được tự đưa vào danh mục.
+- Mã khai ở thẻ Mã mới được tạo khi lưu nháp.
+- Mã và ĐVT sửa trực tiếp được, kể cả dòng đã duyệt. Chỉ dòng đã có đề xuất mua hàng phải đổi qua Thay mã, có lý do.
 
-API: `GET /api/procurement/projects/{id}/material-options`, cần quyền lập định mức của dự án.
+API: `GET /api/procurement/projects/{id}/material-options` và `POST /api/procurement/projects/{id}/norm-draft/codes`, cần quyền lập định mức của dự án.
 
 ## Quy tắc mua hàng
 
@@ -78,7 +82,7 @@ Cây hạng mục bên trái lọc bảng bên phải và nhận dòng được 
 | Alt + mũi tên | Đổi vị trí |
 | Ctrl + C, Ctrl + V | Sao chép, dán với Excel |
 | Ctrl + Z, Ctrl + S | Hoàn tác, lưu |
-| F8, Shift + F8 | Dòng lỗi kế tiếp, trước đó |
+| F8, Shift + F8 | Dòng cần sửa kế tiếp, trước đó |
 | Esc | Thoát toàn màn hình |
 
 ## Migration

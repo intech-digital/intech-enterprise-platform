@@ -92,8 +92,8 @@ export function useTreePanel(page = true) {
 }
 
 /** Work items with their number of lines. Choosing one shows only its lines; a dragged line can be dropped on it. */
-export function NormTree({ content, scope, choose, wrong, editor, add }: {
-  content: NormContent; scope: string; choose: (key: string) => void; wrong?: (line: NormLine) => boolean; editor?: NormGridEditor; add?: () => void;
+export function NormTree({ content, scope, choose, wrong, fresh, editor, add }: {
+  content: NormContent; scope: string; choose: (key: string) => void; wrong?: (line: NormLine) => boolean; /** Lines whose code still has to be created. */ fresh?: (line: NormLine) => boolean; editor?: NormGridEditor; add?: () => void;
 }) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [over, setOver] = useState<string>();
@@ -101,6 +101,8 @@ export function NormTree({ content, scope, choose, wrong, editor, add }: {
   const parents = useMemo(() => new Set(content.groups.map(group => group.parent)), [content.groups]);
   const entry = (key: string, label: ReactNode, title: string, lines: NormLine[], depth: number, more?: ReactNode, row?: (typeof rows)[number]) => {
     const errors = wrong ? lines.filter(wrong).length : 0;
+    const waiting = fresh ? lines.filter(fresh).length : 0;
+    const state = [errors && number(errors) + ' dòng cần sửa', waiting && number(waiting) + ' dòng có mã mới'].filter(Boolean).join(', ');
     const inside = row?.group && parents.has(key);
     return <Box component="li" key={key} onContextMenu={row && editor && !editor.disabled ? event => { event.preventDefault(); editor.menu(row, { left: event.clientX, top: event.clientY }); } : undefined}
       draggable={Boolean(editor && row?.group && !editor.disabled)} onDragStart={event => { if (!editor?.dragged || !row?.group) return; editor.dragged.current = key; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', title); }}
@@ -112,7 +114,7 @@ export function NormTree({ content, scope, choose, wrong, editor, add }: {
         sx={{ width: 24, height: 28, borderRadius: 1, flex: 'none', color: 'text.secondary', '& svg': { width: 16, transform: closed.has(key) ? undefined : 'rotate(90deg)' } }}><ProcurementIcon path="m9 6 6 6-6 6"/></ButtonBase> : <Box sx={{ width: 24, flex: 'none' }}/>}
       <ButtonBase aria-current={scope === key || undefined} title={title} onClick={() => choose(key)} sx={{ flex: 1, minWidth: 0, minHeight: 30, justifyContent: 'flex-start', gap: .75, textAlign: 'left', borderRadius: 1 }}>
         <Typography component="span" noWrap sx={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: scope === key || !depth ? 600 : 400, color: scope === key ? 'primary.dark' : undefined }}>{label}</Typography>
-        {errors > 0 && <Box component="span" title={number(errors) + ' dòng có lỗi'} aria-label={number(errors) + ' dòng có lỗi'} role="img" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'error.main', flex: 'none' }}/>}
+        {state && <Box component="span" title={state} aria-label={state} role="img" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: errors ? 'error.main' : tones.warning.fill, flex: 'none' }}/>}
         <Typography component="span" variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums', minWidth: 26, textAlign: 'right', pr: .5 }}>{number(lines.length)}</Typography>
       </ButtonBase>{more}
     </Box>;

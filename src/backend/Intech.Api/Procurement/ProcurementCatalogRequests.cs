@@ -53,7 +53,7 @@ internal static partial class ProcurementCatalogRequests
                 var code = Text(input.Code, 160);
                 var description = Text(input.Description, 400);
                 Require(await c.Db.Set<MaterialUnit>().AnyAsync(row => row.Id == input.UnitId, c.Ct), "invalid_material_unit");
-                await CheckCode(c, id, code, input.UnitId, includePending: true);
+                await CheckCode(c, id, code, input.UnitId);
                 Require(input.Signers is { Length: 1 or 2 }, "invalid_signers");
                 await ProcurementRounds.RequireSigners(c, id, input.Signers,
                     Enumerable.Repeat(ProcurementAction.CatalogApprove, input.Signers!.Length).ToArray(), false);
@@ -78,7 +78,13 @@ internal static partial class ProcurementCatalogRequests
                 Guid? firstMaterial = null;
                 foreach (var item in batch.Prepend(request))
                 {
-                    await CheckCode(c, id, item.ProposedCode, item.UnitId, includePending: false);
+                    // The code may have been created from the norm while this request waited. It is used as it is, not added twice.
+                    var known = await Existing(c, id, item.ProposedCode, item.UnitId).FirstOrDefaultAsync(c.Ct);
+                    if (known.HasValue)
+                    {
+                        firstMaterial ??= known;
+                        continue;
+                    }
                     var material = new Material { Id = Guid.NewGuid(), Code = item.ProposedCode, Name = item.Description, UnitId = item.UnitId };
                     c.Db.Add(material);
                     c.Db.Add(new ProjectMaterial { ProjectId = id, MaterialId = material.Id });
@@ -158,21 +164,26 @@ internal static partial class ProcurementCatalogRequests
             "project_creation_denied", 403);
     }
 
-    internal static async Task CheckCode(ProcurementCommandContext c, Guid projectId, string code, Guid? unitId, bool includePending)
+    private static async Task CheckCode(ProcurementCommandContext c, Guid projectId, string code, Guid? unitId)
     {
         var sameCode = code.ToUpperInvariant();
-        Require(!await (from link in c.Db.Set<ProjectMaterial>()
-                        join material in c.Db.Set<Material>() on link.MaterialId equals material.Id
-                        where link.ProjectId == projectId && material.UnitId == unitId
-                           && (material.Code.ToUpper() == sameCode || c.Db.Set<MaterialAlias>().Any(alias =>
-                               alias.MaterialId == material.Id && alias.Code.ToUpper() == sameCode))
-                        select material.Id).AnyAsync(c.Ct), "material_code_conflict", 409);
-        if (!includePending) return;
+        Require(!await Existing(c, projectId, code, unitId).AnyAsync(c.Ct), "material_code_conflict", 409);
         var candidates = await c.Db.Set<CodeRequestRevision>().Where(row => row.ProjectId == projectId
             && row.UnitId == unitId && row.ProposedCode.ToUpper() == sameCode).Select(row => row.BatchAnchorRevisionId ?? row.Id).Distinct().ToArrayAsync(c.Ct);
         foreach (var revisionId in candidates)
             Require((await ProcurementRounds.Current(c, revisionId, ProcurementRounds.Catalog)).State != "pending",
                 "code_request_pending", 409);
+    }
+
+    private static IQueryable<Guid?> Existing(ProcurementCommandContext c, Guid projectId, string code, Guid? unitId)
+    {
+        var sameCode = code.ToUpperInvariant();
+        return from link in c.Db.Set<ProjectMaterial>()
+               join material in c.Db.Set<Material>() on link.MaterialId equals material.Id
+               where link.ProjectId == projectId && material.UnitId == unitId
+                  && (material.Code.ToUpper() == sameCode || c.Db.Set<MaterialAlias>().Any(alias =>
+                      alias.MaterialId == material.Id && alias.Code.ToUpper() == sameCode))
+               select (Guid?)material.Id;
     }
 
     internal static string? ProjectType(string? value, bool required = false)

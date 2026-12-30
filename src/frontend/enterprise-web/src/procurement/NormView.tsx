@@ -93,7 +93,7 @@ export function NormLineFacts({ line, usage, price }: { line: NormLine; usage?: 
   const use = usage?.lines?.[line.key];
   const quantity = (value: number | null, text: string | null) => writeQuantity(value, text) ? text ?? number(value) : 'Để trống';
   return <><Typography>{line.description ?? '—'}</Typography><RecordFacts fields={[['STT trong hồ sơ', line.number], ['Mã vật tư', line.code || null], ['Quy cách', line.specification], ['Hãng', line.brand], ['Xuất xứ', line.origin],
-    ['Loại', line.category], ['Đơn vị tính', line.unit], ['KL theo hợp đồng', quantity(line.contractQuantity, line.contractText)], ['KL BVTC được duyệt', quantity(line.quantity, line.quantityText)],
+    ['Hạng Mục', line.category], ['Đơn vị tính', line.unit], ['KL theo hợp đồng', quantity(line.contractQuantity, line.contractText)], ['KL BVTC được duyệt', quantity(line.quantity, line.quantityText)],
     ['Chênh lệch BVTC − hợp đồng', number(contractGap(line))], ...(price ? [['Đơn giá', money(line.price)], ['Thành tiền', money(lineAmount(line))]] as [string, ReactNode][] : []),
     ...(usage?.visible ? [['Đã đề xuất', number(use?.requested ?? 0)], ['Trong đó đang chờ duyệt', number(use?.pending ?? 0)], ['Đã duyệt mua', number(use?.approved ?? 0)], ['Đã đặt mua', number(use?.ordered ?? 0)],
       ['Đã nhận', number(use?.received ?? 0)], ['Hạn mức còn lại', <Remaining key="left" value={remaining(line, use)}/>]] as [string, ReactNode][] : []), ['Ghi chú', line.note]]}/></>;
@@ -118,7 +118,7 @@ function NormTotals({ rows, paths, price, usage }: { rows: NormTotal[]; paths: M
   return <>
     <Typography variant="body2" color="text.secondary">{number(rows.length)} dòng tổng hợp từ {number(units)} mã, {number(repeated)} mã nằm ở nhiều dòng. Cùng mã nhưng khác đơn vị tính được để riêng.</Typography>
     <Register sticky right={['Thành tiền', 'Còn lại']} title="Tổng hợp theo mã" rows={rows.slice(offset, offset + 50)} rowKey={row => row.key}
-      headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Số dòng', 'KL hợp đồng', 'KL BVTC', 'Không phải số', ...(price ? ['Thành tiền'] : []), ...(usage?.visible ? ['Đã đề xuất', 'Còn lại'] : [])]}
+      headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Số dòng', 'KL hợp đồng', 'KL BVTC được duyệt', 'Không phải số', ...(price ? ['Thành tiền'] : []), ...(usage?.visible ? ['Đã đề xuất', 'Còn lại'] : [])]}
       render={row => [<DetailButton key="code" onClick={() => pick(row)}>{row.code || 'Chưa có mã'}</DetailButton>, <Box key="name" sx={{ minWidth: 220 }}><Box component="span" title={row.description ?? undefined} sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{row.description ?? '—'}</Box>
         {row.specifications > 1 && <Typography variant="caption" color="warning.main" display="block">{row.specifications} quy cách khác nhau</Typography>}</Box>, row.unit, row.lines.length, number(row.contract), number(row.quantity),
         [row.texts.join(', '), row.blank ? row.blank + ' dòng trống' : ''].filter(Boolean).join(' · ') || '—',
@@ -126,10 +126,10 @@ function NormTotals({ rows, paths, price, usage }: { rows: NormTotal[]; paths: M
     <Pagination size={50} offset={offset} count={rows.length} change={page}/>
     <DetailDrawer wide open={Boolean(picked)} close={() => pick(undefined)} title={picked?.code || 'Chưa có mã'} subtitle={picked?.description ?? undefined}>
       {picked && <>
-        <RecordFacts fields={[['Đơn vị tính', picked.unit], ['Tổng KL hợp đồng', number(picked.contract)], ['Tổng KL BVTC', number(picked.quantity)],
+        <RecordFacts fields={[['Đơn vị tính', picked.unit], ['Tổng KL hợp đồng', number(picked.contract)], ['Tổng KL BVTC được duyệt', number(picked.quantity)],
           ...(usage?.visible ? [['Đã đề xuất', number(picked.requested)], ['Trong đó chưa ghi dòng', number(picked.unallocated)], ['Còn lại', <Remaining key="left" value={picked.remaining}/>]] as [string, ReactNode][] : [])]}/>
-        <Register sticky right={['KL hợp đồng', 'KL BVTC', 'Còn lại']} title="Phân bổ theo hạng mục" rows={picked.lines} rowKey={line => line.key}
-          headings={['Hạng mục và nhóm', 'STT', 'Quy cách', 'KL hợp đồng', 'KL BVTC', ...(usage?.visible ? ['Đã đề xuất', 'Còn lại'] : [])]}
+        <Register sticky right={['KL hợp đồng', 'KL BVTC được duyệt', 'Còn lại']} title="Phân bổ theo hạng mục" rows={picked.lines} rowKey={line => line.key}
+          headings={['Hạng mục và nhóm', 'STT', 'Quy cách', 'KL hợp đồng', 'KL BVTC được duyệt', ...(usage?.visible ? ['Đã đề xuất', 'Còn lại'] : [])]}
           render={line => [line.group ? paths.get(line.group) : unclassified, line.number, line.specification, line.contractText ?? number(line.contractQuantity), line.quantityText ?? number(line.quantity),
             ...(usage?.visible ? [number(usage.lines?.[line.key]?.requested ?? 0), <Remaining key="left" value={remaining(line, usage.lines?.[line.key])}/>] : [])]}/>
       </>}
@@ -175,7 +175,7 @@ export function NormCompare({ project, from, to, price }: { project: string; fro
           render={row => [row.kind === 'added' ? 'Thêm nhóm' : row.kind === 'removed' ? 'Bỏ nhóm' : 'Đổi tên hoặc vị trí', row.before, row.after]}/></Box>}
       {rows.length > 0 ? <Box sx={{ overflow: 'auto', maxHeight: '66vh', border: 1, borderColor: 'divider', borderRadius: 1.5 }} tabIndex={0} role="region" aria-label="So sánh định mức">
         <Table stickyHeader size="small" aria-label="So sánh định mức" sx={{ minWidth: 1080 }}><TableHead><TableRow>
-          {['Thay đổi', 'Mã vật tư', 'Nội dung', 'Hạng mục', 'ĐVT', 'KL hợp đồng', 'KL BVTC', ...(price ? ['Đơn giá'] : [])].map((label, index) => <TableCell key={label} align={index > 4 ? 'right' : undefined} sx={{ whiteSpace: 'nowrap' }}>{label}</TableCell>)}
+          {['Thay đổi', 'Mã vật tư', 'Nội dung', 'Hạng mục', 'ĐVT', 'KL hợp đồng', 'KL BVTC được duyệt', ...(price ? ['Đơn giá'] : [])].map((label, index) => <TableCell key={label} align={index > 4 ? 'right' : undefined} sx={{ whiteSpace: 'nowrap' }}>{label}</TableCell>)}
         </TableRow></TableHead><TableBody>{rows.slice(offset, offset + 50).map(({ key, kinds, before, after }) => {
           const side = { removed: !after, added: !before };
           const pair = (read: (line: NormLine) => string | null | undefined) => <Pair {...side} before={before && read(before) || '—'} after={after && read(after) || '—'}/>;

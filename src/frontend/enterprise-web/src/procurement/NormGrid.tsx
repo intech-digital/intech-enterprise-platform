@@ -36,10 +36,10 @@ export function normColumns({ price, usage, mark = unlinked }: { price: boolean;
     plain('specification', 'Quy cách', 150, line => line.specification, { views: ['technical'] }),
     plain('brand', 'Hãng', 100, line => line.brand, { views: ['technical'] }),
     plain('origin', 'Xuất xứ', 96, line => line.origin, { views: ['technical'] }),
-    plain('category', 'Loại', 110, line => line.category, { views: ['technical'] }),
-    plain('unit', 'ĐVT', 60, line => line.unit, { views: ['basic', 'technical', 'cost', 'check', 'use'], edit: line => line.materialId ? undefined : line.unit ?? '' }),
+    plain('category', 'Hạng Mục', 110, line => line.category, { views: ['technical'] }),
+    plain('unit', 'ĐVT', 60, line => line.unit, { views: ['basic', 'technical', 'cost', 'check', 'use'], edit: line => line.unit ?? '' }),
     { id: 'contract', label: 'KL hợp đồng', width: 98, align: 'right', views: ['basic', 'check'], text: line => quantityText(line.contractQuantity, line.contractText), edit: line => writeQuantity(line.contractQuantity, line.contractText) },
-    { id: 'quantity', label: 'KL BVTC', width: 90, align: 'right', views: ['basic', 'technical', 'cost', 'check', 'use'], text: line => quantityText(line.quantity, line.quantityText), edit: line => writeQuantity(line.quantity, line.quantityText) },
+    { id: 'quantity', label: 'KL BVTC được duyệt', width: 142, align: 'right', views: ['basic', 'technical', 'cost', 'check', 'use'], text: line => quantityText(line.quantity, line.quantityText), edit: line => writeQuantity(line.quantity, line.quantityText) },
     { id: 'gap', label: 'Chênh lệch', width: 88, align: 'right', views: ['basic', 'check'], text: line => { const gap = contractGap(line); return gap == null ? '—' : signed.format(gap); },
       render: line => { const gap = contractGap(line); return gap ? <Box component="span" sx={{ color: gap > 0 ? 'warning.main' : 'info.main', fontWeight: 600 }}>{signed.format(gap)}</Box> : gap === 0 ? '0' : '—'; } },
     ...(price ? [

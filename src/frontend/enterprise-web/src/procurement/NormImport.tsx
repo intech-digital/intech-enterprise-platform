@@ -10,7 +10,7 @@ import { lineSummary } from './NormView';
 import { useNormCommand } from './NormDialogs';
 import { NormCheck } from './NormCheck';
 import { Figures, NormTree } from './NormWorkspace';
-import { arrange, columnOf, describeIssue, groupCodes, issuesByLine, type NormContent, type NormIssue, type NormLine } from './normModel';
+import { arrange, columnOf, describeIssue, groupCodes, issuesByLine, type NormContent, type NormIssue, type NormLine, isNewCode, mustFix } from './normModel';
 
 interface Preview extends NormContent {
   sheet: string; hasPrices: boolean; canPrice: boolean; draftVersion: number | null; repeated: string | null; kept: number; added: number; removed: number; issues: NormIssue[];
@@ -50,7 +50,8 @@ export function NormImport({ project, version, existing = 0, price, close, done 
       { id: 'check', label: 'Kiểm tra', width: 240, text: line => issues.get(line.key)?.map(describeIssue).join('; ') ?? null }];
   }, [data?.hasPrices, price, issues]);
   const rows = useMemo(() => data ? arrange(data, collapsed, undefined, scope || undefined) : [], [data, collapsed, scope]);
-  const wrong = (line: NormLine) => Boolean(issues.get(line.key)?.some(issue => issue.severity === 'error'));
+  const wrong = (line: NormLine) => Boolean(issues.get(line.key)?.some(mustFix));
+  const fresh = (line: NormLine) => Boolean(issues.get(line.key)?.some(isNewCode));
   const errors = data?.lines.filter(wrong).length ?? 0;
   const fileErrors = data?.issues.filter(issue => !issue.key && issue.severity === 'error').length ?? 0;
   const mismatch = data?.issues.some(issue => issue.code === 'workbook_project_mismatch');
@@ -106,12 +107,12 @@ export function NormImport({ project, version, existing = 0, price, close, done 
       {step > 0 && data && <>{alerts}
         {step < 3 && <Figures label="Kết quả đọc tệp" items={[{ value: number(data.summary.lines), label: 'dòng vật tư' }, { value: number(data.summary.sections), label: 'hạng mục' }, { value: number(data.summary.groups - data.summary.sections), label: 'nhóm con' },
           { value: number(data.summary.codes), label: 'mã khác nhau' }, { value: number(data.summary.repeatedCodes), label: 'mã ở nhiều dòng, giữ nguyên' }, { value: number(data.summary.different), label: 'dòng KL hợp đồng khác BVTC' },
-          { value: number(errors + fileErrors), label: 'dòng có lỗi', tone: errors + fileErrors ? 'danger' : 'success' }]}/>}
-        {step === 1 && <><Figures label="Đối soát mã" items={[{ value: number(of('linked')), label: 'mã đã có trong danh mục', tone: 'success' }, { value: number(of('missing')), label: 'mã chưa có', tone: of('missing') ? 'warning' : undefined },
-          { value: number(of('pending')), label: 'mã đang chờ duyệt' }, { value: number(of('conflict')), label: 'mã khác ĐVT với danh mục', tone: of('conflict') ? 'danger' : undefined }, { value: number(of('incomplete')), label: 'mã thiếu hoặc sai ĐVT', tone: of('incomplete') ? 'danger' : undefined }]}/>
-          <Typography variant="body2" color="text.secondary">Vẫn nhập được khi còn lỗi. Lỗi cần xử lý trong bản nháp trước khi trình duyệt.</Typography>
+          { value: number(errors + fileErrors), label: 'dòng cần sửa', tone: errors + fileErrors ? 'danger' : 'success' }]}/>}
+        {step === 1 && <><Figures label="Đối soát mã" items={[{ value: number(of('linked')), label: 'mã đã có trong danh mục', tone: 'success' }, { value: number(of('missing') + of('pending')), label: 'mã mới, tạo được ngay sau khi nhập', tone: of('missing') + of('pending') ? 'warning' : undefined },
+          { value: number(of('conflict')), label: 'mã có ĐVT khác thư viện', tone: of('conflict') ? 'danger' : undefined }, { value: number(of('incomplete')), label: 'mã thiếu thông tin', tone: of('incomplete') ? 'danger' : undefined }]}/>
+          <Typography variant="body2" color="text.secondary">Vẫn nhập được ngay. Sau khi nhập, bấm Tạo mã để tạo mọi mã mới một lần, rồi sửa các dòng còn lại trong bản nháp.</Typography>
           <Box sx={{ ...panel, flex: 1 }}><NormCheck content={data} issues={data.issues} show={(key, column) => { setScope(''); setCollapsed(new Set()); setTarget({ key, column }); go(2); }}/></Box></>}
-        {step === 2 && <Box sx={{ ...panel, flex: 1, flexDirection: { xs: 'column', md: 'row' } }}><NormTree content={data} scope={scope} choose={setScope} wrong={wrong}/>
+        {step === 2 && <Box sx={{ ...panel, flex: 1, flexDirection: { xs: 'column', md: 'row' } }}><NormTree content={data} scope={scope} choose={setScope} wrong={wrong} fresh={fresh}/>
           <NormGrid fill title="Xem trước định mức" rows={rows} columns={columns} collapsed={collapsed} summary={lineSummary(false)} target={target} arrived={() => setTarget(undefined)}
             flag={line => { const own = issues.get(line.key)?.filter(issue => issue.severity === 'error' && columnOf(issue.code) !== 'code'); return own?.length ? new Map(own.map(issue => [columnOf(issue.code), describeIssue(issue)])) : undefined; }}
             toggle={key => setCollapsed(current => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; })}/></Box>}
@@ -121,7 +122,8 @@ export function NormImport({ project, version, existing = 0, price, close, done 
             {fact('Nội dung trong tệp', number(data.summary.lines) + ' dòng', number(data.summary.sections) + ' hạng mục, ' + number(data.summary.groups - data.summary.sections) + ' nhóm con, giữ đúng thứ tự')}
             {replacing && <>{fact('Dòng khớp với bản nháp', number(data.kept), 'giữ liên kết với phiên bản trước và mua hàng')}{fact('Dòng thêm mới', number(data.added))}{fact('Dòng bị bỏ', number(data.removed), 'có trong bản nháp nhưng không có trong tệp')}</>}
             {fact('Sau khi nhập', number(mode === 'append' ? existing + data.summary.lines : data.summary.lines) + ' dòng')}
-            {fact('Dòng có lỗi cần xử lý sau khi nhập', number(errors + fileErrors))}</Box>
+            {fact('Mã mới, tạo sau khi nhập', number(of('missing') + of('pending')))}
+            {fact('Dòng cần sửa sau khi nhập', number(errors + fileErrors))}</Box>
           {risky && !mismatch && <Alert severity="warning" sx={{ alignItems: 'center' }}><FormControlLabel control={<Checkbox checked={accepted} onChange={event => accept(event.target.checked)}/>}
             label={[data.repeated && 'Tệp này đã được nhập trước đó, tôi muốn nhập lại', replacing && 'Tôi đồng ý thay ' + number(existing) + ' dòng của bản nháp bằng nội dung trong tệp' + (data.removed ? ', bỏ ' + number(data.removed) + ' dòng' : '')].filter(Boolean).join('. ') + '.'}/></Alert>}
           <Pending error={send.error}/>

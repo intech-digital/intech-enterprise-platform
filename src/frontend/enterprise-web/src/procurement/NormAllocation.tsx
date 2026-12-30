@@ -53,7 +53,7 @@ export function NormLinePicker({ options, material, initial, others, close, appl
         {!material && <FormControlLabel label="Gộp dòng cùng mã, nội dung, quy cách và ĐVT" control={<Checkbox checked={merge} onChange={event => setMerge(event.target.checked)}/>}/>}
       </Stack>
       {rows.length ? <Box sx={{ overflow: 'auto', isolation: 'isolate', '--erp-sticky-top': '0px', maxHeight: '52vh' }}><Register sticky title="Dòng định mức đang áp dụng" rows={rows.slice(offset, offset + 50)} rowKey={row => row.key}
-        headings={['Mã vật tư', 'Nội dung', 'Hạng mục', 'ĐVT', 'KL BVTC', 'Đã đề xuất', 'Còn lại', 'Lấy']}
+        headings={['Mã vật tư', 'Nội dung', 'Hạng mục', 'ĐVT', 'KL BVTC được duyệt', 'Đã đề xuất', 'Còn lại', 'Lấy']}
         render={row => { const rest = left(row); return [row.code, [row.name, row.specification, row.brand].filter(Boolean).join(' · '), row.group ?? unclassified, row.unit, row.quantityText ?? number(row.quantity), number(row.used), <Remaining key="left" value={rest}/>,
           <Stack key="take" direction="row" alignItems="center" gap={.5}><DecimalField size="small" inputLabel={'Lấy ' + row.code + ' từ ' + (row.group ?? unclassified)} value={taken[row.key] ?? ''} min={0} change={value => take(current => ({ ...current, [row.key]: value }))} sx={{ width: 120 }}/>
             <Button size="small" disabled={!rest || rest <= 0} aria-label={'Lấy hết phần còn lại của ' + row.code + ' ở ' + (row.group ?? unclassified)} onClick={() => take(current => ({ ...current, [row.key]: String(rest) }))}>Lấy hết</Button></Stack>]; }}/></Box>

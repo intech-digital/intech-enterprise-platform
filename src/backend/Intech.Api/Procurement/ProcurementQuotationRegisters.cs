@@ -1,3 +1,4 @@
+using System.Globalization;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -110,7 +111,7 @@ internal static class ProcurementQuotationRegisters
         var lines = new List<object?[]> { new object?[] { "Nhà cung cấp", "Nội dung", "Đơn vị", "Số lượng", "Đơn giá", "VAT (%)", "Lý do đổi lượng", "Ghi chú" } };
         lines.AddRange(data.Lines.Select(line => new object?[] { names[line.QuoteId], line.Description, line.UnitSnapshot,
             line.Quantity, line.UnitPrice, line.TaxRate, line.QuantityChangeReason, line.Note }));
-        var sheets = new List<ProcurementWorkbook.ExportSheet> { new("Bảng so sánh", suppliers), new("Chi tiết vật tư", lines) };
+        var sheets = new List<ProcurementWorkbook.ExportSheet> { Matrix(data), new("Nhà cung cấp", suppliers), new("Chi tiết vật tư", lines) };
         if (data.Revision.Title != null || data.Revision.Note != null)
             sheets.Add(new("Ghi chú", [new object?[] { "Tên bảng", data.Revision.Title }, new object?[] { "Ghi chú trình ký", data.Revision.Note }]));
         if (data.Fees.Length > 0)
@@ -122,6 +123,84 @@ internal static class ProcurementQuotationRegisters
         }
         return Results.File(ProcurementWorkbook.Write(sheets),
             ProcurementWorkbook.ContentType, "Bang so sanh gia.xlsx");
+    }
+
+    /// <summary>Every supplier beside each other, one row for each material. The sheet prints on one A4 page.</summary>
+    private static ProcurementWorkbook.ExportSheet Matrix(QuoteComparison data)
+    {
+        const int before = 6;
+        var quotes = data.Quotes;
+        var last = before + quotes.Length * 3;
+        var rows = new List<object?[]>();
+        var merges = new List<string>();
+        static ProcurementWorkbook.Styled Cell(object? value, ProcurementWorkbook.CellLook look) => new(value, look);
+        string Range(int from, int to, int row) => ProcurementWorkbook.Letter(from) + row + ":" + ProcurementWorkbook.Letter(to) + row;
+        rows.Add([Cell("BẢNG SO SÁNH GIÁ NHÀ CUNG CẤP", ProcurementWorkbook.CellLook.Title)]);
+        merges.Add(Range(0, last, 1));
+        rows.Add([string.Join(" · ", new[] { data.BusinessNumber, data.Revision.Title, "Phiên bản " + data.Revision.Revision }.Where(text => !string.IsNullOrWhiteSpace(text)))]);
+        var head = new object?[] { "TT", "Mã vật tư", "Nội dung", "ĐVT", "SL đề xuất", "SL mua" }.Select(text => (object?)Cell(text, ProcurementWorkbook.CellLook.Head)).ToList();
+        var under = Enumerable.Range(0, before).Select(_ => (object?)Cell("", ProcurementWorkbook.CellLook.Head)).ToList();
+        for (var i = 0; i < quotes.Length; i++)
+        {
+            var look = quotes[i].Selected ? ProcurementWorkbook.CellLook.ChosenHead : ProcurementWorkbook.CellLook.Head;
+            head.AddRange([Cell(quotes[i].SupplierSnapshot + (quotes[i].Selected ? " (NCC được chọn)" : ""), look), Cell("", look), Cell("", look)]);
+            under.AddRange([Cell("Đơn giá", look), Cell("VAT %", look), Cell("Thành tiền", look)]);
+            merges.Add(Range(before + i * 3, before + i * 3 + 2, 3));
+        }
+        head.Add(Cell("Ghi chú", ProcurementWorkbook.CellLook.Head));
+        under.Add(Cell("", ProcurementWorkbook.CellLook.Head));
+        rows.Add([.. head]);
+        rows.Add([.. under]);
+        foreach (var column in Enumerable.Range(0, before).Append(last)) merges.Add(ProcurementWorkbook.Letter(column) + "3:" + ProcurementWorkbook.Letter(column) + "4");
+        var index = 0;
+        foreach (var offers in data.Lines.GroupBy(row => row.ProposalLineId))
+        {
+            var first = offers.First();
+            var byQuote = offers.ToDictionary(row => row.QuoteId);
+            var varied = offers.Any(row => row.Quantity != first.Quantity);
+            var row = new List<object?> { Cell(++index, ProcurementWorkbook.CellLook.Text), Cell(first.MaterialCode, ProcurementWorkbook.CellLook.Text), Cell(first.Description, ProcurementWorkbook.CellLook.Text),
+                Cell(first.UnitSnapshot, ProcurementWorkbook.CellLook.Text), Cell(first.RequestedQuantity, ProcurementWorkbook.CellLook.Number), Cell(varied ? "Theo NCC" : first.Quantity, ProcurementWorkbook.CellLook.Number) };
+            var notes = offers.SelectMany(offer => new[] { offer.Note, offer.QuantityChangeReason }).ToList();
+            foreach (var quote in quotes)
+            {
+                var offer = byQuote.GetValueOrDefault(quote.Id);
+                var look = quote.Selected ? ProcurementWorkbook.CellLook.Chosen : ProcurementWorkbook.CellLook.Number;
+                row.AddRange([Cell(offer?.UnitPrice, look), Cell(offer?.TaxRate, look), Cell(offer?.UnitPrice * offer?.Quantity, look)]);
+                if (varied && offer is not null) notes.Add(quote.SupplierSnapshot + ": SL " + offer.Quantity?.ToString("0.########", CultureInfo.GetCultureInfo("vi-VN")));
+            }
+            row.Add(Cell(string.Join(" · ", notes.Where(text => !string.IsNullOrWhiteSpace(text)).Distinct()), ProcurementWorkbook.CellLook.Text));
+            rows.Add([.. row]);
+        }
+        void Total(string label, Func<ComparisonQuote, object?> value, bool sum = false)
+        {
+            var row = Enumerable.Range(0, before).Select(column => (object?)Cell(column == 0 ? label : "", ProcurementWorkbook.CellLook.Head)).ToList();
+            var number = rows.Count + 1;
+            merges.Add(Range(0, before - 1, number));
+            for (var i = 0; i < quotes.Length; i++)
+            {
+                var content = value(quotes[i]);
+                var look = content is string ? quotes[i].Selected ? ProcurementWorkbook.CellLook.ChosenText : ProcurementWorkbook.CellLook.Text
+                    : quotes[i].Selected ? ProcurementWorkbook.CellLook.Chosen : sum ? ProcurementWorkbook.CellLook.Total : ProcurementWorkbook.CellLook.Number;
+                row.AddRange([Cell(content, look), Cell("", look), Cell("", look)]);
+                merges.Add(Range(before + i * 3, before + i * 3 + 2, number));
+            }
+            row.Add(Cell("", ProcurementWorkbook.CellLook.Text));
+            rows.Add([.. row]);
+        }
+        static string Term(ComparisonQuote quote, int position)
+        {
+            var terms = quote.TermsSnapshot?.Split(" | ") ?? [];
+            return terms.Length <= position ? "" : position == 2 ? string.Join(" | ", terms[2..]) : terms[position];
+        }
+        Total("Vận chuyển", quote => quote.Shipping);
+        Total("Cộng trước thuế", quote => quote.Subtotal);
+        Total("Thuế GTGT", quote => quote.Tax);
+        Total("TỔNG SAU THUẾ", quote => quote.Total, sum: true);
+        Total("Giao hàng", quote => Term(quote, 0));
+        Total("Thanh toán", quote => Term(quote, 1));
+        Total("Bảo hành", quote => Term(quote, 2));
+        return new("So sánh giá", rows, [new(5), new(22), new(38), new(8), new(11), new(11), .. quotes.SelectMany(_ => new ProcurementWorkbook.TemplateColumn[] { new(15), new(7), new(17) }), new(26)],
+            OnePage: true, Merges: [.. merges]);
     }
 
     private static async Task<QuoteComparison?> ReadComparison(Guid id, IQueryable<EvaluationRevision> visible, ProcurementDbContext db, CancellationToken ct)
