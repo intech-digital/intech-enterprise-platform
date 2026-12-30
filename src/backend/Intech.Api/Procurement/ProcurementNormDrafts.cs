@@ -156,7 +156,7 @@ internal static partial class ProcurementNormDrafts
         var stored = Read(draft);
         var content = await ReadLinked(db, draft, ct);
         var linked = stored.Lines.Zip(content.Lines).Count(pair => pair.First.MaterialId != pair.Second.MaterialId);
-        var issues = await Issues(db, id, content, ct);
+        var (issues, library) = await Check(db, id, content, ct);
         var prices = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
         var pricing = prices && (await access.ProjectIds(http.User, ProcurementAction.NormPrice, ct)).Contains(id);
         if (!prices) content = HidePrices(content);
@@ -165,7 +165,7 @@ internal static partial class ProcurementNormDrafts
         var editor = await core.Users.Where(row => row.Id == draft.UpdatedBy).Select(row => row.DisplayName).SingleOrDefaultAsync(ct);
         return Results.Ok(new { draft = new { draft.Id, draft.Version, draft.BaseRevisionId, draft.SourceNumber, draft.ChangeReason, draft.UpdatedAt, editor,
             outdated = latest?.Id != draft.BaseRevisionId, effectiveRevisionId = effective.Length == 0 ? (Guid?)null : effective[0],
-            canPrice = pricing, showPrice = prices, linked, content.Groups, content.Lines, issues } });
+            canPrice = pricing, showPrice = prices, linked, library, content.Groups, content.Lines, issues } });
     }
 
     private static async Task<Content> Normalize(ProcurementCommandContext c, Guid id, NormDraft draft, SaveInput input)
@@ -211,7 +211,7 @@ internal static partial class ProcurementNormDrafts
             };
         }).ToArray();
         Require(lines.All(row => row.Code.Length <= 160), "invalid_text");
-        return new(groups, (await Link(c.Db, id, lines, c.Ct)).Lines);
+        return new(groups, await Attach(c, id, lines));
     }
 
     // A browser holds numbers as doubles. Stored digits beyond that precision survive when the value was not edited.
@@ -223,7 +223,7 @@ internal static partial class ProcurementNormDrafts
     private static string? Unit(string? text, ProcurementNormCommands.CatalogItem? item)
     {
         var unit = OptionalText(text, 160);
-        return item is null || unit is not null && (SameUnit(unit, item.Unit) || SameUnit(unit, item.UnitName)) ? unit : item.Unit;
+        return item is null || unit is not null && (SameUnit(unit, item.Unit) || SameUnit(unit, item.UnitName)) ? unit : item.UnitName;
     }
 
     internal static string UnitKey(string? unit) => Spaces().Replace(unit ?? "", "").Normalize().Replace("²", "2").Replace("³", "3").ToUpperInvariant();
@@ -242,10 +242,10 @@ internal static partial class ProcurementNormDrafts
         var index = Array.FindIndex(content.Lines, row => row.Key == key);
         Require(index >= 0, "resource_not_found", 404);
         var line = content.Lines[index];
-        Require(line.MaterialId != input.MaterialId, "norm_replace_same_material");
         var reason = Text(input.Reason, 1200);
-        var item = (await ProcurementNormCommands.Catalog(c, id, [input.MaterialId]))[input.MaterialId];
-        var next = line with { MaterialId = input.MaterialId, Code = item.Code, Unit = Unit(line.Unit, item), Price = null, Pricer = null,
+        var (target, item) = await Target(c, id, input);
+        Require(line.MaterialId != target, "norm_replace_same_material");
+        var next = line with { MaterialId = target, Code = item.Code, Unit = Unit(line.Unit, item), Price = null, Pricer = null,
             Description = input.KeepText ? line.Description : item.Name, Specification = input.KeepText ? line.Specification : null,
             Brand = input.KeepText ? line.Brand : null, Origin = input.KeepText ? line.Origin : null };
 
@@ -255,7 +255,7 @@ internal static partial class ProcurementNormDrafts
             ? Summarize(approved, await Commitments(c.Db, id, c.Ct)).Lines.GetValueOrDefault(key)?.Requested ?? 0 : 0;
         if (used == 0)
         {
-            Record(c, id, line, input.MaterialId, item, reason, null);
+            Record(c, id, line, target, item, reason, null);
             content.Lines[index] = next;
             Write(c, draft, content);
             return new(key, draft.Id, version, "replaced", reason);
@@ -264,11 +264,27 @@ internal static partial class ProcurementNormDrafts
         Require(input.Split, "norm_replace_requires_split", 409);
         Require(line.Quantity > used, "norm_replace_nothing_left", 409);
         var split = next with { Key = Guid.NewGuid(), Quantity = line.Quantity - used, QuantityText = null, ContractQuantity = null, ContractText = null, SourceRow = null };
-        Record(c, id, line, input.MaterialId, item, reason, split.Key);
+        Record(c, id, line, target, item, reason, split.Key);
         content.Lines[index] = line with { Quantity = used, QuantityText = null };
         Write(c, draft, content with { Lines = [.. content.Lines[..(index + 1)], split, .. content.Lines[(index + 1)..]] });
         return new(split.Key, draft.Id, version, "split", reason);
     }
+
+    // The new code comes from the catalog of the project, or by code and unit from the company library.
+    private static async Task<(Guid, ProcurementNormCommands.CatalogItem)> Target(ProcurementCommandContext c, Guid id, ReplaceInput input)
+    {
+        if (input.MaterialId is Guid known) return (known, (await ProcurementNormCommands.Catalog(c, id, [known]))[known]);
+        var line = (await Attach(c, id, [new(Guid.NewGuid(), null, null, Text(input.Code, 160), Text(input.Unit, 160), null)]))[0];
+        Require(line.MaterialId.HasValue, "material_outside_project");
+        var added = c.Db.Set<Material>().Local.SingleOrDefault(row => row.Id == line.MaterialId);
+        if (added is null) return (line.MaterialId!.Value, (await ProcurementNormCommands.Catalog(c, id, [line.MaterialId.Value]))[line.MaterialId.Value]);
+        var unit = c.Db.Set<MaterialUnit>().Local.SingleOrDefault(row => row.Id == added.UnitId) ?? await c.Db.Set<MaterialUnit>().SingleAsync(row => row.Id == added.UnitId, c.Ct);
+        return (added.Id, new(added.Code, added.Name, unit.Code, unit.Name));
+    }
+
+    /// <summary>Links lines to the catalog of the project and takes codes that only the company library has into that catalog.</summary>
+    internal static async Task<Line[]> Attach(ProcurementCommandContext c, Guid id, Line[] lines) =>
+        await ProcurementMaterialLibrary.Adopt(c, id, (await Link(c.Db, id, lines, c.Ct)).Lines);
 
     private static async Task<CommandOutcome> RequestCodes(ProcurementCommandContext c, Guid id, CodeRequestInput input)
     {
@@ -279,10 +295,11 @@ internal static partial class ProcurementNormDrafts
             Enumerable.Repeat(ProcurementAction.CatalogApprove, input.Signers!.Length).ToArray(), false);
         var units = await c.Db.Set<MaterialUnit>().ToArrayAsync(c.Ct);
         var (lines, _) = await Link(c.Db, id, Read(draft).Lines, c.Ct);
+        var (library, _) = await ProcurementMaterialLibrary.Find(c.Db, id, lines, c.Ct);
         var requested = new List<CodeRequestRevision>();
         var seen = new HashSet<(string, Guid)>();
         var anchor = Guid.NewGuid();
-        foreach (var line in lines.Where(row => row.MaterialId is null && row.Code.Length > 0 && (input.Keys is null || input.Keys.Contains(row.Key))))
+        foreach (var line in lines.Where(row => row.MaterialId is null && row.Code.Length > 0 && !library.ContainsKey(row.Key) && (input.Keys is null || input.Keys.Contains(row.Key))))
         {
             var unit = FindUnit(units, line.Unit);
             if (unit is null || !seen.Add((line.Code.ToUpperInvariant(), unit.Id))) continue;
@@ -326,6 +343,7 @@ internal static partial class ProcurementNormDrafts
             if (row.MaterialId.HasValue || row.Code.Length == 0) return row;
             var candidates = byCode[row.Code].ToArray();
             if (candidates.Length == 0) candidates = aliases[row.Code].Select(key => byId[key]).ToArray();
+            if (row.Unit is null && candidates.Length == 1) return row with { MaterialId = candidates[0].Id, Code = candidates[0].Code, Unit = candidates[0].UnitName };
             var matching = candidates.Where(item => SameUnit(item.Unit, row.Unit) || SameUnit(item.UnitName, row.Unit)).ToArray();
             if (matching.Length == 1) return row with { MaterialId = matching[0].Id, Code = matching[0].Code };
             problems[row.Key] = candidates.Length == 0 ? "unknown_material" : matching.Length == 0 ? "unit_mismatch" : "ambiguous_material";
@@ -334,23 +352,36 @@ internal static partial class ProcurementNormDrafts
     }
 
     /// <summary>Errors stop submission. Warnings only point out data that needs a look.</summary>
-    internal static async Task<Issue[]> Issues(ProcurementDbContext db, Guid id, Content content, CancellationToken ct)
-    {
-        var (lines, problems) = await Link(db, id, content.Lines, ct);
-        var units = await db.Set<MaterialUnit>().ToArrayAsync(ct);
-        var waiting = (await db.Set<CodeRequestRevision>().Where(row => row.ProjectId == id && db.Set<ApprovalRound>().Any(round =>
+    internal static async Task<Issue[]> Issues(ProcurementDbContext db, Guid id, Content content, CancellationToken ct) => (await Check(db, id, content, ct)).Issues;
+
+    /// <summary>Codes that wait for approval in this project.</summary>
+    internal static async Task<HashSet<(string, Guid?)>> Waiting(ProcurementDbContext db, Guid id, CancellationToken ct) => (await db.Set<CodeRequestRevision>().Where(row => row.ProjectId == id && db.Set<ApprovalRound>().Any(round =>
                 round.CodeRequestRevisionId == (row.BatchAnchorRevisionId ?? row.Id) && round.Workflow == ProcurementRounds.Catalog && round.ClosedAt == null))
             .Select(row => new { row.ProposedCode, row.UnitId }).ToArrayAsync(ct)).Select(row => (row.ProposedCode.ToUpperInvariant(), row.UnitId)).ToHashSet();
+
+    /// <summary>The issues, and the lines whose code is taken from the company library by the next save.</summary>
+    internal static async Task<(Issue[] Issues, Guid[] Library)> Check(ProcurementDbContext db, Guid id, Content content, CancellationToken ct)
+    {
+        var (lines, problems) = await Link(db, id, content.Lines, ct);
+        var (library, otherUnits) = await ProcurementMaterialLibrary.Find(db, id, lines, ct);
+        var units = await db.Set<MaterialUnit>().ToArrayAsync(ct);
+        var waiting = await Waiting(db, id, ct);
         var issues = new List<Issue>();
         void Add(Line row, string code, string severity, string? value = null) => issues.Add(new(row.Key, row.SourceRow, code, severity, value));
         for (var i = 0; i < lines.Length; i++)
         {
             var row = content.Lines[i];
             if (row.Code.Length == 0) Add(row, "missing_code", "error");
-            else if (row.Unit is null) Add(row, "missing_unit", "error");
+            else if (library.ContainsKey(row.Key)) { }
+            else if (lines[i].Unit is null) Add(row, "missing_unit", "error");
             else if (problems.TryGetValue(row.Key, out var problem))
-                Add(row, problem != "unknown_material" ? problem : FindUnit(units, row.Unit) is not MaterialUnit unit ? "unknown_unit"
-                    : waiting.Contains((row.Code.ToUpperInvariant(), unit.Id)) ? "code_pending" : problem, "error", row.Unit);
+            {
+                var unit = FindUnit(units, row.Unit);
+                if (problem != "unknown_material") Add(row, problem, "error", row.Unit);
+                else if (unit is not null && waiting.Contains((row.Code.ToUpperInvariant(), unit.Id))) Add(row, "code_pending", "error", row.Unit);
+                else if (otherUnits.TryGetValue(row.Key, out var known)) Add(row, "library_unit_mismatch", "error", known);
+                else Add(row, unit is null ? "unknown_unit" : problem, "error", row.Unit);
+            }
             if (row.Quantity is null) Add(row, row.QuantityText is null ? "missing_quantity" : "text_quantity", "warning", row.QuantityText);
             if (row.ContractText is not null) Add(row, row.ContractQuantity is null ? "text_contract_quantity" : "contract_quantity_with_unit", "warning", row.ContractText);
         }
@@ -365,7 +396,7 @@ internal static partial class ProcurementNormDrafts
                     foreach (var row in rows) Add(row, code, "warning", row.Code);
             }
         }
-        return issues.ToArray();
+        return (issues.ToArray(), [.. library.Keys]);
     }
 
     internal static string TextKey(string? text) => Spaces().Replace(text ?? "", "").Normalize().ToUpperInvariant();
@@ -378,7 +409,10 @@ internal static partial class ProcurementNormDrafts
         if (latest is not null)
             Require((await ProcurementNormAdjustments.RevisionStatus(c, latest.Id)).State is not ("pending" or "pricing"), "norm_is_pending", 409);
         Require(latest?.Id == draft.BaseRevisionId, "norm_draft_outdated", 409);
-        var content = await ReadLinked(c.Db, draft, c.Ct);
+        var content = Read(draft);
+        content = content with { Lines = await Attach(c, id, content.Lines) };
+        // The checks below read the catalog, so codes taken from the library are stored first.
+        await c.Db.SaveChangesAsync(c.Ct);
         Require(content.Lines.Length > 0, "invalid_norm_lines");
         Require((await Issues(c.Db, id, content, c.Ct)).All(row => row.Severity != "error"), "norm_draft_has_errors", 409);
         await RequireAdjustable(c, id, content.Lines);
@@ -438,7 +472,7 @@ internal static partial class ProcurementNormDrafts
     private sealed record OpenInput;
     private sealed record VersionInput(long ExpectedVersion);
     private sealed record SaveInput(long ExpectedVersion, string? SourceNumber, string? ChangeReason, Group[] Groups, Line[] Lines);
-    private sealed record ReplaceInput(long ExpectedVersion, Guid MaterialId, string Reason, bool Split = false, bool KeepText = false);
+    private sealed record ReplaceInput(long ExpectedVersion, Guid? MaterialId, string Reason, bool Split = false, bool KeepText = false, string? Code = null, string? Unit = null);
     private sealed record CodeRequestInput(long ExpectedVersion, Guid[] Signers, Guid[]? Keys = null);
     private sealed record SubmitInput(long ExpectedVersion, Guid[] Signers);
 }

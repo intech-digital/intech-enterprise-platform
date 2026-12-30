@@ -22,6 +22,7 @@
     "@fontsource-variable/inter": "5.2.8",
     "@mui/material": "7.3.11",
     "@tanstack/react-query": "5.108.7",
+    "pdfmake": "0.3.16",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router-dom": "7.18.7"

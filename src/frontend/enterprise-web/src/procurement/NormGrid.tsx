@@ -4,6 +4,7 @@ import { StatusIndicator } from '../ui/feedback';
 import { useDensity } from '../ui/preferences';
 import { srOnly, tones, type Tone } from '../ui/tokens';
 import { money, number, ProcurementIcon } from './shared';
+import type { SuggestProps } from './NormSuggest';
 import { contractGap, groupLabel, lineAmount, remaining, unclassified, writeQuantity, type NormLine, type NormRow, type NormUsage } from './normModel';
 
 export interface NormColumn {
@@ -61,6 +62,11 @@ export function Remaining({ value }: { value: number | null }) {
 export interface NormGridEditor {
   selected: ReadonlySet<string>; select: (keys: string[], on: boolean) => void;
   change: (line: NormLine, column: string, value: string) => string | undefined;
+  /** Suggestions for the text being typed into a cell, for the lines and columns that have them. */
+  suggests?: (line: NormLine, column: string) => boolean;
+  suggest?: (line: NormLine, column: string, props: SuggestProps & { changed: boolean }) => ReactNode;
+  /** Changes the code of a line, and takes a line out. Both have their own button in every row. */
+  recode?: (line: NormLine) => void; remove?: (line: NormLine) => void;
   /** Opens a picker instead of typing into the cell. */
   open?: (line: NormLine, column: string, typed?: string) => boolean;
   paste: (line: NormLine, column: string, cells: string[][]) => void;
@@ -76,7 +82,7 @@ export interface NormGridEditor {
 }
 const rowHeights = { standard: 36, compact: 28 } as const;
 const leadWidth = 58;
-const tailWidth = 38;
+const tailWidth = 100;
 const clampWidth = (width: number) => Math.round(Math.max(44, Math.min(720, width)));
 /** The width that shows the longest text of a column on one line. */
 function fitWidth(column: NormColumn, rows: NormRow[], font: string) {
@@ -114,6 +120,9 @@ export function NormGrid({ title, rows, columns: given, collapsed, toggle, summa
   const dragged = editor?.dragged ?? own;
   const picked = useRef('');
   const focus = useRef(false);
+  const [input, setInput] = useState<HTMLInputElement | null>(null);
+  const [option, setOption] = useState<string>();
+  const suggestionKeys = useRef<((key: string) => boolean) | null>(null);
   const pressed = useRef(false);
   const lead = editor ? leadWidth : 0;
   const tail = editor ? tailWidth : 0;
@@ -210,7 +219,8 @@ export function NormGrid({ title, rows, columns: given, collapsed, toggle, summa
     const line = row.kind === 'line' ? row.line : undefined;
     const move = (rowIndex: number, columnIndex = index) => { event.preventDefault(); go(rowIndex, columns[Math.max(0, Math.min(columns.length - 1, columnIndex))].id); };
     if (draft && line) {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setDraft(undefined); focus.current = true; }
+      if (!event.nativeEvent.isComposing && suggestionKeys.current?.(event.key)) event.preventDefault();
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setDraft(undefined); focus.current = true; }
       else if (event.key === 'Enter') { event.preventDefault(); if (commit(line, columns[index])) move(at + (event.shiftKey ? -1 : 1)); }
       else if (event.key === 'Tab') { event.preventDefault(); if (commit(line, columns[index])) move(at, index + (event.shiftKey ? -1 : 1)); }
       return;
@@ -239,7 +249,7 @@ export function NormGrid({ title, rows, columns: given, collapsed, toggle, summa
       event.preventDefault();
       if (line) begin(line, columns[index]); else if (editor && !editor.disabled) editor.rename(row); else toggle(row.key);
     } else if (event.key === ' ' && line && editor) { event.preventDefault(); select(line, !editor.selected.has(line.key), false); }
-    else if (event.key === 'Delete' && line && editor && !editor.disabled && columns[index].edit?.(line)) { event.preventDefault(); if (columns[index].id !== 'code') editor.change(line, columns[index].id, ''); }
+    else if (event.key === 'Delete' && line && editor && !editor.disabled && columns[index].edit?.(line)) { event.preventDefault(); const refused = editor.change(line, columns[index].id, ''); if (refused) editor.refuse(refused); }
     else if (event.key.length === 1 && event.key !== ' ' && line && editor) { event.preventDefault(); begin(line, columns[index], event.key); }
   }
   function paste(event: ClipboardEvent) {
@@ -287,6 +297,9 @@ export function NormGrid({ title, rows, columns: given, collapsed, toggle, summa
   const actions = (row: NormRow, name: string) => editor && <ButtonBase className="more" aria-label={'Thao tác với ' + name} title="Thao tác (chuột phải)" aria-haspopup="menu" disabled={editor.disabled}
     onClick={event => { const spot = event.currentTarget.getBoundingClientRect(); editor.menu(row, { left: spot.left, top: spot.bottom }); }}
     sx={{ width: 28, height: 28, borderRadius: 1, color: 'text.secondary', '&:hover': { bgcolor: 'action.hover', color: 'text.primary' } }}><ProcurementIcon path="M12 5h.01M12 12h.01M12 19h.01"/></ButtonBase>;
+  const quick = (label: string, path: string, action: () => void, danger?: boolean) => <ButtonBase aria-label={label} title={label} disabled={editor?.disabled} onClick={action}
+    sx={{ width: 28, height: 28, borderRadius: 1, color: 'text.secondary', '& svg': { width: 17, height: 17 }, '&:hover': { bgcolor: 'action.hover', color: danger ? 'error.main' : 'primary.main' } }}><ProcurementIcon path={path}/></ButtonBase>;
+  const suggests = (line: NormLine, column: string) => Boolean(editor?.suggests?.(line, column));
   const contextual = (row: NormRow) => editor && !editor.disabled ? { onContextMenu: (event: MouseEvent) => {
     if (draft) return;
     event.preventDefault();
@@ -391,16 +404,18 @@ export function NormGrid({ title, rows, columns: given, collapsed, toggle, summa
                 onFocus={() => { if (!here) setActive({ key: line.key, column: column.id }); }}
                 onMouseDown={() => { pressed.current = here; }} onDoubleClick={() => { if (!editing) begin(line, column); }} onClick={() => { if (pressed.current && !editing && editor) begin(line, column); }}>
                 {editing ? <>
-                  <input className="cell" autoFocus aria-label={column.label + ' · ' + name} aria-invalid={Boolean(draft.error)} title={draft.error} value={draft.text}
+                  <input ref={setInput} className="cell" autoFocus autoComplete="off" {...(suggests(line, column.id) && { role: 'combobox', 'aria-expanded': true, 'aria-controls': 'norm-suggestions', 'aria-autocomplete': 'list', 'aria-activedescendant': option })} aria-label={column.label + ' · ' + name} aria-invalid={Boolean(draft.error)} title={draft.error} value={draft.text}
                     onFocus={event => { if (!draft.typed) event.target.select(); }} onChange={event => setDraft({ ...draft, text: event.target.value, error: undefined })}
                     onBlur={() => { if (commit(line, column)) return; setDraft(undefined); editor?.refuse(column.label + ' của ' + name + ' giữ giá trị cũ. Giá trị vừa nhập không hợp lệ.'); }}/>
                   {draft.error && <Box role="alert" sx={{ position: 'absolute', zIndex: 5, mt: .25, px: 1, py: .5, borderRadius: 1, bgcolor: 'error.main', color: 'error.contrastText', fontSize: 12 }}>{draft.error}</Box>}
+                  {input && suggests(line, column.id) && editor?.suggest?.(line, column.id, { text: draft.text, changed: draft.text !== column.edit?.(line), anchor: input, keys: suggestionKeys, active: setOption, done: () => { setDraft(undefined); focus.current = true; } })}
                 </> : !editor && column.id === 'code' && open
                   ? <ButtonBase tabIndex={-1} aria-label={'Chi tiết ' + name} onClick={event => { event.stopPropagation(); open(line); }} sx={{ font: 'inherit', fontWeight: 600, textAlign: 'left', color: 'primary.main', maxWidth: '100%', minHeight: 32 }}><span className="clip">{column.render?.(line) ?? text ?? '—'}</span></ButtonBase>
                   : <span className="clip" title={wrong?.get(column.id) ?? (text && text.length > 12 ? text : undefined)}>{column.render?.(line) ?? text ?? '—'}</span>}
               </td>;
             })}
-            {editor && <td className="pin end">{actions(row, name)}</td>}
+            {editor && <td className="pin end"><Box sx={{ display: 'flex', mx: -.5 }}>
+              {editor.recode && quick('Đổi mã ' + name, 'M4 8h13l-3-3M20 16H7l3 3', () => editor.recode!(line))}{editor.remove && quick('Xóa ' + name, 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5', () => editor.remove!(line), true)}{actions(row, name)}</Box></td>}
           </tr>;
         })}
         {spacer('below', (rows.length - end) * rowHeight)}

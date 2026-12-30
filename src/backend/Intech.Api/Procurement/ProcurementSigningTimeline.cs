@@ -31,6 +31,7 @@ internal static class ProcurementSigningTimeline
         if (report && projects.Length == 0) return Results.Forbid();
         if (report && projectId.HasValue && !projects.Contains(projectId.Value)) return Results.NotFound();
         var readable = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.EvaluationRead, ct));
+        var prices = access.Proposals(subject, await access.Scope(http.User, ProcurementAction.PriceRead, ct));
         var start = BusinessMidnight(fromDate);
         var until = BusinessMidnight(toDate?.AddDays(1));
         var recent = clock.GetUtcNow().AddDays(-7);
@@ -54,6 +55,11 @@ internal static class ProcurementSigningTimeline
                             && (term == "" || evaluation.BusinessNumber != null && evaluation.BusinessNumber.ToLower().Contains(term))
                           orderby evidence.SubmittedAt descending, revision.Id
                           select new { evidence, proposalId = proposal.Id, projectId = project.Id, projectName = project.Name, evaluation.BusinessNumber, evaluationId = evaluation.Id,
+                              proposalNumber = proposal.BusinessNumber, subject = revision.Title,
+                              supplierSummary = db.Set<SupplierQuote>().Where(quote => quote.EvaluationRevisionId == revision.Id && quote.Selected)
+                                  .OrderBy(quote => quote.Position).Select(quote => quote.SupplierSnapshot).FirstOrDefault(),
+                              totalAmount = prices.Any(root => root.Id == proposal.Id) ? db.Set<SupplierQuote>().Where(quote => quote.EvaluationRevisionId == revision.Id && quote.Selected)
+                                  .OrderBy(quote => quote.Position).Select(quote => quote.Total).FirstOrDefault() : null,
                               Continued = db.Set<EvaluationRevision>().Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision) };
         if (counts == true)
         {
@@ -75,7 +81,7 @@ internal static class ProcurementSigningTimeline
                 roundId = row.evidence.EvaluationRevisionId, revisionId = row.evidence.EvaluationRevisionId, workflow = "legacy_evaluation",
                 row.proposalId, row.evaluationId, projectIds = new[] { row.projectId }, row.evidence.SubmittedByName, row.evidence.SubmittedAt,
                 waitingSince = !row.Continued && row.evidence.State == "pending" ? row.evidence.SubmittedAt : null,
-                title = row.BusinessNumber ?? "Bảng duyệt giá Legacy",
+                title = row.BusinessNumber ?? "Bảng duyệt giá Legacy", row.proposalNumber, row.subject, row.supplierSummary, row.totalAmount,
                 status = row.Continued ? "closed" : row.evidence.State,
                 closedAt = row.evidence.ApprovedAt ?? (row.Continued || row.evidence.State == "rejected" ? row.evidence.SubmittedAt : null),
                 steps = revisionId.HasValue ? ReadLegacySteps(row.evidence.Steps, !row.Continued && row.evidence.State == "pending") : null,
@@ -85,7 +91,7 @@ internal static class ProcurementSigningTimeline
             var steps = JsonSerializer.Deserialize<JsonElement>(row.evidence.Steps);
             var current = row.evidence.State == "pending" ? steps.EnumerateArray().FirstOrDefault(step =>
                 step.GetProperty("outcome").ValueKind == JsonValueKind.Null) : default;
-            return new { row.evidence.EvaluationRevisionId, row.evidence.State, row.evidence.SubmittedByName, row.evidence.SubmittedAt,
+            return new { row.evidence.EvaluationRevisionId, row.evidence.State, row.evidence.SubmittedByName, row.evidence.SubmittedAt, row.supplierSummary,
                 row.BusinessNumber, row.proposalId, row.projectId, row.projectName,
                 handler = current.ValueKind == JsonValueKind.Object ? current.GetProperty("name").GetString() : null,
                 role = current.ValueKind == JsonValueKind.Object ? current.GetProperty("role").GetString() : null,
@@ -249,6 +255,7 @@ internal static class ProcurementSigningTimeline
                     RoundId = row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt,
                     SubmittedByName = FindName(authors, row.SubmittedBy), record.RevisionId, record.ProjectIds,
                     record.ProposalId, record.EvaluationId, record.Title, record.ProposalNumber, record.TotalAmount,
+                    record.SupplierSummary, record.Subject,
                     WaitingSince = status != "pending" ? null : history.Select(step => step.At).Append(row.SubmittedAt).Max(),
                     Status = status
                 };

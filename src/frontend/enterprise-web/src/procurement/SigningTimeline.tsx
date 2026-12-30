@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, Button, Stack, TextField, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
-import { ApprovalHistory, ApprovalTimeline, SourceLink } from './ApprovalDetail';
+import { ApprovalHistory, ApprovalTimeline, SheetButton, SourceLink } from './ApprovalDetail';
 import { approvalDate, names, projectLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep } from './approvalInbox';
 import { query, useProcurement, type Page, type Project } from './api';
 import { choice, DetailButton, DetailDrawer, Pagination, Pending, Pick, procLink, RecordFacts, Register, Section, Status } from './shared';
@@ -16,6 +16,7 @@ interface SigningRound {
 interface LegacySigningRow {
   evaluationRevisionId: string; proposalId: string; projectId: string; projectName: string; businessNumber: string | null;
   state: string; submittedByName: string | null; submittedAt: string | null; handler: string | null; role: string | null; position: number | null;
+  supplierSummary?: string | null;
 }
 const views = [
   choice('open', 'Đang trình ký'), choice('mine', 'Đến lượt tôi'), choice('done', 'Đã xong 7 ngày'),
@@ -59,10 +60,13 @@ function RoundDrawer({ selected, listEntry, scope, projects, close }: {
     {round && task && <>
       <RecordFacts fields={[
         ['Dự án', task.projectIds.flatMap(id => { const item = projects.get(id); return item ? [projectLabel(item)] : []; }).join(' · ') || '—'],
+        ...(task.supplierSummary ? [['NCC được chọn', task.supplierSummary] as [string, string]] : []),
         ['Người trình', task.submittedByName], ['Ngày trình', approvalDate(task.submittedAt)],
         ['Trạng thái', <Status value={round.closedAt ? round.status : 'pending'}/>],
       ]}/>
-      <SourceLink task={task} project={project}/>
+      <Stack direction="row" alignItems="center" gap={1.5}><SourceLink task={task} project={project}/>
+        <SheetButton task={{ ...task, status: round.closedAt ? round.status : 'pending' }} steps={round.steps} signatureProject={round.signatureProjectId}
+          projects={task.projectIds.flatMap(id => projects.get(id) ?? [])}/></Stack>
       <Section title="Quy trình ký duyệt"><ApprovalTimeline steps={round.steps} closed={Boolean(round.closedAt)}/></Section>
       <Section title="Lịch sử xử lý"><ApprovalHistory task={task} steps={round.steps} signatureProject={round.signatureProjectId ?? undefined}/></Section>
     </>}
@@ -119,10 +123,10 @@ export default function SigningTimeline() {
     <Pending loading={rounds.isPending} error={rounds.error} retry={() => void rounds.refetch()}/>
     {rounds.data && <>
       <Register title="Hồ sơ trình ký" sticky compact rows={rounds.data.items} rowKey={row => row.id}
-        headings={['Mã hồ sơ', 'Nghiệp vụ', 'Dự án', 'Người trình', 'Ngày trình', 'Tiến độ', 'Đang xử lý', 'Trạng thái', 'Chờ', '']}
+        headings={['Mã hồ sơ', 'NCC được chọn', 'Nghiệp vụ', 'Dự án', 'Người trình', 'Ngày trình', 'Tiến độ', 'Đang xử lý', 'Trạng thái', 'Chờ', '']}
         render={row => {
           const step = row.steps.find(item => item.current);
-          return [row.record?.title ?? '—', workflowLabel(row.workflow),
+          return [row.record?.title ?? '—', row.record?.supplierSummary, workflowLabel(row.workflow),
             row.record?.projectIds.flatMap(id => { const item = projects.get(id); return item ? [item.code ?? item.name] : []; }).join(' · ') || '—',
             row.author, approvalDate(row.submittedAt), <CompactSteps steps={row.steps}/>,
             step && [step.name, step.role].filter(Boolean).join(' · '), <Status value={row.closedAt ? row.status : 'pending'}/>,
@@ -133,9 +137,9 @@ export default function SigningTimeline() {
     {showLegacy && <Pending loading={legacy.isPending} error={legacy.error} retry={() => void legacy.refetch()}/>}
     {Boolean(legacy.data?.count) && legacy.data && <>
       <Register title="Duyệt giá từ Legacy" sticky rows={legacy.data.items} rowKey={row => row.evaluationRevisionId}
-        headings={['Mã bảng giá', 'Dự án', 'Người trình', 'Ngày trình', 'Bước hiện tại', 'Đang xử lý', 'Trạng thái']}
+        headings={['Mã bảng giá', 'NCC được chọn', 'Dự án', 'Người trình', 'Ngày trình', 'Bước hiện tại', 'Đang xử lý', 'Trạng thái']}
         render={row => [procLink('/procurement/proposals/' + row.proposalId + query({ project: row.projectId, tab: 'quote', view: 'quotes', evaluationRevision: row.evaluationRevisionId }), row.businessNumber ?? 'Xem bảng giá', true),
-          row.projectName, row.submittedByName, approvalDate(row.submittedAt), row.position == null ? null : row.position + 1,
+          row.supplierSummary, row.projectName, row.submittedByName, approvalDate(row.submittedAt), row.position == null ? null : row.position + 1,
           [row.handler, row.role].filter(Boolean).join(' · '), row.state === 'pending' ? 'Chờ đối soát bước ký' : <Status key="status" value={row.state}/>]}/>
       <Pagination count={legacy.data.count} offset={legacyOffset} change={legacyPage}/>
     </>}

@@ -166,6 +166,7 @@ internal static class ProcurementRegisterQueries
         string? title = null;
         string? proposalNumber = null;
         string? supplierSummary = null;
+        string? subject = null;
         string? engineerName = null;
         string? engineerPhone = null;
         string? deliveryAddress = null;
@@ -214,7 +215,7 @@ internal static class ProcurementRegisterQueries
                                       && !db.Set<ProposalRevision>().Any(next => next.ProposalId == proposal.Id && next.Id != revision.ProposalRevisionId
                                           && !db.Set<ProposalRevision>().Any(latest => latest.ProposalId == proposal.Id && latest.Revision > next.Revision))
                                   select new { proposal.Id, proposal.ProjectId, proposal.BusinessNumber, revision.EvaluationId,
-                                      EvalNumber = evaluation.BusinessNumber, revision.Revision,
+                                      EvalNumber = evaluation.BusinessNumber, revision.Revision, revision.Title,
                                       propRev.EngineerName, propRev.EngineerPhone, propRev.DeliveryAddress, propRev.Urgent }).SingleOrDefaultAsync(ct);
                 if (evaluationTask is null) return null;
                 projects = [evaluationTask.ProjectId];
@@ -231,7 +232,8 @@ internal static class ProcurementRegisterQueries
                     .Select(row => new { row.SupplierSnapshot, row.Selected, row.Total }).ToArrayAsync(ct);
                 itemCount = quotes.Length;
                 var chosen = quotes.FirstOrDefault(row => row.Selected);
-                supplierSummary = chosen?.SupplierSnapshot ?? (quotes.Length > 0 ? string.Join(", ", quotes.Select(q => q.SupplierSnapshot).Take(2)) : null);
+                supplierSummary = chosen?.SupplierSnapshot;
+                subject = evaluationTask.Title;
                 if (chosen is not null && scopes[ProcurementAction.PriceRead].Contains(evaluationTask.ProjectId))
                     totalAmount = chosen.Total;
                 break;
@@ -245,12 +247,15 @@ internal static class ProcurementRegisterQueries
                                   join proposal in db.Set<Proposal>() on evaluation.ProposalId equals proposal.Id
                                   where request.Id == revisionId
                                       && !db.Set<PaymentRequestRevision>().Any(next => next.RequestId == request.RequestId && next.Revision > request.Revision)
-                                  select new { proposal.ProjectId, reqHeader.BusinessNumber, request.Revision, line.Amount }).ToArrayAsync(ct);
+                                  select new { proposal.ProjectId, reqHeader.BusinessNumber, request.Revision, line.Amount,
+                                      Supplier = db.Set<SupplierQuote>().Where(quote => quote.EvaluationRevisionId == evaluation.Id && quote.Selected)
+                                         .OrderBy(quote => quote.Position).Select(quote => quote.SupplierSnapshot).FirstOrDefault() }).ToArrayAsync(ct);
                 projects = paymentLines.Select(row => row.ProjectId).Distinct().ToArray();
                 if (paymentLines.Length > 0)
                 {
                     title = paymentLines[0].BusinessNumber ?? $"ĐNTT v{paymentLines[0].Revision}";
                     itemCount = paymentLines.Length;
+                    supplierSummary = ProcurementApprovalHistory.Suppliers(paymentLines.Select(row => row.Supplier));
                     if (projects.All(scopes[ProcurementAction.PriceRead].Contains))
                         totalAmount = paymentLines.Sum(row => row.Amount);
                 }
@@ -287,7 +292,7 @@ internal static class ProcurementRegisterQueries
         return new ApprovalTask(activeRound.Id, activeStep.Id, revisionId.Value, activeRound.Workflow, activeRound.Version, activeStep.Position,
             activeStep.RoleSnapshot, activeRound.SubmittedAt, projects, proposalId, evaluationId,
             title, proposalNumber, submittedByName, itemCount, supplierSummary, totalAmount,
-            engineerName, engineerPhone, deliveryAddress, urgent);
+            engineerName, engineerPhone, deliveryAddress, urgent, subject);
     }
 
     private sealed class PendingApproval
@@ -299,6 +304,6 @@ internal static class ProcurementRegisterQueries
     private sealed record ApprovalTask(Guid RoundId, Guid StepId, Guid RevisionId, string Workflow, long Version, int Position,
         string? RoleSnapshot, DateTimeOffset? SubmittedAt, Guid[] ProjectIds, Guid? ProposalId, Guid? EvaluationId,
         string? Title, string? ProposalNumber, string? SubmittedByName, int? ItemCount, string? SupplierSummary, decimal? TotalAmount,
-        string? EngineerName, string? EngineerPhone, string? DeliveryAddress, bool? Urgent,
+        string? EngineerName, string? EngineerPhone, string? DeliveryAddress, bool? Urgent, string? Subject,
         DateTimeOffset? WaitingSince = null, ProcurementSigningTimeline.TimelineStep[]? Timeline = null);
 }

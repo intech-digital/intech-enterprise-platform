@@ -67,6 +67,7 @@ builder.Services.AddScoped<ProcurementAccess>();
 builder.Services.AddScoped<ProcurementApprovalAccess>();
 builder.Services.AddScoped<ProcurementResources>();
 builder.Services.AddScoped<ProcurementCommands>();
+builder.Services.AddSingleton<ProcurementMaterialLibrary>();
 builder.Services.AddNotifications(builder.Environment.EnvironmentName);
 builder.Services.AddScoped<SalesNotificationSource>();
 builder.Services.AddScoped<ProcurementNotificationSource>();

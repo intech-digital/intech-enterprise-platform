@@ -1,11 +1,12 @@
-import { useDeferredValue, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { command, query, useProcurement, type Choice, type Outcome, type Page, type Project, type Request } from './api';
+import { command, useProcurement, type Outcome, type Project, type Request } from './api';
 import { DetailDrawer, money, number, Pagination, Pending, Pick, ProcurementIcon, RecordFacts, Register, Status, choice } from './shared';
 import { ConfirmDialog, EmptyState, tones } from '../ui';
 import { LineChanges } from './NormView';
 import { Clip } from './NormCheck';
+import { materialKey, sourceLabel, useMaterialOptions, useSettled, type CatalogMaterial } from './NormSuggest';
 import { arrange, canAddInside, canNest, clean, groupLabel, groupPaths, readQuantity, suggestNumber, unclassified, unitKey, type NormContent, type NormGroup, type NormLine, type NormUse } from './normModel';
 
 /** Runs one procurement command from code. A retry of the same request keeps its key, so it can never be applied twice. */
@@ -26,33 +27,37 @@ export function useNormCommand() {
   });
 }
 
-export interface CatalogMaterial extends Choice { code: string; unit: string; unitCode: string }
 export interface NewLine { code: string; description: string; specification: string; brand: string; origin: string; unit: string; quantity: string }
 const blank: NewLine = { code: '', description: '', specification: '', brand: '', origin: '', unit: '', quantity: '' };
 const top = 'top';
 const groupChoices = (groups: NormGroup[], paths: Map<string, string>) => arrange({ groups, lines: [] }, new Set()).flatMap(row => row.kind === 'group' && row.group ? [choice(row.key, paths.get(row.key)!)] : []);
 
-/** Adds material to a group that is always in view, or changes the code of one line. Codes the catalog does not have yet can be typed on the second tab. */
+/** Finds material in the project catalog and the company library, and adds it line after line or gives one line another code. New codes are typed on the second tab. */
 export function MaterialDialog({ project, content, line, start, group, paths, close, pick, custom }: {
   project: Project; content: NormContent; line?: NormLine; start?: string; group?: string | null; paths: Map<string, string>;
-  close: () => void; pick: (materials: { material: CatalogMaterial; quantity: string }[], group: string | null) => void; custom?: (values: NewLine, group: string | null, more: boolean) => string | undefined;
+  /** False when the material was refused. */
+  close: () => void; pick: (material: CatalogMaterial, more: { quantity: string; group: string | null; keepText: boolean }) => boolean; custom?: (values: NewLine, group: string | null, more: boolean) => string | undefined;
 }) {
   const multiple = !line;
-  const [search, setSearch] = useState(start ?? line?.code ?? '');
+  // A code that is not in the catalog may be wrong, so the description finds more than the code.
+  const [search, setSearch] = useState(start ?? (line?.materialId ? '' : line?.description || line?.code) ?? '');
   const [offset, page] = useState(0);
-  const [chosen, choose] = useState<{ material: CatalogMaterial; quantity: string }[]>([]);
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [into, setInto] = useState(group ?? top);
   const [tab, setTab] = useState('catalog');
-  const [values, setValues] = useState<NewLine>(line && !line.materialId ? { ...blank, code: start ?? line.code, unit: line.unit ?? '' } : blank);
+  const [values, setValues] = useState<NewLine>(line && !line.materialId ? { ...blank, code: line.code, unit: line.unit ?? '', description: line.description ?? '' } : blank);
+  const [keepText, setKeepText] = useState(false);
   const [problem, setProblem] = useState('');
   const [added, setAdded] = useState(0);
   const firstField = useRef<HTMLInputElement>(null);
-  const term = useDeferredValue(search.trim());
-  const catalog = useProcurement<Page<CatalogMaterial>>('/projects/' + project.id + '/materials' + query({ limit: 50, offset, search: term }), true, { keepPrevious: true });
-  const everything = useProcurement<Page<CatalogMaterial>>('/projects/' + project.id + '/materials' + query({ limit: 1 }));
-  const empty = everything.data?.count === 0;
+  const searchField = useRef<HTMLInputElement>(null);
+  const term = useSettled(search.trim());
+  const found = useMaterialOptions(project.id, term, { offset });
   const own = tab === 'new' && custom;
-  const used = useMemo(() => { const map = new Map<string, NormLine[]>(); for (const item of content.lines) if (item.materialId && item.key !== line?.key) map.set(item.materialId, [...map.get(item.materialId) ?? [], item]); return map; }, [content.lines, line]);
+  const wording = useSettled(own ? values.code.trim() || values.description.trim() : '');
+  const near = useMaterialOptions(project.id, wording, { limit: 3, enabled: wording.length > 2 });
+  const lineKey = (code: string, unit: string | null) => code.trim().toUpperCase() + '|' + unitKey(unit);
+  const used = useMemo(() => { const map = new Map<string, NormLine[]>(); for (const item of content.lines) if (item.code && item.key !== line?.key) { const key = item.code.trim().toUpperCase() + '|' + unitKey(item.unit); map.set(key, [...map.get(key) ?? [], item]); } return map; }, [content.lines, line]);
   const target = into === top ? null : into;
   const field = (key: keyof NewLine, label: string, width: number, more: { required?: boolean; max?: number; grow?: boolean } = {}) => <TextField key={key} label={label} required={more.required} value={values[key]} inputRef={key === 'code' ? firstField : undefined}
     onChange={event => { setValues(current => ({ ...current, [key]: event.target.value })); setProblem(''); }} sx={{ flex: (more.grow ? '4 1 ' : '1 1 ') + width + 'px' }} slotProps={{ htmlInput: { maxLength: more.max ?? 160 } }}/>;
@@ -64,49 +69,60 @@ export function MaterialDialog({ project, content, line, start, group, paths, cl
     setAdded(count => count + 1);
     firstField.current?.focus();
   }
+  function take(material: CatalogMaterial) {
+    const key = materialKey(material);
+    const quantity = amounts[key] ?? '';
+    if (!readQuantity(quantity)) { setProblem('KL BVTC của ' + material.code + ' không hợp lệ.'); return; }
+    setProblem('');
+    if (!pick(material, { quantity, group: target, keepText }) || !multiple) return;
+    setAmounts(current => ({ ...current, [key]: '' }));
+    setAdded(count => count + 1);
+    // The words stay selected, so the next material is typed over them.
+    searchField.current?.select();
+  }
   const ready = Boolean(values.code.trim() && values.unit.trim());
+  const place = target ? paths.get(target) : unclassified;
   return <Dialog open onClose={close} fullWidth maxWidth="lg" aria-labelledby="norm-material-title" slotProps={{ paper: { sx: { height: 'min(760px, calc(100dvh - 48px))' } } }}>
-    <DialogTitle id="norm-material-title">{multiple ? 'Thêm vật tư' : 'Chọn mã vật tư'}</DialogTitle>
+    <DialogTitle id="norm-material-title">{multiple ? 'Thêm vật tư' : line.code ? 'Đổi mã vật tư' : 'Chọn mã vật tư'}</DialogTitle>
     <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, overflow: 'hidden', pb: 1.5 }}>
       {multiple ? <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap" sx={{ p: 1.25, borderRadius: 1.5, bgcolor: 'primary.light' }}><Box sx={{ flex: '1 1 360px', '& > *': { width: '100%', bgcolor: 'background.paper', borderRadius: 1 } }}>
         <Pick label="Thêm vào hạng mục, nhóm" value={into} set={value => setInto(value || top)} choices={[choice(top, unclassified), ...groupChoices(content.groups, paths)]}/></Box>
         <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 260px' }}>{number(content.lines.filter(item => item.group === target).length)} dòng đang nằm trực tiếp trong nhóm này. Dòng mới được thêm vào cuối nhóm.</Typography></Stack>
-        : <Typography variant="body2" color="text.secondary">{[line.code || 'Chưa có mã', line.description, line.group ? paths.get(line.group) : unclassified].filter(Boolean).join(' · ')}</Typography>}
-      {custom && <Tabs value={own ? 'new' : 'catalog'} onChange={(_, value: string) => setTab(value)} aria-label="Nguồn vật tư" sx={{ flex: 'none', borderBottom: 1, borderColor: 'divider' }}><Tab value="catalog" label={'Từ danh mục dự án' + (everything.data ? ' (' + number(everything.data.count) + ')' : '')}/><Tab value="new" label="Mã chưa có trong danh mục"/></Tabs>}
+        : <Typography variant="body2" color="text.secondary">{['Dòng đang sửa: ' + (line.code || 'chưa có mã'), line.description, line.group ? paths.get(line.group) : unclassified].filter(Boolean).join(' · ')}</Typography>}
+      {custom && <Tabs value={own ? 'new' : 'catalog'} onChange={(_, value: string) => { setTab(value); setProblem(''); }} aria-label="Nguồn vật tư" sx={{ flex: 'none', borderBottom: 1, borderColor: 'divider' }}><Tab value="catalog" label="Tìm trong thư viện"/><Tab value="new" label="Mã mới, chưa có trong thư viện"/></Tabs>}
       {own ? <Stack component="form" id="norm-new-line" gap={2} sx={{ overflow: 'auto', pt: 1 }} onSubmit={event => { event.preventDefault(); if (ready) add(false); }}>
         <Stack direction="row" gap={1.5} flexWrap="wrap">{field('code', 'Mã vật tư', 240, { required: true })}{field('unit', 'Đơn vị tính', 120, { required: true })}{multiple && field('quantity', 'KL BVTC', 120)}</Stack>
-        {multiple && <><Box sx={{ display: 'flex' }}>{field('description', 'Nội dung', 300, { max: 2000 })}</Box><Stack direction="row" gap={1.5} flexWrap="wrap">{field('specification', 'Quy cách', 240, { max: 400, grow: true })}{field('brand', 'Hãng', 160)}{field('origin', 'Xuất xứ', 160)}</Stack></>}
-        {problem && <Alert severity="error">{problem}</Alert>}
-        <Alert severity="info">Dòng được lưu ngay trong bản nháp. Mã cần được duyệt vào danh mục trước khi trình duyệt định mức, qua Đề nghị cấp mã.</Alert>
-        {added > 0 && <Typography variant="body2" role="status" color="success.main" fontWeight={600}>Đã thêm {number(added)} dòng vào {target ? paths.get(target) : unclassified}.</Typography>}
-      </Stack> : empty ? <Box sx={{ my: 'auto' }}><EmptyState title="Danh mục của dự án chưa có vật tư." action={custom && <Button variant="contained" onClick={() => setTab('new')}>Nhập mã chưa có trong danh mục</Button>}>Nhập dòng với mã cần cấp, hoặc nhập từ Excel, rồi đề nghị cấp mã một lần cho mọi dòng.</EmptyState></Box> : <>
-        <TextField autoFocus type="search" label="Tìm theo mã, tên, quy cách, hãng, xuất xứ" value={search} onChange={event => { setSearch(event.target.value); page(0); }} slotProps={{ htmlInput: { maxLength: 120 } }}/>
-        <Pending loading={catalog.isPending} error={catalog.error} retry={() => void catalog.refetch()}/>
-        {catalog.data && <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: { xs: 'column', md: 'row' }, gap: 1.5 }}>
-          <Stack sx={{ flex: 1, minWidth: 0, minHeight: 160 }} gap={.5}>{catalog.data.items.length ? <Box role="region" tabIndex={0} aria-label="Danh mục vật tư" sx={{ overflow: 'auto', flex: 1, minHeight: 0, border: 1, borderColor: 'divider', borderRadius: 1.5 }}><Table size="small" stickyHeader aria-label="Danh mục vật tư">
-            <TableHead><TableRow>{multiple && <TableCell padding="checkbox"/>}{['Mã vật tư', 'Tên và thông tin kỹ thuật', 'ĐVT', 'Trong định mức', ...(multiple ? [] : [''])].map((label, index) => <TableCell key={index}>{label}</TableCell>)}</TableRow></TableHead>
-            <TableBody>{catalog.data.items.map(row => { const same = used.get(row.id) ?? []; const on = chosen.some(item => item.material.id === row.id); const flip = () => choose(on ? chosen.filter(item => item.material.id !== row.id) : [...chosen, { material: row, quantity: '' }]);
-              const detail = [...new Set(same.flatMap(item => [item.specification, item.brand, item.origin]).filter(Boolean))].slice(0, 5).join(' · ');
-              return <TableRow key={row.id} hover selected={on} onClick={multiple ? flip : undefined} sx={{ cursor: multiple ? 'pointer' : undefined, '& td': { verticalAlign: 'middle' } }}>
-                {multiple && <TableCell padding="checkbox"><Checkbox size="small" checked={on} onClick={event => event.stopPropagation()} onChange={flip} slotProps={{ input: { 'aria-label': 'Chọn ' + row.code } }}/></TableCell>}
-                <TableCell sx={{ fontWeight: 600, fontFeatureSettings: '"calt" 0', minWidth: 170, overflowWrap: 'anywhere' }}>{row.code}</TableCell>
-                <TableCell sx={{ minWidth: 260 }}><Clip text={row.name}/>{detail && <Typography component="span" display="block" variant="caption" color="text.secondary">{detail}</Typography>}</TableCell><TableCell>{row.unit}</TableCell>
-                <TableCell sx={{ minWidth: 130 }}>{same.length ? <Typography component="span" variant="caption" title={[...new Set(same.map(item => item.group ? paths.get(item.group) : unclassified))].join('\n')}>{number(same.length)} dòng, {number(new Set(same.map(item => item.group)).size)} nhóm</Typography> : <Typography component="span" variant="caption" color="text.secondary">Chưa có</Typography>}</TableCell>
-                {!multiple && <TableCell align="right"><Button size="small" variant="outlined" aria-label={'Dùng mã ' + row.code} onClick={() => pick([{ material: row, quantity: '' }], null)} sx={{ whiteSpace: 'nowrap' }}>Dùng mã</Button></TableCell>}</TableRow>; })}</TableBody></Table></Box>
-            : <Box sx={{ my: 'auto' }}><EmptyState title="Không có vật tư phù hợp." action={custom && <Button variant="outlined" onClick={() => { setValues(current => ({ ...current, code: current.code || search.trim() })); setTab('new'); }}>Nhập mã chưa có trong danh mục</Button>}/></Box>}
-            <Pagination size={50} offset={offset} count={catalog.data.count} change={page}/></Stack>
-          {multiple && chosen.length > 0 && <Stack component="section" aria-label="Vật tư đã chọn" sx={{ width: { md: 320 }, maxHeight: { xs: 190, md: 'none' }, minHeight: 0, border: 1, borderColor: 'divider', borderRadius: 1.5, flex: 'none' }}>
-            <Typography variant="subtitle2" sx={{ px: 1.25, py: 1, borderBottom: 1, borderColor: 'divider' }}>Đã chọn {number(chosen.length)}</Typography>
-            <Box sx={{ overflow: 'auto', flex: 1, px: 1.25 }}>{chosen.map(({ material, quantity }, index) => <Stack key={material.id} direction="row" alignItems="center" gap={1} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
-              <Typography variant="body2" fontWeight={600} title={material.name} sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontFeatureSettings: '"calt" 0' }}>{material.code}</Typography>
-              <TextField value={quantity} placeholder="KL" onChange={event => choose(chosen.map((item, position) => position === index ? { ...item, quantity: event.target.value } : item))} sx={{ width: 74 }} slotProps={{ htmlInput: { 'aria-label': 'KL BVTC của ' + material.code, maxLength: 60, style: { textAlign: 'right' } }, input: { notched: false } }}/>
-              <Typography variant="caption" sx={{ width: 32 }} noWrap>{material.unit}</Typography></Stack>)}</Box></Stack>}
-        </Box>}</>}
+        <Box sx={{ display: 'flex' }}>{field('description', 'Nội dung', 300, { max: 2000 })}</Box>
+        {multiple && <Stack direction="row" gap={1.5} flexWrap="wrap">{field('specification', 'Quy cách', 240, { max: 400, grow: true })}{field('brand', 'Hãng', 160)}{field('origin', 'Xuất xứ', 160)}</Stack>}
+        {wording.length > 2 && Boolean(near.data?.items.length) && <Stack component="section" aria-label="Mã gần giống trong thư viện" gap={.5} sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1.5 }}>
+          <Typography variant="body2" fontWeight={600}>Thư viện đã có mã gần giống. Dùng lại thì không cần duyệt cấp mã.</Typography>
+          {near.data!.items.map(row => <Stack key={materialKey(row)} direction="row" alignItems="center" gap={1}><Typography variant="body2" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><b>{row.code}</b> · {row.name}{row.unit && ' · ' + row.unit}</Typography>
+            <Button size="small" variant="outlined" aria-label={'Dùng mã ' + row.code} onClick={() => { if (pick(row, { quantity: readQuantity(values.quantity) ? values.quantity : '', group: target, keepText }) && multiple) { setAdded(count => count + 1); setValues(blank); } }} sx={{ flex: 'none' }}>Dùng mã này</Button></Stack>)}</Stack>}
+        <Alert severity="info">Dòng được lưu ngay trong bản nháp. Mã mới cần được duyệt trước khi trình duyệt định mức, qua Đề nghị cấp mã.</Alert>
+      </Stack> : <>
+        <TextField autoFocus type="search" label="Tìm theo mã, tên, quy cách, hãng, xuất xứ" placeholder="Ví dụ: ong gio mem d100" value={search} inputRef={searchField} onFocus={event => event.target.select()} onChange={event => { setSearch(event.target.value); page(0); }} slotProps={{ htmlInput: { maxLength: 200 } }}/>
+        {!multiple && Boolean(line.code && line.description) && <FormControlLabel label="Giữ nội dung, quy cách, hãng và xuất xứ đang có của dòng" control={<Checkbox checked={keepText} onChange={event => setKeepText(event.target.checked)}/>}/>}
+        <Pending loading={found.isPending} error={found.error} retry={() => void found.refetch()}/>
+        {found.data && (found.data.items.length ? <Stack sx={{ flex: 1, minHeight: 160 }} gap={.5}>
+          <Typography variant="body2" color="text.secondary" role="status">{found.data.approximate ? 'Không có mã khớp hoàn toàn. ' + number(found.data.count) + ' mã gần giống nhất:' : number(found.data.count) + ' mã' + (term ? ' phù hợp' : ' trong dự án và thư viện công ty')}</Typography>
+          <Box role="region" tabIndex={0} aria-label="Kết quả tìm vật tư" sx={{ overflow: 'auto', flex: 1, minHeight: 0, border: 1, borderColor: 'divider', borderRadius: 1.5 }}><Table size="small" stickyHeader aria-label="Kết quả tìm vật tư">
+            <TableHead><TableRow>{['Mã vật tư', 'Nội dung', 'ĐVT', 'Trong định mức', ...(multiple ? ['KL BVTC'] : []), ''].map((label, index) => <TableCell key={index}>{label}</TableCell>)}</TableRow></TableHead>
+            <TableBody>{found.data.items.map(row => { const key = materialKey(row); const same = used.get(lineKey(row.code, row.unit)) ?? [];
+              const detail = [...new Set([row.specification, row.brand, row.origin, ...same.flatMap(item => [item.specification, item.brand, item.origin])].filter(Boolean))].slice(0, 5).join(' · ');
+              return <TableRow key={key} hover sx={{ '& td': { verticalAlign: 'middle' } }}>
+                <TableCell sx={{ fontWeight: 600, fontFeatureSettings: '"calt" 0', minWidth: 170, overflowWrap: 'anywhere' }}>{row.code}<Typography component="span" display="block" variant="caption" color={row.id ? 'success.main' : 'text.secondary'}>{sourceLabel(row)}</Typography></TableCell>
+                <TableCell sx={{ minWidth: 260 }}><Clip text={row.name}/>{detail && <Typography component="span" display="block" variant="caption" color="text.secondary">{detail}</Typography>}</TableCell><TableCell>{row.unit ?? '—'}</TableCell>
+                <TableCell sx={{ minWidth: 120 }}>{same.length ? <Typography component="span" variant="caption" title={[...new Set(same.map(item => item.group ? paths.get(item.group) : unclassified))].join('\n')}>{number(same.length)} dòng, {number(new Set(same.map(item => item.group)).size)} nhóm</Typography> : <Typography component="span" variant="caption" color="text.secondary">Chưa có</Typography>}</TableCell>
+                {multiple && <TableCell><TextField value={amounts[key] ?? ''} placeholder="KL" onChange={event => setAmounts(current => ({ ...current, [key]: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); take(row); } }} sx={{ width: 84 }}
+                  slotProps={{ htmlInput: { 'aria-label': 'KL BVTC của ' + row.code, maxLength: 60, style: { textAlign: 'right' } }, input: { notched: false } }}/></TableCell>}
+                <TableCell align="right"><Button size="small" variant={multiple ? 'contained' : 'outlined'} aria-label={(multiple ? 'Thêm ' : 'Dùng mã ') + row.code} onClick={() => take(row)} sx={{ whiteSpace: 'nowrap' }}>{multiple ? 'Thêm' : 'Dùng mã'}</Button></TableCell></TableRow>; })}</TableBody></Table></Box>
+          <Pagination size={50} offset={offset} count={found.data.count} change={page}/></Stack>
+          : <Box sx={{ my: 'auto' }}><EmptyState title={term ? 'Không có vật tư phù hợp.' : 'Thư viện chưa có vật tư.'} action={custom && <Button variant="outlined" onClick={() => { setValues(current => ({ ...current, description: current.description || search.trim() })); setTab('new'); }}>Nhập mã mới</Button>}>{term && 'Thử ít từ hơn, hoặc gõ một phần của mã.'}</EmptyState></Box>)}</>}
+      {problem && <Alert severity="error" sx={{ flex: 'none' }}>{problem}</Alert>}
     </DialogContent>
-    <DialogActions sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}><Typography variant="body2" color="text.secondary" sx={{ mr: 'auto', display: { xs: 'none', sm: 'block' } }}>Một mã có thể nằm ở nhiều hạng mục hoặc nhiều dòng.</Typography><Button onClick={close}>Đóng</Button>
-      {own ? <>{multiple && <Button variant="outlined" disabled={!ready} onClick={() => add(true)}>Thêm và nhập tiếp</Button>}<Button type="submit" form="norm-new-line" variant="contained" disabled={!ready}>{multiple ? 'Thêm dòng' : 'Dùng mã này'}</Button></>
-        : multiple && <Button variant="contained" disabled={!chosen.length} onClick={() => { const wrong = chosen.find(item => !readQuantity(item.quantity)); if (wrong) { setProblem('KL BVTC của ' + wrong.material.code + ' không hợp lệ.'); return; } pick(chosen, target); }}>Thêm {number(chosen.length)} vật tư</Button>}</DialogActions>
-    {problem && !own && <Alert severity="error" sx={{ borderRadius: 0 }}>{problem}</Alert>}
+    <DialogActions sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}><Typography variant="body2" role="status" color={added ? 'success.main' : 'text.secondary'} fontWeight={added ? 600 : undefined} sx={{ mr: 'auto', pl: 2 }}>{added ? 'Đã thêm ' + number(added) + ' dòng vào ' + place + '.' : multiple ? 'Bấm Thêm nhiều lần để thêm liên tiếp. Một mã có thể nằm ở nhiều nhóm.' : ''}</Typography>
+      <Button variant={added && !own ? 'contained' : 'text'} onClick={close}>{added ? 'Xong' : 'Đóng'}</Button>
+      {own && <>{multiple && <Button variant="outlined" disabled={!ready} onClick={() => add(true)}>Thêm và nhập tiếp</Button>}<Button type="submit" form="norm-new-line" variant="contained" disabled={!ready}>{multiple ? 'Thêm dòng' : 'Dùng mã này'}</Button></>}</DialogActions>
   </Dialog>;
 }
 
@@ -193,15 +209,15 @@ export function ReplaceDialog({ project, line, version, content, groups, price, 
   const loose = impact.data?.items.filter(row => !row.allocated).length ?? 0;
   return <DetailDrawer open wide title="Thay mã vật tư" subtitle={line.code + (line.group ? ' · ' + groups.get(line.group) : '')} close={() => { if (!send.isPending) close(); }}
     footer={<><Button onClick={close} disabled={send.isPending}>Hủy</Button><Button variant="contained" loading={send.isPending} disabled={!material || !reason.trim() || !impact.isSuccess || stuck || used > 0 && !split}
-      onClick={() => send.mutate({ path: '/projects/' + project.id + '/norm-draft/lines/' + line.key + '/replace', body: { expectedVersion: version, materialId: material!.id, reason: reason.trim(), split: used > 0, keepText } }, { onSuccess: done })}>
+      onClick={() => send.mutate({ path: '/projects/' + project.id + '/norm-draft/lines/' + line.key + '/replace', body: { expectedVersion: version, materialId: material!.id, code: material!.code, unit: material!.unit ?? line.unit, reason: reason.trim(), split: used > 0, keepText } }, { onSuccess: done })}>
       {used > 0 ? 'Tách dòng và thay mã' : 'Thay mã'}</Button></>}>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 28px 1fr' }, gap: 1, alignItems: 'stretch' }}>
       <CodeCard title="Mã hiện tại" code={line.code} name={line.description} facts={[['ĐVT', line.unit], ['Quy cách', line.specification], ['Hãng', line.brand], ['Xuất xứ', line.origin], ['KL BVTC', line.quantityText ?? number(line.quantity)], ...(price ? [['Đơn giá', money(line.price)] as [string, string]] : [])]}/>
       <Box aria-hidden sx={{ display: { xs: 'none', sm: 'grid' }, placeItems: 'center', color: 'text.secondary' }}><ProcurementIcon path="M5 12h14M13 6l6 6-6 6"/></Box>
-      {material ? <CodeCard fresh title="Mã mới" code={material.code} name={keepText ? line.description : material.name} facts={[['ĐVT', material.unitCode], ...(keepText ? [['Quy cách', line.specification], ['Hãng', line.brand], ['Xuất xứ', line.origin]] as [string, string | null][] : []), ...(price ? [['Đơn giá', 'Cần áp giá lại'] as [string, string]] : [])]} action={<Button size="small" onClick={() => showChoices(true)}>Chọn mã khác</Button>}/>
+      {material ? <CodeCard fresh title="Mã mới" code={material.code} name={keepText ? line.description : material.name} facts={[['ĐVT', material.unit], ...(keepText ? [['Quy cách', line.specification], ['Hãng', line.brand], ['Xuất xứ', line.origin]] as [string, string | null][] : []), ...(price ? [['Đơn giá', 'Cần áp giá lại'] as [string, string]] : [])]} action={<Button size="small" onClick={() => showChoices(true)}>Chọn mã khác</Button>}/>
         : <Box sx={{ display: 'grid', placeItems: 'center', p: 2, border: '1px dashed', borderColor: tones.neutral.fill, borderRadius: 1.5 }}><Button variant="contained" onClick={() => showChoices(true)}>Chọn mã mới</Button></Box>}
     </Box>
-    {material && unitKey(material.unitCode) !== unitKey(line.unit) && unitKey(material.unit) !== unitKey(line.unit) && <Alert severity="warning">Đơn vị tính đổi từ {line.unit ?? 'trống'} sang {material.unitCode}. Số lượng giữ nguyên số cũ, cần kiểm tra lại quy đổi.</Alert>}
+    {material?.unit && unitKey(material.unit) !== unitKey(line.unit) && <Alert severity="warning">Đơn vị tính đổi từ {line.unit ?? 'trống'} sang {material.unit}. Số lượng giữ nguyên số cũ, cần kiểm tra lại quy đổi.</Alert>}
     <FormControlLabel label="Giữ nội dung, quy cách, hãng và xuất xứ của dòng cũ" control={<Checkbox checked={keepText} onChange={event => setKeepText(event.target.checked)}/>}/>
     <Pending loading={impact.isPending} error={impact.error} retry={() => void impact.refetch()}/>
     {impact.data && (impact.data.items.length ? <>
@@ -217,6 +233,6 @@ export function ReplaceDialog({ project, line, version, content, groups, price, 
     <TextField required multiline minRows={2} label="Lý do thay mã" value={reason} onChange={event => setReason(event.target.value)} slotProps={{ htmlInput: { maxLength: 1200 } }}/>
     <Pending error={send.error}/>
     <LineChanges project={project.id} line={line.key}/>
-    {choosing && <MaterialDialog project={project} content={content} line={line} start="" paths={groups} close={() => showChoices(false)} pick={([item]) => { choose(item.material); showChoices(false); }}/>}
+    {choosing && <MaterialDialog project={project} content={content} line={line} start="" paths={groups} close={() => showChoices(false)} pick={picked => { choose(picked); showChoices(false); return true; }}/>}
   </DetailDrawer>;
 }

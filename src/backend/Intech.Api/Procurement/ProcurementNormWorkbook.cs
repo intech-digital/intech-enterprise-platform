@@ -39,7 +39,8 @@ internal static partial class ProcurementNormWorkbook
         var matched = Match(draft is null ? new([], []) : ProcurementNormDrafts.Read(draft), parsed.Content, mode == "append");
         var (lines, _) = await ProcurementNormDrafts.Link(db, id, parsed.Content.Lines, ct);
         var content = parsed.Content with { Lines = lines };
-        var issues = parsed.Issues.Concat(await ProcurementNormDrafts.Issues(db, id, content, ct)).OrderBy(row => row.Row).ToList();
+        var (found, library) = await ProcurementNormDrafts.Check(db, id, content, ct);
+        var issues = parsed.Issues.Concat(found).OrderBy(row => row.Row).ToList();
         if (await Mismatch(db, id, parsed, ct)) issues.Insert(0, new(null, null, "workbook_project_mismatch", "error"));
         var repeated = await db.Set<SourceRecord>().Where(Seen(id, digest)).OrderByDescending(row => row.ObservedAt).Select(row => row.ObservedAt).FirstOrDefaultAsync(ct);
         return Results.Ok(new
@@ -48,7 +49,7 @@ internal static partial class ProcurementNormWorkbook
             canPrice = !parsed.HasPrices || (await access.ProjectIds(http.User, ProcurementAction.NormPrice, ct)).Contains(id),
             matched.Kept, matched.Added, matched.Removed, content.Groups, content.Lines, issues,
             summary = new { lines = lines.Length, sections = content.Groups.Count(row => row.Parent is null), groups = content.Groups.Length,
-                codes = lines.Select(row => row.Code.ToUpperInvariant()).Distinct().Count(), linked = lines.Count(row => row.MaterialId.HasValue),
+                codes = lines.Select(row => row.Code.ToUpperInvariant()).Distinct().Count(), linked = lines.Count(row => row.MaterialId.HasValue) + library.Length,
                 repeatedCodes = lines.GroupBy(row => row.Code, StringComparer.OrdinalIgnoreCase).Count(rows => rows.Skip(1).Any()),
                 different = lines.Count(row => row.ContractQuantity.HasValue && row.Quantity.HasValue && row.ContractQuantity != row.Quantity) }
         });
@@ -77,7 +78,7 @@ internal static partial class ProcurementNormWorkbook
             var content = Match(ProcurementNormDrafts.Read(draft), parsed.Content, mode == "append").Content;
             Require(content.Lines.Length is > 0 and <= MaxLines && content.Groups.Length <= MaxGroups, "invalid_norm_lines");
             var prices = ProcurementNormDrafts.Read(draft).Lines.ToDictionary(row => row.Key, row => row.Price);
-            content = content with { Lines = (await ProcurementNormDrafts.Link(c.Db, id, content.Lines, c.Ct)).Lines
+            content = content with { Lines = (await ProcurementNormDrafts.Attach(c, id, content.Lines))
                 .Select(row => row.Price.HasValue && row.Price != prices.GetValueOrDefault(row.Key) ? row with { Pricer = c.UserId } : row).ToArray() };
             ProcurementNormDrafts.Write(c, draft, content);
             draft.SourceNumber = parsed.SourceNumber is { Length: <= 160 } number ? number : draft.SourceNumber;

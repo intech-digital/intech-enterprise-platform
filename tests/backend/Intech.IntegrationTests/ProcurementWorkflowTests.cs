@@ -264,6 +264,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var history = await write.GetFromJsonAsync<JsonElement>(
             $"/api/procurement/reports/signing-timeline/legacy-quotations?view=all&inbox=true&revisionId={eligible.EvaluationRevision}");
         Assert.True(history.GetProperty("items")[0].GetProperty("steps")[0].GetProperty("current").GetBoolean());
+        Assert.Equal("Synthetic supplier", history.GetProperty("items")[0].GetProperty("supplierSummary").GetString());
         object Edit((Guid Proposal, Guid ProposalRevision, Guid Line, Guid Evaluation, Guid EvaluationRevision) item) => new
         {
             previousRevisionId = item.EvaluationRevision, expectedVersion = 0,
@@ -574,6 +575,8 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var historyQuote = Assert.Single(quoteHistory.GetProperty("items").EnumerateArray(), row => row.GetProperty("revisionId").GetGuid() == firstQuote);
         Assert.Equal(first.ProposalId, historyQuote.GetProperty("proposalId").GetGuid());
         Assert.Equal(2278m, historyQuote.GetProperty("totalAmount").GetDecimal());
+        var chosen = await scenario.Db.Set<SupplierQuote>().Where(row => row.EvaluationRevisionId == firstQuote && row.Selected).Select(row => row.SupplierSnapshot).SingleAsync();
+        Assert.Equal(chosen, historyQuote.GetProperty("supplierSummary").GetString());
         var comparison = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/evaluation-revisions/{firstQuote}/comparison");
         Assert.Equal(1003m, comparison.GetProperty("lines")[0].GetProperty("unitPrice").GetDecimal());
         using var hiddenComparison = await limitedBrowser.GetAsync($"/api/procurement/evaluation-revisions/{secondQuote}/comparison");
@@ -686,6 +689,7 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var paymentHistory = await browser.GetFromJsonAsync<JsonElement>(paymentHistoryPath);
         var paymentItem = Assert.Single(paymentHistory.GetProperty("items").EnumerateArray());
         Assert.Equal(1200m, paymentItem.GetProperty("totalAmount").GetDecimal());
+        Assert.Equal(chosen, paymentItem.GetProperty("supplierSummary").GetString());
         Assert.Equal(new[] { project.Id, secondProject.Id }.Order(), paymentItem.GetProperty("projectIds").EnumerateArray().Select(row => row.GetGuid()).Order());
         var restrictedHistory = await limitedBrowser.GetFromJsonAsync<JsonElement>(paymentHistoryPath);
         Assert.Equal(0, restrictedHistory.GetProperty("count").GetInt32());

@@ -7,7 +7,7 @@ import {
 import { useIsMutating } from '@tanstack/react-query';
 import ApprovalDetail from './ApprovalDetail';
 import {
-  approvalDate, approvalTitle, emptyFilters, filterAndSort, names, projectLabel, useApprovalCounts, useApprovalHistory, waitLabel, workflowLabel,
+  approvalDate, approvalTitle, emptyFilters, filterAndSort, names, projectLabel, supplierLabel, useApprovalCounts, useApprovalHistory, waitLabel, workflowLabel,
   type ApprovalRecord, type Filters, type InboxTab, type SortField, type ViewMode,
 } from './approvalInbox';
 import { permits, useProcurement, type Page, type Project } from './api';
@@ -24,16 +24,16 @@ const tabs: Record<InboxTab, string> = {
 };
 const sortOptions: Record<SortField, string> = {
   waiting: 'Thời gian chờ', submitted: 'Ngày trình', amount: 'Giá trị', project: 'Dự án',
-  company: 'Công ty', workflow: 'Loại hồ sơ', author: 'Người trình',
+  company: 'Công ty', workflow: 'Loại hồ sơ', author: 'Người trình', supplier: 'Nhà cung cấp',
 };
 const pageSize = 25;
 const inboxPath = '/approval-inbox';
 const scopeKeys = ['project', 'company', 'unit', 'projectType'] as const;
 type ScopeKey = typeof scopeKeys[number];
 
-function ApprovalFilters({ scope, allProjects, filters, authors, setFilter, setScope, clear, sort, desc, setSort,
+function ApprovalFilters({ scope, allProjects, filters, authors, suppliers, setFilter, setScope, clear, sort, desc, setSort,
   toggleDirection, hasFilters, busy }: {
-  scope: WorkspaceScope; allProjects: Project[]; filters: Filters; authors: string[];
+  scope: WorkspaceScope; allProjects: Project[]; filters: Filters; authors: string[]; suppliers: string[];
   setFilter: (key: keyof Filters, value: string) => void; setScope: (key: ScopeKey, value: string) => void; clear: () => void;
   sort: SortField; desc: boolean; setSort: (key: SortField) => void; toggleDirection: () => void; hasFilters: boolean; busy: boolean;
 }) {
@@ -50,15 +50,17 @@ function ApprovalFilters({ scope, allProjects, filters, authors, setFilter, setS
   const controlStyle = { minWidth: 0, '& .MuiInputBase-root': { width: '100%' } };
   return <Stack component="section" aria-label="Bộ lọc hồ sơ ký duyệt" gap={expanded ? 1 : 0} sx={{ p: 1.25 }}>
     <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: {
-      xs: 'repeat(2, minmax(0, 1fr))', sm: 'minmax(12rem, 1.5fr) repeat(3, minmax(0, 1fr)) auto',
+      xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))', md: 'minmax(12rem, 1.5fr) repeat(4, minmax(0, 1fr)) auto',
     }, '& > *': controlStyle }}>
-      <TextField type="search" size="small" label="Tìm hồ sơ" placeholder="Mã hồ sơ, dự án, người trình…" value={filters.search}
+      <TextField type="search" size="small" label="Tìm hồ sơ" placeholder="Mã hồ sơ, NCC, dự án, người trình…" value={filters.search}
         onChange={e => setFilter('search', e.target.value)} disabled={busy} sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}/>
       <Pick label="Dự án" all="Tất cả dự án" choices={scope.projects} value={scope.projects.some(row => row.id === scope.projectId) ? scope.projectId : ''}
         set={value => setScope('project', value)} disabled={busy}/>
       <Pick label="Loại hồ sơ" all="Tất cả loại hồ sơ" choices={Object.entries(names).map(([id, name]) => choice(id, name))}
         value={filters.workflow} set={value => setFilter('workflow', value)} disabled={busy}/>
-      <Stack direction="row" gap={.5} sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}>
+      <Pick label="Nhà cung cấp" all="Tất cả NCC" choices={suppliers.map(name => choice(name, name))}
+        value={suppliers.includes(filters.supplier) ? filters.supplier : ''} set={value => setFilter('supplier', value)} disabled={busy}/>
+      <Stack direction="row" gap={.5}>
         <Box sx={{ flex: 1, minWidth: 0, '& > *': { width: '100%', minWidth: 0 } }}>
           <Pick label="Sắp xếp" value={sort} set={value => setSort((value || 'submitted') as SortField)}
             choices={Object.entries(sortOptions).map(([id, name]) => choice(id, name))} disabled={busy}/>
@@ -129,6 +131,11 @@ function RecordList({ rows, mode, projects, groupScope, selected, select, now, b
             {row.status ? <Status value={row.status}/>
               : row.totalAmount != null && <Typography variant="body2" fontWeight={600} sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{money(row.totalAmount)}</Typography>}
           </Stack>
+          {supplierLabel(row) && <Stack direction="row" gap={.75} justifyContent="space-between" alignItems="baseline">
+            <Typography variant="body2" noWrap title={[supplierLabel(row), row.subject].filter(Boolean).join(' · ')} fontWeight={600} color={row.supplierSummary ? 'primary.main' : 'text.secondary'}>
+              {supplierLabel(row)}{row.subject && <Typography component="span" variant="caption" color="text.secondary"> · {row.subject}</Typography>}</Typography>
+            {row.status && row.totalAmount != null && <Typography variant="caption" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{money(row.totalAmount)}</Typography>}
+          </Stack>}
           <Typography variant="caption" noWrap color="text.secondary">
             {row.projectIds.map(id => projects.get(id)?.name).filter(Boolean).join(' · ') || '—'} · {workflowLabel(row.workflow)}
           </Typography>
@@ -202,6 +209,7 @@ export default function Approvals() {
     : Math.min(offset, Math.max(0, Math.floor((rows.length - 1) / pageSize) * pageSize));
   const mobileDetail = Boolean(active && !desktop);
   const authors = [...new Set(items.flatMap(row => row.submittedByName ?? []))].sort((a, b) => a.localeCompare(b, 'vi'));
+  const suppliers = [...new Set(items.flatMap(row => row.supplierSummary ?? []))].sort((a, b) => a.localeCompare(b, 'vi'));
   const hasFilters = scopeKeys.some(key => params.has(key)) || Object.values(filters).some(Boolean);
   const groupScope = scopeKeys.some(key => params.has(key)) ? new Set(scope.projects
     .filter(project => !scope.projectId || project.id === scope.projectId).map(project => project.id)) : undefined;
@@ -239,7 +247,7 @@ export default function Approvals() {
     if (value === defaultTab) next.delete('approvalTab'); else next.set('approvalTab', value);
     next.delete('round');
     setSuccess(null);
-    setFilters(current => ({ ...current, author: '' }));
+    setFilters(current => ({ ...current, author: '', supplier: '' }));
     setOffset(0);
     setSort(value === 'pending' ? 'waiting' : 'submitted');
     setDesc(true);
@@ -263,7 +271,7 @@ export default function Approvals() {
   }
   function onSigned(approve: boolean) {
     if (!active) return;
-    setSuccess({ roundId: active.roundId, title: approvalTitle(active), approve, next: rows[currentIndex + 1]?.roundId });
+    setSuccess({ roundId: active.roundId, title: [approvalTitle(active), active.supplierSummary].filter(Boolean).join(' · '), approve, next: rows[currentIndex + 1]?.roundId });
     closeDetail();
   }
 
@@ -288,7 +296,7 @@ export default function Approvals() {
                 label={counts[key] == null ? '—' : number(counts[key])} sx={{ height: 20, fontSize: 11 }}/>
             </Stack>}/>)}
       </Tabs>
-      <ApprovalFilters scope={scope} allProjects={allProjects} authors={authors} filters={filters} setScope={setScope} clear={clearFilters}
+      <ApprovalFilters scope={scope} allProjects={allProjects} authors={authors} suppliers={suppliers} filters={filters} setScope={setScope} clear={clearFilters}
         setFilter={(key, value) => { setFilters(current => ({ ...current, [key]: value })); setOffset(0); }}
         sort={sort} desc={desc} setSort={value => {
           setSort(value); setDesc(['waiting', 'submitted', 'amount'].includes(value)); setOffset(0);

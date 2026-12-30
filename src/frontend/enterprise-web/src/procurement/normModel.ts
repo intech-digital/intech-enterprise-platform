@@ -188,6 +188,15 @@ export const sum = (values: (number | null | undefined)[]) => {
 
 const compact = (text: string | null) => (text ?? '').replace(/\s+/g, '').normalize().toUpperCase();
 export const unitKey = (unit: string | null) => compact(unit).replace(/²/g, '2').replace(/³/g, '3');
+/** The line with another material. The text of the old material goes with it, unless it is kept on purpose. */
+export function withMaterial(line: NormLine, material: { id: string | null; code: string; name: string; unit: string | null }, keepText = false): NormLine {
+  if (material.id && line.materialId === material.id) return line;
+  const same = line.code.trim().toUpperCase() === material.code.toUpperCase();
+  const keep = keepText || same;
+  const own = keep || !line.code.trim();
+  return { ...line, materialId: material.id, code: material.code, unit: material.unit ?? line.unit, description: keep ? line.description ?? material.name : material.name,
+    specification: own ? line.specification : null, brand: own ? line.brand : null, origin: own ? line.origin : null, price: null, amount: null };
+}
 export interface NormTotal {
   key: string; code: string; unit: string | null; description: string | null; lines: NormLine[]; groups: number; contract: number | null; quantity: number | null;
   /** Quantities written as text, such as "Lot". They stand beside the sum and never count as zero. */
@@ -248,7 +257,7 @@ export const detailContent = (detail: NormDetailData): NormContent => ({ groups:
   amount: row.amountSnapshot, note: row.note, sourceRow: null, legacyCode: row.legacyCatalogCode })) });
 
 export const issueText: Record<string, string> = {
-  missing_code: 'Thiếu mã vật tư', missing_unit: 'Thiếu đơn vị tính', unknown_material: 'Mã chưa có trong danh mục', unit_mismatch: 'Đơn vị khác danh mục',
+  missing_code: 'Thiếu mã vật tư', missing_unit: 'Thiếu đơn vị tính', unknown_material: 'Mã chưa có trong thư viện công ty', library_unit_mismatch: 'Thư viện công ty dùng ĐVT khác', unit_mismatch: 'Đơn vị khác danh mục',
   ambiguous_material: 'Có nhiều vật tư cùng mã', unknown_unit: 'Đơn vị chưa có trong danh mục', code_pending: 'Mã đang chờ duyệt',
   missing_quantity: 'KL BVTC để trống', text_quantity: 'KL BVTC là chữ, không cộng vào tổng', text_contract_quantity: 'KL hợp đồng là chữ, không cộng vào tổng',
   contract_quantity_with_unit: 'KL hợp đồng ghi kèm đơn vị', code_unit_conflict: 'Cùng mã nhưng khác đơn vị tính', code_specification_conflict: 'Cùng mã nhưng khác quy cách',
@@ -261,7 +270,7 @@ export const issueText: Record<string, string> = {
 export const describeIssue = (issue: NormIssue) => (issueText[issue.code] ?? issue.code) + (issue.value && !['unknown_material', 'code_pending'].includes(issue.code) ? ': ' + issue.value : '');
 
 /** The cell a problem is about, so that it can be marked and opened for correction. */
-const issueColumn: Record<string, string> = { missing_unit: 'unit', unknown_unit: 'unit', unit_mismatch: 'unit', code_unit_conflict: 'unit', missing_quantity: 'quantity', text_quantity: 'quantity', invalid_quantity: 'quantity',
+const issueColumn: Record<string, string> = { missing_unit: 'unit', unknown_unit: 'unit', unit_mismatch: 'unit', library_unit_mismatch: 'unit', code_unit_conflict: 'unit', missing_quantity: 'quantity', text_quantity: 'quantity', invalid_quantity: 'quantity',
   quantity_unit_mismatch: 'quantity', text_contract_quantity: 'contract', contract_quantity_with_unit: 'contract', contract_invalid_quantity: 'contract', contract_quantity_unit_mismatch: 'contract',
   invalid_price: 'price', amount_without_price: 'price', code_name_conflict: 'description', line_without_text: 'description', text_truncated: 'description', code_specification_conflict: 'specification' };
 export const columnOf = (code: string) => issueColumn[code] ?? 'code';
@@ -273,7 +282,7 @@ export function issuesByLine(issues: NormIssue[]) {
 
 /** Where a code stands: `missing` can be requested, `pending` is waiting for approval, `conflict` differs from the catalog, `incomplete` lacks a code or a known unit. */
 export type CodeState = 'linked' | 'missing' | 'pending' | 'conflict' | 'incomplete';
-const codeStates: Record<string, CodeState> = { unknown_material: 'missing', code_pending: 'pending', unit_mismatch: 'conflict', ambiguous_material: 'conflict', unknown_unit: 'incomplete', missing_unit: 'incomplete', missing_code: 'incomplete' };
+const codeStates: Record<string, CodeState> = { unknown_material: 'missing', library_unit_mismatch: 'missing', code_pending: 'pending', unit_mismatch: 'conflict', ambiguous_material: 'conflict', unknown_unit: 'incomplete', missing_unit: 'incomplete', missing_code: 'incomplete' };
 export interface CodeGroup { key: string; code: string; unit: string | null; state: CodeState; lines: NormLine[]; /** One line per different wording. */ names: NormLine[] }
 /** One entry per code and unit, however many lines use it. Repeated lines are valid and never ask for a second code. */
 export function groupCodes(lines: NormLine[], issues: Map<string, NormIssue[]>): CodeGroup[] {

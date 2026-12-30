@@ -237,6 +237,59 @@ public sealed class ProcurementNormTests(ProcurementFixture fixture) : IClassFix
     }
 
     [Fact]
+    public async Task Company_library_codes_are_suggested_and_join_the_project_catalog_when_used()
+    {
+        await using var s = await Start();
+        (string Code, string? Unit, string Name)[] library = [("QA_ONG_D100", "m", "Ống mềm mẫu không có lớp bọc D100"), ("QA_ONG_D200", "Cuộn", "Ống mềm mẫu không lớp bọc: D200"),
+            ("QA_MAY_01", null, "Máy mẫu kiểm thử"), ("VT-01", "Cái", "Thanh treo trong thư viện"), ("QA_BANG_D300", "Cuộn", "Băng dán D300")];
+        // Fixtures share one database, so this revision is newer than any other library a test writes.
+        for (var i = 0; i < library.Length; i++)
+            s.Scenario.Db.Add(new LegacyMaterialCatalogRow { SourceRevision = 9001, Ordinal = i, Code = library[i].Code, NormalizedCode = library[i].Code, Name = library[i].Name, Unit = library[i].Unit,
+                SourceRow = JsonSerializer.Serialize(new[] { library[i].Code, "QA", "M", "", "HX", "XX", library[i].Unit ?? "", library[i].Name }) });
+        await s.Scenario.Db.SaveChangesAsync();
+        async Task<JsonElement> Options(string search) => await s.Writer.GetFromJsonAsync<JsonElement>($"/api/procurement{s.Root}/material-options?search={Uri.EscapeDataString(search)}");
+        static string[] Codes(JsonElement page) => page.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("code").GetString()!).ToArray();
+
+        // Words may come without accents and in any order; the closest entries are offered when no entry has all words.
+        Assert.Equal(["QA_ONG_D200", "QA_ONG_D100"], Codes(await Options("mem khong ong mau")));
+        Assert.Equal(["QA_ONG_D100"], Codes(await Options("ong mau d100")));
+        var near = await Options("ống mềm mẫu loại chịu nhiệt");
+        Assert.True(near.GetProperty("approximate").GetBoolean());
+        Assert.Contains("QA_ONG_D100", Codes(near));
+        // A code of the project itself is offered once, linked.
+        var own = (await Options("VT-01")).GetProperty("items").EnumerateArray().Where(row => row.GetProperty("unit").GetString() == "Cái").ToArray();
+        Assert.Equal(s.Materials["VT-01"], Assert.Single(own).GetProperty("id").GetGuid());
+        Assert.Equal(HttpStatusCode.NotFound, (await s.Reader.GetAsync($"/api/procurement{s.Root}/material-options")).StatusCode);
+
+        await Execute(s.Writer, HttpMethod.Post, s.Root + "/norm-draft", new { });
+        var draft = await Draft(s);
+        JsonObject Row(string code, string? unit) => new() { ["key"] = Guid.NewGuid(), ["group"] = null, ["code"] = code, ["unit"] = unit, ["quantity"] = 1 };
+        var lines = draft["lines"]!.AsArray();
+        foreach (var row in new[] { Row("qa_ong_d100", null), Row("QA_ONG_D100", "m"), Row("QA_ONG_D200", "cuộn"), Row("QA_MAY_01", "Bộ"), Row("QA_BANG_D300", "m") }) lines.Add(row);
+        await Save(s, draft, 0);
+        var saved = await Draft(s);
+        var stored = saved["lines"]!.AsArray();
+        Assert.All(stored.Take(4), row => Assert.NotNull(row!["materialId"]));
+        Assert.Equal(("QA_ONG_D100", "m", "Ống mềm mẫu không có lớp bọc D100"), (stored[0]!["code"]!.GetValue<string>(), stored[0]!["unit"]!.GetValue<string>(), stored[0]!["description"]!.GetValue<string>()));
+        Assert.Equal(stored[0]!["materialId"]!.GetValue<Guid>(), stored[1]!["materialId"]!.GetValue<Guid>());
+        // The same code in another unit is not taken over silently.
+        var issue = Assert.Single(saved["issues"]!.AsArray(), row => row!["severity"]!.GetValue<string>() == "error");
+        Assert.Equal(("library_unit_mismatch", "Cuộn"), (issue!["code"]!.GetValue<string>(), issue["value"]!.GetValue<string>()));
+        Assert.Equal(3, await s.Scenario.Db.Set<ProjectMaterial>().CountAsync(row => row.ProjectId == s.Scenario.Project.Id && !s.Materials.Values.Contains(row.MaterialId)));
+
+        // A code can be changed to a library entry, and nothing is added twice.
+        await Execute(s.Writer, HttpMethod.Post, $"{s.Root}/norm-draft/lines/{stored[4]!["key"]!.GetValue<Guid>()}/replace", new { expectedVersion = 1, reason = "Chọn lại mã", code = "QA_BANG_D300", unit = "Cuộn" });
+        saved = await Draft(s);
+        Assert.DoesNotContain(saved["issues"]!.AsArray(), row => row!["severity"]!.GetValue<string>() == "error");
+        Assert.Equal(4, await s.Scenario.Db.Set<ProjectMaterial>().CountAsync(row => row.ProjectId == s.Scenario.Project.Id && !s.Materials.Values.Contains(row.MaterialId)));
+        // A draft stored before the library was available is linked by submission.
+        var untouched = await s.Scenario.Db.Set<NormDraft>().AsNoTracking().SingleAsync(row => row.ProjectId == s.Scenario.Project.Id);
+        Assert.Equal(2, untouched.Version);
+        var revision = await SubmitDraft(s, 2);
+        Assert.Equal(5, await s.Scenario.Db.Set<NormLine>().CountAsync(row => row.RevisionId == revision && row.MaterialId != null));
+    }
+
+    [Fact]
     public async Task Purchase_is_charged_to_selected_lines_and_protects_them_when_the_norm_changes()
     {
         await using var s = await Start();

@@ -10,6 +10,7 @@ Exact pins, generated from manifests/lockfile. NuGet transitive versions: each p
 | @emotion/react | 11.14.0 | MIT |
 | @emotion/styled | 11.14.1 | MIT |
 | @mui/material | 7.3.11 | MIT |
+| pdfmake | 0.3.16 | MIT (phụ thuộc `sax`: BlueOak-1.0.0) |
 | @playwright/test | 1.66.0 | Apache-2.0 |
 | @tanstack/react-query | 5.108.7 | MIT |
 | @testing-library/jest-dom | 6.9.1 | MIT |

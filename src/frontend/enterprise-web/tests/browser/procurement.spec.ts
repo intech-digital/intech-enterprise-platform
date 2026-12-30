@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 interface Fixture {
   projectId: string; projectCode: string; outsideProjectId: string; author: string; controller: string; site: string; director: string;
@@ -743,9 +744,25 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await expect(newDraft.or(addMaterial).first()).toBeVisible();
   if (await newDraft.count()) await newDraft.click();
   await addMaterial.click();
-  await page.getByRole('dialog').getByRole('checkbox', { name: 'Chọn E2E-M01' }).check();
-  await page.getByRole('dialog').getByRole('button', { name: 'Thêm 1 vật tư' }).click();
+  const library = page.getByRole('dialog', { name: 'Thêm vật tư' });
+  await library.getByRole('searchbox').fill('e2e m01');
+  await library.getByRole('button', { name: 'Thêm E2E-M01' }).click();
+  await library.getByRole('button', { name: 'Thêm E2E-M01' }).click();
+  await expect(library.getByText(/^Đã thêm 2 dòng/)).toBeVisible();
+  await library.getByRole('button', { name: 'Xong' }).click();
   const normGrid = page.getByRole('treegrid', { name: 'Nội dung bản nháp' });
+  await expect(normGrid.getByRole('row', { name: /E2E-M01/ })).toHaveCount(2);
+  await normGrid.getByRole('button', { name: /^Xóa E2E-M01/ }).last().click();
+  const confirmRemoval = page.getByRole('dialog').getByRole('button', { name: /^Xóa/ });
+  if (await confirmRemoval.count()) await confirmRemoval.click();
+  await expect(normGrid.getByRole('row', { name: /E2E-M01/ })).toHaveCount(1);
+  await normGrid.getByRole('row', { name: /E2E-M01/ }).locator('[data-column=code]').dblclick();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('e2e');
+  await expect(page.getByRole('listbox', { name: 'Gợi ý vật tư' }).getByRole('option', { name: /E2E-M01/ })).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox', { name: 'Gợi ý vật tư' })).toHaveCount(0);
   await normGrid.getByRole('row', { name: /E2E-M01/ }).locator('[data-column=quantity]').dblclick();
   await page.keyboard.type('10');
   await page.keyboard.press('Enter');
@@ -866,7 +883,15 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await page.getByRole('link', { name: 'Mở hồ sơ ký duyệt' }).click();
   await expect(page.getByRole('heading', { name: 'Ký duyệt', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ký duyệt', exact: true })).toHaveCount(0);
-  await sign(review, 'Bảng duyệt giá', true);
+  await sign(review, 'NCC: NCC Kiểm thử', true);
+  await page.goto('/procurement/approvals' + scope + '&approvalTab=submitted');
+  await pick(page, 'Nhà cung cấp', 'NCC Kiểm thử');
+  await page.getByRole('button', { name: /^Xem bước ký.*NCC: NCC Kiểm thử/ }).filter({ hasText: 'Bảng duyệt giá' }).first().click();
+  const sheetFile = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Tải phiếu PDF' }).click();
+  const sheet = await sheetFile;
+  expect(sheet.suggestedFilename()).toMatch(/NCC Kiểm thử.*\.pdf$/);
+  expect(readFileSync(await sheet.path()).subarray(0, 5).toString()).toBe('%PDF-');
 
   await page.goto(proposal + scope + '&view=control&tab=overview');
   await expect(page.getByRole('table', { name: 'Tiến độ mua hàng theo dòng' })).toContainText('NCC Kiểm thử');

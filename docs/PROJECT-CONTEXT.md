@@ -12,7 +12,9 @@ Cập nhật 30/12/2026. Không ghi credential, địa chỉ máy chủ hoặc d
 
 **Dashboard.** Mọi trang tổng quan dùng `src/ui/dashboard.tsx`: lưới 12 cột, một thanh lọc, tối đa 6 chỉ số, biểu đồ và Trung tâm báo cáo (thẻ mở ngăn bên, chỉ tải khi mở, địa chỉ giữ `report=`). Biểu đồ dùng chung ở `src/ui/charts.tsx`, vẽ bằng SVG, không thêm thư viện. Chỉ số phải khớp danh sách nó mở; `null` là chưa có, khác với 0. Quy tắc: [mục Dashboard](operations/DESIGN-SYSTEM.md#dashboard).
 
-**Định mức vật tư.** Bản nháp, nhóm nhiều cấp, phiên bản và phân bổ đề xuất theo dòng: [quy tắc](operations/ERP-MATERIAL-NORMS.md). Mã giao diện là các tệp `Norm*.tsx` trong `src/procurement/`, bảng soạn dùng chung là `NormGrid`, vùng làm việc cả màn hình là `NormWorkspace`.
+**Định mức vật tư.** Bản nháp, nhóm nhiều cấp, phiên bản và phân bổ đề xuất theo dòng: [quy tắc](operations/ERP-MATERIAL-NORMS.md). Mã giao diện là các tệp `Norm*.tsx` trong `src/procurement/`, bảng soạn dùng chung là `NormGrid`, vùng làm việc cả màn hình là `NormWorkspace`. Tìm mã trong thư viện công ty: `NormSuggest` và `ProcurementMaterialLibrary`.
+
+**Ký duyệt.** Hồ sơ hiện theo NCC được chọn, phiếu duyệt tải về dạng PDF: [quy tắc](operations/ERP-APPROVAL-SHEETS.md).
 
 **Sao lưu.** `Intech.BuildingBlocks/Backup`, trang `/admin/backups`, [hướng dẫn](operations/BACKUP-RESTORE.md).
 

@@ -9,7 +9,8 @@ internal static class ProcurementApprovalHistory
     private enum RevisionKind { Proposal, Evaluation, Norm, Catalog, Payment }
 
     internal sealed record Record(Guid RevisionId, Guid[] ProjectIds, string Title, Guid? ProposalId = null,
-        Guid? EvaluationId = null, string? ProposalNumber = null, decimal? TotalAmount = null);
+        Guid? EvaluationId = null, string? ProposalNumber = null, decimal? TotalAmount = null,
+        string? SupplierSummary = null, string? Subject = null);
 
     // Only materialize references from the already-authorized page of rounds.
     internal static async Task<Dictionary<Guid, Record>> ReadRecords(HttpContext http, ProcurementAccess access,
@@ -44,7 +45,9 @@ internal static class ProcurementApprovalHistory
                                      select new
                                      {
                                          revision.Id, revision.Revision, revision.EvaluationId, revision.ProposalId, proposal.ProjectId,
-                                         evaluation.BusinessNumber, ProposalNumber = proposal.BusinessNumber,
+                                         evaluation.BusinessNumber, ProposalNumber = proposal.BusinessNumber, revision.Title,
+                                         Supplier = db.Set<SupplierQuote>().Where(quote => quote.EvaluationRevisionId == revision.Id && quote.Selected)
+                                         .OrderBy(quote => quote.Position).Select(quote => quote.SupplierSnapshot).FirstOrDefault(),
                                          Total = prices.Any(root => root.Id == proposal.Id)
                                              ? db.Set<SupplierQuote>().Where(quote => quote.EvaluationRevisionId == revision.Id && quote.Selected)
                                                  .OrderBy(quote => quote.Position).Select(quote => quote.Total).FirstOrDefault()
@@ -53,7 +56,8 @@ internal static class ProcurementApprovalHistory
             foreach (var row in evaluations)
                 records.Add((RevisionKind.Evaluation, row.Id), new(row.Id, [row.ProjectId],
                     row.BusinessNumber ?? (row.ProposalNumber is not null ? $"PDG-{row.ProposalNumber}" : $"Bảng giá v{row.Revision}"),
-                    row.ProposalId, row.EvaluationId, row.ProposalNumber, row.Total));
+                    row.ProposalId, row.EvaluationId, row.ProposalNumber, row.Total,
+                    row.Supplier, row.Title));
         }
         if (normIds.Length != 0)
         {
@@ -78,17 +82,25 @@ internal static class ProcurementApprovalHistory
                                join evaluation in db.Set<EvaluationRevision>() on line.EvaluationRevisionId equals evaluation.Id
                                join proposal in db.Set<Proposal>() on evaluation.ProposalId equals proposal.Id
                                where paymentIds.Contains(revision.Id)
-                               select new { revision.Id, revision.Revision, request.BusinessNumber, proposal.ProjectId, line.Amount }).ToArrayAsync(ct);
+                               select new { revision.Id, revision.Revision, request.BusinessNumber, proposal.ProjectId, line.Amount,
+                                   Supplier = db.Set<SupplierQuote>().Where(quote => quote.EvaluationRevisionId == evaluation.Id && quote.Selected)
+                                         .OrderBy(quote => quote.Position).Select(quote => quote.SupplierSnapshot).FirstOrDefault() }).ToArrayAsync(ct);
             foreach (var group in lines.GroupBy(row => row.Id))
             {
                 var first = group.First();
                 var projects = group.Select(row => row.ProjectId).Distinct().Order().ToArray();
                 records.Add((RevisionKind.Payment, group.Key), new(group.Key, projects, first.BusinessNumber ?? $"ĐNTT v{first.Revision}",
-                    TotalAmount: projects.All(prices.Contains) ? group.Sum(row => row.Amount) : null));
+                    TotalAmount: projects.All(prices.Contains) ? group.Sum(row => row.Amount) : null, SupplierSummary: Suppliers(group.Select(row => row.Supplier))));
             }
         }
 
         return rounds.ToDictionary(row => row.Id, row => records[RevisionKey(row)]);
+    }
+
+    internal static string? Suppliers(IEnumerable<string?> names)
+    {
+        var distinct = names.OfType<string>().Distinct().ToArray();
+        return distinct.Length == 0 ? null : string.Join(", ", distinct);
     }
 
     private static Guid[] RevisionIds(ApprovalRound[] rounds, Func<ApprovalRound, Guid?> select) =>

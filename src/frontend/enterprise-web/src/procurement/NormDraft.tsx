@@ -8,16 +8,18 @@ import { ConfirmDialog, EmptyState, useToast } from '../ui';
 import { Participant } from './forms';
 import { NormGrid, normColumns, type CodeMark, type NormColumn, type NormGridEditor } from './NormGrid';
 import { at, attention, attentions, lineSummary, NormCompare, NormWithdraw, useNormHistory } from './NormView';
-import { BulkDialog, GroupDialog, MaterialDialog, MoveDialog, ReplaceDialog, useNormCommand, type CatalogMaterial } from './NormDialogs';
+import { BulkDialog, GroupDialog, MaterialDialog, MoveDialog, ReplaceDialog, useNormCommand } from './NormDialogs';
+import { MaterialSuggest, type CatalogMaterial } from './NormSuggest';
 import { CodeRequestDialog, NormCheck } from './NormCheck';
 import { NormImport } from './NormImport';
 import { Bar, Gap, NormTree, NormWorkspace, ToolButton, useNormTable, useTreePanel } from './NormWorkspace';
 import { arrange, canAddInside, columnOf, descendants, describeIssue, detailContent, dissolveGroup, emptyNormLine, groupCodes, groupPaths, issuesByLine, matcher, moveGroup, moveLines, readQuantity, renumber, stepGroup, stepLine,
-  unclassified, unitKey, type NormContent, type NormDetailData, type NormGroup, type NormIssue, type NormLine, type NormRow } from './normModel';
+  unclassified, unitKey, withMaterial, type NormContent, type NormDetailData, type NormGroup, type NormIssue, type NormLine, type NormRow } from './normModel';
 
 interface Draft extends NormContent {
   id: string; version: number; baseRevisionId: string | null; sourceNumber: string | null; changeReason: string | null; updatedAt: string; editor: string | null;
-  outdated: boolean; effectiveRevisionId: string | null; canPrice: boolean; showPrice: boolean; /** Lines linked just now, because their code was approved after the last save. */ linked: number; issues: NormIssue[];
+  outdated: boolean; effectiveRevisionId: string | null; canPrice: boolean; showPrice: boolean; /** Lines linked just now, because their code was approved after the last save. */ linked: number;
+  /** Lines whose code the next save takes from the company library. */ library: string[]; issues: NormIssue[];
 }
 const lineLimit = 3000;
 const limits: Record<string, number> = { number: 40, description: 2000, specification: 400, brand: 160, origin: 160, category: 160, unit: 160, note: 1200 };
@@ -35,6 +37,7 @@ export function editCell(line: NormLine, column: string, typed: string): NormLin
     if (words && words.length > 160) return 'Tối đa 160 ký tự.';
     return column === 'contract' ? { ...line, contractQuantity: amount.value, contractText: words } : { ...line, quantity: amount.value, quantityText: words, amount: null };
   }
+  if (column === 'code') return text.length > 160 ? 'Tối đa 160 ký tự.' : text.toUpperCase() === line.code.toUpperCase() ? line : { ...line, code: text, materialId: null, price: null, amount: null };
   if (!(column in limits)) return 'Không sửa được ô này.';
   if (text.length > limits[column]) return 'Tối đa ' + number(limits[column]) + ' ký tự.';
   return { ...line, [column]: text || null };
@@ -151,12 +154,14 @@ function DraftBody({ project, draft, submitted }: { project: Project; draft: Dra
   const approved = useMemo(() => new Map(base.data ? detailContent(base.data).lines.map(line => [line.key, line]) : []), [base.data]);
   const stored = useMemo(() => new Map(loaded.lines.map(line => [line.key, line])), [loaded]);
   const issues = useMemo(() => issuesByLine(loaded.issues), [loaded]);
+  const library = useMemo(() => new Set(loaded.library), [loaded]);
   const paths = useMemo(() => groupPaths(content.groups), [content.groups]);
   // Problems belong to the stored content. A line edited since then is checked again by the next save.
   const problems = useCallback((line: NormLine) => stored.get(line.key) === line ? issues.get(line.key) : undefined, [stored, issues]);
   const columns = useMemo<NormColumn[]>(() => {
     const mark = (line: NormLine): CodeMark | undefined => {
       if (line.materialId) return undefined;
+      if (stored.get(line.key) === line && library.has(line.key)) return { tone: 'info', label: 'Có trong thư viện công ty, tự đưa vào danh mục dự án khi lưu' };
       const problem = problems(line)?.find(issue => columnOf(issue.code) === 'code' && issue.severity === 'error');
       return problem?.code === 'code_pending' ? { tone: 'info', label: describeIssue(problem) } : { tone: problem && problem.code !== 'unknown_material' ? 'danger' : 'warning', label: problem ? describeIssue(problem) : 'Kiểm tra mã khi lưu' };
     };
@@ -170,7 +175,7 @@ function DraftBody({ project, draft, submitted }: { project: Project; draft: Dra
           return <Box component="span" title={found.map(describeIssue).join('\n')} sx={{ color: worst.severity === 'error' ? 'error.main' : 'warning.main', fontWeight: 600 }}>
             {(worst.severity === 'error' ? 'Lỗi: ' : 'Lưu ý: ') + describeIssue(worst)}{found.length > 1 && ' (+' + (found.length - 1) + ')'}</Box>;
         } }];
-  }, [loaded.showPrice, loaded.canPrice, stored, issues, problems]);
+  }, [loaded.showPrice, loaded.canPrice, stored, issues, library, problems]);
   const table = useNormTable('norm-draft', columns, loaded.showPrice ? ['basic', 'technical', 'cost', 'check'] : ['basic', 'technical', 'check']);
   const shown = table.shown;
   // The chosen work item may have been removed by an undo or by another person.
@@ -241,27 +246,38 @@ function DraftBody({ project, draft, submitted }: { project: Project; draft: Dra
     lastError.current = line.key;
     show(line.key, columnOf(problems(line)!.find(issue => issue.severity === 'error')!.code));
   }
+  // While the window for adding stays open, the table must not take the focus.
+  const lastAdded = useRef('');
   function addMaterials(materials: { material: CatalogMaterial; quantity: string }[], group: string | null) {
-    if (content.lines.length + materials.length > lineLimit) { toast('Định mức tối đa ' + number(lineLimit) + ' dòng.', 'error'); return; }
+    if (content.lines.length + materials.length > lineLimit) { toast('Định mức tối đa ' + number(lineLimit) + ' dòng.', 'error'); return false; }
     const added = materials.map(({ material, quantity }) => { const amount = readQuantity(quantity);
-      return { ...emptyNormLine(group), materialId: material.id, code: material.code, unit: material.unitCode, description: material.name, quantity: amount?.value ?? null, quantityText: amount?.text ?? null }; });
-    insert(added, group);
+      return { ...emptyNormLine(group), materialId: material.id, code: material.code, unit: material.unit, description: material.name, quantity: amount?.value ?? null, quantityText: amount?.text ?? null }; });
+    insert(added, group, undefined, true);
+    lastAdded.current = added.at(-1)?.key ?? '';
+    return true;
   }
-  function insert(added: NormLine[], group: string | null, after?: string) {
+  function insert(added: NormLine[], group: string | null, after?: string, quiet?: boolean) {
     const lines = content.lines;
     let index = after ? lines.findIndex(line => line.key === after) + 1 : 0;
     if (!index) index = lines.reduce((last, line, position) => line.group === group ? position + 1 : last, 0) || lines.length;
     apply({ ...content, lines: [...lines.slice(0, index), ...added, ...lines.slice(index)] });
-    if (added[0]) { setSearch(''); setOnly(''); if (scope && !(scope === unclassified ? !group : inScope!.has(group ?? ''))) setScope(''); setTarget({ key: added[0].key, column: added[0].materialId ? 'quantity' : 'code' }); }
+    if (added[0]) { setSearch(''); setOnly(''); if (scope && !(scope === unclassified ? !group : inScope!.has(group ?? ''))) setScope(''); if (!quiet) setTarget({ key: added[0].key, column: added[0].materialId ? 'quantity' : 'code' }); }
   }
-  function pickMaterial(line: NormLine, material: CatalogMaterial) {
-    if (line.materialId === material.id) return;
-    replaceLine({ ...line, materialId: material.id, code: material.code, unit: material.unitCode, description: line.description ?? material.name, price: null, amount: null });
+  function pickMaterial(line: NormLine, material: CatalogMaterial, keepText?: boolean) {
+    const next = withMaterial(line, material, keepText);
+    if (next === line) return;
+    replaceLine(next);
+    setTarget({ key: line.key, column: next.unit ? 'quantity' : 'unit' });
+    if (line.code) toast('Đã đổi mã ' + line.code + ' thành ' + next.code + '. Hoàn tác bằng Ctrl + Z.');
   }
-  function openCode(line: NormLine, column: string, typed?: string) {
-    if (column !== 'code') return false;
+  function recode(line: NormLine, typed?: string) {
     if (locked(line)) void openSaved({ kind: 'replace', line });
     else setPanel({ kind: 'material', line, typed });
+  }
+  /** The code of an approved line changes with a reason only. Every other code is typed in the cell, with suggestions. */
+  function openCode(line: NormLine, column: string) {
+    if (column !== 'code' || !locked(line)) return false;
+    recode(line);
     return true;
   }
   /** Copies stand directly below their originals. */
@@ -286,8 +302,11 @@ function DraftBody({ project, draft, submitted }: { project: Project; draft: Dra
   const editor: NormGridEditor = {
     selected, dragged, disabled: saving, select: (keys, on) => setSelected(current => { const next = new Set(current); for (const key of keys) if (on) next.add(key); else next.delete(key); return next; }),
     refuse: (message: string) => toast(message, 'error'),
-    change: (line: NormLine, column: string, value: string) => { const next = editCell(line, column, value); if (typeof next === 'string') return next; replaceLine(next); return undefined; },
-    open: openCode,
+    change: (line: NormLine, column: string, value: string) => { if (column === 'code' && locked(line)) return 'Dòng đã duyệt chỉ đổi mã qua nút Đổi mã, có ghi lý do.'; const next = editCell(line, column, value); if (typeof next === 'string') return next; replaceLine(next); return undefined; },
+    open: openCode, recode: line => recode(line), remove: line => setPanel({ kind: 'remove', keys: new Set([line.key]) }),
+    suggests: (line, column) => (column === 'code' || column === 'description' && !line.materialId) && !locked(line),
+    suggest: (line, column, { changed, ...props }) => (changed || !line.materialId) && <MaterialSuggest {...props} project={project.id} exact={column === 'code'}
+      pick={material => { props.done(); pickMaterial(line, material); }} more={() => { props.done(); recode(line, props.text); }}/>,
     paste: (line: NormLine, column: string, cells: string[][]) => {
       const visible = rows.flatMap(row => row.kind === 'line' && row.line.group === line.group ? [row.line] : []);
       const result = pasteCells(content, visible, shown, line, column, cells, locked);
@@ -390,7 +409,7 @@ function DraftBody({ project, draft, submitted }: { project: Project; draft: Dra
     <Menu open={Boolean(menu)} anchorReference="anchorPosition" anchorPosition={menu?.place} onClose={() => setMenu(undefined)}>
       {row?.kind === 'line' ? [
         ...(selected.has(row.line.key) && selected.size > 1 ? [item('bulk', 'Sửa ' + number(selected.size) + ' dòng đã chọn…', () => setPanel({ kind: 'bulk' })), item('moves', 'Chuyển ' + number(selected.size) + ' dòng đã chọn…', () => setPanel({ kind: 'move', keys: selected })), <Divider key="d0"/>] : []),
-        row.line.materialId ? item('replace', 'Thay mã vật tư…', () => void openSaved({ kind: 'replace', line: row.line })) : item('pick', 'Chọn mã vật tư…', () => { openCode(row.line, 'code'); }),
+        item('replace', row.line.code ? 'Đổi mã vật tư…' : 'Chọn mã vật tư…', () => recode(row.line)),
         <Divider key="d1"/>,
         item('below', 'Thêm dòng bên dưới', () => insert([emptyNormLine(row.line.group)], row.line.group, row.line.key)), item('copy', 'Nhân bản dòng', () => duplicate(new Set([row.line.key]))),
         item('up', 'Đưa lên', () => editor.step(row, -1), 'Alt + ↑'), item('down', 'Đưa xuống', () => editor.step(row, 1), 'Alt + ↓'), item('move', 'Chuyển sang nhóm khác…', () => setPanel({ kind: 'move', keys: new Set([row.line.key]) })),
@@ -402,16 +421,16 @@ function DraftBody({ project, draft, submitted }: { project: Project; draft: Dra
         <Divider key="d2"/>, item('dissolve', 'Bỏ nhóm, giữ vật tư', () => { apply(dissolveGroup(content, row.group!.key)); toast('Đã bỏ nhóm. Các dòng được giữ ở nhóm cấp trên.', 'info'); }, undefined, true),
       ] : []}
     </Menu>
-    {picking && <MaterialDialog project={project} content={content} line={picking.line} start={picking.typed} group={picking.group} paths={paths} close={() => setPanel(undefined)}
-      pick={(materials, group) => { if (picking.line) pickMaterial(picking.line, materials[0].material); else addMaterials(materials, group); setPanel(undefined); }}
+    {picking && <MaterialDialog project={project} content={content} line={picking.line} start={picking.typed} group={picking.group} paths={paths} close={() => { setPanel(undefined); if (lastAdded.current) setTarget({ key: lastAdded.current, column: 'quantity' }); lastAdded.current = ''; }}
+      pick={(material, { quantity, group, keepText }) => { if (!picking.line) return addMaterials([{ material, quantity }], group); setPanel(undefined); pickMaterial(picking.line, material, keepText); return true; }}
       custom={(values, group, more) => {
         const code = values.code.trim(), unit = values.unit.trim();
-        if (picking.line) { replaceLine({ ...picking.line, materialId: null, code, unit, price: null, amount: null }); setPanel(undefined); return undefined; }
+        if (picking.line) { replaceLine({ ...picking.line, materialId: null, code, unit, description: values.description.trim() || null, price: null, amount: null }); setPanel(undefined); return undefined; }
         const amount = readQuantity(values.quantity);
         if (!amount) return 'Nhập KL BVTC là số không âm, hoặc chữ như Lot.';
         if (content.lines.length >= lineLimit) return 'Định mức tối đa ' + number(lineLimit) + ' dòng.';
         const text = (value: string) => value.trim() || null;
-        insert([{ ...emptyNormLine(group), code, unit, description: text(values.description), specification: text(values.specification), brand: text(values.brand), origin: text(values.origin), quantity: amount.value, quantityText: amount.text }], group);
+        insert([{ ...emptyNormLine(group), code, unit, description: text(values.description), specification: text(values.specification), brand: text(values.brand), origin: text(values.origin), quantity: amount.value, quantityText: amount.text }], group, undefined, more);
         if (!more) setPanel(undefined);
         return undefined;
       }}/>}

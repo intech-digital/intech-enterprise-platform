@@ -33,9 +33,23 @@ Lỗi chặn trình duyệt, lưu ý thì không. Màn hình Kiểm tra gộp th
 | Tình trạng mã | Xử lý |
 |---|---|
 | Đã có trong danh mục, cùng ĐVT | Tự liên kết khi mở, lưu hoặc trình bản nháp. Không cần thao tác. |
-| Chưa có | Đề nghị cấp mã, mỗi mã và ĐVT một đề nghị dù nằm ở bao nhiêu dòng. |
+| Chưa thuộc dự án nhưng có trong thư viện công ty, cùng ĐVT | Dùng được ngay. Mã được đưa vào danh mục dự án và liên kết khi lưu, nhập Excel hoặc trình bản nháp. |
+| Có trong thư viện công ty nhưng khác ĐVT | Đổi ĐVT theo thư viện, chọn mã khác, hoặc đề nghị cấp mã cho ĐVT mới. |
+| Chưa có ở đâu | Đề nghị cấp mã, mỗi mã và ĐVT một đề nghị dù nằm ở bao nhiêu dòng. |
 | Đang chờ duyệt | Vẫn chặn trình duyệt. Không gửi được đề nghị thứ hai. |
 | Khác ĐVT với danh mục, thiếu mã hoặc thiếu ĐVT | Sửa dòng hoặc thay mã. Hệ thống không tự liên kết. |
+
+## Tìm, chọn, đổi và xóa mã
+
+Thư viện công ty gồm danh mục nhập từ hệ thống cũ (chỉ đọc) và mã đã duyệt ở các dự án khác cùng công ty. Danh mục nhập từ hệ thống cũ không bị ghi.
+
+- Tìm theo mã, tên, quy cách, hãng, xuất xứ; không cần dấu, các từ không cần đúng thứ tự. Không có mã khớp hết thì hiện mã gần giống và ghi rõ như vậy.
+- Gõ ngay trong ô Mã hoặc Nội dung để có gợi ý. Chọn mã sẽ điền cả nội dung và ĐVT.
+- Cửa sổ Thêm vật tư giữ mở sau mỗi lần bấm Thêm.
+- Mỗi dòng có nút Đổi mã và Xóa. Dòng đã duyệt đổi mã qua Thay mã, có lý do.
+- Mã đang chờ duyệt cấp không được tự đưa vào danh mục.
+
+API: `GET /api/procurement/projects/{id}/material-options`, cần quyền lập định mức của dự án.
 
 ## Quy tắc mua hàng
 

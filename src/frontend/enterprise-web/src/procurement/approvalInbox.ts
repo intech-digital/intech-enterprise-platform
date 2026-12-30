@@ -4,7 +4,7 @@ import { query, readProcurement, type Page, type Project } from './api';
 
 export type InboxTab = 'pending' | 'submitted' | 'active' | 'approved' | 'returned' | 'scope' | 'processed';
 export type ViewMode = 'record' | 'project';
-export type SortField = 'waiting' | 'submitted' | 'amount' | 'project' | 'company' | 'workflow' | 'author';
+export type SortField = 'waiting' | 'submitted' | 'amount' | 'project' | 'company' | 'workflow' | 'author' | 'supplier';
 
 export interface ApprovalRecord {
   roundId: string;
@@ -18,7 +18,10 @@ export interface ApprovalRecord {
   title?: string | null;
   proposalNumber?: string | null;
   submittedByName?: string | null;
+  /** Chosen supplier; for a payment, every supplier it pays. */
   supplierSummary?: string | null;
+  /** Name the author gave to a price comparison. */
+  subject?: string | null;
   totalAmount?: number | null;
   status?: string;
   urgent?: boolean | null;
@@ -68,6 +71,8 @@ const hour = 3_600_000;
 export const canonicalWorkflow = (workflow: string) => workflow === 'legacy_proposal' ? 'proposal' : workflow === 'legacy_evaluation' ? 'evaluation' : workflow;
 export const workflowLabel = (workflow: string) => names[canonicalWorkflow(workflow)] ?? workflow;
 export const approvalTitle = (row: ApprovalRecord) => row.title ?? workflowLabel(row.workflow);
+/** A price comparison is told apart by its supplier, so a missing choice is stated. Other records have no supplier line. */
+export const supplierLabel = (row: ApprovalRecord) => row.supplierSummary ? 'NCC: ' + row.supplierSummary : canonicalWorkflow(row.workflow) === 'evaluation' ? 'Chưa chọn NCC' : null;
 export const projectLabel = (project: Project) => [project.code, project.name].filter(Boolean).join(' · ');
 const localDay = (submittedAt: string) => vietnamDate.format(new Date(submittedAt));
 export const approvalDate = (submittedAt: string | null) => submittedAt ? localDay(submittedAt).split('-').reverse().join('/') : '—';
@@ -84,7 +89,7 @@ export function waitLabel(row: ApprovalRecord, now: number) {
 }
 
 export const emptyFilters = {
-  search: '', workflow: '', author: '', from: '', to: '', minAmount: '', maxAmount: '', minWait: '',
+  search: '', workflow: '', author: '', supplier: '', from: '', to: '', minAmount: '', maxAmount: '', minWait: '',
 };
 export type Filters = typeof emptyFilters;
 
@@ -104,6 +109,7 @@ export function filterAndSort(rows: ApprovalRecord[], projects: Map<string, Proj
       case 'project': return metadata(row).map(projectLabel).sort(collator.compare)[0] ?? null;
       case 'company': return metadata(row).flatMap(project => project.company ?? []).sort(collator.compare)[0] ?? null;
       case 'workflow': return workflowLabel(row.workflow);
+      case 'supplier': return row.supplierSummary ?? null;
       case 'author': return row.submittedByName ?? null;
       case 'submitted': return row.submittedAt ? Date.parse(row.submittedAt) : null;
       case 'amount': return row.totalAmount ?? null;
@@ -116,6 +122,7 @@ export function filterAndSort(rows: ApprovalRecord[], projects: Map<string, Proj
       (!scope.company || project.companyId === scope.company) && (!scope.unit || project.businessUnitId === scope.unit) &&
       (!scope.projectType || project.projectType === scope.projectType))) return false;
     if (filters.workflow && canonicalWorkflow(row.workflow) !== filters.workflow) return false;
+    if (filters.supplier && !(', ' + (row.supplierSummary ?? '') + ', ').includes(', ' + filters.supplier + ', ')) return false;
     if (filters.author && row.submittedByName !== filters.author) return false;
     const day = row.submittedAt ? localDay(row.submittedAt) : null;
     if (filters.from && (!day || day < filters.from) || filters.to && (!day || day > filters.to)) return false;
@@ -123,7 +130,7 @@ export function filterAndSort(rows: ApprovalRecord[], projects: Map<string, Proj
         filters.maxAmount && (row.totalAmount == null || row.totalAmount > Number(filters.maxAmount))) return false;
     if (filters.minWait && (waitingHours(row, now) ?? -1) < Number(filters.minWait)) return false;
     const searchableRow = searchable([approvalTitle(row), workflowLabel(row.workflow), row.proposalNumber, row.submittedByName,
-      row.supplierSummary, row.engineerName, row.deliveryAddress, ...rowProjects.map(project => projectLabel(project) + ' ' + (project.company ?? ''))].join(' '));
+      row.supplierSummary, row.subject, row.engineerName, row.deliveryAddress, ...rowProjects.map(project => projectLabel(project) + ' ' + (project.company ?? ''))].join(' '));
     return terms.every(term => searchableRow.includes(term));
   }).map(row => ({ row, value: sortValue(row) })).sort((a, b) => {
     if (a.value == null) return b.value == null ? a.row.roundId.localeCompare(b.row.roundId) : 1;

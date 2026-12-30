@@ -31,7 +31,7 @@ internal static class ProcurementNormAdjustments
                     var row = input.Lines[i];
                     var item = catalog[row.MaterialId];
                     c.Db.Add(new NormLine { Id = Guid.NewGuid(), RevisionId = revision.Id, MaterialId = row.MaterialId, Position = original.Length + i,
-                        MaterialCode = item.Code, UnitSnapshot = item.Unit, Quantity = Quantity(row.Quantity), PricingActorId = input.PricerId });
+                        MaterialCode = item.Code, UnitSnapshot = item.UnitName, Quantity = Quantity(row.Quantity), PricingActorId = input.PricerId });
                 }
                 var round = ProcurementRounds.Start(c, ProcurementRounds.NormSupplement, revision.Id, input.Signers, [id], Roles);
                 return new(round.Id, revision.Id, round.Version, "pending");
@@ -98,7 +98,7 @@ internal static class ProcurementNormAdjustments
                     var row = input.Lines[i];
                     var item = catalog[row.MaterialId];
                     c.Db.Add(new NormLine { Id = Guid.NewGuid(), RevisionId = revision.Id, MaterialId = row.MaterialId, Position = original.Length + i,
-                        MaterialCode = item.Code, UnitSnapshot = item.Unit, Quantity = Quantity(row.Quantity), PricingActorId = input.PricerId });
+                        MaterialCode = item.Code, UnitSnapshot = item.UnitName, Quantity = Quantity(row.Quantity), PricingActorId = input.PricerId });
                 }
                 c.Db.Add(new ApprovalRound { Id = Guid.NewGuid(), Workflow = ProcurementRounds.NormPricingFirst,
                     NormRevisionId = revision.Id, SubmittedBy = c.UserId });

@@ -1,26 +1,17 @@
 import { Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
-import { useIsMutating } from '@tanstack/react-query';
+import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useId, useState, type ReactNode } from 'react';
 import { Documents, SignatureEvidence } from './Documents';
-import QuoteSnapshot, { type SnapshotLine, type SnapshotQuote } from './QuoteSnapshot';
+import QuoteSnapshot from './QuoteSnapshot';
+import { downloadSheet, hasSheet, type EvaluationDetail } from './approvalPdf';
 import { EvidenceField, useEvidence } from './forms';
 import { ProposalContactFacts, type ProposalDetail } from './Proposals';
 import { ActivityTimeline, Stepper } from '../ui';
 import { CommandForm, Pending, ProcurementIcon, RecordFacts, Register, Status, date, money, number, procLink, statusLabel } from './shared';
-import { approvalTitle, canonicalWorkflow, legacyQuotationPath, normPaths, projectLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep, type InboxTab, type Task } from './approvalInbox';
+import { approvalTitle, canonicalWorkflow, legacyQuotationPath, normPaths, projectLabel, supplierLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep, type InboxTab, type Task } from './approvalInbox';
 import { permits, query, useProcurement, type Page, type Project } from './api';
 import { useProcurementContext } from './Workspace';
 import { NormDetail } from './NormView';
-
-interface EvaluationDetail {
-  businessNumber: string | null;
-  revision: { id: string; proposalRevisionId: string; revision: number; recordedAt: string | null; title?: string | null; note?: string | null };
-  proposal: { businessNumber: string | null; engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null; note: string | null } | null;
-  quotes: SnapshotQuote[];
-  lines: SnapshotLine[];
-  fees: { id: string; quoteId: string; description: string; unit: string | null; quantity: number; unitPrice: number | null; taxRate: number; sourceRow: number | null }[];
-  state: string;
-}
 
 interface PaymentDetail {
   id: string; requestId: string; revision: number; requestedOn: string | null; businessNumber: string | null; kind: string | null; state: string;
@@ -213,6 +204,17 @@ export function ApprovalHistory({ task, steps, signatureProject }: { task: Appro
   </Stack>;
 }
 
+/** Saves the signed sheet, for the payment file. */
+export function SheetButton({ task, steps, projects, signatureProject }: { task: ApprovalRecord; steps?: ApprovalStep[]; projects: Project[]; signatureProject?: string | null }) {
+  const saving = useMutation({ mutationFn: () => downloadSheet(task, steps!, projects, signatureProject ?? undefined) });
+  if (!hasSheet(task)) return null;
+  return <Stack alignItems="flex-end">
+    <Button size="small" variant="outlined" disabled={!steps || saving.isPending} onClick={() => saving.mutate()} startIcon={<ProcurementIcon path="M12 4v11m-5-5 5 5 5-5M5 20h14"/>}>
+      {saving.isPending ? 'Đang tạo phiếu…' : 'Tải phiếu PDF'}</Button>
+    {saving.isError && <Typography variant="caption" color="error" role="alert">Chưa tạo được phiếu. Hãy thử lại.</Typography>}
+  </Stack>;
+}
+
 function decisionPath(task: Task) {
   const target = '/rounds/' + task.roundId + '/steps/' + task.stepId + '/decision';
   const project = task.projectIds[0];
@@ -241,7 +243,7 @@ function DecisionDialog({ task, path, approve, close, onSigned }: {
     <DialogTitle id={id}>{approve ? 'Ký duyệt hồ sơ' : 'Từ chối hồ sơ'}</DialogTitle>
     <DialogContent dividers>
       <Stack gap={2}>
-        <Typography variant="body2" fontWeight={700}>{approvalTitle(task)} · {workflowLabel(task.workflow)}</Typography>
+        <Typography variant="body2" fontWeight={700}>{[approvalTitle(task), workflowLabel(task.workflow), supplierLabel(task)].filter(Boolean).join(' · ')}</Typography>
         <CommandForm label={label} disabled={approve ? !signatureId : !reason.trim()}
           request={() => ({ path, body: task.workflow === 'proposal' || task.workflow === 'evaluation'
             ? { revisionId: task.revisionId, decision } : decision })}
@@ -285,8 +287,10 @@ export default function ApprovalDetail({ task, tab, projects, now, close, onSign
           sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{approvalTitle(task)}</Typography>
         <Status value={task.status ?? 'Đến lượt ký'}/>
         <Typography variant="body2" color="text.secondary">{workflowLabel(task.workflow)}</Typography>
-        <Box sx={{ ml: { sm: 'auto' } }}><SourceLink task={task} project={projects[0]?.id}/></Box>
+        <Stack direction="row" alignItems="center" gap={1.5} sx={{ ml: { sm: 'auto' } }}><SourceLink task={task} project={projects[0]?.id}/>
+          <SheetButton task={task} steps={steps ?? undefined} projects={projects} signatureProject={signatureProject}/></Stack>
       </Stack>
+      {supplierLabel(task) && <Typography variant="body1" fontWeight={700} color={task.supplierSummary ? 'primary.main' : 'text.secondary'}>{[supplierLabel(task), task.subject].filter(Boolean).join(' · ')}</Typography>}
     </Stack>
     <Box sx={{ minHeight: 0, minWidth: 0, flex: 1, containerType: 'inline-size', overflowY: { lg: 'auto' }, overscrollBehaviorY: { lg: 'contain' }, overflowWrap: 'anywhere' }}>
       {/* A wide pane keeps the process beside the content; a narrow one puts it after the documents. */}
@@ -297,6 +301,7 @@ export default function ApprovalDetail({ task, tab, projects, now, close, onSign
             <RecordFacts fields={[
               ['Dự án', projects.map(projectLabel).join(' · ') || '—'],
               ['Công ty', [...new Set(projects.map(row => row.company).filter(Boolean))].join(' · ') || '—'],
+              ...(canonicalWorkflow(task.workflow) === 'evaluation' || task.supplierSummary ? [['NCC được chọn', task.supplierSummary ?? 'Chưa chọn'] as [string, string]] : []),
               ['Giá trị', money(task.totalAmount)],
               ['Người trình', task.submittedByName],
               ['Ngày trình', time(task.submittedAt)],

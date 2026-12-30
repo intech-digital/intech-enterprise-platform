@@ -130,7 +130,7 @@ export function useProcurement<T>(path: string | null, enabled = true, { retryTr
   });
 }
 
-export async function readProcurement<T>(path: string, signal: AbortSignal): Promise<T> {
+export async function readProcurement<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await call(path, 'GET', undefined, undefined, signal)).json() as Promise<T>;
 }
 
@@ -163,8 +163,10 @@ export async function documentBytes(path: string) {
   return (await call(path, 'GET')).blob();
 }
 
-export async function download(path: string, name: string) {
-  const href = URL.createObjectURL(await documentBytes(path));
+export const download = async (path: string, name: string) => saveBlob(await documentBytes(path), name);
+
+export function saveBlob(blob: Blob, name: string) {
+  const href = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = href;
   a.download = name;
