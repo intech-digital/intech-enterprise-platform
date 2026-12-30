@@ -187,6 +187,26 @@ public sealed class SalesWorkspaceTests(CoreFixture f) : IClassFixture<CoreFixtu
         Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/api/sales/actions?kind=all&page=1&size=2")).StatusCode);
     }
     [Fact]
+    public async Task Sales_staff_can_assign_a_new_opportunity_to_a_colleague_only_inside_their_scope()
+    {
+        var user = await f.User(); var colleague = await f.User(); var viewer = await f.User("viewer");
+        var outsider = await f.User(company: CoreBootstrap.CompanyId("INSTI")); var inactive = await f.User(active: false);
+        using var c = await f.Client(user.Username, f.Initial); using var readOnly = await f.Client(viewer.Username, f.Initial);
+        var customer = (await (await c.PostAsJsonAsync("/api/sales/customers", Input(user.Id))).Content.ReadFromJsonAsync<Customer>())!;
+        const string path = "/api/sales/opportunities";
+        var response = await c.PostAsJsonAsync(path, SalesPlatformTests.OpportunityInput(customer, colleague.Id));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<Opportunity>())!;
+        Assert.Equal(colleague.Id, created.OwnerId); Assert.Equal(user.Id, created.CreatedBy);
+        // The creator still reads it, but only the owner may change it afterwards.
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync(path + "/" + created.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SalesPlatformTests.Command(c, HttpMethod.Put, path + "/" + created.Id, SalesPlatformTests.OpportunityInput(customer, colleague.Id), created.Version)).StatusCode);
+        foreach (var owner in new[] { outsider, inactive, viewer })
+            Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync(path, SalesPlatformTests.OpportunityInput(customer, owner.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await readOnly.PostAsJsonAsync(path, SalesPlatformTests.OpportunityInput(customer, user.Id))).StatusCode);
+    }
+
+    [Fact]
     public async Task Exact_decimal_strings_are_accepted_and_roundtrip_without_number_conversion()
     {
         var user = await f.User(); using var c = await f.Client(user.Username, f.Initial); var customer = (await (await c.PostAsJsonAsync("/api/sales/customers", Input(user.Id))).Content.ReadFromJsonAsync<Customer>())!;
