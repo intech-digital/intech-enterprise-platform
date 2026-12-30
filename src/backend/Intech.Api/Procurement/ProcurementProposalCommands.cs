@@ -147,7 +147,10 @@ internal static partial class ProcurementProposalCommands
         await ProcurementRounds.VerifySignature(c, proposal.ProjectId, input.SignatureId);
         var items = await c.Db.Set<ProposalLine>().Where(row => row.RevisionId == latest.Id).OrderBy(row => row.Position).ToArrayAsync(c.Ct);
         Require(items.Length > 0 && items.All(row => row.MaterialId.HasValue && row.RequestedQuantity.HasValue), "invalid_proposal_lines");
-        var rows = items.Select(row => new DraftLineInput(row.MaterialId!.Value, row.RequestedQuantity!.Value, row.RequiredOn, row.VarianceReason)).ToArray();
+        var itemIds = items.Select(row => row.Id).ToArray();
+        var allocated = (await c.Db.Set<ProposalLineAllocation>().Where(row => itemIds.Contains(row.ProposalLineId)).ToArrayAsync(c.Ct)).ToLookup(row => row.ProposalLineId);
+        var rows = items.Select(row => new DraftLineInput(row.MaterialId!.Value, row.RequestedQuantity!.Value, row.RequiredOn, row.VarianceReason,
+            allocated[row.Id].Select(item => new AllocationInput(item.LineKey, item.Quantity)).ToArray())).ToArray();
         Require(!await c.Db.Set<Proposal>().AnyAsync(row => row.ReplacesProposalId == id, c.Ct), "proposal_superseded", 409);
         var norm = await NormUsage(c, proposal, rows, input.ConfirmOverNorm);
         var contact = RequireDeliveryContact(latest.EngineerName, latest.EngineerPhone, latest.DeliveryAddress);
@@ -161,7 +164,7 @@ internal static partial class ProcurementProposalCommands
         if (proposal.BusinessNumber is null)
             await AssignBusinessNumber(c, proposal);
         c.Db.Add(revision);
-        AddLines(c, revision.Id, rows, catalog, norm);
+        AddLines(c, revision.Id, rows, catalog, norm, norm?.Select(row => row.Allocations).ToArray());
         var round = ProcurementRounds.Start(c, Workflow, revision.Id, signers, [proposal.ProjectId], roles.Select(step => step.Label).ToArray());
         round.SubmitterSignatureAssetId = input.SignatureId;
         return new(round.Id, revision.Id, c.Advance(proposal, input.ExpectedVersion), "pending");
@@ -242,7 +245,7 @@ internal static partial class ProcurementProposalCommands
             RecordedBy = c.UserId, RecordedAt = c.Now, SourceNumber = previous?.SourceNumber ?? sourceNumber, Urgent = input.Urgent ?? previous?.Urgent
         };
         c.Db.Add(revision);
-        AddLines(c, revision.Id, input.Lines, catalog, null);
+        AddLines(c, revision.Id, input.Lines, catalog, null, await DraftAllocations(c, proposal.ProjectId, input.Lines));
         return revision;
     }
 
@@ -265,23 +268,49 @@ internal static partial class ProcurementProposalCommands
     }
 
     private static void AddLines(ProcurementCommandContext c, Guid revisionId, DraftLineInput[] rows,
-        Dictionary<Guid, ProcurementNormCommands.CatalogItem> catalog, (decimal Planned, decimal Prior)[]? norm)
+        Dictionary<Guid, ProcurementNormCommands.CatalogItem> catalog, NormShare[]? norm, Allocation[][]? allocations)
     {
         for (var i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
             var material = catalog[row.MaterialId];
             var values = norm?[i];
+            var lineId = Guid.NewGuid();
             c.Db.Add(new ProposalLine
             {
-                Id = Guid.NewGuid(), RevisionId = revisionId, Position = i, MaterialId = row.MaterialId, Description = material.Name,
+                Id = lineId, RevisionId = revisionId, Position = i, MaterialId = row.MaterialId, Description = material.Name,
                 UnitSnapshot = material.UnitName, RequestedQuantity = Quantity(row.Quantity), RequiredOn = row.RequiredOn,
                 NormQuantity = values?.Planned, PriorQuantity = values?.Prior, VarianceReason = OptionalText(row.VarianceReason, 1200)
             });
+            foreach (var share in allocations?[i] ?? [])
+                c.Db.Add(new ProposalLineAllocation { Id = Guid.NewGuid(), ProposalLineId = lineId, NormLineId = share.Line.Id, LineKey = share.Line.LineKey,
+                    Quantity = share.Quantity, NormQuantity = norm is null ? null : share.Line.Quantity, PriorQuantity = share.Prior });
         }
     }
 
-    private static async Task<(decimal Planned, decimal Prior)[]?> NormUsage(
+    private static async Task<Allocation[][]?> DraftAllocations(ProcurementCommandContext c, Guid projectId, DraftLineInput[] rows)
+    {
+        if (rows.All(row => row.Allocations is not { Length: > 0 })) return null;
+        var norm = await ProcurementNormAdjustments.EffectiveForProposal(c, projectId);
+        Require(norm is not null, "norm_not_approved", 409);
+        var lines = await c.Db.Set<NormLine>().Where(row => row.RevisionId == norm!.Id).ToDictionaryAsync(row => row.LineKey, c.Ct);
+        return rows.Select(row => ReadAllocations(row, lines)).ToArray();
+    }
+
+    // One proposal line may cover several norm lines, but only of the same material with matching characteristics.
+    private static Allocation[] ReadAllocations(DraftLineInput row, Dictionary<Guid, NormLine> lines)
+    {
+        if (row.Allocations is not { Length: > 0 } shares) return [];
+        Require(shares.All(share => share is not null) && shares.Select(share => share.LineKey).Distinct().Count() == shares.Length, "invalid_norm_allocation");
+        Require(shares.All(share => lines.TryGetValue(share.LineKey, out var line) && line.MaterialId == row.MaterialId), "norm_allocation_stale", 409);
+        Require(shares.Sum(share => Quantity(share.Quantity)) == row.Quantity, "norm_allocation_total");
+        foreach (var text in new Func<NormLine, string?>[] { line => line.Specification, line => line.Brand, line => line.Origin })
+            Require(shares.Select(share => ProcurementNormDrafts.TextKey(text(lines[share.LineKey]))).Where(value => value.Length > 0).Distinct().Count() < 2,
+                "norm_allocation_mixed", 409);
+        return shares.Select(share => new Allocation(lines[share.LineKey], share.Quantity, null)).ToArray();
+    }
+
+    private static async Task<NormShare[]?> NormUsage(
         ProcurementCommandContext c, Proposal proposal, DraftLineInput[] lines, bool confirm)
     {
         var db = c.Db;
@@ -292,8 +321,11 @@ internal static partial class ProcurementProposalCommands
         Require(approvedNorm is not null, "norm_not_approved", 409);
         Require(!await db.Set<NormLine>().AnyAsync(row => row.RevisionId == approvedNorm!.Id && row.MaterialId == null, c.Ct),
             "norm_material_mapping_required", 409);
-        var budgets = await db.Set<NormLine>().Where(row => row.RevisionId == approvedNorm!.Id && row.MaterialId != null)
-            .GroupBy(row => row.MaterialId!.Value).ToDictionaryAsync(group => group.Key, group => group.Sum(row => row.Quantity ?? 0), c.Ct);
+        var normLines = await db.Set<NormLine>().Where(row => row.RevisionId == approvedNorm!.Id && row.MaterialId != null)
+            .OrderBy(row => row.Position).ToArrayAsync(c.Ct);
+        var budgets = normLines.GroupBy(row => row.MaterialId!.Value).ToDictionary(group => group.Key, group => group.Sum(row => row.Quantity ?? 0));
+        var byMaterial = normLines.ToLookup(row => row.MaterialId!.Value);
+        var byKey = normLines.ToDictionary(row => row.LineKey);
         var latest = await (from item in db.Set<Proposal>()
                             join rev in db.Set<ProposalRevision>() on item.Id equals rev.ProposalId
                             join line in db.Set<ProposalLine>() on rev.Id equals line.RevisionId
@@ -302,7 +334,7 @@ internal static partial class ProcurementProposalCommands
                                 && !db.Set<Proposal>().Any(newer => newer.ReplacesProposalId == item.Id)
                                 && !db.Set<ProposalRevision>().Any(newer => newer.ProposalId == item.Id && newer.Revision > rev.Revision)
                             orderby rev.BusinessDate, item.BusinessNumber, item.Id, line.Position
-                            select new { rev.Id, rev.LegacyState, MaterialId = line.MaterialId!.Value, Qty = line.RequestedQuantity!.Value,
+                            select new { rev.Id, LineId = line.Id, rev.LegacyState, MaterialId = line.MaterialId!.Value, Qty = line.RequestedQuantity!.Value,
                                 line.PriorQuantity, line.NormQuantity }).ToArrayAsync(c.Ct);
         var states = new Dictionary<Guid, string>();
         foreach (var revision in latest.Select(row => new { row.Id, row.LegacyState }).Distinct())
@@ -317,7 +349,11 @@ internal static partial class ProcurementProposalCommands
                 pending[line.MaterialId] = pending.GetValueOrDefault(line.MaterialId) + line.Qty;
         }
 
-        var result = new (decimal, decimal)[lines.Length];
+        var liveLines = latest.Where(row => states[row.Id] is "approved" or "pending").Select(row => row.LineId).ToArray();
+        var charged = await db.Set<ProposalLineAllocation>().Where(row => liveLines.Contains(row.ProposalLineId))
+            .GroupBy(row => row.LineKey).ToDictionaryAsync(group => group.Key, group => group.Sum(row => row.Quantity), c.Ct);
+
+        var result = new NormShare[lines.Length];
         var current = new Dictionary<Guid, decimal>();
         for (var i = 0; i < lines.Length; i++)
         {
@@ -330,7 +366,27 @@ internal static partial class ProcurementProposalCommands
                 Require(!string.IsNullOrWhiteSpace(line.VarianceReason), "proposal_variance_reason_required");
                 Require(planned == 0 || confirm, "confirm_over_norm");
             }
-            result[i] = (planned, prior);
+            var shares = ReadAllocations(line, byKey);
+            var options = byMaterial[line.MaterialId].Take(2).ToArray();
+            if (options.Length == 1) shares = [new(options[0], line.Quantity, prior)];
+            else if (options.Length > 1)
+            {
+                // Several norm lines share this material, so the requester has to say which ones are being bought for.
+                Require(shares.Length > 0, "norm_allocation_required", 409);
+                for (var share = 0; share < shares.Length; share++)
+                {
+                    var (item, quantity, _) = shares[share];
+                    var used = charged.GetValueOrDefault(item.LineKey);
+                    if (item.Quantity is not > 0 || quantity > item.Quantity - used + 0.000000001m)
+                    {
+                        Require(!string.IsNullOrWhiteSpace(line.VarianceReason), "proposal_variance_reason_required");
+                        Require(item.Quantity is not > 0 || confirm, "confirm_over_norm");
+                    }
+                    shares[share] = new(item, quantity, used);
+                    charged[item.LineKey] = used + quantity;
+                }
+            }
+            result[i] = new(planned, prior, shares);
             current[line.MaterialId] = inProposal + line.Quantity;
         }
         return result;
@@ -344,7 +400,10 @@ internal static partial class ProcurementProposalCommands
 
     internal sealed record DraftInput(DateOnly? BusinessDate, string? Note, DraftLineInput[] Lines, bool? Urgent = null,
         string? EngineerName = null, string? EngineerPhone = null, string? DeliveryAddress = null);
-    internal sealed record DraftLineInput(Guid MaterialId, decimal Quantity, DateOnly? RequiredOn, string? VarianceReason);
+    internal sealed record DraftLineInput(Guid MaterialId, decimal Quantity, DateOnly? RequiredOn, string? VarianceReason, AllocationInput[]? Allocations = null);
+    internal sealed record AllocationInput(Guid LineKey, decimal Quantity);
+    private sealed record Allocation(NormLine Line, decimal Quantity, decimal? Prior);
+    private sealed record NormShare(decimal Planned, decimal Prior, Allocation[] Allocations);
     private sealed record UpdateDraftInput(Guid RevisionId, long ExpectedVersion, DraftInput Draft);
     private sealed record SubmitInput(Guid RevisionId, long ExpectedVersion, Guid[] Signers, Guid SignatureId, bool ConfirmOverNorm);
     private sealed record ProposalDecisionInput(Guid RevisionId, DecisionInput Decision);

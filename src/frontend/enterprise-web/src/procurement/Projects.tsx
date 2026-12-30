@@ -1,10 +1,10 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useIsMutating, useQueries, useQuery } from '@tanstack/react-query';
 import { Link as RouterLink, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { permits, previewCode, ProcurementError, query, readProcurement, useProcurement, type Choice, type Creation, type Outcome, type Page, type Project } from './api';
 import { emptyLine, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, QuotationWorkbook, validMaterialLines, WorkbookForm, WorkbookTemplate, workbookSizeLimit, type EditLine } from './forms';
-import { useKept } from '../ui';
+import { EmptyState, StatusIndicator, useKept } from '../ui';
 import { DecimalField, CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, money, number, procLink, statusLabel } from './shared';
 import { useProcurementContext } from './Workspace';
 import { useSession } from '../session';
@@ -13,29 +13,22 @@ import { projectTypes } from './scope';
 import Administration, { AccessMatrix } from './Administration';
 import { procurementPage, procurementScreens } from './navigation';
 import type { Proposal } from './Proposals';
-import { SignatureEvidence } from './Documents';
+import { at as dateTime, NormDetail, normPageLink, NormView, NormWithdraw, useNormHistory, versionName, type NormRecord } from './NormView';
+import { NormDraftEditor } from './NormDraft';
+import { detailContent, type NormDetailData, type NormUsage } from './normModel';
 
 interface ProjectDetail extends Choice {
   hasNorm: boolean | null; version: number; projectType: string | null; contractAfterVat: number | null;
   taxCode: string | null; address: string | null;
 }
 interface Material extends Choice { unitId: string; unit: string }
-interface Norm { id: string; revision: number; previousRevisionId: string | null; sourceNumber: string | null; recordedAt: string }
 interface NormPricingLine { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice?: number | null }
-interface NormDetail {
-  revision: { recordedAt: string | null };
-  lines: (NormPricingLine & { materialId: string | null; legacyCatalogCode?: string | null;
-    descriptionSnapshot?: string | null; amountSnapshot?: number | null })[];
-  signedRounds?: string[];
-  signedBy?: string[];
-}
 interface CodeRequest {
   id: string; proposedCode: string; description: string; unit: string; recordedAt: string; requester: string;
   state: string; roundId: string; projectId: string; signers: { name: string; outcome: string | null }[];
 }
 
 const taxCodePattern = /^[0-9]{10}(?:-[0-9]{3})?$/;
-const normQuantity = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 16 });
 const taxCodeHelp = '10 chữ số, hoặc 10 chữ số và hậu tố chi nhánh -XXX.';
 const creationKey = (row: Creation) => row.companyId + '/' + (row.businessUnitId ?? '');
 
@@ -710,9 +703,6 @@ function ConventionEntry({ path, tab, policy, original, close }: {
   </>;
 }
 
-interface NormRecord extends Norm {
-  projectId: string; code: string; name: string; author: string | null; state: string; effective: boolean; lines: number; amount: number | null;
-}
 function NormRegister() {
   const navigate = useNavigate();
   const { project, projects, availableProjects, recentProjects, chooseProject, company, unit, projectType } = useProcurementContext();
@@ -725,7 +715,7 @@ function NormRegister() {
   const readable = (project ? [project] : projects).some(row => permits(row, 'norm.read', true));
   const register = useProcurement<Page<NormRecord> & { summary: { state: string; count: number }[] }>(readable
     ? '/norm-register' + query({ projectId: project?.id, companyId: company, unitId: unit, projectType, search, state, offset }) : null);
-  const rows = useProcurement<NormDetail>(detail ? '/projects/' + detail.projectId + '/norms/' + detail.id : null);
+  const opened = detail && projects.find(row => row.id === detail.projectId);
   const link = (id: string, revision?: string) => {
     const next = new URLSearchParams(params);
     next.set('project', id);
@@ -741,19 +731,21 @@ function NormRegister() {
     else if (writers.length === 1) chooseProject(writers[0].id, { view: 'norm-request', edit: '1' });
     else showProjects(true);
   };
+  const pricing = pricers.length === 1 ? <Button variant="outlined" onClick={() => navigate(link(pricers[0].id) + '&pricing=1')} sx={{ ml: { sm: 'auto' }, alignSelf: 'flex-start' }}>Áp giá định mức</Button>
+    : pricers.length > 0 && <Box sx={{ ml: { sm: 'auto' }, width: { xs: '100%', sm: 300 }, '& > *': { width: '100%' } }}><Pick label="Mở trang áp giá của dự án" value="" set={id => { if (id) navigate(link(id) + '&pricing=1'); }}
+      choices={pricers.map(row => choice(row.id, row.code + ' · ' + row.name))}/></Box>;
   return <Stack gap={2}><PageHeader title="Đề xuất định mức" actions={writers.length > 0 &&
     <Button variant="contained" onClick={start}>Lập đề xuất định mức</Button>}>{project?.name}</PageHeader>
     {choosing && <ProjectPickerDialog title="Chọn dự án lập đề xuất định mức" projects={writers} recent={recentProjects}
       close={() => showProjects(false)} choose={id => { showProjects(false); chooseProject(id, { view: 'norm-request', edit: '1' }); }}/>}
     <Section title="Sổ hồ sơ định mức">
-    {pricers.length > 0 && <Pick label="Mở trang áp giá của dự án" value="" set={id => {
-      if (id) navigate(link(id) + '&pricing=1');
-    }} choices={pricers.map(row => choice(row.id, row.code + ' · ' + row.name))}/>}
+    {!readable && pricing}
     {readable && <>
       <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={2}>
         <TextField size="small" label="Tìm dự án hoặc số hồ sơ" value={search} onChange={event => { setSearch(event.target.value); page(0); }}/>
         <Pick label="Trạng thái hồ sơ" value={state} set={value => { setState(value); page(0); }}
           choices={(register.data?.summary ?? []).map(row => choice(row.state, statusLabel(row.state) + ' (' + row.count + ')'))} all="Tất cả"/>
+        {pricing}
       </Stack>
       <Pending loading={register.isPending} error={register.error} retry={() => void register.refetch()}/>
       {register.data && <>
@@ -765,63 +757,99 @@ function NormRegister() {
         <Pagination offset={offset} count={register.data.count} change={page}/>
       </>}
     </>}
-    <DetailDrawer open={Boolean(detail)} title={detail?.sourceNumber ?? 'Hồ sơ định mức'} subtitle={detail?.name} wide close={() => select(undefined)}
-      footer={detail && procLink(link(detail.projectId, detail.id), 'Mở trang định mức')}>
-      <Pending loading={Boolean(detail) && rows.isPending} error={rows.error}/>
-      {rows.data && <Register sticky title="Vật tư" rows={rows.data.lines} rowKey={row => row.id} headings={['Mã', 'ĐVT', 'Số lượng', 'Đơn giá']}
-        render={row => [row.materialCode, row.unitSnapshot, number(row.quantity), money(row.referencePrice)]}/>}
-      {detail && rows.data?.signedRounds?.map(round => <SignatureEvidence key={round} project={detail.projectId} round={round}/>)}
+    <DetailDrawer workspace open={Boolean(opened)} title={detail?.sourceNumber ?? 'Định mức phiên bản ' + (detail?.revision ?? '')} subtitle={detail && detail.code + ' · ' + detail.name} close={() => select(undefined)}
+      footer={detail && normPageLink(detail.projectId, detail.id)}>
+      {opened && detail && <NormDetail key={detail.id} project={opened} revision={detail.id}/>}
     </DetailDrawer>
   </Section></Stack>;
 }
 
-function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'norm' | 'norm-request' }) {
+function Norms({ project, view }: { project: Project; view: 'norm' | 'norm-request' }) {
   const root = '/projects/' + project.id;
   const canWrite = permits(project, 'norm.write', true);
   const canRead = permits(project, 'norm.read', true);
   const canPrice = permits(project, 'norm.price', true);
-  const [lines, setLines] = useState<EditLine[]>(() => [emptyLine()]);
-  const [importOpen, setImportOpen] = useState(false);
-  const [showSignatures, setShowSignatures] = useState(false);
-  const approvalForm = useId();
-  const submitForm = useId();
-  const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
   const [params] = useSearchParams();
   const [selected, select] = useState(params.get('revision') ?? '');
   const [tab, setTab] = useState(canPrice && (params.get('pricing') === '1' || !canWrite && (view === 'norm-request' || !canRead)) ? 'pricing'
-    : view === 'norm-request' || !canRead ? 'approval' : 'materials');
-  const [search, setSearch] = useState('');
-  const [last, setLast] = useState('');
+    : canWrite && view === 'norm-request' || !canRead ? 'approval' : 'materials');
+  const [mode, changeMode] = useState('new');
+  const [opened, open] = useState('');
+  const history = useNormHistory(canRead ? project.id : null);
+  const versions = history.data?.items ?? [];
+  const effective = versions.find(row => row.effective);
+  const latest = versions[0];
+  const revision = selected || effective?.id || latest?.id || '';
+  const showing = tab === 'materials' && Boolean(revision);
+  const detail = useProcurement<NormDetailData>(canRead && revision ? root + '/norms/' + revision : null);
+  const usage = useProcurement<NormUsage>(canRead && showing ? root + '/norms/' + revision + '/usage' : null);
+  const content = useMemo(() => detail.data && detailContent(detail.data), [detail.data]);
+  const canSeePrice = permits(project, 'price.read', true);
+  const head = detail.data?.revision;
+  const viewRevision = (id: string) => { select(id); setTab('materials'); };
+  const version = canRead && <>
+      <Pending loading={history.isPending} error={history.error} retry={() => void history.refetch()}/>
+      {history.data?.count === 0 && !revision ? <EmptyState title="Chưa có định mức cho dự án này."
+        action={canWrite && <Button variant="contained" onClick={() => setTab('approval')}>Lập định mức</Button>}>Lập từng hạng mục hoặc nhập từ Excel, rồi trình duyệt để áp dụng.</EmptyState> : revision && <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.25}><Pick label="Phiên bản định mức" value={revision} set={select}
+        choices={[...versions.map(row => choice(row.id, versionName(row) + (row.effective ? ' · đang áp dụng' : ''))),
+          ...(versions.some(row => row.id === revision) ? [] : [choice(revision, 'Phiên bản đang xem')])]}/>
+        {head && <>{head.effective ? <StatusIndicator tone="success">Đang áp dụng</StatusIndicator> : <Status value={head.state}/>}
+          <Typography variant="body2" color="text.secondary">{[head.sourceNumber && 'Số hồ sơ ' + head.sourceNumber, head.author && 'Người lập ' + head.author].filter(Boolean).join(' · ')}</Typography></>}
+        <Stack direction="row" gap={1} flexWrap="wrap" sx={{ ml: { md: 'auto' } }}>
+          <Button variant="outlined" onClick={() => open(revision)}>So sánh và lịch sử ký</Button>
+          {permits(project, 'report.export', true) && <ExportButton path={root + '/norms/' + revision + '/workbook'} name={'Dinh muc ' + project.code + '.xlsx'}>Xuất Excel</ExportButton>}
+        </Stack>
+      </Stack>}
+      {latest && effective && latest.id !== effective.id && <Alert severity="info" action={latest.id !== revision && <Button color="inherit" size="small" onClick={() => viewRevision(latest.id)}>Xem phiên bản {latest.revision}</Button>}>
+        Phiên bản {latest.revision} {({ pending: 'đang chờ duyệt', pricing: 'đang chờ áp giá', rejected: 'đã được trả về', closed: 'đã thu hồi' } as Record<string, string>)[latest.state] ?? 'chưa được duyệt'}. Mua hàng vẫn tính theo phiên bản {effective.revision}.</Alert>}
+      {detail.data?.revision.withdraw && <NormWithdraw project={project.id} detail={detail.data} done={() => setTab('approval')}/>}</>;
+  const versionBar = <Stack component="section" aria-label="Phiên bản định mức đang xem" gap={1} sx={{ px: 1.25, py: 1.25, borderBottom: 1, borderColor: 'divider', flex: 'none' }}>{version}<Pending error={usage.error} retry={() => void usage.refetch()}/></Stack>;
+  return <Stack gap={1.25}>
+    <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={2} rowGap={1} sx={{ mt: -1 }}><Tabs value={tab} onChange={(_, value: string) => setTab(value)} aria-label="Nghiệp vụ định mức" variant="scrollable" sx={{ flex: '1 1 auto', minWidth: 0, minHeight: 38, '& .MuiTab-root': { minHeight: 38, py: .5 } }}>
+      {canRead && <Tab label="Vật tư" value="materials"/>}{canWrite && <Tab label="Lập và trình duyệt" value="approval"/>}
+      {canPrice && <Tab label="Áp giá" value="pricing"/>}
+      {canRead && <Tab label="Lịch sử phiên bản" value="history"/>}
+    </Tabs>
+      {tab === 'approval' && canWrite && view === 'norm-request' && <Box sx={{ width: { xs: '100%', sm: 270 }, mt: .5, '& > *': { width: '100%' } }}>
+        <Pick label="Nghiệp vụ định mức" value={mode} set={value => { if (value) changeMode(value); }} choices={[choice('new', 'Lập hoặc điều chỉnh định mức'),
+          choice('supplements', 'Bổ sung nhanh định mức'), choice('pricing-first', 'Bổ sung áp giá trước')]}/>
+      </Box>}</Stack>
+    {canRead && (tab === 'pricing' || tab === 'materials' && !content) && <Section title="Phiên bản định mức đang xem" repeated={tab === 'materials'}>{version}
+      {tab === 'materials' && revision && <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>}</Section>}
+    {tab === 'materials' && canRead && content && <NormView key={revision} project={project.id} content={content} usage={usage.data} price={canSeePrice} head={versionBar}/>}
+    {tab === 'history' && <Section title="Lịch sử định mức">
+      <Pending loading={history.isPending} error={history.error} retry={() => void history.refetch()}/>
+      {history.data && <Register sticky title="Lịch sử định mức" rows={versions} rowKey={row => row.id}
+        headings={['Phiên bản', 'Số hồ sơ', 'Người lập', 'Thời gian lập', 'Số dòng', ...(canSeePrice ? ['Giá trị'] : []), 'Trạng thái', 'Hiệu lực']}
+        render={row => [<DetailButton key="open" onClick={() => open(row.id)}>Phiên bản {row.revision}</DetailButton>, row.sourceNumber, row.author, dateTime(row.recordedAt), row.lines,
+          ...(canSeePrice ? [money(row.amount)] : []), <Status key="state" value={row.state}/>, row.effective ? 'Đang áp dụng' : '—']}/>}
+      {history.data && history.data.count > versions.length && <Typography variant="body2">Hiện {versions.length} phiên bản gần nhất. {procLink('/procurement/projects' + query({ project: project.id, view: 'norm-request' }), 'Mở sổ hồ sơ định mức')}</Typography>}
+    </Section>}
+    {tab === 'approval' && canWrite && <>
+      {mode === 'new' ? <NormDraftEditor project={project} submitted={id => { select(''); if (canRead && id) open(id); }}/>
+        : canRead && history.isPending ? <Pending loading/> : <NormSupplement key={mode} project={project} mode={mode} previous={latest?.id ?? null} done={id => select(id)}/>}
+    </>}
+    {tab === 'pricing' && canPrice && <NormPricing key={latest?.id} project={project} canRead={canRead} revision={selected || latest?.id || ''}/>}
+    <DetailDrawer workspace open={Boolean(opened)} title={'Định mức ' + project.code} subtitle={project.name} close={() => open('')}
+      footer={opened && tab !== 'materials' && <Button variant="outlined" onClick={() => { viewRevision(opened); open(''); }}>Xem trên trang</Button>}>
+      {opened && <NormDetail key={opened} project={project} revision={opened}/>}
+    </DetailDrawer>
+  </Stack>;
+}
+
+/** Adds quantity through the three-step supplement approval, or asks for prices first. Both keep the revision in force unchanged until approval. */
+function NormSupplement({ project, mode, previous, done }: { project: Project; mode: string; previous: string | null; done: (revision: string) => void }) {
+  const [lines, setLines] = useState<EditLine[]>(() => [emptyLine()]);
+  const [importOpen, setImportOpen] = useState(false);
   const [signer, setSigner] = useState('');
   const [second, setSecond] = useState('');
   const [third, setThird] = useState('');
   const [pricer, choosePricer] = useState('');
-  const [mode, changeMode] = useState(view === 'norm-request' ? 'supplements' : 'new');
-  const [prices, setPrices] = useState<Record<string, string>>({});
-  const [pricingFlow, setPricingFlow] = useState('');
-  const register = useProcurement<Page<Norm>>(canRead ? root + '/norms' : null);
-  const revision = selected || last || register.data?.items[0]?.id || '';
-  const detail = useProcurement<NormDetail>(canRead && revision ? root + '/norms/' + revision : null);
-  const pricingDraft = useProcurement<{ revisionId: string | null; lines: NormPricingLine[] }>(canPrice && tab === 'pricing'
-    ? root + '/norms/pricing-first/lines' : null);
-  const editable = lines.map(row => ({ materialId: row.materialId, quantity: Number(row.quantity),
-    ...(mode === 'new' && { referencePrice: canPrice && row.price ? Number(row.price) : null }) }));
+  const form = useId();
+  const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
+  const supplement = mode === 'supplements';
   const signers = [signer, second, third].filter(Boolean);
-  const normLines = detail.data?.lines ?? [];
-  const normSearch = search.trim().toLocaleLowerCase('vi');
-  const matches = normLines.filter(row => row.materialCode.toLocaleLowerCase('vi').includes(normSearch)
-    || row.descriptionSnapshot?.toLocaleLowerCase('vi').includes(normSearch));
-  const flow = pricingFlow || (pricingDraft.data?.revisionId || !canRead ? 'first' : 'approved');
-  const pricingLines = flow === 'first' ? pricingDraft.data?.lines ?? [] : normLines;
-  const pricingRevision = flow === 'first' ? pricingDraft.data?.revisionId : revision;
-  const values = pricingLines.flatMap(row => prices[row.id] ? [{ lineId: row.id, unitPrice: Number(prices[row.id]) }] : []);
-  const pricingSigners = flow === 'first' ? [signer, second].filter(Boolean) : signers;
-  const canSeePrice = permits(project, 'price.read', true);
-  const version = register.data?.items.find(row => row.id === revision);
-  const showPrices = canPrice && mode === 'new';
-  const lineLimit = mode === 'new' ? 1000 : 500;
-  const lineErrors = materialLineErrors(lines, { price: showPrices });
-  const valid = validMaterialLines(lines, lineErrors, lineLimit);
+  const errors = materialLineErrors(lines, {});
   const dirty = hasMaterialEdits(lines);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && (
     currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
@@ -831,135 +859,88 @@ function Norms({ project, view = 'all' }: { project: Project; view?: 'all' | 'no
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
-  const saveLabel = mode === 'supplements' ? 'Trình duyệt bổ sung' : 'Lưu định mức';
-  const lockSave = !valid || mode === 'supplements' && (!revision || !pricer || new Set(signers).size !== 3)
-    || mode === 'pricing-first' && !pricer;
-  const lockSubmit = !signer || dirty || signer === second;
-  return <Stack gap={2}>
-    <Tabs value={tab} onChange={(_, value: string) => setTab(value)} aria-label="Nghiệp vụ định mức" variant="scrollable">
-      {canRead && <Tab label="Vật tư" value="materials"/>}<Tab label="Lập và trình duyệt" value="approval"/>
-      {canPrice && <Tab label="Áp giá" value="pricing"/>}
-      {canRead && <Tab label="Lịch sử phiên bản" value="history"/>}
-    </Tabs>
-    {canRead && <Section title="Phiên bản định mức đang xem">
-      <Pending loading={register.isPending} error={register.error}/>
-      {register.data?.count === 0 && !revision ? <Alert severity="info"
-        action={canWrite && tab !== 'approval' && view !== 'norm-request' ?
-          <Button color="inherit" onClick={() => setTab('approval')}>Lập định mức</Button> : undefined}>
-        Chưa có định mức cho dự án này.
-      </Alert> : <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}><Pick label="Phiên bản định mức" value={revision} set={value => { select(value); setPrices({}); }}
-        choices={[...(register.data?.items ?? []).map(row => choice(row.id, 'Phiên bản ' + row.revision + ' · ' + date(row.recordedAt))),
-          ...(revision && !register.data?.items.some(row => row.id === revision) ? [choice(revision, 'Phiên bản đang xem')] : [])]}/>
-        {(detail.data?.revision.recordedAt ?? version?.recordedAt) &&
-          <Typography variant="body2" color="text.secondary">Cập nhật {date(detail.data?.revision.recordedAt ?? version?.recordedAt)}</Typography>}
-        {!!detail.data?.signedBy?.length && <Typography variant="body2">Đã ký · {detail.data.signedBy.join(', ')}</Typography>}
-        {revision && permits(project, 'report.export', true) && <ExportButton path={root + '/norms/' + revision + '/export'} name="Dinh muc.xlsx">Xuất Excel</ExportButton>}
-        {!!detail.data?.signedRounds?.length && <Box component="details" open={showSignatures} onToggle={event => setShowSignatures(event.currentTarget.open)}>
-          <Typography component="summary" variant="body2" sx={{ cursor: 'pointer', color: 'primary.main' }}>Xem chữ ký</Typography>
-          {showSignatures && <Stack gap={1} sx={{ mt: 1 }}>
-            {detail.data.signedRounds.map(round => <SignatureEvidence key={round} project={project.id} round={round}/>)}
-          </Stack>}
-        </Box>}
-      </Stack>}
-    </Section>}
-    {tab === 'materials' && canRead && <Section title="Vật tư định mức">
-      <TextField type="search" size="small" label="Tìm mã hoặc tên vật tư trong định mức" value={search} onChange={event => setSearch(event.target.value)}/>
-      <Pending loading={Boolean(revision) && detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
-      {detail.data && <Register sortable sticky title="Dòng định mức" rows={matches} rowKey={row => row.id}
-        headings={['Mã hàng', 'Nội dung', 'ĐVT', 'Định mức', ...(canSeePrice ? ['Đơn giá', 'Thành tiền'] : [])]}
-        render={row => [row.materialId ? row.materialCode : row.legacyCatalogCode
-          ? permits(project, 'catalog.read', true)
-            ? procLink('/procurement/projects' + query({ view: 'catalog', code: row.legacyCatalogCode, project: project.id }), row.legacyCatalogCode, true)
-            : row.legacyCatalogCode
-          : (row.materialCode || '—') + ' · Chưa liên kết danh mục',
-          row.descriptionSnapshot, row.unitSnapshot, row.quantity == null ? '—' : normQuantity.format(row.quantity),
-          ...(canSeePrice ? [money(row.referencePrice), money(row.amountSnapshot)] : [])]}/>}
-    </Section>}
-    {tab === 'history' && register.data && <Section title="Lịch sử định mức">
-      <Register sticky title="Lịch sử định mức" rows={register.data.items} rowKey={row => row.id}
-        headings={['Phiên bản', 'Số hồ sơ', 'Ngày ghi']} render={row => [<Button data-record-detail size="small" onClick={() => {
-          select(row.id); setPrices({}); setTab('materials');
-        }}>Phiên bản {row.revision}</Button>, row.sourceNumber, date(row.recordedAt)]}/>
-    </Section>}
-    {tab === 'approval' && canWrite && <>
-      <CommandForm label={saveLabel} formId={approvalForm} disabled={lockSave}
-        request={() => ({ path: root + '/norms' + (mode === 'new' ? '' : '/' + mode),
-          body: { previousRevisionId: revision || null, lines: editable,
-            ...(mode !== 'new' ? { pricerId: pricer } : {}), ...(mode === 'supplements' ? { signers } : {}) } })}
-        onDone={result => { setLast(mode === 'supplements' ? result.relatedId ?? result.id : result.id); select(''); setLines([emptyLine()]); }}>
-        <Section title={view === 'norm-request' ? 'Lập đề xuất định mức vật tư' : 'Lập định mức'}>
-          <Box sx={{ width: '100%', maxWidth: '22rem', '& > *': { width: '100%' } }}>
-            <Pick label="Nghiệp vụ định mức" value={mode} set={changeMode} disabled={saving} choices={[
-              ...(view !== 'norm-request' ? [choice('new', 'Định mức mới / thay thế')] : []),
-              ...(view !== 'norm' ? [choice('supplements', 'Bổ sung định mức'), choice('pricing-first', 'Bổ sung áp giá trước')] : [])]}/>
-          </Box>
-          <MaterialLines project={project.id} lines={lines} change={setLines} variant="norm" price={showPrices} limit={lineLimit}
-            errors={lineErrors} disabled={saving} tools={<>
-              <WorkbookTemplate project={project.id} kind="norm"/>
-              <Button variant="outlined" onClick={() => setImportOpen(true)} disabled={saving}>Nhập Excel</Button>
-            </>}/>
-        </Section>
-        {mode !== 'new' && <Section title="Luồng xử lý và phê duyệt">
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' },
-            gap: 1.5, '& > *': { minWidth: 0 } }}>
-            <Participant project={project.id} kind="pricer" label="Nhân sự áp giá" value={pricer} set={choosePricer}/>
-            {mode === 'supplements' && <>
-              <Participant project={project.id} kind="norm" label="Kiểm soát viên định mức" value={signer} set={setSigner}/>
-              <Participant project={project.id} kind="norm" label="Trưởng phòng dự án" value={second} set={setSecond}/>
-              <Participant project={project.id} kind="norm" label="Giám đốc định mức" value={third} set={setThird}/>
-            </>}
-          </Box>
-        </Section>}
-      </CommandForm>
-      {mode === 'new' && revision && <Section title="Luồng phê duyệt">
-        <CommandForm label="Trình ký định mức" formId={submitForm} disabled={lockSubmit} inline
-          request={() => ({ path: root + '/norms/' + revision + '/submit', body: { signers: [signer, second].filter(Boolean) } })}>
-          <Participant project={project.id} kind="norm" label="Người ký định mức" value={signer} set={setSigner}/>
-          <Participant project={project.id} kind="norm" label="Người ký thứ hai" value={second} set={setSecond}/>
-        </CommandForm>
-      </Section>}
-      <MaterialEntryFooter status={saving ? 'Đang xử lý…' : dirty ? 'Có thay đổi chưa lưu' : 'Nhập vật tư hoặc nạp danh sách từ Excel.'}>
-        <Button variant="contained" type="submit" form={approvalForm} disabled={saving || lockSave}>{saveLabel}</Button>
-        {mode === 'new' && revision && <Button variant="outlined" type="submit" form={submitForm} disabled={saving || lockSubmit}>Trình ký định mức</Button>}
-      </MaterialEntryFooter>
-      <DetailDrawer open={importOpen} close={() => setImportOpen(false)} title="Nhập định mức từ Excel" wide>
-        {importOpen && <WorkbookForm id={project.id} kind="norm"
-          stage={view === 'norm-request' ? { limit: lineLimit, replaces: dirty,
-            apply: rows => { setLines(rows); setImportOpen(false); } } : undefined}
-          done={result => { setLast(result.id); select(''); setImportOpen(false); }}/>}
-      </DetailDrawer>
-    </>}
+  const label = supplement ? 'Trình duyệt bổ sung' : 'Lưu định mức';
+  const locked = !validMaterialLines(lines, errors, 500) || !pricer || supplement && (!previous || new Set(signers).size !== 3);
+  return <>
+    <CommandForm label={label} formId={form} disabled={locked}
+      request={() => ({ path: '/projects/' + project.id + '/norms/' + mode, body: { previousRevisionId: previous,
+        lines: lines.map(row => ({ materialId: row.materialId, quantity: Number(row.quantity) })), pricerId: pricer, ...(supplement ? { signers } : {}) } })}
+      onDone={result => { done(supplement ? result.relatedId ?? result.id : result.id); setLines([emptyLine()]); }}>
+      <Section title="Lập đề xuất định mức vật tư">
+        {supplement && !previous && <Alert severity="info">Dự án chưa có định mức. Chọn Lập hoặc điều chỉnh định mức để lập bản đầu tiên.</Alert>}
+        <Typography variant="body2" color="text.secondary">Vật tư bổ sung được ghi vào nhóm Chưa phân loại. Để ghi đúng hạng mục, dùng Lập hoặc điều chỉnh định mức.</Typography>
+        <MaterialLines project={project.id} lines={lines} change={setLines} variant="norm" limit={500}
+          errors={errors} disabled={saving} tools={<>
+            <WorkbookTemplate project={project.id} kind="norm"/>
+            <Button variant="outlined" onClick={() => setImportOpen(true)} disabled={saving}>Nhập Excel</Button>
+          </>}/>
+      </Section>
+      <Section title="Luồng xử lý và phê duyệt">
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' },
+          gap: 1.5, '& > *': { minWidth: 0 } }}>
+          <Participant project={project.id} kind="pricer" label="Nhân sự áp giá" value={pricer} set={choosePricer}/>
+          {supplement && <>
+            <Participant project={project.id} kind="norm" label="Kiểm soát viên định mức" value={signer} set={setSigner}/>
+            <Participant project={project.id} kind="norm" label="Trưởng phòng dự án" value={second} set={setSecond}/>
+            <Participant project={project.id} kind="norm" label="Giám đốc định mức" value={third} set={setThird}/>
+          </>}
+        </Box>
+      </Section>
+    </CommandForm>
+    <MaterialEntryFooter status={saving ? 'Đang xử lý…' : dirty ? 'Có thay đổi chưa lưu' : 'Nhập vật tư hoặc nạp danh sách từ Excel.'}>
+      <Button variant="contained" type="submit" form={form} disabled={saving || locked}>{label}</Button>
+    </MaterialEntryFooter>
+    <DetailDrawer open={importOpen} close={() => setImportOpen(false)} title="Nhập định mức từ Excel" wide>
+      {importOpen && <WorkbookForm id={project.id} kind="norm"
+        stage={{ limit: 500, replaces: dirty, apply: rows => { setLines(rows); setImportOpen(false); } }}/>}
+    </DetailDrawer>
     <Dialog open={blocker.state === 'blocked'} onClose={() => blocker.reset?.()} aria-labelledby="norm-unsaved-title">
       <DialogTitle id="norm-unsaved-title">Định mức chưa lưu</DialogTitle>
       <DialogContent>Rời màn hình sẽ bỏ các thay đổi chưa lưu trong bảng vật tư.</DialogContent>
       <DialogActions><Button onClick={() => blocker.reset?.()}>Tiếp tục nhập</Button>
         <Button color="error" onClick={() => blocker.proceed?.()}>Rời màn hình</Button></DialogActions>
     </Dialog>
-    {tab === 'pricing' && canPrice && <Section title="Áp giá và trình ký">
-      <Pick label="Luồng áp giá" value={flow} set={value => { setPricingFlow(value); setPrices({}); }}
-        choices={[...(canRead ? [choice('approved', 'Áp giá sau duyệt định mức')] : []), choice('first', 'Bổ sung áp giá trước')]}/>
-      <Pending loading={flow === 'first' ? pricingDraft.isPending : Boolean(revision) && detail.isPending}
-        error={flow === 'first' ? pricingDraft.error : detail.error}/>
-      {!pricingRevision && flow === 'first' && pricingDraft.isSuccess && <Alert severity="info">Bạn chưa có dòng áp giá trước được giao.</Alert>}
-      {pricingRevision && <CommandForm label="Trình ký giá" disabled={!values.length || values.length > 500 || values.some(row => row.unitPrice <= 0)
-        || new Set(pricingSigners).size !== pricingSigners.length
-        || (flow === 'first' ? values.length !== pricingLines.length || !pricingSigners.length : pricingSigners.length !== 3)}
-        request={() => ({ path: root + (flow === 'first' ? '/norms/pricing-first/submit' : '/norms/pricing'),
-          body: { previousRevisionId: pricingRevision, signers: pricingSigners, values } })} onDone={() => setPrices({})}>
-        {flow === 'first' && <Typography variant="body2">Điền giá cho tất cả dòng được giao trước khi trình ký.</Typography>}
-        <Register title="Áp giá theo dòng" sticky rows={pricingLines} rowKey={row => row.id}
-          headings={['Mã hàng', 'ĐVT', 'Khối lượng', 'Giá hiện có', 'Giá đề nghị']}
-          render={row => [row.materialCode, row.unitSnapshot, row.quantity, money(row.referencePrice),
-            <DecimalField size="small" label={'Giá đề nghị · ' + row.materialCode + ' · dòng ' + (pricingLines.indexOf(row) + 1)} value={prices[row.id] ?? ''}
-              change={value => setPrices(current => ({ ...current, [row.id]: value }))} min={0}/>]}/>
-        <FormGrid>
-          <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ nhất" value={signer} set={setSigner}/>
-          <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ hai" value={second} set={setSecond}/>
-          {flow !== 'first' && <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ ba" value={third} set={setThird}/>}
-        </FormGrid>
-      </CommandForm>}
-    </Section>}
-  </Stack>;
+  </>;
+}
+
+function NormPricing({ project, canRead, revision }: { project: Project; canRead: boolean; revision: string }) {
+  const root = '/projects/' + project.id;
+  const [signer, setSigner] = useState('');
+  const [second, setSecond] = useState('');
+  const [third, setThird] = useState('');
+  const [prices, setPrices] = useState<Record<string, string>>({});
+  const [chosen, setChosen] = useState('');
+  const detail = useProcurement<NormDetailData>(canRead && revision ? root + '/norms/' + revision : null);
+  const first = useProcurement<{ revisionId: string | null; lines: NormPricingLine[] }>(root + '/norms/pricing-first/lines');
+  const flow = chosen || (first.data?.revisionId || !canRead ? 'first' : 'approved');
+  const lines: NormPricingLine[] = flow === 'first' ? first.data?.lines ?? [] : detail.data?.lines ?? [];
+  const target = flow === 'first' ? first.data?.revisionId : revision;
+  const values = lines.flatMap(row => prices[row.id] ? [{ lineId: row.id, unitPrice: Number(prices[row.id]) }] : []);
+  const signers = [signer, second, ...(flow === 'first' ? [] : [third])].filter(Boolean);
+  return <Section title="Áp giá và trình ký">
+    <Pick label="Luồng áp giá" value={flow} set={value => { setChosen(value); setPrices({}); }}
+      choices={[...(canRead ? [choice('approved', 'Áp giá sau duyệt định mức')] : []), choice('first', 'Bổ sung áp giá trước')]}/>
+    <Pending loading={flow === 'first' ? first.isPending : Boolean(revision) && detail.isPending}
+      error={flow === 'first' ? first.error : detail.error}/>
+    {!target && flow === 'first' && first.isSuccess && <Alert severity="info">Bạn chưa có dòng áp giá trước được giao.</Alert>}
+    {target && <CommandForm label="Trình ký giá" disabled={!values.length || values.length > 500 || values.some(row => row.unitPrice <= 0)
+      || new Set(signers).size !== signers.length
+      || (flow === 'first' ? values.length !== lines.length || !signers.length : signers.length !== 3)}
+      request={() => ({ path: root + (flow === 'first' ? '/norms/pricing-first/submit' : '/norms/pricing'),
+        body: { previousRevisionId: target, signers, values } })} onDone={() => setPrices({})}>
+      {flow === 'first' && <Typography variant="body2">Điền giá cho tất cả dòng được giao trước khi trình ký.</Typography>}
+      <Register title="Áp giá theo dòng" sticky rows={lines} rowKey={row => row.id}
+        headings={['Mã hàng', 'ĐVT', 'Khối lượng', 'Giá hiện có', 'Giá đề nghị']}
+        render={row => [row.materialCode, row.unitSnapshot, row.quantity, money(row.referencePrice),
+          <Box sx={{ '& label': { opacity: 0, pointerEvents: 'none' }, '& legend': { display: 'none' }, '& fieldset': { top: 0 } }}><DecimalField size="small" label={'Giá đề nghị · ' + row.materialCode + ' · dòng ' + (lines.indexOf(row) + 1)} value={prices[row.id] ?? ''}
+            change={value => setPrices(current => ({ ...current, [row.id]: value }))} min={0}/></Box>]}/>
+      <FormGrid>
+        <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ nhất" value={signer} set={setSigner}/>
+        <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ hai" value={second} set={setSecond}/>
+        {flow !== 'first' && <Participant project={project.id} kind="norm-price" label="Người duyệt giá thứ ba" value={third} set={setThird}/>}
+      </FormGrid>
+    </CommandForm>}
+  </Section>;
 }
 
 export default function Projects() {
@@ -986,7 +967,7 @@ export default function Projects() {
     return <NormRegister/>;
   return <Stack gap={2}><PageHeader title={screen?.label ?? 'Dự án triển khai'}
     actions={!project && mode === 'detail' && workspace.creation.length > 0 &&
-      <Button variant="contained" onClick={() => showCreate(true)}>Tạo dự án</Button>}>{project?.name}</PageHeader>
+      <Button variant="contained" onClick={() => showCreate(true)}>Tạo dự án</Button>}>{mode.startsWith('norm') ? undefined : project?.name}</PageHeader>
     {createdProject && <Alert severity="success" role="status"
       action={<Button color="inherit" onClick={() => select({ mode, id: createdProject.id })}>Xem dự án</Button>}>
       Đã tạo dự án {createdProject.code}.

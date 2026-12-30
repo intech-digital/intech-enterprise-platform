@@ -23,6 +23,7 @@ internal static class ProcurementNormAdjustments
                 var revision = AddRevision(c, previous);
                 var original = await c.Db.Set<NormLine>().Where(row => row.RevisionId == previous.Id).OrderBy(row => row.Position).ToArrayAsync(c.Ct);
                 var catalog = await ProcurementNormCommands.Catalog(c, id, input.Lines!.Select(row => row.MaterialId).ToArray());
+                await CopyGroups(c, previous.Id, revision.Id);
                 for (var i = 0; i < original.Length; i++)
                     c.Db.Add(Copy(original[i], revision.Id, i));
                 for (var i = 0; i < input.Lines!.Length; i++)
@@ -62,6 +63,7 @@ internal static class ProcurementNormAdjustments
                     prices.Add(target!.Position, Quantity(entry.UnitPrice));
                 }
                 var revision = AddRevision(c, previous);
+                await CopyGroups(c, source.Id, revision.Id);
                 for (var i = 0; i < lines.Length; i++)
                 {
                     var row = lines[i];
@@ -89,6 +91,7 @@ internal static class ProcurementNormAdjustments
                 if (previous is null) c.Db.Add(revision);
                 var original = previous is null ? [] : await c.Db.Set<NormLine>().Where(row => row.RevisionId == previous.Id).OrderBy(row => row.Position).ToArrayAsync(c.Ct);
                 var catalog = await ProcurementNormCommands.Catalog(c, id, input.Lines!.Select(row => row.MaterialId).ToArray());
+                if (previous is not null) await CopyGroups(c, previous.Id, revision.Id);
                 for (var i = 0; i < original.Length; i++) c.Db.Add(Copy(original[i], revision.Id, i));
                 for (var i = 0; i < input.Lines!.Length; i++)
                 {
@@ -118,6 +121,7 @@ internal static class ProcurementNormAdjustments
                     Enumerable.Repeat(ProcurementAction.NormApprove, input.Signers!.Length).ToArray(), false);
                 var prices = input.Values!.ToDictionary(row => row.LineId, row => Quantity(row.UnitPrice));
                 var revision = AddRevision(c, latest);
+                await CopyGroups(c, lines[0].RevisionId, revision.Id);
                 for (var i = 0; i < lines.Length; i++)
                     c.Db.Add(Copy(lines[i], revision.Id, i, prices.GetValueOrDefault(lines[i].Id, -1m) is var price && price >= 0 ? price : null));
                 var round = ProcurementRounds.Start(c, ProcurementRounds.NormPricingFirst, revision.Id, input.Signers!, [id]);
@@ -214,10 +218,8 @@ internal static class ProcurementNormAdjustments
         {
             var status = await RevisionStatus(c, revision.Id);
             if (status.State == "approved") return revision;
-            // A pending or rejected supplement/pricing request leaves the preceding approved norm effective.
-            if (status.Round?.Workflow is not (ProcurementRounds.NormPricing or ProcurementRounds.NormSupplement or ProcurementRounds.NormPricingFirst)
-                || !revision.PreviousRevisionId.HasValue)
-                return null;
+            // Whatever the later revision is waiting for, the last approved norm stays in force until a newer one is approved.
+            if (!revision.PreviousRevisionId.HasValue) return null;
             var previousId = revision.PreviousRevisionId;
             revision = await c.Db.Set<NormRevision>().SingleOrDefaultAsync(row => row.Id == previousId && row.ProjectId == projectId, c.Ct);
         }
@@ -232,10 +234,19 @@ internal static class ProcurementNormAdjustments
         return next;
     }
 
+    private static async Task CopyGroups(ProcurementCommandContext c, Guid from, Guid to)
+    {
+        foreach (var row in await c.Db.Set<NormGroup>().Where(row => row.RevisionId == from).ToArrayAsync(c.Ct))
+            c.Db.Add(new NormGroup { RevisionId = to, GroupKey = row.GroupKey, ParentKey = row.ParentKey, Position = row.Position,
+                Number = row.Number, Name = row.Name, Note = row.Note });
+    }
+
     private static NormLine Copy(NormLine row, Guid revision, int position, decimal? price = null, Guid? pricer = null) => new()
     {
-        Id = Guid.NewGuid(), RevisionId = revision, MaterialId = row.MaterialId, Position = position, MaterialCode = row.MaterialCode,
-        DescriptionSnapshot = row.DescriptionSnapshot, UnitSnapshot = row.UnitSnapshot, Quantity = row.Quantity,
+        Id = Guid.NewGuid(), RevisionId = revision, LineKey = row.LineKey, GroupKey = row.GroupKey, MaterialId = row.MaterialId, Position = position,
+        MaterialCode = row.MaterialCode, Number = row.Number, DescriptionSnapshot = row.DescriptionSnapshot, Specification = row.Specification,
+        Brand = row.Brand, Origin = row.Origin, Category = row.Category, UnitSnapshot = row.UnitSnapshot, ContractQuantity = row.ContractQuantity,
+        ContractQuantityText = row.ContractQuantityText, Quantity = row.Quantity, QuantityText = row.QuantityText, Note = row.Note, SourceRow = row.SourceRow,
         ReferencePrice = price ?? row.ReferencePrice, AmountSnapshot = price.HasValue ? null : row.AmountSnapshot,
         PricingActorId = pricer ?? row.PricingActorId
     };

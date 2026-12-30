@@ -4,8 +4,8 @@ import { Box, Button, Checkbox, Divider, FormControlLabel, Menu, Radio, RadioGro
 import { setDensity, useDensity, type Density } from './preferences';
 
 /** Row density, shared by the whole ERP, and the visible columns of one table. */
-export function TableTools({ label, columns = [], hidden, onHidden }: {
-  label?: string; columns?: { id: string; label: string }[]; hidden?: ReadonlySet<string>; onHidden?: (hidden: string[]) => void;
+export function TableTools({ label, columns = [], hidden, onHidden, children }: {
+  label?: string; columns?: { id: string; label: string }[]; hidden?: ReadonlySet<string>; onHidden?: (hidden: string[]) => void; children?: ReactNode;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const density = useDensity();
@@ -26,6 +26,7 @@ export function TableTools({ label, columns = [], hidden, onHidden }: {
           <Stack>{columns.map(column => <FormControlLabel key={column.id} label={column.label} control={<Checkbox size="small" checked={!hidden?.has(column.id)}
             disabled={visible === 1 && !hidden?.has(column.id)}
             onChange={event => onHidden?.(event.target.checked ? [...hidden ?? []].filter(id => id !== column.id) : [...hidden ?? [], column.id])}/>}/>)}</Stack></>}
+        {children}
       </Box>
     </Menu>
   </>;
@@ -44,4 +45,10 @@ export const readHidden = (key: string): string[] | undefined => {
 };
 export const writeHidden = (key: string, hidden: string[]) => {
   try { window.localStorage.setItem('intech.erp.table.' + key, JSON.stringify({ hidden })); } catch { /* the choice still applies to this visit */ }
+};
+export const readWidths = (key: string): Record<string, number> => {
+  try { return JSON.parse(window.localStorage.getItem('intech.erp.widths.' + key) ?? '{}') as Record<string, number>; } catch { return {}; }
+};
+export const writeWidths = (key: string, widths: Record<string, number>) => {
+  try { window.localStorage.setItem('intech.erp.widths.' + key, JSON.stringify(widths)); } catch { /* the widths still apply to this visit */ }
 };

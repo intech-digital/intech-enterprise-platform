@@ -22,6 +22,9 @@ internal static class ProcurementEndpoints
         group.MapCatalogRequests();
         group.MapNormCommands();
         group.MapNormAdjustments();
+        group.MapNormStructure();
+        group.MapNormDrafts();
+        group.MapNormWorkbook();
         group.MapProposalCommands();
         group.MapQuotationCommands();
         group.MapFulfillmentCommands();

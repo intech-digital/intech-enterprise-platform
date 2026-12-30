@@ -3,11 +3,12 @@ import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chec
 import { useIsMutating } from '@tanstack/react-query';
 import { useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { canCreateProposal, permits, query, useProcurement, type Choice, type Outcome, type Page, type Project } from './api';
-import { EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, useEvidence, useParticipants, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
+import { charges, EvidenceField, hasMaterialEdits, materialLineErrors, MaterialEntryFooter, MaterialLines, Participant, useEvidence, useParticipants, validMaterialLines, WorkbookForm, WorkbookTemplate, emptyLine, type EditLine } from './forms';
 import { CommandForm, DetailButton, DetailDrawer, ExportButton, FormGrid, PageHeader, Pagination, Pending, Pick, RecordFacts, Register, Section, Status, choice, date, number, procLink } from './shared';
 import { useProcurementContext } from './Workspace';
 import { isFromDashboard, ToolbarGroup, useKept } from '../ui';
 import { ProjectPickerDialog } from './scope';
+import { allocated, mergeTaken, NormLinePicker, type NormOptions } from './NormAllocation';
 import { Quotations, Tracking } from './Fulfillment';
 import { quotationWorkspace } from './quotationWorkspace';
 import ProposalControl from './ProposalControl';
@@ -19,6 +20,7 @@ export interface Proposal { id: string; projectId: string; businessNumber: strin
 export interface ProposalLine { id: string; materialId: string; code: string | null; description: string; requestedQuantity: number; unitSnapshot: string; normQuantity: number | null;
   priorQuantity: number | null; requiredOn: string | null; varianceReason: string | null; trackingVersion: number | null;
   requestedOn?: string | null; orderedOn: string | null; promisedOn: string | null; committedOn: string | null; deliveredOn: string | null; received: boolean; cancelled: boolean;
+  allocations?: { lineKey: string; quantity: number; number: string | null; groupNumber: string | null; groupName: string | null }[] | null;
   quoteStamped: boolean | null; invoiceReceived: boolean | null; handover: boolean | null }
 export interface ProposalDetail {
   revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
@@ -241,9 +243,12 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
   const [askDiscard, setAskDiscard] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const reasons = useProcurement<string[]>(permits(project, 'proposal.write', true) ? '/projects/' + project.id + '/proposal-reasons' : null);
+  const [choosing, showNorm] = useState(false);
+  const norm = useProcurement<NormOptions>('/projects/' + project.id + '/norm-lines');
   const [lines, setLines] = useState<EditLine[]>(() => existing?.lines.length
     ? existing.lines.map(row => ({ ...emptyLine(), materialId: row.materialId ?? '', quantity: String(row.requestedQuantity),
       requiredOn: row.requiredOn ?? '', varianceReason: row.varianceReason ?? '',
+      allocations: (row.allocations ?? []).map(item => ({ lineKey: item.lineKey, quantity: String(item.quantity) })),
       material: row.materialId ? { id: row.materialId, code: row.code ?? undefined, name: row.description, unit: row.unitSnapshot } : undefined }))
     : [stock ? { ...emptyLine(), materialId: stock.material.id, material: stock.material, quantity: String(stock.quantity) } : emptyLine()]);
   const [businessDate, setDate] = useState(existing?.revision.businessDate ?? '');
@@ -255,15 +260,16 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
   const phoneInvalid = Boolean(engineerPhone.trim()) && !isValidPhone(engineerPhone);
   const contactValid = Boolean(engineerName.trim() && engineerName.trim().length <= 160 && isValidPhone(engineerPhone)
     && deliveryAddress.trim() && deliveryAddress.trim().length <= 400);
-  const lineErrors = materialLineErrors(lines, { allowRepeated: true });
+  const lineErrors = materialLineErrors(lines, { allowRepeated: true, norm: norm.data });
   const valid = contactValid && note.length <= 1200 && validMaterialLines(lines, lineErrors, 500);
   const draft = { businessDate: businessDate || null, note, urgent,
     engineerName: engineerName.trim(), engineerPhone: engineerPhone.trim(), deliveryAddress: deliveryAddress.trim(),
     lines: lines.map(row => ({
       materialId: row.materialId, quantity: Number(row.quantity), requiredOn: row.requiredOn || null, varianceReason: row.varianceReason || null,
+      ...(row.allocations.length > 0 && { allocations: row.allocations.map(item => ({ lineKey: item.lineKey, quantity: Number(item.quantity) })) }),
     })) };
   const snapshot = JSON.stringify([businessDate, note, urgent, engineerName, engineerPhone, deliveryAddress,
-    lines.map(row => [row.materialId, row.quantity, row.requiredOn, row.varianceReason])]);
+    lines.map(row => [row.materialId, row.quantity, row.requiredOn, row.varianceReason, row.allocations])]);
   const [initialDraft] = useState(snapshot);
   const dirty = Boolean(stock) || snapshot !== initialDraft;
   const blocker = useBlocker(({ currentLocation, nextLocation }) => !allowExit.current && dirty && (
@@ -319,10 +325,14 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
       <Section title="Danh sách vật tư">
         <Pending error={reasons.error} retry={() => void reasons.refetch()}/>
         <MaterialLines project={project.id} lines={lines} change={setLines} variant="proposal" reasons={reasons.data}
-          limit={500} disabled={saving} errors={lineErrors} tools={permits(project, 'proposal.write', true) && <>
-            <WorkbookTemplate project={project.id} kind="proposal"/>
-            <Button variant="outlined" onClick={() => setImportOpen(true)} disabled={saving}>Nhập Excel</Button>
+          limit={500} disabled={saving} errors={lineErrors} norm={norm.data} tools={<>
+            {norm.data?.revisionId && <Button variant="outlined" onClick={() => showNorm(true)} disabled={saving}>Thêm từ định mức</Button>}
+            {permits(project, 'proposal.write', true) && <>
+              <WorkbookTemplate project={project.id} kind="proposal"/>
+              <Button variant="outlined" onClick={() => setImportOpen(true)} disabled={saving}>Nhập Excel</Button>
+            </>}
           </>}/>
+        <Pending error={norm.error} retry={() => void norm.refetch()}/>
         <Typography variant="body2" color="text.secondary">
           Với dự án có định mức, ERP kiểm tra số lượng khi trình ký. Hãy ghi lý do nếu đề xuất vật tư ngoài hoặc vượt định mức.
         </Typography>
@@ -337,6 +347,16 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
       {importOpen && <WorkbookForm id={project.id} kind="proposal" stage={{ limit: 500, replaces: hasMaterialEdits(lines),
         apply: rows => { setLines(rows); setImportOpen(false); } }}/>}
     </DetailDrawer>
+    {choosing && norm.data && <NormLinePicker options={norm.data.items} others={charges(lines)} close={() => showNorm(false)} apply={(rows, merge) => {
+      const added = mergeTaken(rows, merge).map(group => {
+        const { option } = group[0];
+        const allocations = group.map(row => ({ lineKey: row.option.key, quantity: row.quantity }));
+        return { ...emptyLine(), materialId: option.materialId, allocations, quantity: String(allocated(allocations)),
+          material: { id: option.materialId, code: option.code, name: option.name ?? option.code, unit: option.unit ?? undefined } };
+      });
+      setLines(current => [...current.filter(row => row.materialId || row.quantity), ...added]);
+      showNorm(false);
+    }}/>}
     <Dialog open={askDiscard || blocker.state === 'blocked'} onClose={keepEditing} aria-labelledby={discardTitle}>
       <DialogTitle id={discardTitle}>Đề xuất chưa lưu</DialogTitle>
       <DialogContent>Rời màn hình sẽ bỏ các thay đổi chưa lưu.</DialogContent>
@@ -551,8 +571,10 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
         </Section>}
         <Section title="Chi tiết vật tư">
           <Register sticky sortable title="Chi tiết vật tư" rows={data.lines} rowKey={row => row.id}
-            headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lượng', 'Định mức', 'Lũy kế trước', 'Vượt định mức', 'Ngày cần', 'Lý do']}
-            render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity), number(row.normQuantity), number(row.priorQuantity),
+            headings={['Mã vật tư', 'Nội dung', 'ĐVT', 'Lượng', 'Dòng định mức', 'Định mức', 'Lũy kế trước', 'Vượt định mức', 'Ngày cần', 'Lý do']}
+            render={row => [row.code, row.description, row.unitSnapshot, number(row.requestedQuantity),
+              row.allocations?.map(item => [item.groupNumber, item.groupName ?? 'Chưa phân loại'].filter(Boolean).join('. ') + (item.number ? ' · dòng ' + item.number : '') + ': ' + number(item.quantity)).join('; ') || '—',
+              number(row.normQuantity), number(row.priorQuantity),
               row.normQuantity == null || row.priorQuantity == null ? '—' : row.normQuantity === 0 ? 'Ngoài định mức' :
                 number(Math.max(0, row.requestedQuantity + row.priorQuantity - row.normQuantity)
                   - Math.max(0, row.priorQuantity - row.normQuantity)), date(row.requiredOn), row.varianceReason]}/>

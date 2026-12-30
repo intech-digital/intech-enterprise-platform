@@ -719,6 +719,87 @@ namespace Intech.Procurement.Migrations
                     b.ToTable("material_units", "procurement");
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.NormDraft", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BaseRevisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ChangeReason")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SourceNumber")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BaseRevisionId");
+
+                    b.HasIndex("ProjectId")
+                        .IsUnique();
+
+                    b.ToTable("norm_drafts", "procurement");
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.NormGroup", b =>
+                {
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("GroupKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
+                    b.Property<string>("Number")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("ParentKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.HasKey("RevisionId", "GroupKey");
+
+                    b.HasIndex("RevisionId", "ParentKey");
+
+                    b.HasIndex("RevisionId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("norm_groups", "procurement");
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.NormLine", b =>
                 {
                     b.Property<Guid>("Id")
@@ -729,9 +810,33 @@ namespace Intech.Procurement.Migrations
                         .HasPrecision(36, 16)
                         .HasColumnType("numeric(36,16)");
 
+                    b.Property<string>("Brand")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Category")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<decimal?>("ContractQuantity")
+                        .HasPrecision(36, 16)
+                        .HasColumnType("numeric(36,16)");
+
+                    b.Property<string>("ContractQuantityText")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
                     b.Property<string>("DescriptionSnapshot")
-                        .HasMaxLength(600)
-                        .HasColumnType("character varying(600)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid?>("GroupKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("LineKey")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
 
                     b.Property<string>("MaterialCode")
                         .IsRequired()
@@ -740,6 +845,18 @@ namespace Intech.Procurement.Migrations
 
                     b.Property<Guid?>("MaterialId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
+                    b.Property<string>("Number")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Origin")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
 
                     b.Property<int>("Position")
                         .HasColumnType("integer");
@@ -751,12 +868,23 @@ namespace Intech.Procurement.Migrations
                         .HasPrecision(36, 16)
                         .HasColumnType("numeric(36,16)");
 
+                    b.Property<string>("QuantityText")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
                     b.Property<decimal?>("ReferencePrice")
                         .HasPrecision(36, 16)
                         .HasColumnType("numeric(36,16)");
 
                     b.Property<Guid>("RevisionId")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("SourceRow")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Specification")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
 
                     b.Property<string>("UnitSnapshot")
                         .HasMaxLength(160)
@@ -766,10 +894,75 @@ namespace Intech.Procurement.Migrations
 
                     b.HasIndex("MaterialId");
 
+                    b.HasIndex("RevisionId", "GroupKey");
+
+                    b.HasIndex("RevisionId", "LineKey")
+                        .IsUnique();
+
                     b.HasIndex("RevisionId", "Position")
                         .IsUnique();
 
                     b.ToTable("norm_lines", "procurement");
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.NormLineChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("LineKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("NewCode")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<Guid?>("NewMaterialId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("NewUnit")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("OldCode")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<Guid?>("OldMaterialId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("OldUnit")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SplitLineKey")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NewMaterialId");
+
+                    b.HasIndex("OldMaterialId");
+
+                    b.HasIndex("ProjectId", "LineKey", "RecordedAt");
+
+                    b.ToTable("norm_line_changes", "procurement");
                 });
 
             modelBuilder.Entity("Intech.Procurement.Domain.NormRevision", b =>
@@ -777,6 +970,10 @@ namespace Intech.Procurement.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ChangeReason")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
 
                     b.Property<Guid?>("PreviousRevisionId")
                         .HasColumnType("uuid");
@@ -1447,6 +1644,45 @@ namespace Intech.Procurement.Migrations
                         .IsUnique();
 
                     b.ToTable("proposal_lines", "procurement");
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.ProposalLineAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("LineKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("NormLineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("NormQuantity")
+                        .HasPrecision(36, 16)
+                        .HasColumnType("numeric(36,16)");
+
+                    b.Property<decimal?>("PriorQuantity")
+                        .HasPrecision(36, 16)
+                        .HasColumnType("numeric(36,16)");
+
+                    b.Property<Guid>("ProposalLineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("numeric(28,8)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LineKey");
+
+                    b.HasIndex("NormLineId");
+
+                    b.HasIndex("ProposalLineId", "LineKey")
+                        .IsUnique();
+
+                    b.ToTable("proposal_line_allocations", "procurement");
                 });
 
             modelBuilder.Entity("Intech.Procurement.Domain.ProposalRevision", b =>
@@ -2325,6 +2561,34 @@ namespace Intech.Procurement.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.NormDraft", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.NormRevision", null)
+                        .WithMany()
+                        .HasForeignKey("BaseRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.Procurement.Domain.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.NormGroup", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.NormRevision", null)
+                        .WithMany()
+                        .HasForeignKey("RevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.Procurement.Domain.NormGroup", null)
+                        .WithMany()
+                        .HasForeignKey("RevisionId", "ParentKey")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.NormLine", b =>
                 {
                     b.HasOne("Intech.Procurement.Domain.Material", null)
@@ -2335,6 +2599,30 @@ namespace Intech.Procurement.Migrations
                     b.HasOne("Intech.Procurement.Domain.NormRevision", null)
                         .WithMany()
                         .HasForeignKey("RevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.Procurement.Domain.NormGroup", null)
+                        .WithMany()
+                        .HasForeignKey("RevisionId", "GroupKey")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.NormLineChange", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.Material", null)
+                        .WithMany()
+                        .HasForeignKey("NewMaterialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.Procurement.Domain.Material", null)
+                        .WithMany()
+                        .HasForeignKey("OldMaterialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.Procurement.Domain.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -2535,6 +2823,21 @@ namespace Intech.Procurement.Migrations
                     b.HasOne("Intech.Procurement.Domain.ProposalRevision", null)
                         .WithMany()
                         .HasForeignKey("RevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.ProposalLineAllocation", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.NormLine", null)
+                        .WithMany()
+                        .HasForeignKey("NormLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Intech.Procurement.Domain.ProposalLine", null)
+                        .WithMany()
+                        .HasForeignKey("ProposalLineId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

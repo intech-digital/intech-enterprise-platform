@@ -6,6 +6,7 @@ interface Fixture {
   quoteProposals: Record<string, string>; quoteReader: string;
   signingRound: string; otherRound: string; rejectRound: string; inboxProjectCode: string; inboxReviewer: string;
   entryProjectId: string; entryWriter: string; entryNormWorkbook: string; entryProposalWorkbook: string;
+  normProjectId: string; normWriter: string; normSigner: string; normListWorkbook: string;
   outside: string; organizationAdmin: string; password: string;
 }
 const fixture = JSON.parse(process.env.INTECH_PROC_TEST_STATE ?? '{}') as Fixture;
@@ -260,6 +261,7 @@ test('material entry uses responsive editable columns and stages Excel before sa
   }
 
   await page.goto('/procurement/projects' + entryScope + '&view=norm-request&edit=1');
+  await pick(page, 'Nghiệp vụ định mức', 'Bổ sung nhanh định mức');
   const norm = await checkGrid('Nhập dòng định mức');
   await expect(page.getByRole('region', { name: 'Luồng xử lý và phê duyệt' })).toBeVisible();
   if (mobile) {
@@ -280,7 +282,7 @@ test('material entry uses responsive editable columns and stages Excel before sa
 
   await page.goto('/procurement/projects' + entryScope + '&view=norm');
   await page.getByRole('tab', { name: 'Lập và trình duyệt' }).click();
-  await checkGrid('Nhập dòng định mức');
+  await expect(page.getByText(/đang chờ duyệt/).first()).toBeVisible();
   await page.goto('/procurement/proposals' + entryScope + '&view=mine&draft=1');
   const proposal = await checkGrid('Dòng vật tư đề xuất');
   const contact = page.getByRole('region', { name: 'Thông tin đề xuất' });
@@ -466,27 +468,105 @@ test('compact timeline, document tabs and norm entry use scoped ERP data', async
     await expect(writer.getByRole('searchbox', { name: 'Tên tệp, số đề xuất hoặc công trình' })).toBeVisible();
     await writer.goto('/procurement/projects' + scope + '&view=norm');
     await writer.getByRole('tab', { name: 'Lập và trình duyệt' }).click();
-    const grid = writer.getByRole('table', { name: 'Nhập dòng định mức' });
-    await grid.getByLabel('Số lượng 1').fill('2');
-    await writer.getByRole('button', { name: 'Thêm vật tư' }).click();
-    await expect(grid.getByLabel('Số lượng 2')).toBeVisible();
-    await grid.getByRole('button', { name: 'Bỏ dòng 2' }).click();
-    await expect(grid.getByLabel('Số lượng 1')).toHaveValue('2');
-    await expect(writer.getByText('Có thay đổi chưa lưu')).toBeVisible();
+    await writer.getByRole('button', { name: 'Tạo bản nháp mới' }).click();
+    await writer.getByRole('button', { name: 'Thêm hạng mục', exact: true }).first().click();
+    await writer.getByRole('dialog').getByLabel('Tên hạng mục').fill('Hạng mục chưa lưu');
+    await writer.getByRole('dialog').getByRole('button', { name: 'Lưu hạng mục' }).click();
+    const status = writer.getByText('Có thay đổi chưa lưu');
+    await expect(status).toBeVisible();
+    // Opening the import saves the draft first, so nothing typed so far is lost.
     await writer.getByRole('button', { name: 'Nhập Excel' }).click();
     const importDialog = writer.getByRole('dialog', { name: 'Nhập định mức từ Excel' });
-    await expect(importDialog.getByRole('button', { name: 'Xem trước' })).toBeDisabled();
+    await expect(importDialog.getByRole('button', { name: /dòng vào bản nháp/ })).toHaveCount(0);
     const downloading = writer.waitForEvent('download');
     await importDialog.getByRole('button', { name: 'Tải Excel mẫu' }).click();
     expect((await downloading).suggestedFilename()).toBe('Mau dinh muc.xlsx');
     await importDialog.getByRole('button', { name: 'Đóng chi tiết' }).click();
+    await expect(status).toHaveCount(0);
+    await writer.getByRole('button', { name: /^Hồ sơ( \(|$)/ }).click();
+    await writer.getByLabel('Số hồ sơ').fill('QA-CHUA-LUU');
+    await writer.getByRole('button', { name: 'Xong' }).click();
+    await expect(status).toBeVisible();
     await writer.getByRole('link', { name: 'Timeline', exact: true }).click();
     await expect(writer.getByRole('dialog', { name: 'Định mức chưa lưu' })).toBeVisible();
     await writer.getByRole('button', { name: 'Tiếp tục nhập' }).click();
-    await expect(grid.getByLabel('Số lượng 1')).toHaveValue('2');
+    await expect(status).toBeVisible();
   } finally {
     await writer.close();
   }
+});
+
+test('project norm keeps the workbook structure from import to approval and purchasing', async ({ page, browser }, info) => {
+  const normScope = '?project=' + fixture.normProjectId;
+  await login(page, fixture.normWriter);
+  if (info.project.name === 'mobile') {
+    // The desktop run above has put version 1 in force.
+    await page.goto('/procurement/projects' + normScope + '&view=norm');
+    const tree = page.getByRole('treegrid', { name: 'Dòng định mức' });
+    await expect(tree.getByRole('row', { name: /VT-01/ }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    // On a phone the quantity column must be reachable beside the fixed code column.
+    const quantity = tree.locator('[data-column=quantity]').first();
+    await quantity.evaluate(cell => cell.scrollIntoView({ inline: 'end', block: 'nearest' }));
+    const code = (await tree.locator('td[data-column=code]').first().boundingBox())!;
+    const box = (await quantity.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(code.x + code.width - 1);
+    return;
+  }
+  await page.goto('/procurement/projects' + normScope + '&view=norm-request&edit=1');
+  await page.getByRole('button', { name: 'Nhập Excel' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Nhập định mức từ Excel' });
+  await dialog.getByLabel('Tệp định mức XLSX').setInputFiles({ name: 'QA-DM.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(fixture.normListWorkbook, 'base64') });
+  await expect(dialog.getByRole('group', { name: 'Đối soát mã' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Xem trước nội dung' }).click();
+  await expect(dialog.getByRole('treegrid', { name: 'Xem trước định mức' }).getByRole('row', { name: /VT-01/ })).toHaveCount(4);
+  await dialog.getByRole('button', { name: 'Tiếp tục' }).click();
+  await dialog.getByRole('button', { name: /^Nhập \d+ dòng vào bản nháp$/ }).click();
+  const grid = page.getByRole('treegrid', { name: 'Nội dung bản nháp' });
+  await expect(grid.getByRole('row', { name: /VT-01/ })).toHaveCount(4);
+  await expect(page.getByRole('tab', { name: /Kiểm tra \(0 lỗi/ })).toBeVisible();
+
+  // Moving a line survives saving and a reload.
+  const cable = grid.getByRole('row', { name: /TB-01/ }).first();
+  await cable.locator('[data-column=code]').click();
+  await page.keyboard.press('Alt+ArrowDown');
+  await clickWrite(page, 'Lưu nháp', '/norm-draft');
+  await page.reload();
+  await expect(grid.getByRole('row').filter({ has: page.locator('[data-column=code]') }).first()).toContainText('VT-01');
+
+  await page.getByRole('button', { name: 'Trình duyệt', exact: true }).click();
+  await pick(page, 'Người ký định mức', 'Synthetic Norm Signer');
+  await page.getByRole('dialog').getByRole('button', { name: 'Trình duyệt', exact: true }).click();
+  await expect(page.getByText(/Phiên bản 1 đang chờ duyệt/)).toBeVisible();
+
+  const signer = await browser.newPage();
+  try {
+    await login(signer, fixture.normSigner);
+    await signer.goto('/procurement/approvals');
+    await signer.getByRole('main').getByRole('button', { name: /Dự án định mức kiểm thử/ }).first().click();
+    await expect(signer.getByRole('treegrid', { name: 'Dòng định mức' })).toContainText('Thiết bị chính');
+    await signer.getByRole('button', { name: 'Ký duyệt', exact: true }).click();
+    await clickWrite(signer, 'Xác nhận ký duyệt hồ sơ', /\/decision$/);
+  } finally {
+    await signer.close();
+  }
+
+  await page.goto('/procurement/projects' + normScope + '&view=norm');
+  await expect(page.getByText('Đang áp dụng', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Tổng hợp theo mã' }).click();
+  await expect(page.getByRole('table', { name: 'Tổng hợp theo mã' }).getByRole('row', { name: /VT-01/ })).toHaveCount(2);
+
+  await page.goto('/procurement/proposals' + normScope + '&view=mine&draft=1');
+  await page.getByRole('button', { name: 'Thêm từ định mức' }).click();
+  const picker = page.getByRole('dialog', { name: 'Thêm vật tư từ định mức' });
+  await picker.getByRole('searchbox').fill('Thanh treo');
+  const take = picker.getByRole('button', { name: /^Lấy hết phần còn lại của VT-01/ });
+  await expect(take).toHaveCount(3);
+  for (let index = 0; index < 3; index++) await take.nth(index).click();
+  await picker.getByRole('button', { name: 'Thêm 1 dòng đề xuất' }).click();
+  await expect(page.getByRole('button', { name: 'Chọn dòng định mức 1' })).toHaveText('Chia 3 dòng');
+  await expect(page.getByRole('textbox', { name: 'Số lượng 1' })).toHaveValue('24');
 });
 
 test('desktop opens project information from a non-action cell and scoped URL', async ({ page }, info) => {
@@ -658,11 +738,22 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await expect(page.getByRole('button', { name: 'Nhập workbook', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Định mức dự án', exact: true }).click();
   await page.getByRole('tab', { name: 'Lập và trình duyệt' }).click();
-  await pick(page, 'Vật tư 1', /E2E-M01/);
-  await page.getByLabel('Số lượng 1').fill('10');
-  await clickWrite(page, 'Lưu định mức', '/norms');
+  const newDraft = page.getByRole('button', { name: 'Tạo bản nháp mới' });
+  const addMaterial = page.getByRole('button', { name: 'Thêm vật tư', exact: true });
+  await expect(newDraft.or(addMaterial).first()).toBeVisible();
+  if (await newDraft.count()) await newDraft.click();
+  await addMaterial.click();
+  await page.getByRole('dialog').getByRole('checkbox', { name: 'Chọn E2E-M01' }).check();
+  await page.getByRole('dialog').getByRole('button', { name: 'Thêm 1 vật tư' }).click();
+  const normGrid = page.getByRole('treegrid', { name: 'Nội dung bản nháp' });
+  await normGrid.getByRole('row', { name: /E2E-M01/ }).locator('[data-column=quantity]').dblclick();
+  await page.keyboard.type('10');
+  await page.keyboard.press('Enter');
+  await clickWrite(page, 'Lưu nháp', '/norm-draft');
+  await page.getByRole('button', { name: 'Trình duyệt', exact: true }).click();
   await pick(page, 'Người ký định mức', 'Synthetic Procurement');
-  await clickWrite(page, 'Trình ký định mức', /\/norms\/.*\/submit$/);
+  await page.getByRole('dialog').getByRole('button', { name: 'Trình duyệt', exact: true }).click();
+  await expect(page.getByText(/Phiên bản 1 đang chờ duyệt/)).toBeVisible();
 
   const review = await browser.newPage();
   const lead = await browser.newPage();
@@ -893,7 +984,7 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await page.goto('/procurement/projects' + scope + '&view=norm-request');
   await expect(page.getByRole('table', { name: 'Hồ sơ định mức' })).toContainText('Đang áp dụng');
   await page.getByRole('button', { name: 'Phiên bản 1', exact: true }).click();
-  await expect(page.getByRole('dialog').getByRole('table', { name: 'Vật tư' })).toContainText('E2E-M01');
+  await expect(page.getByRole('dialog').getByRole('treegrid', { name: 'Vật tư' })).toContainText('E2E-M01');
   await page.keyboard.press('Escape');
   await page.goto('/procurement/timeline' + scope);
   await expect(page.getByRole('combobox', { name: /^Trạng thái ký/ })).toContainText('Đang trình ký');

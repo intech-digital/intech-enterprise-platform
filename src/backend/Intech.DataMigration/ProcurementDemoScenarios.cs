@@ -67,7 +67,7 @@ internal sealed partial class ProcurementDemoSetup
 
         void AddLine(Guid revision, DemoMaterial material, int position, bool priced, Guid? pricer) =>
             db.Add(new NormLine { Id = Id(revision.ToString("N") + "/line/" + position), RevisionId = revision,
-                MaterialId = material.Material.Id, MaterialCode = material.Material.Code, UnitSnapshot = material.Unit.Code,
+                LineKey = Id(originalId.ToString("N") + "/key/" + position), MaterialId = material.Material.Id, MaterialCode = material.Material.Code, UnitSnapshot = material.Unit.Code,
                 Position = position, Quantity = position < 10 ? NormQuantity(position) : 15m,
                 ReferencePrice = priced ? material.Price : null, PricingActorId = pricer });
     }

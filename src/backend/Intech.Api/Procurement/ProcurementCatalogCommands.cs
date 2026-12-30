@@ -213,8 +213,12 @@ internal static class ProcurementCatalogCommands
             if (!string.IsNullOrWhiteSpace(search))
             {
                 if (search.Length > 120) return Results.BadRequest();
-                query = query.Where(row => row.Name.Contains(search) || row.Code.Contains(search)
-                    || db.Set<MaterialAlias>().Any(alias => alias.MaterialId == row.Id && alias.Code.Contains(search)));
+                // The catalog has no columns for specification, brand and origin, so those are looked up on the norm lines of the project.
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(row => row.Name.ToLower().Contains(term) || row.Code.ToLower().Contains(term)
+                    || db.Set<MaterialAlias>().Any(alias => alias.MaterialId == row.Id && alias.Code.ToLower().Contains(term))
+                    || db.Set<NormLine>().Any(line => line.MaterialId == row.Id && db.Set<NormRevision>().Any(norm => norm.Id == line.RevisionId && norm.ProjectId == id)
+                        && (line.Specification!.ToLower().Contains(term) || line.Brand!.ToLower().Contains(term) || line.Origin!.ToLower().Contains(term))));
             }
             var count = await query.CountAsync(ct);
             var items = await query.OrderBy(row => row.Code).ThenBy(row => row.Id)

@@ -9,6 +9,8 @@ import { ActivityTimeline, Stepper } from '../ui';
 import { CommandForm, Pending, ProcurementIcon, RecordFacts, Register, Status, date, money, number, procLink, statusLabel } from './shared';
 import { approvalTitle, canonicalWorkflow, legacyQuotationPath, normPaths, projectLabel, waitLabel, workflowLabel, type ApprovalRecord, type ApprovalStep, type InboxTab, type Task } from './approvalInbox';
 import { permits, query, useProcurement, type Page, type Project } from './api';
+import { useProcurementContext } from './Workspace';
+import { NormDetail } from './NormView';
 
 interface EvaluationDetail {
   businessNumber: string | null;
@@ -30,10 +32,6 @@ interface CodeRequestDetail {
   items: { id: string; proposedCode: string; description: string; unitName: string | null }[];
 }
 
-interface NormDetail {
-  revision: { id: string; revision: number; sourceNumber: string | null };
-  lines: { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice: number | null }[];
-}
 
 function ApprovalContent({ task }: { task: ApprovalRecord }) {
   const projectId = task.projectIds[0];
@@ -146,20 +144,9 @@ function CatalogApprovalContent({ projectId, revisionId }: { projectId: string; 
 }
 
 function NormApprovalContent({ projectId, revisionId }: { projectId: string; revisionId: string }) {
-  const detail = useProcurement<NormDetail>('/projects/' + projectId + '/norms/' + revisionId);
-  return <Stack gap={1.5}>
-    <Pending loading={detail.isPending} error={detail.error} retry={() => void detail.refetch()}/>
-    {detail.data && <>
-      <RecordFacts fields={[
-        ['Phiên bản định mức', 'v' + detail.data.revision.revision],
-        ['Số chứng từ gốc', detail.data.revision.sourceNumber ?? '—'],
-        ['Số dòng vật tư', number(detail.data.lines.length)],
-      ]}/>
-      <Register sticky sortable title="Chi tiết dòng định mức" rows={detail.data.lines} rowKey={row => row.id}
-        headings={['Mã vật tư', 'ĐVT', 'Số lượng', 'Đơn giá tham chiếu']}
-        render={row => [row.materialCode, row.unitSnapshot, number(row.quantity), row.referencePrice != null ? money(row.referencePrice) : '—']}/>
-    </>}
-  </Stack>;
+  const { projects } = useProcurementContext();
+  const project = projects.find(row => row.id === projectId);
+  return project ? <NormDetail project={project} revision={revisionId} embedded="approval"/> : <Alert severity="info">Dự án không còn trong phạm vi của bạn.</Alert>;
 }
 
 const timestamp = new Intl.DateTimeFormat('vi-VN', {

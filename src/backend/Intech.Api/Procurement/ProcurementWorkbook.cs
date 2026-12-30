@@ -88,6 +88,7 @@ internal static class ProcurementWorkbook
         var rows = new SortedDictionary<int, Dictionary<string, Cell>>();
         var data = document.Root!.Element(Main + "sheetData") ?? throw new InvalidDataException();
         var cellCount = 0;
+        var blankCount = 0;
         foreach (var row in data.Elements(Main + "row"))
         {
             if (!int.TryParse((string?)row.Attribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
@@ -98,7 +99,8 @@ internal static class ProcurementWorkbook
                 var address = (string?)element.Attribute("r") ?? throw new InvalidDataException();
                 var length = 0;
                 while (length < address.Length && address[length] is >= 'A' and <= 'Z') length++;
-                if (++cellCount > 80000 || length is < 1 or > 3
+                // Company forms style thousands of empty cells. Only filled cells count toward the data limit.
+                if ((element.HasElements ? ++cellCount > 80000 : ++blankCount > 200000) || length is < 1 or > 3
                     || !int.TryParse(address.AsSpan(length), NumberStyles.None, CultureInfo.InvariantCulture, out var cellRow) || cellRow != number)
                     throw new InvalidDataException();
                 var type = (string?)element.Attribute("t");

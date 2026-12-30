@@ -161,6 +161,15 @@ internal static class ProcurementWorkflowQueries
                                        select unit.Name).FirstOrDefault() ?? row.UnitSnapshot,
                                    Code = db.Set<Material>().Where(material => material.Id == row.MaterialId).Select(material => material.Code).FirstOrDefault(),
                                    row.NormQuantity, row.PriorQuantity, row.RequiredOn, row.VarianceReason,
+                                   Allocations = (from share in db.Set<ProposalLineAllocation>()
+                                       join item in db.Set<NormLine>() on share.NormLineId equals item.Id
+                                       where share.ProposalLineId == row.Id
+                                       orderby item.Position
+                                       select new { share.LineKey, share.Quantity, share.NormQuantity, share.PriorQuantity, item.Number,
+                                           GroupNumber = db.Set<NormGroup>().Where(step => step.RevisionId == item.RevisionId && step.GroupKey == item.GroupKey)
+                                               .Select(step => step.Number).FirstOrDefault(),
+                                           GroupName = db.Set<NormGroup>().Where(step => step.RevisionId == item.RevisionId && step.GroupKey == item.GroupKey)
+                                               .Select(step => step.Name).FirstOrDefault() }).ToArray(),
                                    RequestedOn = tracking == null ? null : tracking.RequestedOn,
                                    TrackingVersion = tracking == null ? (long?)null : tracking.Version,
                                    OrderedOn = tracking == null ? null : tracking.OrderedOn,

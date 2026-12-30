@@ -90,9 +90,9 @@ function sortValue(cell: ReactNode): string | number {
 }
 
 /** `sortable` is only for tables that hold every row; a paged list is ordered by the server. */
-export function Register<T>({ title, rows: source, headings: allHeadings, render: renderAll, rowKey, sticky, stickyFirst = true, compact, editable, sortable }: {
+export function Register<T>({ title, rows: source, headings: allHeadings, render: renderAll, rowKey, sticky, stickyFirst = true, compact, editable, sortable, right }: {
   title: string; rows: T[]; headings: string[]; render: (row: T, index: number) => ReactNode[]; rowKey: (row: T) => string;
-  sticky?: boolean; stickyFirst?: boolean; compact?: boolean; editable?: { widths: (number | undefined)[]; minWidth: number }; sortable?: boolean;
+  sticky?: boolean; stickyFirst?: boolean; compact?: boolean; editable?: { widths: (number | undefined)[]; minWidth: number }; sortable?: boolean; /** Headings that stay on the right even when a cell is not a plain number. */ right?: string[];
 }) {
   const { ref, overflow } = useOverflow();
   const [sort, setSort] = useState<Sort>();
@@ -112,7 +112,7 @@ export function Register<T>({ title, rows: source, headings: allHeadings, render
   const free = !overflow && !editable;
   const cells = all.map(item => kept.map(index => item.cells[index]));
   // Amounts and counts line up on the right when every filled cell of the column is a number.
-  const numeric = headings.map((_, index) => !editable && index > 0 && cells.some(row => isAmount(row[index])) && cells.every(row => row[index] == null || row[index] === '—' || isAmount(row[index])));
+  const numeric = headings.map((label, index) => right?.includes(label) || !editable && index > 0 && cells.some(row => isAmount(row[index])) && cells.every(row => row[index] == null || row[index] === '—' || isAmount(row[index])));
   if (!rows.length) return <Box ref={ref} sx={{ border: 1, borderColor: 'divider', borderRadius: 1.5 }}><EmptyState title="Chưa có dữ liệu trong phạm vi này."/></Box>;
   const firstColumn = sticky && stickyFirst ? { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider' } : {};
   return <><InTableToolsSlot>{customizable && <TableTools label={title} columns={allHeadings.slice(1).filter(Boolean).map(label => ({ id: label, label }))} hidden={hidden}

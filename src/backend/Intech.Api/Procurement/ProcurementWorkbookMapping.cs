@@ -7,7 +7,8 @@ namespace Intech.Api.Procurement;
 internal static partial class ProcurementWorkbookMapping
 {
     internal sealed record Issue(int? Row, string Code, string? Column = null);
-    internal sealed record Row(int Number, string Code, string Unit, decimal? Quantity, decimal? Price, DateOnly? RequiredOn);
+    internal sealed record Row(int Number, string Code, string Unit, decimal? Quantity, decimal? Price, DateOnly? RequiredOn,
+        string? Description = null, string? Category = null);
     internal sealed record Input(string Sheet, string? ProjectCode, string? SourceNumber, DateOnly? Date, Row[] Rows, Issue[] Issues);
     internal sealed record CatalogInput(string Sheet, int[] Rows, ProcurementCatalogConventions.CodeParts[] Parts);
 
@@ -39,7 +40,7 @@ internal static partial class ProcurementWorkbookMapping
         return new CatalogInput(sheet.Name, rows.ToArray(), parts.ToArray());
     }
 
-    private static string Fold(string text) => new string(text.ToLowerInvariant().Replace('đ', 'd')
+    internal static string Fold(string text) => new string(text.ToLowerInvariant().Replace('đ', 'd')
         .Normalize(System.Text.NormalizationForm.FormD).Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark).ToArray());
 
     internal static Input Read(IReadOnlyList<Sheet> workbook, string kind, string fileName)
@@ -134,7 +135,8 @@ internal static partial class ProcurementWorkbookMapping
             if (!ValidNumber(quantity, positive: true)) issues.Add(new(number, "invalid_quantity", quantityColumn ?? alternativeQuantity));
             if ((Value(priceCell).Length != 0 || priceCell?.Invalid == true) && !ValidNumber(price, positive: false)) issues.Add(new(number, "invalid_price", priceColumn));
             if ((Value(dateCell).Length != 0 || dateCell?.Invalid == true) && !date.HasValue) issues.Add(new(number, "invalid_delivery_date", dateColumn));
-            rows.Add(new Row(number, code, unit, quantity, price, required));
+            rows.Add(new Row(number, code, unit, quantity, price, required, norm && description.Length is > 0 and <= 2000 ? description : null,
+                norm && Value(sheet.At(number, categoryColumn)) is { Length: <= 160 } category ? category : null));
         }
         if (rows.Count == 0) issues.Add(new(null, "invalid_row_count"));
         return new Input(sheet.Name, project, sourceNumber, businessDate, rows.ToArray(), issues.ToArray());
@@ -179,7 +181,7 @@ internal static partial class ProcurementWorkbookMapping
     private static bool ValidNumber(decimal? value, bool positive) => value is >= 0 and <= 99999999999999999999m
         && (!positive || value > 0) && value == decimal.Round(value.Value, 8);
 
-    private static decimal? Numeric(Cell? cell)
+    internal static decimal? Numeric(Cell? cell)
     {
         if (cell is null || cell.Invalid) return null;
         var text = Spaces().Replace(cell.Value, "");

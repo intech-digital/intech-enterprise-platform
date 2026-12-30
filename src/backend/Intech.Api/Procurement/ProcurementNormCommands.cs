@@ -22,6 +22,7 @@ internal static class ProcurementNormCommands
                 Require(input.Signers is { Length: 1 or 2 }, "invalid_signers");
                 await ProcurementRounds.RequireSigners(c, id, input.Signers,
                     Enumerable.Repeat(ProcurementAction.NormApprove, input.Signers!.Length).ToArray(), false);
+                await ProcurementNormDrafts.RequireAdjustable(c, id, (await ProcurementNormStructure.Load(c.Db, revisionId, c.Ct)).Lines);
                 var round = ProcurementRounds.Start(c, ProcurementRounds.Norm, revisionId, input.Signers, [id]);
                 return new(round.Id, revisionId, 0, "pending");
             }));
@@ -49,12 +50,29 @@ internal static class ProcurementNormCommands
             ProcurementDbContext db, FoundationDbContext core, CancellationToken ct) =>
         {
             if (!(await access.ProjectIds(http.User, ProcurementAction.NormRead, ct)).Contains(id)) return Results.NotFound();
-            var revision = await db.Set<NormRevision>().Where(row => row.ProjectId == id && row.Id == revisionId)
-                .Select(row => new { row.Id, row.Revision, row.PreviousRevisionId, row.SourceNumber, row.RecordedAt }).SingleOrDefaultAsync(ct);
-            if (revision is null) return Results.NotFound();
+            var stored = await db.Set<NormRevision>().SingleOrDefaultAsync(row => row.ProjectId == id && row.Id == revisionId, ct);
+            if (stored is null) return Results.NotFound();
+            var author = stored.RecordedBy is Guid recorder ? await core.Users.Where(row => row.Id == recorder).Select(row => row.DisplayName).SingleOrDefaultAsync(ct) : null;
+            var approval = (await ProcurementOperationalReports.DashboardRounds(db, [revisionId], true, ct)).GetValueOrDefault(revisionId);
+            var effective = (await ProcurementOperationalReports.EffectiveDashboardNorms(db, [id], ct)).Contains(revisionId);
+            var latest = !await db.Set<NormRevision>().AnyAsync(row => row.ProjectId == id && row.Revision > stored.Revision, ct);
+            var round = await db.Set<ApprovalRound>().Where(row => row.NormRevisionId == revisionId && row.Workflow == ProcurementRounds.Norm
+                    && row.SubmittedAt != null && row.ClosedAt == null).Select(row => new { row.Id, row.Version, row.SubmittedBy }).FirstOrDefaultAsync(ct);
+            var actor = ProcurementAccess.Subject(http.User);
+            var withdraw = round is not null && latest && round.SubmittedBy == actor
+                && (await access.ProjectIds(http.User, ProcurementAction.NormWrite, ct)).Contains(id)
+                && !await (from step in db.Set<ApprovalStep>() join decision in db.Set<ApprovalDecision>() on step.Id equals decision.StepId
+                           where step.RoundId == round.Id select step.Id).AnyAsync(ct)
+                ? new { roundId = round.Id, expectedVersion = round.Version } : null;
+            var revision = new { stored.Id, stored.Revision, stored.PreviousRevisionId, stored.SourceNumber, stored.RecordedAt, stored.ChangeReason, author,
+                state = approval?.Status ?? (effective ? "approved" : "draft"), effective, latest, withdraw };
+            var groups = await db.Set<NormGroup>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
+                .Select(row => new { Key = row.GroupKey, Parent = row.ParentKey, row.Number, row.Name, row.Note }).ToArrayAsync(ct);
             var prices = (await access.ProjectIds(http.User, ProcurementAction.PriceRead, ct)).Contains(id);
             var lines = await db.Set<NormLine>().Where(row => row.RevisionId == revisionId).OrderBy(row => row.Position)
-                .Select(row => new { row.Id, row.MaterialId, row.MaterialCode, row.DescriptionSnapshot, row.UnitSnapshot, row.Quantity,
+                .Select(row => new { row.Id, row.LineKey, row.GroupKey, row.MaterialId, row.MaterialCode, row.Number, row.UnitSnapshot, row.Quantity,
+                    DescriptionSnapshot = row.DescriptionSnapshot ?? db.Set<Material>().Where(item => item.Id == row.MaterialId).Select(item => item.Name).FirstOrDefault(),
+                    row.Specification, row.Brand, row.Origin, row.Category, row.ContractQuantity, row.ContractQuantityText, row.QuantityText, row.Note,
                     LegacyCatalogCode = (from match in db.Set<LegacyNormCatalogMatch>()
                                          join catalog in db.Set<LegacyMaterialCatalogRow>()
                                              on new { match.SourceRevision, Ordinal = match.CatalogOrdinal } equals new { catalog.SourceRevision, catalog.Ordinal }
@@ -78,9 +96,24 @@ internal static class ProcurementNormCommands
                 : await ProcurementSigningTimeline.ReadNames(core, signers.Select(row => row.AssigneeId), ct);
             var signedBy = signers.Select(row => row.AssigneeId.HasValue ? names.GetValueOrDefault(row.AssigneeId.Value) ?? row.RoleSnapshot
                 : row.RoleSnapshot).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
-            return Results.Ok(new { revision, lines = lines.Select(row => new
+            var history = await db.Set<ApprovalRound>().Where(row => row.NormRevisionId == revisionId && row.SubmittedAt != null)
+                .OrderBy(row => row.SubmittedAt).Select(row => new { row.Id, row.SubmittedBy, row.SubmittedAt, row.ClosedAt, row.Workflow }).ToArrayAsync(ct);
+            var historyIds = history.Select(row => row.Id).ToArray();
+            var historySteps = await (from step in db.Set<ApprovalStep>()
+                                      join decision in db.Set<ApprovalDecision>() on step.Id equals decision.StepId into decisions
+                                      from decision in decisions.DefaultIfEmpty()
+                                      where historyIds.Contains(step.RoundId)
+                                      orderby step.Position
+                                      select new { step.RoundId, step.Position, Role = step.RoleSnapshot, step.AssigneeId, Outcome = decision == null ? null : decision.Outcome,
+                                          Reason = decision == null ? null : decision.Reason, At = decision == null ? (DateTimeOffset?)null : decision.RecordedAt }).ToArrayAsync(ct);
+            var people = await ProcurementSigningTimeline.ReadNames(core, historySteps.Select(row => row.AssigneeId).Concat(history.Select(row => row.SubmittedBy)), ct);
+            string? Person(Guid? person) => person is Guid key ? people.GetValueOrDefault(key) : null;
+            var rounds = history.Select(row => new { row.Id, row.Workflow, row.SubmittedAt, row.ClosedAt, author = Person(row.SubmittedBy),
+                steps = historySteps.Where(step => step.RoundId == row.Id).Select(step => new { step.Position, step.Role, name = Person(step.AssigneeId), step.Outcome, step.Reason, step.At }) });
+            return Results.Ok(new { revision, groups, rounds, lines = lines.Select(row => new
             {
-                row.Id, row.MaterialId, row.MaterialCode, row.DescriptionSnapshot, row.UnitSnapshot, row.Quantity,
+                row.Id, row.LineKey, row.GroupKey, row.MaterialId, row.MaterialCode, row.Number, row.DescriptionSnapshot, row.UnitSnapshot, row.Quantity,
+                row.Specification, row.Brand, row.Origin, row.Category, row.ContractQuantity, row.ContractQuantityText, row.QuantityText, row.Note,
                 row.LegacyCatalogCode, row.ReferencePrice,
                 AmountSnapshot = NormAmount(row.AmountSnapshot, row.Quantity, row.ReferencePrice)
             }), signedRounds, signedBy });
@@ -173,8 +206,7 @@ internal static class ProcurementNormCommands
         if (latest is not null)
             Require((await ProcurementNormAdjustments.RevisionStatus(c, latest.Id)).State is not ("pending" or "pricing"), "norm_is_pending", 409);
 
-        Require(input.Lines is { Length: > 0 and <= 1000 } && input.Lines.All(row => row is not null)
-            && input.Lines.Select(row => row.MaterialId).Distinct().Count() == input.Lines.Length, "invalid_norm_lines");
+        Require(input.Lines is { Length: > 0 and <= 1000 } && input.Lines.All(row => row is not null), "invalid_norm_lines");
         var ids = input.Lines!.Select(row => row.MaterialId).ToArray();
         var catalog = await Catalog(c, id, ids);
         if (input.Lines!.Any(row => row.ReferencePrice.HasValue))
@@ -183,15 +215,19 @@ internal static class ProcurementNormCommands
         var revision = new NormRevision { Id = Guid.NewGuid(), ProjectId = id, PreviousRevisionId = latest?.Id, Revision = (latest?.Revision ?? 0) + 1,
             SourceNumber = OptionalText(input.SourceNumber, 160), RecordedAt = c.Now, RecordedBy = c.UserId };
         c.Db.Add(revision);
-        for (var i = 0; i < input.Lines!.Length; i++)
+        // This flat input has no groups. Lines that continue the previous revision keep their identity, group and document details.
+        var previous = latest is null ? new([], []) : await ProcurementNormStructure.Load(c.Db, latest.Id, c.Ct);
+        var known = previous.Lines.Where(row => row.MaterialId.HasValue).GroupBy(row => row.MaterialId!.Value)
+            .ToDictionary(rows => rows.Key, rows => new Queue<ProcurementNormStructure.Line>(rows));
+        var lines = input.Lines!.Select(row =>
         {
-            var row = input.Lines[i];
             var item = catalog[row.MaterialId];
-            c.Db.Add(new NormLine { Id = Guid.NewGuid(), RevisionId = revision.Id, Position = i, MaterialId = row.MaterialId,
-                MaterialCode = item.Code, UnitSnapshot = item.Unit, Quantity = Quantity(row.Quantity),
-                ReferencePrice = row.ReferencePrice.HasValue ? Amount(row.ReferencePrice.Value) : null,
-                PricingActorId = row.ReferencePrice.HasValue ? c.UserId : null });
-        }
+            var line = known.TryGetValue(row.MaterialId, out var same) && same.TryDequeue(out var prior) ? prior
+                : new(Guid.NewGuid(), null, row.MaterialId, item.Code, item.Unit, null);
+            return line with { Code = item.Code, Unit = item.Unit, Quantity = Quantity(row.Quantity), QuantityText = null,
+                Price = row.ReferencePrice.HasValue ? Amount(row.ReferencePrice.Value) : null, Pricer = row.ReferencePrice.HasValue ? c.UserId : null };
+        }).ToArray();
+        await ProcurementNormDrafts.WriteContent(c, revision, new(previous.Groups, lines));
         return new(revision.Id, latest?.Id, revision.Revision, "draft");
     }
 

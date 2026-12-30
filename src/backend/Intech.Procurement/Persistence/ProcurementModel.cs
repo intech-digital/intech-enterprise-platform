@@ -87,6 +87,7 @@ internal static partial class ProcurementModel
         var norm = Table<NormRevision>(model, "norm_revisions");
         norm.HasAlternateKey(x => new { x.Id, x.ProjectId });
         norm.Property(x => x.SourceNumber).HasMaxLength(160);
+        norm.Property(x => x.ChangeReason).HasMaxLength(1200);
         norm.HasIndex(x => new { x.ProjectId, x.Revision }).IsUnique();
         norm.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
         norm.HasOne<NormRevision>().WithMany().HasForeignKey(x => new { x.PreviousRevisionId, x.ProjectId })
@@ -94,14 +95,59 @@ internal static partial class ProcurementModel
 
         var normLine = Table<NormLine>(model, "norm_lines");
         normLine.Property(x => x.MaterialCode).HasMaxLength(160);
-        normLine.Property(x => x.DescriptionSnapshot).HasMaxLength(600);
+        normLine.Property(x => x.LineKey).HasDefaultValueSql("gen_random_uuid()");
+        normLine.Property(x => x.Number).HasMaxLength(40);
+        normLine.Property(x => x.DescriptionSnapshot).HasMaxLength(2000);
+        normLine.Property(x => x.Specification).HasMaxLength(400);
+        normLine.Property(x => x.Brand).HasMaxLength(160);
+        normLine.Property(x => x.Origin).HasMaxLength(160);
+        normLine.Property(x => x.Category).HasMaxLength(160);
+        normLine.Property(x => x.ContractQuantity).HasPrecision(36, 16);
+        normLine.Property(x => x.ContractQuantityText).HasMaxLength(160);
+        normLine.Property(x => x.QuantityText).HasMaxLength(160);
+        normLine.Property(x => x.Note).HasMaxLength(1200);
         normLine.Property(x => x.UnitSnapshot).HasMaxLength(160);
         normLine.Property(x => x.Quantity).HasPrecision(36, 16);
         normLine.Property(x => x.ReferencePrice).HasPrecision(36, 16);
         normLine.Property(x => x.AmountSnapshot).HasPrecision(36, 16);
         normLine.HasIndex(x => new { x.RevisionId, x.Position }).IsUnique();
+        // The same material may repeat anywhere in a revision. Only the line identity is unique.
+        normLine.HasIndex(x => new { x.RevisionId, x.LineKey }).IsUnique();
+        normLine.HasIndex(x => new { x.RevisionId, x.GroupKey });
+        normLine.HasOne<NormGroup>().WithMany().HasForeignKey(x => new { x.RevisionId, x.GroupKey })
+            .HasPrincipalKey(x => new { x.RevisionId, x.GroupKey }).OnDelete(DeleteBehavior.Restrict);
         normLine.HasOne<NormRevision>().WithMany().HasForeignKey(x => x.RevisionId).OnDelete(DeleteBehavior.Restrict);
         normLine.HasOne<Material>().WithMany().HasForeignKey(x => x.MaterialId).OnDelete(DeleteBehavior.Restrict);
+
+        var normGroup = Table<NormGroup>(model, "norm_groups");
+        normGroup.HasKey(x => new { x.RevisionId, x.GroupKey });
+        normGroup.Property(x => x.Number).HasMaxLength(40);
+        normGroup.Property(x => x.Name).HasMaxLength(400);
+        normGroup.Property(x => x.Note).HasMaxLength(1200);
+        normGroup.HasIndex(x => new { x.RevisionId, x.Position }).IsUnique();
+        normGroup.HasOne<NormRevision>().WithMany().HasForeignKey(x => x.RevisionId).OnDelete(DeleteBehavior.Restrict);
+        normGroup.HasOne<NormGroup>().WithMany().HasForeignKey(x => new { x.RevisionId, x.ParentKey })
+            .HasPrincipalKey(x => new { x.RevisionId, x.GroupKey }).OnDelete(DeleteBehavior.Restrict);
+
+        var normDraft = Table<NormDraft>(model, "norm_drafts");
+        normDraft.Property(x => x.SourceNumber).HasMaxLength(160);
+        normDraft.Property(x => x.ChangeReason).HasMaxLength(1200);
+        normDraft.Property(x => x.Content).HasColumnType("jsonb");
+        normDraft.HasIndex(x => x.ProjectId).IsUnique();
+        normDraft.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        normDraft.HasOne<NormRevision>().WithMany().HasForeignKey(x => x.BaseRevisionId).OnDelete(DeleteBehavior.Restrict);
+        Version(normDraft);
+
+        var normChange = Table<NormLineChange>(model, "norm_line_changes");
+        normChange.Property(x => x.OldCode).HasMaxLength(160);
+        normChange.Property(x => x.NewCode).HasMaxLength(160);
+        normChange.Property(x => x.OldUnit).HasMaxLength(160);
+        normChange.Property(x => x.NewUnit).HasMaxLength(160);
+        normChange.Property(x => x.Reason).HasMaxLength(1200);
+        normChange.HasIndex(x => new { x.ProjectId, x.LineKey, x.RecordedAt });
+        normChange.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        normChange.HasOne<Material>().WithMany().HasForeignKey(x => x.OldMaterialId).OnDelete(DeleteBehavior.Restrict);
+        normChange.HasOne<Material>().WithMany().HasForeignKey(x => x.NewMaterialId).OnDelete(DeleteBehavior.Restrict);
 
         var proposal = Table<Proposal>(model, "proposals");
         proposal.HasAlternateKey(x => new { x.Id, x.ProjectId });
@@ -134,6 +180,15 @@ internal static partial class ProcurementModel
         line.HasIndex(x => new { x.RevisionId, x.Position }).IsUnique();
         line.HasOne<ProposalRevision>().WithMany().HasForeignKey(x => x.RevisionId).OnDelete(DeleteBehavior.Restrict);
         line.HasOne<Material>().WithMany().HasForeignKey(x => x.MaterialId).OnDelete(DeleteBehavior.Restrict);
+
+        var allocation = Table<ProposalLineAllocation>(model, "proposal_line_allocations");
+        allocation.Property(x => x.Quantity).HasPrecision(28, 8);
+        allocation.Property(x => x.NormQuantity).HasPrecision(36, 16);
+        allocation.Property(x => x.PriorQuantity).HasPrecision(36, 16);
+        allocation.HasIndex(x => new { x.ProposalLineId, x.LineKey }).IsUnique();
+        allocation.HasIndex(x => x.LineKey);
+        allocation.HasOne<ProposalLine>().WithMany().HasForeignKey(x => x.ProposalLineId).OnDelete(DeleteBehavior.Restrict);
+        allocation.HasOne<NormLine>().WithMany().HasForeignKey(x => x.NormLineId).OnDelete(DeleteBehavior.Restrict);
 
         ConfigureEvaluations(model);
 

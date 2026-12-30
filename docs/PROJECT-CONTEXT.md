@@ -1,6 +1,6 @@
 # Bối cảnh ERP cho phiên làm việc sau
 
-Cập nhật 29/12/2026. Không ghi credential, địa chỉ máy chủ hoặc dữ liệu thật vào đây. Quy tắc bắt buộc ở [AGENTS.md](../AGENTS.md).
+Cập nhật 30/12/2026. Không ghi credential, địa chỉ máy chủ hoặc dữ liệu thật vào đây. Quy tắc bắt buộc ở [AGENTS.md](../AGENTS.md).
 
 **Mã nguồn.** Một API, một Worker, một PostgreSQL gồm nhiều schema, kho tệp S3, một frontend React + MUI tại `src/frontend/enterprise-web`.
 
@@ -11,6 +11,8 @@ Cập nhật 29/12/2026. Không ghi credential, địa chỉ máy chủ hoặc d
 **Giao diện dùng chung.** `src/ui/` (tokens, DataTable, FilterBar, FileField, StatTile, layout, hộp thoại). Mua hàng dùng `Register`/`Section`, Kinh doanh dùng `Panel`/`DataTable` trong `shared.tsx`, đều lấy màu từ `ui/tokens.ts`. Không viết mã màu trong trang, không thêm thư viện UI. Quy ước và danh mục thành phần: [Hệ thống giao diện](operations/DESIGN-SYSTEM.md).
 
 **Dashboard.** Mọi trang tổng quan dùng `src/ui/dashboard.tsx`: lưới 12 cột, một thanh lọc, tối đa 6 chỉ số, biểu đồ và Trung tâm báo cáo (thẻ mở ngăn bên, chỉ tải khi mở, địa chỉ giữ `report=`). Biểu đồ dùng chung ở `src/ui/charts.tsx`, vẽ bằng SVG, không thêm thư viện. Chỉ số phải khớp danh sách nó mở; `null` là chưa có, khác với 0. Quy tắc: [mục Dashboard](operations/DESIGN-SYSTEM.md#dashboard).
+
+**Định mức vật tư.** Bản nháp, nhóm nhiều cấp, phiên bản và phân bổ đề xuất theo dòng: [quy tắc](operations/ERP-MATERIAL-NORMS.md). Mã giao diện là các tệp `Norm*.tsx` trong `src/procurement/`, bảng soạn dùng chung là `NormGrid`, vùng làm việc cả màn hình là `NormWorkspace`.
 
 **Sao lưu.** `Intech.BuildingBlocks/Backup`, trang `/admin/backups`, [hướng dẫn](operations/BACKUP-RESTORE.md).
 

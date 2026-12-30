@@ -313,7 +313,8 @@ public static class ProcurementLegacyImport
         for (var index = 0; index < lines.Length; index++)
         {
             var line = lines[index];
-            db.Add(new NormLine { Id = Id("norm-line", source.Key + "/" + index), RevisionId = revision.Id, Position = index + 1,
+            var lineId = Id("norm-line", source.Key + "/" + index);
+            db.Add(new NormLine { Id = lineId, LineKey = lineId, RevisionId = revision.Id, Position = index + 1,
                 MaterialId = linkedMaterial(line), MaterialCode = line.Code, DescriptionSnapshot = line.Description,
                 UnitSnapshot = line.Unit, Quantity = line.Quantity, ReferencePrice = line.Price, AmountSnapshot = line.Amount });
         }

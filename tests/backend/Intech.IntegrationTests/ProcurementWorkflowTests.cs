@@ -1054,9 +1054,11 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var pricing = await Execute(applicant, HttpMethod.Post, $"/projects/{project.Id}/norms/pricing",
             new { previousRevisionId = norm, signers, values = new[] { new { lineId = added, unitPrice = 300m } } });
 
+        // The supplement added a second line of the same material, so the proposal names the lines it is charged to.
+        var keys = await scenario.Db.Set<NormLine>().Where(row => row.RevisionId == norm).OrderBy(row => row.Position).Select(row => row.LineKey).ToArrayAsync();
         var draft = await Execute(applicant, HttpMethod.Post, $"/projects/{project.Id}/proposals",
             new { engineerName = "Kỹ sư tổng hợp", engineerPhone = "0987654321", deliveryAddress = "Công trình tổng hợp",
-                lines = new[] { new { materialId = material, quantity = 8m } } });
+                lines = new[] { new { materialId = material, quantity = 8m, allocations = keys.Select((key, index) => new { lineKey = key, quantity = index == 0 ? 5m : 3m }) } } });
         var submitted = await Execute(applicant, HttpMethod.Post, $"/proposals/{Id(draft)}/submit",
             new { expectedVersion = 0, revisionId = Related(draft), signers, signatureId = writerAsset.Id, confirmOverNorm = false });
         var submittedRevision = Related(submitted);

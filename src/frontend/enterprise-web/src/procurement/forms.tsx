@@ -1,10 +1,11 @@
-import { useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { Alert, Button, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { Alert, Box, Button, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { previewFile, query, useProcurement, type Choice, type Outcome, type Page } from './api';
 import { DecimalField, CommandForm, ExportButton, Pending, Pick, ProcurementIcon, Register, choice, number } from './shared';
 import { Documents } from './Documents';
 import { ImagePreview, isPreviewImage } from '../ImagePreview';
+import { allocated, NormLinePicker, type Allocation, type NormOptions } from './NormAllocation';
 
 export function useParticipants(project: string | undefined, kind: string, proposalId?: string, enabled = true) {
   return useProcurement<{ id: string; displayName: string }[]>(project ? '/projects/' + project + '/participants' + query({ kind, proposalId }) : null, enabled);
@@ -51,37 +52,65 @@ export function Participant({ project, kind, proposalId, value, set, label, excl
 type MaterialOption = Choice & { unit?: string };
 export interface EditLine {
   key: string; materialId: string; material?: MaterialOption; quantity: string; requiredOn: string; varianceReason: string; price: string;
+  allocations: Allocation[];
 }
-export const emptyLine = (): EditLine => ({ key: crypto.randomUUID(), materialId: '', quantity: '', requiredOn: '', varianceReason: '', price: '' });
+export const emptyLine = (): EditLine => ({ key: crypto.randomUUID(), materialId: '', quantity: '', requiredOn: '', varianceReason: '', price: '', allocations: [] });
 export const hasMaterialEdits = (lines: EditLine[]) => lines.some(row => row.materialId || row.quantity || row.price || row.requiredOn || row.varianceReason);
 
 const validDecimal = (value: string, minimum: number) => value !== '' && Number.isFinite(Number(value))
   && Number(value) >= minimum && Number(value) < 1e20 && (value.split('.')[1]?.length ?? 0) <= 8;
-export function materialLineErrors(lines: EditLine[], options: { allowRepeated?: boolean; price?: boolean }) {
+export function materialLineErrors(lines: EditLine[], options: { allowRepeated?: boolean; price?: boolean; norm?: NormOptions }) {
   const counts = new Map<string, number>();
   for (const row of lines) counts.set(row.materialId, (counts.get(row.materialId) ?? 0) + 1);
+  const known = new Set(options.norm?.items.map(row => row.key));
   return new Map(lines.map(row => [row.key, {
     material: !row.materialId ? 'Chọn vật tư trong danh mục.' : !options.allowRepeated && (counts.get(row.materialId) ?? 0) > 1
       ? 'Vật tư đã có trong bảng.' : '',
     quantity: validDecimal(row.quantity, .00000001) ? '' : 'Nhập số dương, tối đa 8 chữ số thập phân.',
+    norm: !row.allocations.length ? '' : options.norm && row.allocations.some(item => !known.has(item.lineKey)) ? 'Dòng định mức đã thay đổi, chọn lại.'
+      : allocated(row.allocations) !== Number(row.quantity) ? 'Phân bổ ' + number(allocated(row.allocations)) + ' khác số lượng đề xuất.' : '',
     price: options.price && row.price && !validDecimal(row.price, 0) ? 'Nhập giá không âm, tối đa 8 chữ số thập phân.' : '',
   }]));
 }
 
 export function validMaterialLines(lines: EditLine[], errors: ReturnType<typeof materialLineErrors>, limit: number) {
-  return lines.length > 0 && lines.length <= limit && Array.from(errors.values()).every(row => !row.material && !row.quantity && !row.price);
+  return lines.length > 0 && lines.length <= limit && Array.from(errors.values()).every(row => !row.material && !row.quantity && !row.price && !row.norm);
 }
 
-export function MaterialLines({ project, lines, change, variant, price, reasons, errors, limit, disabled, tools }: {
+export function MaterialLines({ project, lines, change, variant, price, reasons, errors, limit, disabled, tools, norm }: {
   project: string; lines: EditLine[]; change: Dispatch<SetStateAction<EditLine[]>>;
   variant: 'norm' | 'proposal'; price?: boolean; reasons?: string[]; errors: ReturnType<typeof materialLineErrors>;
   limit: number; disabled: boolean; tools?: ReactNode;
+  /** Lines of the norm in force. A proposal line is charged to one or more of them. */
+  norm?: NormOptions;
 }) {
+  const [dividing, divide] = useState<EditLine>();
   const [search, setSearch] = useState('');
   const catalog = useProcurement<Page<MaterialOption>>('/projects/' + project + '/materials' + query({ limit: 100, search: search.trim() }));
   const items = catalog.data?.items ?? [];
   const byId = new Map(items.map(row => [row.id, row]));
   const proposal = variant === 'proposal';
+  const byMaterial = useMemo(() => {
+    const map = new Map<string, NormOptions['items']>();
+    for (const option of norm?.items ?? []) map.set(option.materialId, [...map.get(option.materialId) ?? [], option]);
+    return map;
+  }, [norm]);
+  const charged = Boolean(proposal && norm?.revisionId);
+  function setQuantity(line: EditLine, quantity: string) {
+    // One norm line takes the whole quantity. A division over several lines is only changed by the person who made it.
+    update(line.key, { quantity, ...(line.allocations.length === 1 && { allocations: [{ ...line.allocations[0], quantity }] }) });
+  }
+  function normCell(line: EditLine, index: number, issue?: string) {
+    const options = byMaterial.get(line.materialId) ?? [];
+    if (!line.materialId) return '—';
+    if (!options.length) return <Typography variant="body2" color="warning.main">Ngoài định mức</Typography>;
+    const single = options.length === 1 ? options[0] : undefined;
+    if (single) return <Typography variant="body2">Còn {single.remaining == null ? 'chưa có số' : number(single.remaining)}<Typography component="span" variant="caption" color="text.secondary" display="block">{single.group ?? 'Chưa phân loại'}</Typography></Typography>;
+    const picked = line.allocations.map(item => options.find(option => option.key === item.lineKey)?.group ?? 'Chưa phân loại');
+    return <Box><Button size="small" variant={picked.length ? 'text' : 'outlined'} disabled={disabled} aria-label={'Chọn dòng định mức ' + index} title={picked.join('; ')} onClick={() => divide(line)}>
+      {picked.length === 0 ? 'Chọn trong ' + options.length + ' dòng' : picked.length === 1 ? 'Đã chọn 1 dòng' : 'Chia ' + picked.length + ' dòng'}</Button>
+      <Typography variant="caption" display="block" color={issue ? 'error.main' : 'text.secondary'} sx={{ overflowWrap: 'anywhere' }}>{issue || (picked.length === 1 ? picked[0] : picked.length ? 'Tổng ' + number(allocated(line.allocations)) : 'Cần chọn trước khi trình ký')}</Typography></Box>;
+  }
   function update(key: string, patch: Partial<EditLine>) {
     change(current => current.map(row => row.key === key ? { ...row, ...patch } : row));
   }
@@ -100,12 +129,13 @@ export function MaterialLines({ project, lines, change, variant, price, reasons,
     {catalog.data && catalog.data.count > items.length && <Typography variant="caption" color="text.secondary">
       Hiện {items.length}/{catalog.data.count} vật tư. Tìm theo mã hoặc tên để thu hẹp danh sách.
     </Typography>}
+    {lines.length > limit && <Alert severity="warning">Bảng có {number(lines.length)} dòng, tối đa {number(limit)} dòng. Bỏ bớt dòng hoặc tách thành nhiều lần lập.</Alert>}
     <Register title={proposal ? 'Dòng vật tư đề xuất' : 'Nhập dòng định mức'} compact sticky rows={lines}
-      editable={{ widths: [56, undefined, 108, 144, ...(price ? [165] : []), ...(proposal ? [148, 188] : []), 56],
-        minWidth: proposal ? 930 : price ? 710 : 550 }}
+      editable={{ widths: [56, undefined, 108, 144, ...(price ? [165] : []), ...(charged ? [178] : []), ...(proposal ? [148, 188] : []), 56],
+        minWidth: charged ? 1108 : proposal ? 930 : price ? 710 : 550 }}
       rowKey={row => row.key}
       headings={['STT', 'Mã và tên vật tư', 'Đơn vị tính', proposal ? 'Số lượng đề xuất' : 'Số lượng',
-        ...(price ? ['Đơn giá định mức'] : []), ...(proposal ? ['Ngày cần giao', 'Lý do ngoài/vượt định mức'] : []), 'Thao tác']}
+        ...(price ? ['Đơn giá định mức'] : []), ...(charged ? ['Dòng định mức'] : []), ...(proposal ? ['Ngày cần giao', 'Lý do ngoài/vượt định mức'] : []), 'Thao tác']}
       render={(line, index) => {
         const n = index + 1;
         const material = byId.get(line.materialId) ?? line.material;
@@ -116,13 +146,14 @@ export function MaterialLines({ project, lines, change, variant, price, reasons,
         return [
           n,
           <Pick label={'Vật tư ' + n} inCell value={line.materialId} choices={choices} required disabled={disabled}
-            set={materialId => update(line.key, { materialId, material: byId.get(materialId) ?? (materialId === line.materialId ? material : undefined) })}
+            set={materialId => update(line.key, { materialId, ...(materialId !== line.materialId && { allocations: [] }), material: byId.get(materialId) ?? (materialId === line.materialId ? material : undefined) })}
             error={Boolean(materialError)} helperText={materialError}/>,
           material?.unit,
-          <DecimalField inputLabel={'Số lượng ' + n} value={line.quantity} change={quantity => update(line.key, { quantity })}
+          <DecimalField inputLabel={'Số lượng ' + n} value={line.quantity} change={quantity => setQuantity(line, quantity)}
             required min={.00000001} disabled={disabled} error={Boolean(quantityError)} helperText={quantityError}/>,
           ...(price ? [<DecimalField inputLabel={'Đơn giá định mức ' + n} value={line.price} change={value => update(line.key, { price: value })}
             min={0} disabled={disabled} error={Boolean(issue?.price)} helperText={issue?.price || undefined}/>] : []),
+          ...(charged ? [normCell(line, n, issue?.norm)] : []),
           ...(proposal ? [
             <TextField type="date" value={line.requiredOn} onChange={e => update(line.key, { requiredOn: e.target.value })}
               disabled={disabled} slotProps={{ input: { notched: false }, htmlInput: { 'aria-label': 'Ngày cần giao ' + n } }}/>,
@@ -142,7 +173,21 @@ export function MaterialLines({ project, lines, change, variant, price, reasons,
           </Tooltip>,
         ];
       }}/>
+    {dividing && norm && <NormLinePicker options={norm.items} material={dividing.materialId} close={() => divide(undefined)}
+      initial={dividing.allocations.length ? dividing.allocations : undefined}
+      others={charges(lines.filter(row => row.key !== dividing.key))} apply={rows => {
+        const allocations = rows.map(row => ({ lineKey: row.option.key, quantity: row.quantity }));
+        update(dividing.key, { allocations, quantity: String(allocated(allocations)) });
+        divide(undefined);
+      }}/>}
   </Stack>;
+}
+
+/** What the lines on screen already take from each norm line. */
+export function charges(lines: EditLine[]) {
+  const taken = new Map<string, number>();
+  for (const row of lines) for (const item of row.allocations) taken.set(item.lineKey, (taken.get(item.lineKey) ?? 0) + (Number(item.quantity) || 0));
+  return taken;
 }
 
 export function MaterialEntryFooter({ status, children }: { status: string; children: ReactNode }) {

@@ -20,6 +20,8 @@ Phong cách: Enterprise Compact. Dữ liệu trước, trang trí sau. Mọi mà
 | Khối nội dung | `Section` (Mua hàng, Quản trị), `Panel` (Kinh doanh) |
 | Danh sách có tìm, lọc, chọn nhiều, phân trang | `DataTable` |
 | Bảng Mua hàng | `Register` |
+| Vùng làm việc cả màn hình của Định mức: thanh công cụ, cây hạng mục, toàn màn hình | `NormWorkspace`, `NormTree`, `useNormTable` trong `src/procurement/` |
+| Bảng dạng cây sửa trực tiếp, ghim và đổi độ rộng cột | `NormGrid` |
 | Mật độ và cột của bảng | `TableTools`, tự có trong `DataTable` và trong `Register` từ 7 cột |
 | Bộ lọc | `FilterBar`; bộ lọc phụ nằm trong nút "Bộ lọc" hoặc "Bộ lọc khác" |
 | Nhóm nút tải mẫu, nhập, xuất Excel | `ToolbarGroup` |

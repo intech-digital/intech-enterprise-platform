@@ -7,6 +7,7 @@ public sealed class NormRevision
     public Guid? PreviousRevisionId { get; init; }
     public int Revision { get; init; }
     public string? SourceNumber { get; init; }
+    public string? ChangeReason { get; init; }
     public Guid? RecordedBy { get; init; }
     public DateTimeOffset? RecordedAt { get; init; }
 }
@@ -14,13 +15,28 @@ public sealed class NormRevision
 public sealed class NormLine
 {
     public Guid Id { get; init; }
+    /// <summary>Identity of the line across revisions. It is independent of the material code.</summary>
+    public Guid LineKey { get; init; } = Guid.NewGuid();
+    public Guid? GroupKey { get; init; }
     public Guid RevisionId { get; init; }
     public Guid? MaterialId { get; init; }
     public int Position { get; init; }
     public required string MaterialCode { get; init; }
+    public string? Number { get; init; }
     public string? DescriptionSnapshot { get; init; }
+    public string? Specification { get; init; }
+    public string? Brand { get; init; }
+    public string? Origin { get; init; }
+    public string? Category { get; init; }
     public string? UnitSnapshot { get; init; }
+    public decimal? ContractQuantity { get; init; }
+    /// <summary>Original contract quantity text when it is not a plain number, such as "Lot".</summary>
+    public string? ContractQuantityText { get; init; }
+    /// <summary>Approved shop-drawing quantity (BVTC). Null means no limit was stated, which differs from zero.</summary>
     public decimal? Quantity { get; init; }
+    public string? QuantityText { get; init; }
+    public string? Note { get; init; }
+    public int? SourceRow { get; init; }
     public decimal? ReferencePrice { get; init; }
     public decimal? AmountSnapshot { get; init; }
     public Guid? PricingActorId { get; init; }

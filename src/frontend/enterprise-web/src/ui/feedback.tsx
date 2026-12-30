@@ -38,7 +38,7 @@ export function ConfirmDialog({ open, title, children, confirmLabel, danger, bus
 }) {
   return <Dialog open={open} onClose={() => { if (!busy) onClose(); }} fullWidth maxWidth={wide ? 'md' : 'sm'} aria-labelledby="erp-confirm-title">
     <DialogTitle id="erp-confirm-title">{title}</DialogTitle>
-    <DialogContent><Stack gap={1.5} sx={{ pt: .5 }}>{children}</Stack></DialogContent>
+    <DialogContent><Stack gap={1.5} sx={{ pt: 1 }}>{children}</Stack></DialogContent>
     <DialogActions>
       <Button onClick={onClose} disabled={busy}>Quay lại</Button>
       <Button variant="contained" color={danger ? 'error' : 'primary'} loading={busy} disabled={disabled} onClick={onConfirm}>{confirmLabel}</Button>

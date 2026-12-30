@@ -126,9 +126,7 @@ internal static partial class ProcurementOperationalReports
                     effective.Add(revision.Id);
                     break;
                 }
-                if (approval?.Workflow is not (ProcurementRounds.NormSupplement or ProcurementRounds.NormPricing or ProcurementRounds.NormPricingFirst)
-                    || !revision.PreviousRevisionId.HasValue)
-                    break;
+                if (!revision.PreviousRevisionId.HasValue) break;
                 var previous = byId.GetValueOrDefault(revision.PreviousRevisionId.Value);
                 if (previous is null || previous.Revision >= revision.Revision) break;
                 revision = previous;

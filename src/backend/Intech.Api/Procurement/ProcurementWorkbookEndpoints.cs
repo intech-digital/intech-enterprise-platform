@@ -59,8 +59,7 @@ internal static partial class ProcurementWorkbookEndpoints
     {
         if (WorkbookAction(kind) is not { } permission) return Results.NotFound();
         if (!(await access.ProjectIds(http.User, permission, ct)).Contains(id)) return Results.NotFound();
-        if (fileName.Length is < 6 or > 160 || !fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)
-            || fileName.IndexOfAny(['/', '\\', ':']) >= 0 || fileName.Any(char.IsControl))
+        if (!ValidName(fileName))
             return Results.BadRequest(new { code = "invalid_workbook_name" });
         if (!string.Equals(http.Request.ContentType, ProcurementWorkbook.ContentType, StringComparison.OrdinalIgnoreCase))
             return Results.StatusCode(415);
@@ -80,7 +79,8 @@ internal static partial class ProcurementWorkbookEndpoints
             return Results.BadRequest(new { code = "invalid_legacy_workbook" });
         }
 
-        var allowRepeatedMaterial = kind == "proposal" && http.Request.Query["control"] != "1";
+        // A norm may repeat a material in several places. Only a controlled proposal must list each material once.
+        var allowRepeatedMaterial = kind != "proposal" || http.Request.Query["control"] != "1";
         var hasPrice = input.Rows.Any(row => row.Price.HasValue) || input.Issues.Any(issue => issue.Code == "invalid_price");
         if (hasPrice && !(await access.ProjectIds(http.User, ProcurementAction.NormPrice, ct)).Contains(id)) return Results.NotFound();
         if (!persist)
@@ -189,7 +189,10 @@ internal static partial class ProcurementWorkbookEndpoints
 
     private static bool Same(string left, string right) => left.Equals(right, StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<byte[]?> ReadUpload(HttpRequest request, CancellationToken ct)
+    internal static bool ValidName(string fileName) => fileName.Length is >= 6 and <= 160 && fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)
+        && fileName.IndexOfAny(['/', '\\', ':']) < 0 && !fileName.Any(char.IsControl);
+
+    internal static async Task<byte[]?> ReadUpload(HttpRequest request, CancellationToken ct)
     {
         if (request.ContentLength > ProcurementWorkbook.UploadLimit) return null;
         using var bytes = new MemoryStream();

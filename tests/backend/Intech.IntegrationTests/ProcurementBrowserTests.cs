@@ -137,6 +137,26 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
             entryRound, entryStep, new ApprovalDecision { StepId = entryStep.Id, ActorId = entrySigners[0].Id,
                 Outcome = "approved", RecordedAt = DateTimeOffset.UtcNow });
         await scenario.Db.SaveChangesAsync();
+        var normProject = new Project { Id = Guid.NewGuid(), Code = "QA-DM", Name = "Dự án định mức kiểm thử", CompanyId = project.CompanyId, BusinessUnitId = project.BusinessUnitId, HasNorm = true };
+        scenario.Db.Add(normProject);
+        await scenario.Db.SaveChangesAsync();
+        var normWriter = await scenario.AddUser();
+        var normSigner = await scenario.AddUser();
+        normSigner.DisplayName = "Synthetic Norm Signer";
+        foreach (var person in new[] { normWriter, normSigner }) await scenario.Enroll(person, procurementOnly: true);
+        await scenario.Grant(normWriter, normProject, ProcurementAction.NormRead, ProcurementAction.NormWrite, ProcurementAction.CatalogRead,
+            ProcurementAction.ProposalRead, ProcurementAction.ProposalWrite, ProcurementAction.ReportExport);
+        await scenario.Grant(normSigner, normProject, ProcurementAction.NormApprove, ProcurementAction.NormRead);
+        await scenario.File(normSigner.Id, "procurement-signature");
+        var normUnits = new[] { "Bộ", "Cái", "kg", "m" }.ToDictionary(name => name, name => new MaterialUnit { Id = Guid.NewGuid(), Code = "DM-" + name, Name = name });
+        scenario.Db.AddRange(normUnits.Values);
+        foreach (var (code, unit) in new[] { ("TB-01", "Bộ"), ("VT-01", "Cái"), ("VT-01", "kg"), ("CD-01", "m"), ("CD-02", "Cái"), ("VT-09", "Cái") })
+        {
+            var material = new Material { Id = Guid.NewGuid(), Code = code, Name = $"Danh mục {code} {unit}", UnitId = normUnits[unit].Id };
+            scenario.Db.AddRange(material, new ProjectMaterial { ProjectId = normProject.Id, MaterialId = material.Id });
+        }
+        await scenario.Core.SaveChangesAsync();
+        await scenario.Db.SaveChangesAsync();
         var normSheet = ProcurementWorkbookTests.FillTemplate(ProcurementWorkbookMapping.Template("norm").Bytes,
             (2, [1, "Cơ điện", secondMaterial.Code, secondMaterial.Name, entryUnit.Code, 4m, null]));
         var proposalSheet = ProcurementWorkbookTests.FillTemplate(ProcurementWorkbookMapping.Template("proposal").Bytes,
@@ -170,6 +190,8 @@ public sealed class ProcurementBrowserTests(ProcurementFixture fixture) : IClass
             quoteProposals, quoteReader = quoteReader.Username,
             signingRound, otherRound, rejectRound, inboxProjectCode = inboxProject.Code, inboxReviewer = inboxReviewer.Username,
             entryProjectId = entryProject.Id, entryWriter = entryWriter.Username,
+            normProjectId = normProject.Id, normWriter = normWriter.Username, normSigner = normSigner.Username,
+            normListWorkbook = Convert.ToBase64String(ProcurementNormTests.Workbook()),
             entryNormWorkbook = Convert.ToBase64String(normSheet), entryProposalWorkbook = Convert.ToBase64String(proposalSheet),
             author = author.Username, controller = controller.Username, site = site.Username, director = director.Username, outside = outside.Username,
             organizationAdmin = organizationAdmin.Username, password = scenario.Password
