@@ -7,7 +7,7 @@ Reuse cookie/session/CSRF/CorePolicy và memberships của Core. Company và BU 
 | director | mọi tổ chức active | mọi owner hợp lệ | có | có | có |
 | admin | scope explicit | scope explicit | có trong scope | có trong scope | có trong scope |
 | manager | scope explicit | scope explicit | có trong scope | có trong scope | có trong scope |
-| sale | scope explicit | chỉ owner UUID của mình | không | không | không |
+| sale | scope explicit | tạo cơ hội cho mình hoặc đồng nghiệp trong scope; sửa chỉ owner UUID của mình | không | không | không |
 | viewer | scope explicit | không | không | không | không |
 
 Đây là chính sách Core Local bảo thủ: sale có thể đọc dữ liệu khác owner trong scope đã được cấp; không phải mở rộng đọc xuyên công ty. Company-wide membership thấy BU con; BU membership chỉ thấy BU đó, không thấy record company-level hoặc BU khác. Owner mới phải active, nonviewer, có phạm vi tổ chức phù hợp. Reassign có reason và history, không dùng trường OwnerId trong PUT để thay người phụ trách.

@@ -40,6 +40,20 @@ test('unit-scoped sales sees its unit and own eligible owner without a company-w
   expect(specs.find(spec => spec.name === 'ownerId')?.options).toEqual([{ value: 'sale-a', label: 'Sale A' }]);
 });
 
+test('sales staff can hand a new opportunity to an eligible colleague and defaults to themselves', () => {
+  const sale = { ...lookup, companies: lookup.companies.slice(0, 1), units: lookup.units.slice(0, 1),
+    people: [...lookup.people,
+      { id: 'sale-c', companyId: 'first', role: 'sale', businessUnitId: 'unit-a', displayName: 'Sale C' },
+      { id: 'viewer', companyId: 'first', role: 'viewer', businessUnitId: 'unit-a', displayName: 'Người xem' }],
+    currentUser: { id: 'sale-a', role: 'sale', displayName: 'Sale A', companyWideIds: [] } };
+  const scope = restoreFormScope(sale, { customerId: 'customer', companyId: 'first', businessUnitId: 'unit-a', ownerId: '' });
+  expect(scope.ownerId).toBe('sale-a');
+  const owners = scopeFields(sale, scope, { fromCustomer: true }).find(spec => spec.name === 'ownerId');
+  expect(owners?.disabled).toBe(false);
+  expect(owners?.options?.map(option => option.value)).toEqual(['director', 'sale-a', 'sale-c']);
+  expect(restoreFormScope(sale, { ...scope, ownerId: 'sale-c' }).ownerId).toBe('sale-c');
+});
+
 test('director can select another eligible owner and sees one company-wide unit option', async () => {
   const scope = restoreFormScope(lookup, { companyId: 'first', businessUnitId: 'unit-a', ownerId: '' });
   render(<Fields specs={scopeFields(lookup, scope)} values={scope} onChange={() => {}}/>);
