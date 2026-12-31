@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkCount, eventText, haveLock, lacksFile, orderLink, orderSteps, paperSummary, shownChecks, type CheckStatus, type OrderCheck, type OrderPaper, type SupplierOrder } from './orderModel';
+import { checkCount, eventText, haveLock, lacksFile, lacksReceiver, orderLink, orderSteps, paperState, paperSummary, shownChecks, type CheckStatus, type OrderCheck, type OrderPaper, type SupplierOrder } from './orderModel';
 import { fitFile } from './uploads';
 
 const check = (kind: string, status: CheckStatus, needed: boolean | null, usual = true): OrderCheck =>
@@ -61,6 +61,17 @@ describe('supplier order checklist', () => {
     expect(orderSteps(unpaid, '2026-11-16')[1]).toMatchObject({ state: 'waiting', note: 'Hạn 16/11/2026' });
     expect(orderSteps(unpaid, '2026-11-17')[1]).toMatchObject({ state: 'rejected', note: 'Quá hạn 16/11/2026' });
     expect(orderSteps(order({ payment: 'paid', dueOn: '2026-11-16' }), '2026-11-17')[1]).toMatchObject({ state: 'done', note: undefined });
+  });
+  it('says who has to act next', () => {
+    expect(paperState('unsent', 'accounting')[0]).toBe('Chờ mua hàng bàn giao');
+    expect(paperState('waiting', 'accounting')[0]).toBe('Chờ kế toán xác nhận');
+    expect(paperState('waiting', 'records')[0]).toBe('Chờ admin xác nhận');
+  });
+  it('warns only when the server says that nobody can take the papers', () => {
+    const receivers = [{ projectId: 'p', party: 'accounting' as const, names: [] }, { projectId: 'p', party: 'records' as const, names: ['Người nhận'] }];
+    expect(lacksReceiver({ projectId: 'p' }, 'accounting', receivers)).toBe(true);
+    expect(lacksReceiver({ projectId: 'p' }, 'records', receivers)).toBe(false);
+    expect(lacksReceiver({ projectId: 'other' }, 'accounting', receivers)).toBe(false);
   });
   it('names the paper in the history', () => {
     const event = { at: '', actor: null, kind: 'invoice', number: 'HD-01', detail: null };

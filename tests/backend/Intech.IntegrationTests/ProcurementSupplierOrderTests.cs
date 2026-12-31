@@ -33,7 +33,7 @@ public sealed partial class ProcurementWorkflowTests
             ProcurementAction.NotificationRead);
         await scenario.Grant(approver, project, ProcurementAction.EvaluationApprove);
         await scenario.Grant(accountant, project, ProcurementAction.ProposalRead, ProcurementAction.SupplierRead, ProcurementAction.AttachmentRead, ProcurementAction.PriceRead,
-            ProcurementAction.PaymentRead, ProcurementAction.OrderPapersReceive, ProcurementAction.NotificationRead);
+            ProcurementAction.PaymentRead, ProcurementAction.OrderPapersReceive);
         await scenario.Grant(office, project, ProcurementAction.ProposalRead, ProcurementAction.SupplierRead, ProcurementAction.AttachmentRead, ProcurementAction.QualityPapersReceive,
             ProcurementAction.NotificationRead);
         await scenario.Grant(outsider, scenario.OtherProject, ProcurementAction.ProposalRead, ProcurementAction.SupplierRead, ProcurementAction.AttachmentRead,
@@ -122,6 +122,14 @@ public sealed partial class ProcurementWorkflowTests
         await Execute(outside, HttpMethod.Put, path + $"/documents/{invoice}", new { expectedVersion = 2, number = "HD-03" }, expected: HttpStatusCode.NotFound);
         await Execute(buy, HttpMethod.Post, path + "/documents", new { kind = "unknown" }, expected: HttpStatusCode.BadRequest);
         Assert.Equal(JsonValueKind.Null, (await Order(admin)).GetProperty("documents")[0].GetProperty("amount").ValueKind);
+
+        // The list tells the buyer, and only the buyer, when nobody can take the papers of a project.
+        async Task<string[]> Receiving(HttpClient client) => (await client.GetFromJsonAsync<JsonElement>(list)).GetProperty("receivers").EnumerateArray()
+            .Select(row => row.GetProperty("party").GetString() + ":" + row.GetProperty("names").GetArrayLength()).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(["accounting:0", "records:1"], await Receiving(buy));
+        Assert.Empty(await Receiving(accounts));
+        await scenario.Grant(accountant, project, ProcurementAction.NotificationRead);
+        Assert.Equal(["accounting:1", "records:1"], await Receiving(buy));
 
         // Papers go to two parties. Each party decides only its own papers.
         await Execute(outside, HttpMethod.Post, "/supplier-orders/handover", new { documentIds = new[] { invoice } }, expected: HttpStatusCode.NotFound);

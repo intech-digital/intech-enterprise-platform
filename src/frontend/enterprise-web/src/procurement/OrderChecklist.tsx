@@ -10,7 +10,7 @@ import { ConfirmDialog, EmptyState, StatusIndicator, useToast } from '../ui/feed
 import { ActivityTimeline, type StepState } from '../ui/progress';
 import { color } from '../ui/tokens';
 import { when } from '../accounts/audit-labels';
-import { checkCount, checkStates, eventText, haveLock, lacksFile, orderSteps, paperActions, paperStates, partyName, progress, shownChecks,
+import { checkCount, checkStates, eventText, haveLock, lacksFile, orderSteps, paperActions, paperState, partyName, progress, shownChecks,
   type OrderCheck, type OrderEvent, type OrderPaper, type Party, type SupplierOrder } from './orderModel';
 
 export interface OrderDetail {
@@ -22,12 +22,12 @@ export interface OrderDetail {
 type Receipts = OrderDetail['receipts'];
 type Request = Parameters<typeof command>[0];
 
-function State({ value }: { value: string }) {
-  const [label, tone] = paperStates[value] ?? [value, 'neutral'];
+function State({ value, party }: { value: string; party: Party }) {
+  const [label, tone] = paperState(value, party);
   return <StatusIndicator tone={tone}>{label}</StatusIndicator>;
 }
 
-export function PaperCommands({ papers, done }: { papers: ReturnType<typeof paperActions>; done?: () => void }) {
+export function PaperCommands({ papers, done, reviewed }: { papers: ReturnType<typeof paperActions>; done?: () => void; /** The papers are listed next to the button, so it does not ask again. */ reviewed?: boolean }) {
   const [reason, setReason] = useState('');
   const [returning, setReturning] = useState<Party | ''>('');
   const ids = (rows: OrderPaper[]) => rows.map(row => row.id);
@@ -36,7 +36,7 @@ export function PaperCommands({ papers, done }: { papers: ReturnType<typeof pape
   return <Stack gap={1}>
     <Stack direction="row" flexWrap="wrap" gap={1.5} alignItems="flex-start">
       {papers.send.length > 0 && <CommandForm label={`Bàn giao ${papers.send.length} chứng từ`} disabled={papers.send.length > 200} onDone={done}
-        confirm="Hồ sơ CO, CQ được chuyển cho admin. Các chứng từ còn lại được chuyển cho kế toán."
+        confirm={reviewed ? undefined : 'Hồ sơ CO, CQ được chuyển cho admin. Các chứng từ còn lại được chuyển cho kế toán.'}
         request={() => ({ path: '/supplier-orders/handover', body: { documentIds: ids(papers.send) } })}/>}
       {parties.map(party => <Stack key={party} direction="row" gap={1} flexWrap="wrap" alignItems="flex-start">
         <CommandForm label={`${partyName[party]} xác nhận đã nhận ${papers[party].length} chứng từ`} disabled={papers[party].length > 200} onDone={done}
@@ -232,7 +232,7 @@ function Checklist({ order, receivers, receipts, path, openHistory }: { order: S
               <Box sx={{ pl: 1, minWidth: 0 }}><Typography variant="body2" fontWeight={600}>{row.name}</Typography>
                 {caption && <Typography variant="caption" color={lacksFile(order, row.kind) ? 'warning.dark' : 'text.secondary'} component="div" sx={{ overflowWrap: 'anywhere' }}>{caption}</Typography>}</Box>
               <Stack gap={.25} alignItems="flex-start" sx={{ gridColumn: { xs: '2', sm: 'auto' }, gridRow: { xs: 2, sm: 'auto' }, pl: { xs: 1, sm: 0 } }}>
-                {states.length ? states.map(state => <State key={state} value={state}/>) : row.status !== 'optional' && <StatusIndicator tone={tone}>{label}</StatusIndicator>}</Stack>
+                {states.length ? states.map(state => <State key={state} value={state} party={row.party}/>) : row.status !== 'optional' && <StatusIndicator tone={tone}>{label}</StatusIndicator>}</Stack>
               <Stack direction="row" gap={.5} flexWrap="wrap" sx={{ gridColumn: { xs: '2', sm: 'auto' }, gridRow: { xs: 3, sm: 'auto' }, pl: { xs: 1, sm: 0 }, justifySelf: { sm: 'end' } }}>
                 {order.canWrite && !expanded && [true, false].map(camera => <PickFiles key={String(camera)} size="small" variant="text" camera={camera} multiple disabled={tick.busy} label={(camera ? 'Chụp ' : 'Tải tệp ') + row.name}
                   pick={files => upload.mutate({ row, paper: papers.at(-1), files })}>{camera ? 'Chụp ảnh' : uploading ? 'Đang tải…' : 'Tải tệp'}</PickFiles>)}</Stack>
@@ -280,7 +280,7 @@ function DetailToggle({ name, expanded, toggle }: { name: string; expanded: bool
 function PaperCard({ order, paper, path, framed, remove }: { order: SupplierOrder; paper: OrderPaper; path: string; framed: boolean; remove: () => void }) {
   const editable = order.canWrite && (paper.state === 'unsent' || paper.state === 'returned');
   return <Stack gap={1.5} sx={framed ? { p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper' } : undefined}>
-    {framed && <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center"><Typography variant="body2" fontWeight={650}>{[paper.kindName, paper.number].filter(Boolean).join(' · ')}</Typography><State value={paper.state}/></Stack>}
+    {framed && <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center"><Typography variant="body2" fontWeight={650}>{[paper.kindName, paper.number].filter(Boolean).join(' · ')}</Typography><State value={paper.state} party={paper.party}/></Stack>}
     <Documents project={order.projectId} targetId={paper.id} kind="order" readOnly={!order.canWrite} instant/>
     {editable ? <PaperForm key={paper.version} paper={paper} path={path} remove={remove}/>
       : <RecordFacts fields={[['Số chứng từ', paper.number], ['Ngày chứng từ', date(paper.issuedOn)], ['Thành tiền sau thuế', money(paper.amount)], ['Ghi chú', paper.note]]}/>}

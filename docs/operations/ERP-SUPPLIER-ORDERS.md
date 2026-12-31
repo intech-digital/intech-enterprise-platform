@@ -76,6 +76,12 @@ Danh sách đơn cho biết từng loại đã có hay còn thiếu, và lọc �
 - Trả lại phải ghi lý do. Chứng từ bị trả lại có thể bàn giao lại hoặc bỏ. Chứng từ đang chờ hoặc đã nhận không bỏ được.
 - **Migration không tự cấp hai quyền mới.** Quản trị ERP phải cấp cho đúng người.
 
+### Danh sách chỉ rõ bước tiếp theo
+
+- Trạng thái ghi người phải làm tiếp: **Chờ mua hàng bàn giao**, **Chờ kế toán xác nhận**, **Chờ admin xác nhận**. Bảng kiểm, bộ lọc và Excel dùng cùng cách ghi.
+- Nút **Bàn giao … chứng từ** hoặc **Xác nhận … chứng từ** nằm ngay trên dòng đơn, chỉ hiện với người có quyền làm bước đó. Bấm nút mở danh sách chứng từ để xem lại trước khi lưu.
+- **Chưa có người nhận** hiện với bên mua hàng khi không ai ở dự án có đủ quyền xác nhận và nhận thông báo. Cảnh báo này không chặn bàn giao.
+
 ### Thông báo bàn giao
 
 - Bàn giao xong, mỗi người nhận có một thông báo trong ERP cho mỗi dự án, dù bàn giao nhiều chứng từ. Thông báo ghi số chứng từ, số lệnh hoặc số đề xuất, và dự án.

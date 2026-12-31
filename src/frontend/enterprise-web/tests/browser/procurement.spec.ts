@@ -1262,8 +1262,23 @@ test('supplier order gets a code, papers, a handover and confirmations', async (
   await drawer.getByRole('button', { name: 'Đóng Hồ sơ chất lượng (CO, CQ)' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('paper-details.png') });
   await drawer.getByRole('button', { name: 'Đóng Hồ sơ chất lượng (CO, CQ)' }).click();
-  await drawer.getByRole('button', { name: 'Bàn giao 2 chứng từ' }).click();
-  await clickWrite(page, 'Xác nhận bàn giao 2 chứng từ', /\/supplier-orders\/handover$/);
+  // The list says whose turn it is and offers the step on the row.
+  await drawer.getByRole('button', { name: 'Đóng chi tiết' }).click();
+  const row = orders.getByRole('row').filter({ hasText: 'NCC bảng giá kiểm thử' }).filter({ hasText: '901' });
+  await expect(row.getByText('Chờ mua hàng bàn giao', { exact: true })).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath('orders-handover.png') });
+  await row.getByRole('button', { name: 'Bàn giao 2 chứng từ' }).click();
+  const step = page.getByRole('dialog', { name: /^Bàn giao chứng từ/ });
+  await expect(step.getByText('CQ-QA-01', { exact: false })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('handover-dialog.png') });
+  const handed = page.waitForResponse(response => /\/supplier-orders\/handover$/.test(new URL(response.url()).pathname));
+  await step.getByRole('button', { name: 'Bàn giao 2 chứng từ' }).click();
+  expect((await handed).status()).toBe(200);
+  await expect(step).toHaveCount(0);
+  await expect(row.getByText('Chờ kế toán xác nhận', { exact: true })).toBeVisible();
+  await expect(row.getByText('Chờ admin xác nhận', { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('orders-confirm.png') });
+  await orders.getByRole('button', { name: /^901/ }).click();
   await expect(drawer.getByRole('checkbox', { name: 'Đã có Hóa đơn GTGT' })).toBeDisabled();
   await expect(page.getByLabel('2 chứng từ chờ bạn xác nhận')).toHaveCount(1);
   await drawer.getByRole('tab', { name: /^Lịch sử/ }).click();
@@ -1273,8 +1288,7 @@ test('supplier order gets a code, papers, a handover and confirmations', async (
   await drawer.getByRole('button', { name: 'Hồ sơ chất lượng (CO, CQ)' }).click();
   await expect(history.getByText(/Hóa đơn/)).toHaveCount(0);
   await drawer.getByRole('button', { name: 'Đóng chi tiết' }).click();
-  const row = orders.getByRole('row').filter({ hasText: 'NCC bảng giá kiểm thử' }).filter({ hasText: '901' });
-  await row.getByRole('checkbox').check();
+  await row.getByRole('button', { name: 'Xác nhận 2 chứng từ' }).click();
   await clickWrite(page, 'Kế toán xác nhận đã nhận 1 chứng từ', /\/supplier-orders\/decision$/);
   await row.getByRole('checkbox').check();
   await clickWrite(page, 'Admin xác nhận đã nhận 1 chứng từ', /\/supplier-orders\/decision$/);

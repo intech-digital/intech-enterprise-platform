@@ -1,17 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Box, Button, Checkbox, Chip, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { permits, query, useProcurement, type Page } from './api';
-import { choice, CommandForm, DetailButton, DetailDrawer, ExportButton, money, number, Pagination, Pending, Pick, procLink, Register, Section } from './shared';
+import { choice, CommandForm, date, DetailButton, DetailDrawer, ExportButton, money, number, Pagination, Pending, Pick, procLink, Register, Section } from './shared';
 import { useProcurementContext } from './Workspace';
 import { Mark, OrderView, PaperCommands, type OrderDetail } from './OrderChecklist';
-import { checkStates, orderKey, orderLink, orderName, paperActions, paperStates, paperSummary, payments, progress, shortName, shownChecks, type CheckStatus, type SupplierOrder } from './orderModel';
+import { checkStates, lacksReceiver, orderKey, orderLink, orderName, paperActions, paperState, paperSummary, partyName, type PaperReceivers, type Party, payments, progress, shortName, shownChecks, type CheckStatus, type SupplierOrder } from './orderModel';
 import { useKept } from '../ui';
-import { StatusIndicator } from '../ui/feedback';
+import { StatusIndicator, useToast } from '../ui/feedback';
 import type { StepState } from '../ui/progress';
 import { srOnly } from '../ui/tokens';
 
-const views = { all: 'Tất cả', mine: 'Chờ tôi xác nhận', missing: 'Thiếu chứng từ', nofile: 'Đã có, chưa có tệp', receiving: 'Chờ kỹ sư nhận đủ', unsent: 'Chưa bàn giao', accounting: 'Chờ kế toán', records: 'Chờ admin', returned: 'Bị trả lại', done: 'Hoàn tất hồ sơ' };
+const views = { all: 'Tất cả', mine: 'Chờ tôi xác nhận', missing: 'Thiếu chứng từ', nofile: 'Đã có, chưa có tệp', receiving: 'Chờ kỹ sư nhận đủ', unsent: 'Chờ mua hàng bàn giao', accounting: 'Chờ kế toán xác nhận', records: 'Chờ admin xác nhận', returned: 'Bị trả lại', done: 'Hoàn tất hồ sơ' };
 type View = keyof typeof views;
 const marks: Record<CheckStatus, StepState> = { have: 'done', missing: 'current', later: 'waiting', none: 'waiting', optional: 'waiting' };
 
@@ -84,10 +84,43 @@ export function ProposalOrders({ id }: { id: string }) {
   </Section>;
 }
 
-function Confirmation({ label, value, none }: { label: string; value: string; none?: boolean }) {
-  const [text, tone] = none ? ['Không áp dụng', 'neutral' as const] : paperStates[value] ?? [value, 'neutral' as const];
-  return <Stack direction="row" gap={.75} alignItems="center"><Typography component="span" variant="caption" color="text.secondary" sx={{ width: 46, flex: 'none' }}>{label}</Typography>
-    <StatusIndicator tone={tone}>{text}</StatusIndicator></Stack>;
+function Confirmation({ party, value, none, lonely }: { party: Party; value: string; none?: boolean; lonely: boolean }) {
+  const [text, tone] = none ? ['Không áp dụng', 'neutral' as const] : paperState(value, party);
+  return <Stack direction="row" gap={.75} alignItems="flex-start"><Typography component="span" variant="caption" color="text.secondary" sx={{ width: 46, flex: 'none', lineHeight: '22px' }}>{partyName[party]}</Typography>
+    <Box><StatusIndicator tone={tone}>{text}</StatusIndicator>
+      {lonely && <Typography variant="caption" color="error.main" component="div">Chưa có người nhận</Typography>}</Box></Stack>;
+}
+
+type PaperStep = 'send' | 'confirm';
+const stepPapers = (order: SupplierOrder, step: PaperStep) => {
+  const papers = paperActions([order]);
+  return step === 'send' ? { ...papers, accounting: [], records: [] } : { ...papers, send: [] };
+};
+
+/** Shows what is handed over or confirmed before it is saved, because a confirmation cannot be taken back. */
+function PaperDialog({ order, step, receivers, close }: { order: SupplierOrder; step: PaperStep; receivers: PaperReceivers[]; close: () => void }) {
+  const notify = useToast();
+  const papers = stepPapers(order, step);
+  const all = [...papers.send, ...papers.accounting, ...papers.records];
+  if (!all.length) return null;
+  return <Dialog open onClose={close} fullWidth maxWidth="sm" aria-labelledby="order-papers-title">
+    <DialogTitle id="order-papers-title">{step === 'send' ? 'Bàn giao chứng từ' : 'Xác nhận đã nhận chứng từ'}
+      <Typography variant="body2" color="text.secondary">{orderName(order)} · {order.projectName}</Typography></DialogTitle>
+    <DialogContent><Stack gap={2}>
+      {(['accounting', 'records'] as const).filter(party => all.some(row => row.party === party)).map(party => {
+        const names = receivers.find(row => row.projectId === order.projectId && row.party === party)?.names;
+        return <Box key={party}>
+          <Typography variant="body2" fontWeight={650}>{partyName[party]} nhận</Typography>
+          {step === 'send' && names && <Typography variant="body2" color={names.length ? 'text.secondary' : 'error.main'}>
+            {names.length ? 'Người nhận: ' + names.join(', ') + '.' : 'Chưa có người nhận. Quản trị ERP cần cấp quyền xác nhận ở dự án này. Vẫn bàn giao trước được.'}</Typography>}
+          <Box component="ul" sx={{ m: 0, mt: .5, pl: 2.5 }}>{all.filter(row => row.party === party).map(row => <Typography key={row.id} component="li" variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+            {[row.kindName, row.number, row.issuedOn && date(row.issuedOn), row.amount != null && money(row.amount), row.files ? `${row.files} tệp` : 'Chưa có tệp', row.state === 'returned' && 'Đã bị trả lại'].filter(Boolean).join(' · ')}</Typography>)}</Box>
+        </Box>;
+      })}
+      <PaperCommands reviewed papers={papers} done={() => { close(); notify(step === 'send' ? 'Đã bàn giao chứng từ.' : 'Đã lưu kết quả nhận chứng từ.'); }}/>
+    </Stack></DialogContent>
+    <DialogActions><Button onClick={close}>Đóng</Button></DialogActions>
+  </Dialog>;
 }
 
 export default function SupplierOrders() {
@@ -110,10 +143,15 @@ export default function SupplierOrders() {
     setParams(next, { replace: true });
   }, [show, params, setParams, setView, setMissing, setSearch, setTerm]);
   const scope = { projectId: project?.id, companyId: company, unitId: unit, projectType };
-  const result = useProcurement<Page<SupplierOrder> & { summary: Record<View, number>; missingKinds: { key: string; name: string; count: number }[] }>(
+  const result = useProcurement<Page<SupplierOrder> & { summary: Record<View, number>; missingKinds: { key: string; name: string; count: number }[]; receivers: PaperReceivers[] }>(
     '/supplier-orders' + query({ ...scope, search: term, view, missing, offset }), true, { keepPrevious: true });
   const rows = result.data?.items ?? [];
+  const receivers = result.data?.receivers ?? [];
+  const [acting, setActing] = useState<{ key: string; step: PaperStep }>();
+  const target = acting && rows.find(row => orderKey(row) === acting.key);
   const actionable = (order: SupplierOrder) => order.canWrite || Object.values(paperActions([order])).some(list => list.length > 0);
+  const lonely = (order: SupplierOrder, party: Party) => lacksReceiver(order, party, receivers) && order.canWrite
+    && order.documents.some(row => row.party === party && row.state !== 'received');
   const picking = rows.some(actionable);
   const chosen = rows.filter(row => selected.includes(orderKey(row)));
   const writable = chosen.filter(row => row.canWrite);
@@ -150,13 +188,19 @@ export default function SupplierOrders() {
             {!row.code && <Typography variant="caption" color="text.secondary">Chưa đủ thông tin tạo mã</Typography>}
             {row.duplicate && <Typography variant="caption" color="error.main">Trùng mã với đơn khác</Typography>}</OrderTitle>,
           <Papers key="papers" order={row}/>, progress(row),
-          <Stack key="confirm" gap={.5}><Confirmation label="Kế toán" value={row.accounting}/>
-            <Confirmation label="Admin" value={row.records} none={row.records === 'empty' && row.checklist.some(item => item.kind === 'quality' && item.status === 'none')}/></Stack>,
+          <Stack key="confirm" gap={.5}><Confirmation party="accounting" value={row.accounting} lonely={lonely(row, 'accounting')}/>
+            <Confirmation party="records" value={row.records} lonely={lonely(row, 'records')} none={row.records === 'empty' && row.checklist.some(item => item.kind === 'quality' && item.status === 'none')}/>
+            <Stack direction="row" flexWrap="wrap" gap={.75}>{(['send', 'confirm'] as const).map(step => {
+              const count = Object.values(stepPapers(row, step)).flat().length;
+              return count > 0 && <Button key={step} size="small" variant="outlined" sx={{ whiteSpace: 'nowrap' }} onClick={() => setActing({ key: orderKey(row), step })}>
+                {step === 'send' ? 'Bàn giao' : 'Xác nhận'} {count} chứng từ</Button>;
+            })}</Stack></Stack>,
           !row.moneyVisible || !row.payment ? '—' : <Stack key="payment"><StatusIndicator tone={payments[row.payment][1]}>{payments[row.payment][0]}</StatusIndicator>
             {row.payment !== 'paid' && <Typography variant="caption" color="text.secondary">Còn {money((row.total ?? 0) - (row.paid ?? 0))}</Typography>}</Stack>,
         ]}/>
       <Pagination count={result.data.count} offset={offset} change={move}/>
     </>}
     <OrderDrawer open={open} close={() => setOpen('')} rows={rows}/>
+    {target && <PaperDialog order={target} step={acting.step} receivers={receivers} close={() => setActing(undefined)}/>}
   </Section>;
 }

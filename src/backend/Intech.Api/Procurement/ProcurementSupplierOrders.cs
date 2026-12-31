@@ -386,9 +386,21 @@ internal static partial class ProcurementSupplierOrders
         if (problem is not null) return problem;
         if (proposalId is Guid only) orders = orders!.Where(row => row.ProposalId == only).ToArray();
         var selected = orders!.Where(filter).Where(row => missing is null || row.Missing.Contains(missing)).ToArray();
+        var page = selected.Skip(Math.Max(0, offset ?? 0)).Take(25).ToArray();
+        // Who can take the open papers of this page, so the list shows at once where nobody holds the right.
+        List<object> receivers = [];
+        foreach (var (project, party) in page.Where(row => row.CanWrite)
+            .SelectMany(row => row.Documents.Where(item => item.State != Received).Select(item => (row.ProjectId, item.Party))).Distinct())
+            receivers.Add(new { ProjectId = project, Party = party, Names = await Receivers(project, party == "records", access, core, ct) });
         return Results.Ok(new { count = selected.Length, summary = Views.ToDictionary(row => row.Key, row => orders!.Count(row.Value)),
             missingKinds = OrderDocumentKinds.All.Select(kind => new { kind.Key, kind.Name, Count = orders!.Count(row => row.Missing.Contains(kind.Key)) }).Where(row => row.Count > 0),
-            items = selected.Skip(Math.Max(0, offset ?? 0)).Take(25) });
+            items = page, receivers });
+    }
+
+    private static async Task<string[]> Receivers(Guid project, bool records, ProcurementAccess access, FoundationDbContext core, CancellationToken ct)
+    {
+        var ids = await access.Holders(project, Receiving(records ? ProcurementAction.QualityPapersReceive : ProcurementAction.OrderPapersReceive), ct);
+        return await core.Users.Where(row => ids.Contains(row.Id)).OrderBy(row => row.DisplayName).Select(row => row.DisplayName).ToArrayAsync(ct);
     }
 
     /// <summary>How many papers wait for the reader. Zero for accounts with full authority: they may confirm, but nobody waits for them.</summary>
@@ -474,12 +486,7 @@ internal static partial class ProcurementSupplierOrders
         var people = history.Select(row => row.Actor).OfType<Guid>().Distinct().ToArray();
         var names = await core.Users.Where(row => people.Contains(row.Id)).ToDictionaryAsync(row => row.Id, row => row.DisplayName, ct);
         // Who gets a message when papers are handed over, so the sender sees at once that nobody can confirm yet.
-        async Task<string[]> Receivers(ProcurementAction action)
-        {
-            var ids = await access.Holders(order.ProjectId, Receiving(action), ct);
-            return await core.Users.Where(row => ids.Contains(row.Id)).OrderBy(row => row.DisplayName).Select(row => row.DisplayName).ToArrayAsync(ct);
-        }
-        var receivers = order.CanWrite ? new { Accounting = await Receivers(ProcurementAction.OrderPapersReceive), Records = await Receivers(ProcurementAction.QualityPapersReceive) } : null;
+        var receivers = order.CanWrite ? new { Accounting = await Receivers(order.ProjectId, false, access, core, ct), Records = await Receivers(order.ProjectId, true, access, core, ct) } : null;
         return Results.Ok(new { order, receivers, lines, receipts = receipts.Select(row => new { row.Id, row.ConfirmedAt, row.Note, row.Files, row.Lines,
             ConfirmedBy = row.ConfirmedBy is Guid person ? names.GetValueOrDefault(person) : null,
             Evidence = proof.Where(file => file.ReceiptId == row.Id && assets.ContainsKey(file.AssetId)).Select(file => new { file.TargetId, assets[file.AssetId].Id, assets[file.AssetId].Name, assets[file.AssetId].ContentType }) }),
@@ -502,12 +509,12 @@ internal static partial class ProcurementSupplierOrders
             checklist.Add([row.Code, row.OrderNumber, row.ProjectName, row.Supplier, .. row.Checklist.Select(item => CheckLabel(item.Status))]);
             summary.Add([row.Code, row.OrderNumber, row.CompanyCode, row.ProjectName, row.ShortName, row.Supplier, row.ProposalNumber, row.Total, row.Paid,
                 row.Total - row.Paid, row.DueOn, row.Lines, row.Delivered, row.Received,
-                string.Join("; ", row.Missing.Select(kind => OrderDocumentKinds.Find(kind)!.Name)), StateLabel(row.Accounting), StateLabel(row.Records),
+                string.Join("; ", row.Missing.Select(kind => OrderDocumentKinds.Find(kind)!.Name)), StateLabel(row.Accounting, "accounting"), StateLabel(row.Records, "records"),
                 row.Done ? "Có" : "Chưa", row.Note]);
             foreach (var item in row.Documents)
                 foreach (var step in item.History.Length == 0 ? [null] : item.History.Reverse().Cast<HandoverView?>())
                     ledger.Add([step?.OrderCode ?? row.Code, row.OrderNumber, row.CompanyCode, row.ProjectName, row.Supplier, Day(step?.SentAt), item.IssuedOn, item.Number,
-                        item.KindName, item.Amount, step?.SentBy, item.Party == "records" ? "Admin" : "Kế toán", StateLabel(step is null ? "unsent" : step.Outcome ?? "waiting"),
+                        item.KindName, item.Amount, step?.SentBy, item.Party == "records" ? "Admin" : "Kế toán", StateLabel(step is null ? "unsent" : step.Outcome ?? "waiting", item.Party),
                         Day(step?.DecidedAt), step?.DecidedBy, step?.Reason, item.Note]);
         }
         var today = Day(time.GetUtcNow());
@@ -523,8 +530,8 @@ internal static partial class ProcurementSupplierOrders
     {
         "have" => "Đã có", Missing => "Còn thiếu", "later" => "Chờ giao hàng", NotNeeded => "Không áp dụng", _ => null
     };
-    private static string StateLabel(string state) => state switch
+    private static string StateLabel(string state, string party) => state switch
     {
-        "unsent" => "Chưa bàn giao", "waiting" => "Chờ xác nhận", Received => "Đã nhận", Returned => "Trả lại", _ => "Chưa có"
+        "unsent" => "Chờ mua hàng bàn giao", "waiting" => party == "records" ? "Chờ admin xác nhận" : "Chờ kế toán xác nhận", Received => "Đã nhận", Returned => "Trả lại", _ => "Chưa có"
     };
 }

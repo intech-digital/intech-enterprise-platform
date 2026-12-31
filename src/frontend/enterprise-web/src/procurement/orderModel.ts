@@ -24,9 +24,17 @@ export interface OrderEvent { at: string; actor: string | null; action: string; 
 export const partyName: Record<Party, string> = { accounting: 'Kế toán', records: 'Admin' };
 const shortNames: Record<string, string> = { contract: 'Hợp đồng', quotation: 'Báo giá', invoice: 'Hóa đơn', delivery_note: 'Biên bản', quality: 'CO, CQ' };
 export const shortName = (row: Pick<OrderCheck, 'kind' | 'name'>) => shortNames[row.kind] ?? row.name;
-export const paperStates: Record<string, [string, Tone]> = {
-  empty: ['Chưa có', 'neutral'], unsent: ['Chưa bàn giao', 'warning'], waiting: ['Chờ xác nhận', 'info'], received: ['Đã nhận', 'success'], returned: ['Bị trả lại', 'danger'],
+const paperStates: Record<string, [string, Tone]> = {
+  empty: ['Chưa có', 'neutral'], unsent: ['Chờ mua hàng bàn giao', 'warning'], received: ['Đã nhận', 'success'], returned: ['Bị trả lại', 'danger'],
 };
+/** An open state names who has to act next. */
+export const paperState = (value: string, party: Party): [string, Tone] =>
+  value === 'waiting' ? [`Chờ ${party === 'records' ? 'admin' : 'kế toán'} xác nhận`, 'info'] : paperStates[value] ?? [value, 'neutral'];
+/** Who gets the papers of a project. The server names them only to people who can hand papers over. */
+export interface PaperReceivers { projectId: string; party: Party; names: string[] }
+/** Papers are on their way to this party, but nobody holds the right to take them. */
+export const lacksReceiver = (order: Pick<SupplierOrder, 'projectId'>, party: Party, receivers: PaperReceivers[]) =>
+  receivers.some(row => row.projectId === order.projectId && row.party === party && row.names.length === 0);
 export const checkStates: Record<CheckStatus, [string, Tone]> = {
   have: ['Đã có', 'success'], missing: ['Còn thiếu', 'warning'], later: ['Chờ giao hàng', 'neutral'], none: ['Không áp dụng', 'neutral'], optional: ['Không bắt buộc', 'neutral'],
 };
