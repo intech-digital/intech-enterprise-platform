@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from '../session';
 import { clearCsrf, csrfToken } from '../core-api';
+import { problemText, workbookProblem, type WorkbookDetail } from './workbookProblem';
 
 export interface Page<T> { count: number; items: T[] }
 export interface Choice { id: string; name: string; code?: string }
@@ -17,7 +18,7 @@ export interface Request { path: string; method?: Method; body?: unknown }
 export const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export class ProcurementError extends Error {
-  constructor(public readonly status: number, public readonly code: string) {
+  constructor(public readonly status: number, public readonly code: string, public readonly detail: WorkbookDetail = {}) {
     const messages: Record<number, string> = {
       400: 'Dữ liệu chưa hợp lệ. Kiểm tra lại các trường và quy tắc nghiệp vụ.',
       401: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.',
@@ -59,7 +60,6 @@ export class ProcurementError extends Error {
       norm_price_denied: 'Bạn chưa có quyền ghi đơn giá định mức.',
       invalid_norm_groups: 'Cấu trúc hạng mục không hợp lệ hoặc quá 6 cấp.',
       invalid_norm_lines: 'Danh sách dòng định mức không hợp lệ hoặc vượt giới hạn.',
-      invalid_norm_workbook: 'Không đọc được định mức trong tệp. Cần sheet DMVT có dòng tiêu đề Mã Hàng, Đơn vị và khối lượng.',
       norm_allocation_required: 'Có mã nằm ở nhiều dòng định mức. Chọn dòng định mức cho từng dòng đề xuất.',
       norm_allocation_stale: 'Dòng định mức đã chọn không còn trong phiên bản đang áp dụng. Chọn lại.',
       norm_allocation_total: 'Tổng phân bổ vào các dòng định mức phải bằng số lượng đề xuất.',
@@ -95,7 +95,8 @@ export class ProcurementError extends Error {
       report_period_or_scope_too_large: 'Hãy thu hẹp công trình hoặc khoảng thời gian báo cáo.',
       approval_inbox_limit_exceeded: 'Hộp thư vượt giới hạn tải hiện tại (500 bước ký).',
     };
-    super(reasons[code] ?? messages[status] ?? 'Không thể kết nối hoặc xử lý yêu cầu. Vui lòng thử lại.');
+    const problem = workbookProblem(code, detail);
+    super(reasons[code] ?? (problem && problemText(problem)) ?? messages[status] ?? 'Không thể kết nối hoặc xử lý yêu cầu. Vui lòng thử lại.');
   }
 }
 
@@ -110,8 +111,8 @@ async function call(path: string, method: string, body?: unknown, key?: string, 
   });
   if (!response.ok) {
     if (response.status === 400 || response.status === 401) clearCsrf();
-    const error = await response.json().catch(() => ({})) as { code?: string };
-    throw new ProcurementError(response.status, error.code ?? '');
+    const error = await response.json().catch(() => ({})) as { code?: string } & WorkbookDetail;
+    throw new ProcurementError(response.status, error.code ?? '', error);
   }
   return response;
 }
@@ -152,6 +153,8 @@ export async function command(request: Request, key: string): Promise<Outcome> {
 }
 
 export async function previewFile<T>(path: string, file: File): Promise<T> {
+  // The browser refuses a file that was saved again after it was chosen. The request itself would only say that the network failed.
+  await file.slice(0, 1).arrayBuffer().catch(() => { throw new ProcurementError(0, 'workbook_file_changed'); });
   return (await call(path, 'POST', file)).json() as Promise<T>;
 }
 

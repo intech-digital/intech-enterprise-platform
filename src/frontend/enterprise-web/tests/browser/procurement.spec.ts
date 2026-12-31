@@ -520,6 +520,11 @@ test('project norm keeps the workbook structure from import to approval and purc
   await page.goto('/procurement/projects' + normScope + '&view=norm-request&edit=1');
   await page.getByRole('button', { name: 'Nhập Excel' }).click();
   const dialog = page.getByRole('dialog', { name: 'Nhập định mức từ Excel' });
+  // A file that cannot be read says why, and the next one is accepted from the same place.
+  await dialog.getByLabel('Tệp định mức XLSX').setInputFiles({ name: 'QA-HONG.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('a,b,c') });
+  await expect(dialog.getByRole('alert')).toContainText('Tệp không đúng định dạng Excel Workbook (.xlsx).');
+  await dialog.screenshot({ path: info.outputPath('norm-import-refused.png') });
   await dialog.getByLabel('Tệp định mức XLSX').setInputFiles({ name: 'QA-DM.xlsx',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(fixture.normListWorkbook, 'base64') });
   await expect(dialog.getByRole('group', { name: 'Đối soát mã' })).toBeVisible();

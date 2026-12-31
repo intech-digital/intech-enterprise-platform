@@ -265,6 +265,7 @@ export const issueText: Record<string, string> = {
   contract_quantity_unit_mismatch: 'Đơn vị ghi trong KL hợp đồng khác đơn vị tính', invalid_quantity: 'KL BVTC không hợp lệ', contract_invalid_quantity: 'KL hợp đồng không hợp lệ',
   invalid_price: 'Đơn giá không hợp lệ', amount_without_price: 'Có thành tiền nhưng thiếu đơn giá', line_without_text: 'Dòng không có nội dung',
   text_truncated: 'Nội dung quá dài, đã rút gọn', group_without_number: 'Nhóm không có số thứ tự', group_without_name: 'Nhóm không có tên', row_not_imported: 'Dòng không được nhập',
+  contract_column_missing: 'Tệp không có cột KL theo HĐ, cột này để trống',
   workbook_project_mismatch: 'Mã dự án trong tệp khác dự án đang chọn',
 };
 export const describeIssue = (issue: NormIssue) => (issueText[issue.code] ?? issue.code) + (issue.value && !['unknown_material', 'code_pending'].includes(issue.code) ? ': ' + issue.value : '');

@@ -255,7 +255,7 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
     }
 
     [Fact]
-    public void Workbook_formula_text_is_safe_and_external_relationship_is_rejected()
+    public void Workbook_formula_text_is_safe_and_external_relationship_is_ignored()
     {
         var bytes = ProcurementWorkbook.Write([new("Thử nghiệm", [["=1+1", "@SUM(A1)", "+1", "-1", "Tiếng Việt", 42m]])]);
         var sheet = Assert.Single(ProcurementWorkbook.Read(bytes));
@@ -271,7 +271,8 @@ public sealed class ProcurementWorkbookTests(ProcurementFixture fixture) : IClas
             new XElement(xmlns + "Relationships", new XElement(xmlns + "Relationship", new XAttribute("Id", "rId1"),
                 new XAttribute("Target", "https://example.invalid/workbook"), new XAttribute("TargetMode", "External"))).Save(part);
         }
-        Assert.Throws<InvalidDataException>(() => ProcurementWorkbook.Read(stream.ToArray()));
+        // The address is never opened. Only the values that Excel saved are read.
+        Assert.Equal("=1+1", Assert.Single(ProcurementWorkbook.Read(stream.ToArray())).At(1, "A")!.Value);
     }
 
     private static byte[] Proposal(string code, string material) => ProcurementWorkbook.Write([

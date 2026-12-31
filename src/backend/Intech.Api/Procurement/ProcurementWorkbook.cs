@@ -11,6 +11,9 @@ internal static class ProcurementWorkbook
     internal const string ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     internal const int UploadLimit = 4 * 1024 * 1024;
     private const int ExpandedLimit = 24 * 1024 * 1024;
+    private const int SheetsLimit = 128 * 1024 * 1024;
+    private const int RowLimit = 10000;
+    private const int CellLimit = 200000;
     private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace Package = "http://schemas.openxmlformats.org/package/2006/relationships";
     private static readonly XNamespace Office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -19,6 +22,8 @@ internal static class ProcurementWorkbook
     internal sealed record Cell(string Value, bool Numeric, bool Invalid, bool Yellow = false);
     internal sealed record Sheet(string Name, SortedDictionary<int, Dictionary<string, Cell>> Rows)
     {
+        /// <summary>Why this sheet could not be read. Set only by a tolerant read, which leaves the other sheets usable.</summary>
+        internal ProcurementWorkbookFault? Fault { get; init; }
         internal Cell? At(int row, string? column) => column is not null && Rows.TryGetValue(row, out var cells)
             ? cells.GetValueOrDefault(column) : null;
     }
@@ -30,49 +35,71 @@ internal static class ProcurementWorkbook
     internal enum CellLook { Title = 3, Text = 4, Number = 5, Head = 6, Chosen = 7, Total = 8, ChosenHead = 9, ChosenText = 10 }
     internal sealed record TemplateColumn(int Width, bool Text = false);
 
-    internal static IReadOnlyList<Sheet> Read(byte[] bytes, bool readHighlights = false)
+    /// <summary>
+    /// Reads the values Excel last saved. Links to other files and web addresses are never opened. A tolerant read is for lists without
+    /// dates: a sheet that cannot be read is marked instead of refusing the whole file.
+    /// </summary>
+    internal static IReadOnlyList<Sheet> Read(byte[] bytes, bool readHighlights = false, bool tolerant = false)
     {
+        // Excel stores a password-protected workbook, like the old XLS format, in this container instead of a ZIP.
+        if (bytes.AsSpan().StartsWith(new byte[] { 0xD0, 0xCF, 0x11, 0xE0 }))
+            throw new ProcurementWorkbookFault(bytes.AsSpan().IndexOf(Encoding.Unicode.GetBytes("EncryptedPackage")) >= 0 ? "workbook_protected" : "workbook_old_format");
+        if (!bytes.AsSpan().StartsWith("PK"u8)) throw new ProcurementWorkbookFault("workbook_not_excel");
         using var stream = new MemoryStream(bytes, writable: false);
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-        if (zip.Entries.Count is < 3 or > 256 || zip.Entries.Sum(entry => (decimal)entry.Length) > ExpandedLimit
-            || zip.Entries.Select(entry => entry.FullName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != zip.Entries.Count)
-            throw new InvalidDataException();
-        var types = ReadXml(zip, "[Content_Types].xml");
-        if (!types.Root!.Elements(Types + "Override").Any(entry => (string?)entry.Attribute("PartName") == "/xl/workbook.xml"
-                && (string?)entry.Attribute("ContentType") == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")
-            || zip.Entries.Any(entry => entry.FullName.Contains("vbaProject", StringComparison.OrdinalIgnoreCase)
-                || entry.FullName.StartsWith("xl/externalLinks/", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException();
-        foreach (var entry in zip.Entries.Where(entry => entry.FullName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase)))
-            if (ReadXml(zip, entry.FullName).Root!.Elements(Package + "Relationship")
-                .Any(relation => string.Equals((string?)relation.Attribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException();
+        if (zip.GetEntry("[Content_Types].xml") is null || zip.GetEntry("xl/workbook.xml") is null) throw new ProcurementWorkbookFault("workbook_not_excel");
+        if (zip.Entries.Count > 2000 || zip.Entries.Where(entry => entry.FullName.StartsWith("xl/worksheets/", StringComparison.Ordinal)).Sum(entry => (decimal)entry.Length) > SheetsLimit)
+            throw new ProcurementWorkbookFault("workbook_too_large");
+        if (zip.Entries.Select(entry => entry.FullName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != zip.Entries.Count) throw new InvalidDataException();
+        var main = ReadXml(zip, "[Content_Types].xml").Root!.Elements(Types + "Override").Where(entry => (string?)entry.Attribute("PartName") == "/xl/workbook.xml")
+            .Select(entry => (string?)entry.Attribute("ContentType")).FirstOrDefault();
+        if (main?.Contains("macroEnabled", StringComparison.OrdinalIgnoreCase) == true || zip.Entries.Any(entry => entry.FullName.Contains("vbaProject", StringComparison.OrdinalIgnoreCase)))
+            throw new ProcurementWorkbookFault("workbook_has_macros");
+        if (main != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml") throw new ProcurementWorkbookFault("workbook_not_excel");
 
         var workbook = ReadXml(zip, "xl/workbook.xml");
-        if ((string?)workbook.Root!.Element(Main + "workbookPr")?.Attribute("date1904") is "1" or "true")
-            throw new InvalidDataException();
+        // The strict variant of the format uses other names for every element.
+        if (workbook.Root!.Name.Namespace != Main) throw new ProcurementWorkbookFault("workbook_not_excel");
+        if (!tolerant && (string?)workbook.Root.Element(Main + "workbookPr")?.Attribute("date1904") is "1" or "true")
+            throw new ProcurementWorkbookFault("workbook_date_system");
         var relations = ReadXml(zip, "xl/_rels/workbook.xml.rels").Root!.Elements(Package + "Relationship")
-            .Where(relation => (string?)relation.Attribute("Type") == Office.NamespaceName + "/worksheet")
-            .ToLookup(relation => (string?)relation.Attribute("Id"), relation => (string?)relation.Attribute("Target"));
+            .ToLookup(relation => (string?)relation.Attribute("Id"), relation => (Type: (string?)relation.Attribute("Type"), Target: (string?)relation.Attribute("Target")));
         var definitions = workbook.Root.Element(Main + "sheets")?.Elements(Main + "sheet").ToArray();
-        if (definitions is not { Length: > 0 and <= 24 }) throw new InvalidDataException();
+        if (definitions is not { Length: > 0 }) throw new InvalidDataException();
+        if (definitions.Length > 100) throw new ProcurementWorkbookFault("workbook_too_large");
         var strings = zip.GetEntry("xl/sharedStrings.xml") is null ? [] : ReadXml(zip, "xl/sharedStrings.xml")
             .Root!.Elements(Main + "si").Select(RichText).ToArray();
 
         var yellowStyles = readHighlights && zip.GetEntry("xl/styles.xml") is not null
             ? Highlights(ReadXml(zip, "xl/styles.xml")) : new HashSet<int>();
         var sheets = new List<Sheet>();
+        var total = 0;
         foreach (var definition in definitions)
         {
             var targets = relations[(string?)definition.Attribute(Office + "id")].ToArray();
-            if (targets.Length != 1 || string.IsNullOrEmpty(targets[0])) throw new InvalidDataException();
-            var path = targets[0]!.StartsWith('/') ? targets[0]![1..] : "xl/" + targets[0];
+            if (targets.Length != 1 || string.IsNullOrEmpty(targets[0].Target)) throw new InvalidDataException();
+            // A chart on a sheet of its own has no cells.
+            if (targets[0].Type != Office.NamespaceName + "/worksheet") continue;
+            var target = targets[0].Target!;
+            var path = target.StartsWith('/') ? target[1..] : "xl/" + target;
             if (!path.StartsWith("xl/worksheets/", StringComparison.Ordinal) || path[14..].Contains('/')
                 || !path.EndsWith(".xml", StringComparison.Ordinal) || path.Contains('\\'))
                 throw new InvalidDataException();
-            var name = (string?)definition.Attribute("name") ?? throw new InvalidDataException();
-            sheets.Add(ReadSheet(name, ReadXml(zip, path), strings, yellowStyles));
+            var name = ((string?)definition.Attribute("name") ?? throw new InvalidDataException()).Normalize();
+            try
+            {
+                var sheet = ReadSheet(name, zip, path, strings, yellowStyles);
+                if ((total += sheet.Rows.Values.Sum(row => row.Count)) > 3 * CellLimit) throw new ProcurementWorkbookFault("workbook_too_large");
+                sheets.Add(sheet);
+            }
+            catch (Exception error) when (error is InvalidDataException or XmlException or ProcurementWorkbookFault { Sheet: not null })
+            {
+                var fault = error as ProcurementWorkbookFault ?? new ProcurementWorkbookFault("workbook_damaged", name);
+                if (!tolerant) throw fault;
+                sheets.Add(new Sheet(name, []) { Fault = fault });
+            }
         }
+        if (sheets.Count == 0) throw new InvalidDataException();
         return sheets;
     }
 
@@ -87,43 +114,66 @@ internal static class ProcurementWorkbook
             .Select(row => row.index).ToHashSet() ?? [];
     }
 
-    private static Sheet ReadSheet(string name, XDocument document, string[] strings, HashSet<int> yellowStyles)
+    private static Sheet ReadSheet(string name, ZipArchive zip, string path, string[] strings, HashSet<int> yellowStyles)
     {
         var rows = new SortedDictionary<int, Dictionary<string, Cell>>();
-        var data = document.Root!.Element(Main + "sheetData") ?? throw new InvalidDataException();
-        var cellCount = 0;
-        var blankCount = 0;
-        foreach (var row in data.Elements(Main + "row"))
+        var cells = new Dictionary<string, Cell>();
+        var (number, column, count) = (0, 0, 0);
+        var entry = zip.GetEntry(path) ?? throw new InvalidDataException();
+        using var input = entry.Open();
+        using var reader = XmlReader.Create(input, Settings(entry.Length, SheetsLimit));
+        if (!reader.ReadToFollowing("sheetData", Main.NamespaceName)) throw new InvalidDataException();
+        if (reader.IsEmptyElement) return new Sheet(name, rows);
+        reader.Read();
+        while (!(reader.NodeType == XmlNodeType.EndElement && reader.LocalName == "sheetData"))
         {
-            if (!int.TryParse((string?)row.Attribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-                || number is < 1 or > 10000 || !rows.TryAdd(number, new Dictionary<string, Cell>()))
-                throw new InvalidDataException();
-            foreach (var element in row.Elements(Main + "c"))
+            if (reader.EOF) throw new InvalidDataException();
+            if (reader.NodeType != XmlNodeType.Element) { reader.Read(); continue; }
+            if (reader.LocalName == "row")
             {
-                var address = (string?)element.Attribute("r") ?? throw new InvalidDataException();
-                var length = 0;
-                while (length < address.Length && address[length] is >= 'A' and <= 'Z') length++;
-                // Company forms style thousands of empty cells. Only filled cells count toward the data limit.
-                if ((element.HasElements ? ++cellCount > 80000 : ++blankCount > 200000) || length is < 1 or > 3
-                    || !int.TryParse(address.AsSpan(length), NumberStyles.None, CultureInfo.InvariantCulture, out var cellRow) || cellRow != number)
-                    throw new InvalidDataException();
-                var type = (string?)element.Attribute("t");
-                var cached = (string?)element.Element(Main + "v");
-                var value = type switch
-                {
-                    "inlineStr" => RichText(element.Element(Main + "is")),
-                    "s" when int.TryParse(cached, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
-                        && index >= 0 && index < strings.Length => strings[index],
-                    "s" => throw new InvalidDataException(),
-                    _ => cached ?? string.Empty
-                };
-                var yellow = int.TryParse((string?)element.Attribute("s"), out var style) && yellowStyles.Contains(style);
-                if (value.Length > 32767 || !rows[number].TryAdd(address[..length], new Cell(value, type is null or "n",
-                    type == "e" || element.Element(Main + "f") is not null && cached is null, yellow)))
-                    throw new InvalidDataException();
+                // The position is optional in the format. Without one, a row or cell follows the previous one.
+                if (reader.GetAttribute("r") is not { } position) number++;
+                else if (!int.TryParse(position, NumberStyles.None, CultureInfo.InvariantCulture, out number) || number < 1) throw new InvalidDataException();
+                (cells, column) = (new Dictionary<string, Cell>(), 0);
+                reader.Read();
+                continue;
             }
+            if (reader.LocalName != "c") { reader.Skip(); continue; }
+            var letters = Place(reader.GetAttribute("r"), number, ref column);
+            var type = reader.GetAttribute("t");
+            var yellow = yellowStyles.Count > 0 && int.TryParse(reader.GetAttribute("s"), out var style) && yellowStyles.Contains(style);
+            var element = reader.IsEmptyElement ? null : (XElement)XNode.ReadFrom(reader);
+            if (element is null) reader.Read();
+            var cached = (string?)element?.Element(Main + "v");
+            var value = type switch
+            {
+                "inlineStr" => RichText(element?.Element(Main + "is")),
+                "s" when cached is null => string.Empty,
+                "s" when int.TryParse(cached, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+                    && index >= 0 && index < strings.Length => strings[index],
+                "s" => throw new InvalidDataException(),
+                _ => cached ?? string.Empty
+            };
+            var invalid = type == "e" || element?.Element(Main + "f") is not null && cached is null;
+            // Company forms carry borders and formulas far past the last row and column. Cells that show nothing are not data and never count toward a limit.
+            if (value.Length == 0 && !invalid && !(yellow && number <= RowLimit)) continue;
+            if (number > RowLimit || ++count > CellLimit) throw new ProcurementWorkbookFault("workbook_sheet_too_large", name, number);
+            if (value.Length > 32767 || cells.Count == 0 && !rows.TryAdd(number, cells) || !cells.TryAdd(letters, new Cell(value, type is null or "n", invalid, yellow)))
+                throw new InvalidDataException();
         }
-        return new Sheet(name.Normalize(), rows);
+        return new Sheet(name, rows);
+    }
+
+    private static string Place(string? address, int row, ref int column)
+    {
+        if (address is null) return ++column <= 702 ? Letter(column - 1) : throw new InvalidDataException();
+        var length = 0;
+        while (length < address.Length && address[length] is >= 'A' and <= 'Z') length++;
+        if (length is < 1 or > 3 || !int.TryParse(address.AsSpan(length), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number != row)
+            throw new InvalidDataException();
+        column = 0;
+        foreach (var letter in address.AsSpan(0, length)) column = column * 26 + letter - 'A' + 1;
+        return address[..length];
     }
 
     private static string RichText(XElement? element) => element is null ? string.Empty : string.Concat(
@@ -134,13 +184,14 @@ internal static class ProcurementWorkbook
     {
         var entry = zip.GetEntry(path) ?? throw new InvalidDataException();
         using var input = entry.Open();
-        using var reader = XmlReader.Create(input, new XmlReaderSettings
-        {
-            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = Math.Clamp(entry.Length, 1, ExpandedLimit),
-            MaxCharactersFromEntities = 0
-        });
+        using var reader = XmlReader.Create(input, Settings(entry.Length, ExpandedLimit));
         return XDocument.Load(reader);
     }
+
+    private static XmlReaderSettings Settings(long length, int limit) => new()
+    {
+        DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = Math.Clamp(length, 1, limit), MaxCharactersFromEntities = 0
+    };
 
     internal static byte[] Write(IReadOnlyList<ExportSheet> sheets)
     {

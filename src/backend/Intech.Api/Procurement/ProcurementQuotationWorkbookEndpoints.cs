@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Xml;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -33,9 +32,9 @@ internal static partial class ProcurementWorkbookEndpoints
                 return Results.Ok(new { sheets = preview.Select(item => new { item.Sheet, item.Suppliers, item.Selected, item.Items, item.Errors }) });
             }
         }
-        catch (Exception error) when (error is InvalidDataException or XmlException or OverflowException)
+        catch (Exception error) when (ProcurementWorkbookFault.Handles(error))
         {
-            return Results.BadRequest(new { code = "invalid_legacy_workbook" });
+            return ProcurementWorkbookFault.Refuse(error, "invalid_legacy_workbook");
         }
 
         var digest = Convert.ToHexString(SHA256.HashData(bytes));
@@ -51,7 +50,7 @@ internal static partial class ProcurementWorkbookEndpoints
                 "workbook_already_imported", 409);
             QuoteSheet[] mapped;
             try { mapped = await MapQuotes(c.Db, sheets, fileName, origin.Id, origin.Code, origin.SourceNumber ?? origin.BusinessNumber, revisionId, c.Ct); }
-            catch (InvalidDataException) { throw new ProcurementCommandFault(400, "invalid_legacy_workbook"); }
+            catch (Exception error) when (ProcurementWorkbookFault.Handles(error)) { throw new ProcurementCommandFault(400, "invalid_legacy_workbook"); }
             Require(mapped.All(sheet => sheet.Draft is not null), "workbook_validation_failed");
             var source = new SourceRecord { Id = Guid.NewGuid(), SourceSystem = "legacy-xlsx", SourceDataset = dataset,
                 Collection = "quotation", Generation = "backend-import-v1", ExternalId = digest, SourceVersion = "1", Disposition = "imported", ObservedAt = c.Now };

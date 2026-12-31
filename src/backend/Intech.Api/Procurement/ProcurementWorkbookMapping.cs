@@ -50,7 +50,7 @@ internal static partial class ProcurementWorkbookMapping
         var header = 0;
         if (norm)
         {
-            if (!workbook.Any(x => x.Name.StartsWith("TH_", StringComparison.OrdinalIgnoreCase) && Contains(x.Name, "áp giá")))
+            if (!workbook.Any(IsPricedSummary))
                 throw new InvalidDataException();
             sheet = workbook.FirstOrDefault(x => !x.Name.StartsWith("TH", StringComparison.OrdinalIgnoreCase)
                 && x.Name.EndsWith("BM01_ÁP GIÁ", StringComparison.OrdinalIgnoreCase))
@@ -142,13 +142,15 @@ internal static partial class ProcurementWorkbookMapping
         return new Input(sheet.Name, project, sourceNumber, businessDate, rows.ToArray(), issues.ToArray());
     }
 
+    internal static bool IsPricedSummary(Sheet sheet) => sheet.Name.StartsWith("TH_", StringComparison.OrdinalIgnoreCase) && Contains(sheet.Name, "áp giá");
+
     private static (string? Code, string? Number, DateOnly? Date) FileContext(Sheet sheet, string fileName, bool norm)
     {
         var labels = sheet.Rows.TakeWhile(x => x.Key <= 9).SelectMany(x => x.Value.Values).Select(Value).ToArray();
         var fromName = fileName.IndexOf('_') is var underscore && underscore > 0 ? fileName[..underscore].Trim() : null;
         var fromHeader = labels.Select(line => ProjectLabel().Match(line)).FirstOrDefault(match => match.Success)?.Groups[1].Value;
         if (fromName is not null && fromHeader is not null && !fromName.Equals(fromHeader, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException();
+            throw new ProcurementWorkbookFault("workbook_name_mismatch", sheet.Name, value: fromHeader);
         if (norm) return (fromName ?? fromHeader, fileName, null);
         var fromFile = ProposalNumber().Match(fileName);
         var label = labels.Select(line => ProposalLabel().Match(line)).FirstOrDefault(match => match.Success);

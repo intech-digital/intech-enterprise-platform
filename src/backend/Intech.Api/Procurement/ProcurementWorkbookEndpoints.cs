@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Xml;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -74,9 +73,9 @@ internal static partial class ProcurementWorkbookEndpoints
                 return await Catalog(id, persist, ProcurementWorkbookMapping.ReadCatalog(sheets), fileName, bytes, http, db, commands, ct);
             input = ProcurementWorkbookMapping.Read(sheets, kind, fileName);
         }
-        catch (Exception error) when (error is InvalidDataException or XmlException or OverflowException)
+        catch (Exception error) when (ProcurementWorkbookFault.Handles(error))
         {
-            return Results.BadRequest(new { code = "invalid_legacy_workbook" });
+            return ProcurementWorkbookFault.Refuse(error, "invalid_legacy_workbook");
         }
 
         // A norm may repeat a material in several places. Only a controlled proposal must list each material once.

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
-using System.Xml;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -19,7 +18,11 @@ internal static partial class ProcurementNormWorkbook
     private static readonly string[] Headings = ["TT", "Mã Hàng", "Nội dung chi tiết vật tư", "Quy cách", "Hạng mục", "Hãng sản xuất", "Xuất xứ",
         "Đơn vị", "KL theo HĐ", "KL BVTC được duyệt", "Đơn giá", "Thành tiền", "Ghi chú"];
 
-    internal sealed record Parsed(string Sheet, Content Content, ProcurementNormDrafts.Issue[] Issues, bool HasPrices, string? SourceNumber, string? ProjectCode = null);
+    internal sealed record Parsed(string Sheet, Content Content, ProcurementNormDrafts.Issue[] Issues, bool HasPrices, string? SourceNumber, string? ProjectCode = null)
+    {
+        /// <summary>Every sheet of the file that holds a list, so that another one can be chosen.</summary>
+        internal string[] Sheets { get; init; } = [];
+    }
     internal sealed record Matched(Content Content, int Kept, int Added, int Removed);
 
     internal static void MapNormWorkbook(this RouteGroupBuilder group)
@@ -30,10 +33,10 @@ internal static partial class ProcurementNormWorkbook
         group.MapGet("/projects/{id:guid}/norm-draft/workbook", ExportDraft);
     }
 
-    private static async Task<IResult> Preview(Guid id, string fileName, string? mode, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
+    private static async Task<IResult> Preview(Guid id, string fileName, string? mode, string? sheet, HttpContext http, ProcurementAccess access, ProcurementDbContext db, CancellationToken ct)
     {
         if (!(await access.ProjectIds(http.User, ProcurementAction.NormWrite, ct)).Contains(id)) return Results.NotFound();
-        var (parsed, digest, failure) = await Receive(http, fileName, mode, ct);
+        var (parsed, digest, failure) = await Receive(http, fileName, mode, sheet, ct);
         if (parsed is null) return failure!;
         var draft = await db.Set<NormDraft>().SingleOrDefaultAsync(row => row.ProjectId == id, ct);
         var matched = Match(draft is null ? new([], []) : ProcurementNormDrafts.Read(draft), parsed.Content, mode == "append");
@@ -45,7 +48,7 @@ internal static partial class ProcurementNormWorkbook
         var repeated = await db.Set<SourceRecord>().Where(Seen(id, digest)).OrderByDescending(row => row.ObservedAt).Select(row => row.ObservedAt).FirstOrDefaultAsync(ct);
         return Results.Ok(new
         {
-            parsed.Sheet, parsed.HasPrices, draftVersion = draft?.Version, repeated = repeated == default ? (DateTimeOffset?)null : repeated,
+            parsed.Sheet, parsed.Sheets, parsed.HasPrices, draftVersion = draft?.Version, repeated = repeated == default ? (DateTimeOffset?)null : repeated,
             canPrice = !parsed.HasPrices || (await access.ProjectIds(http.User, ProcurementAction.NormPrice, ct)).Contains(id),
             matched.Kept, matched.Added, matched.Removed, content.Groups, content.Lines, issues,
             summary = new { lines = lines.Length, sections = content.Groups.Count(row => row.Parent is null), groups = content.Groups.Length,
@@ -55,13 +58,13 @@ internal static partial class ProcurementNormWorkbook
         });
     }
 
-    private static async Task<IResult> Import(Guid id, string fileName, string? mode, long? expectedVersion, bool? repeat, HttpContext http,
+    private static async Task<IResult> Import(Guid id, string fileName, string? mode, string? sheet, long? expectedVersion, bool? repeat, HttpContext http,
         ProcurementAccess access, ProcurementCommands commands, CancellationToken ct)
     {
         if (!(await access.ProjectIds(http.User, ProcurementAction.NormWrite, ct)).Contains(id)) return Results.NotFound();
-        var (parsed, digest, failure) = await Receive(http, fileName, mode, ct);
+        var (parsed, digest, failure) = await Receive(http, fileName, mode, sheet, ct);
         if (parsed is null) return failure!;
-        return await commands.Run(http, "norm.draft_import", id, new { fileName, digest, mode, expectedVersion, repeat }, async c =>
+        return await commands.Run(http, "norm.draft_import", id, new { fileName, digest, mode, sheet, expectedVersion, repeat }, async c =>
         {
             await c.ProjectPermission(id, ProcurementAction.NormWrite);
             if (parsed.HasPrices) Require((await c.Access.ProjectIds(c.Actor, ProcurementAction.NormPrice, c.Ct)).Contains(id), "norm_price_denied", 403);
@@ -99,7 +102,7 @@ internal static partial class ProcurementNormWorkbook
     private static async Task<bool> Mismatch(ProcurementDbContext db, Guid id, Parsed parsed, CancellationToken ct) => parsed.ProjectCode is not null
         && !parsed.ProjectCode.Equals(await db.Set<Project>().Where(row => row.Id == id).Select(row => row.Code).SingleAsync(ct), StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<(Parsed? Parsed, string Digest, IResult? Failure)> Receive(HttpContext http, string fileName, string? mode, CancellationToken ct)
+    private static async Task<(Parsed? Parsed, string Digest, IResult? Failure)> Receive(HttpContext http, string fileName, string? mode, string? sheet, CancellationToken ct)
     {
         if (!ProcurementWorkbookEndpoints.ValidName(fileName)) return (null, "", Results.BadRequest(new { code = "invalid_workbook_name" }));
         if (mode is not (null or "replace" or "append")) return (null, "", Results.BadRequest(new { code = "invalid_import_mode" }));
@@ -109,51 +112,112 @@ internal static partial class ProcurementNormWorkbook
         if (bytes is null) return (null, "", Results.StatusCode(413));
         try
         {
-            return (Parse(ProcurementWorkbook.Read(bytes), fileName), Convert.ToHexString(SHA256.HashData(bytes)), null);
+            return (Parse(ProcurementWorkbook.Read(bytes, tolerant: true), fileName, sheet), Convert.ToHexString(SHA256.HashData(bytes)), null);
         }
-        catch (Exception error) when (error is InvalidDataException or XmlException or OverflowException)
+        catch (Exception error) when (ProcurementWorkbookFault.Handles(error))
         {
-            return (null, "", Results.BadRequest(new { code = "invalid_norm_workbook" }));
+            return (null, "", ProcurementWorkbookFault.Refuse(error, "invalid_norm_workbook"));
         }
     }
 
-    internal static Parsed Parse(IReadOnlyList<ProcurementWorkbook.Sheet> workbook, string fileName)
+    internal static Parsed Parse(IReadOnlyList<ProcurementWorkbook.Sheet> workbook, string fileName, string? chosen = null)
     {
-        var candidate = workbook.OrderByDescending(sheet => sheet.Name.Trim().Equals(SheetName, StringComparison.OrdinalIgnoreCase))
-            .Select(sheet => (Sheet: sheet, Header: Header(sheet))).FirstOrDefault(row => row.Header is not null);
-        if (candidate.Header is not null) return ReadList(candidate.Sheet, candidate.Header);
+        var sheets = workbook.Where(sheet => chosen is null || sheet.Name == chosen).OrderByDescending(IsList).ToArray();
+        // The sheet that should hold the list must be readable. Another sheet is never taken in its place without saying so.
+        if (sheets.FirstOrDefault(sheet => sheet.Fault is not null && (IsList(sheet) || chosen is not null)) is { Fault: { } broken }) throw broken;
+        var lists = sheets.Select(sheet => (Sheet: sheet, Header: Header(sheet))).Where(row => row.Header is not null).ToArray();
+        var priced = chosen is null && workbook.Any(ProcurementWorkbookMapping.IsPricedSummary);
+        if (lists.Length > 0 && (!priced || lists.Any(row => row.Header!.Contract is not null)))
+        {
+            var filled = lists.Where(row => row.Sheet.Rows.Keys.Any(number => number > row.Header!.Row)).ToArray();
+            var (sheet, header) = filled.Length > 0 ? filled[0] : lists[0];
+            return ReadList(sheet, header!) with { Sheets = filled.Select(row => row.Sheet.Name).ToArray() };
+        }
+        if (!priced) throw Explain(sheets);
 
         // The earlier priced template has no groups. Its rows are kept, repeated codes included, and stay unclassified.
         var input = ProcurementWorkbookMapping.Read(workbook, "norm", fileName);
-        if (input.Rows.Length == 0) throw new InvalidDataException();
+        if (input.Rows.Length == 0) throw new ProcurementWorkbookFault("norm_rows_missing", input.Sheet);
         var lines = input.Rows.Select(row => new Line(Guid.NewGuid(), null, null, row.Code, row.Unit.Length == 0 ? null : row.Unit, row.Quantity)
             { Price = row.Price, SourceRow = row.Number, Description = row.Description, Category = row.Category }).ToArray();
         var keys = lines.ToDictionary(row => row.SourceRow!.Value, row => row.Key);
         // Missing codes, units and quantities are reported from the resulting lines, like for every other source.
         var issues = input.Issues.Where(row => row.Code is not ("invalid_material_code" or "invalid_unit"))
             .Select(row => new ProcurementNormDrafts.Issue(row.Row is int number && keys.TryGetValue(number, out var key) ? key : null, row.Row, row.Code, "error", row.Column)).ToArray();
-        if (issues.Any(row => row.Code == "invalid_row_count")) throw new InvalidDataException();
-        return new(input.Sheet, new([], lines), issues, input.Rows.Any(row => row.Price.HasValue), Short(input.SourceNumber, 160), input.ProjectCode);
+        if (issues.Any(row => row.Code == "invalid_row_count")) throw new ProcurementWorkbookFault("norm_too_many_rows", input.Sheet, value: "1000");
+        return new(input.Sheet, new([], lines), issues, input.Rows.Any(row => row.Price.HasValue), Short(input.SourceNumber, 160), input.ProjectCode) { Sheets = [input.Sheet] };
     }
 
-    private sealed record Columns(int Row, string? Number, string Code, string? Description, string? Specification, string? Category, string? Brand, string? Origin,
-        string Unit, string Contract, string Quantity, string? Price, string? Amount, string? Note);
+    private static bool IsList(ProcurementWorkbook.Sheet sheet) => ProcurementWorkbookMapping.Fold(sheet.Name).Trim() == "dmvt";
+
+    /// <summary>Finds the row that looks most like a heading and names the columns it lacks.</summary>
+    private static ProcurementWorkbookFault Explain(ProcurementWorkbook.Sheet[] sheets)
+    {
+        var best = sheets.SelectMany(sheet => sheet.Rows.TakeWhile(row => row.Key <= HeadingDepth).Select(row => (Sheet: sheet, Found: Columns.Of(row.Key, Titles(row.Value)))))
+            .OrderByDescending(row => row.Found.Known).FirstOrDefault();
+        if (best.Found is { Known: >= 3 } found)
+            return new("norm_columns_missing", best.Sheet.Name, found.Row, missing: new[] { found.Code is null ? Headings[1] : null, found.Unit is null ? Headings[7] : null,
+                found.Quantity is null ? Headings[9] : null }.OfType<string>().ToArray());
+        return sheets.FirstOrDefault(sheet => sheet.Fault is not null)?.Fault
+            ?? new("norm_header_missing", sheets: sheets.Where(sheet => sheet.Rows.Count > 0).Take(8).Select(sheet => sheet.Name).ToArray());
+    }
+
+    private const int HeadingDepth = 60;
+
+    private sealed record Columns(int Row, string? Number, string? Code, string? Description, string? Specification, string? Category, string? Brand, string? Origin,
+        string? Unit, string? Contract, string? Quantity, string? Price, string? Amount, string? Note)
+    {
+        internal bool Usable => Code is not null && Unit is not null && Quantity is not null;
+        internal int Known => new[] { Number, Code, Description, Specification, Category, Brand, Origin, Unit, Contract, Quantity, Price, Amount, Note }.Count(column => column is not null);
+
+        internal static Columns Of(int row, (string Column, string Text)[] titles)
+        {
+            string? Find(params string[] names) => names.Select(name => titles.FirstOrDefault(cell => cell.Text.Contains(name, StringComparison.Ordinal)).Column).FirstOrDefault(key => key is not null);
+            // Marks such as "(*)" or ":" after a heading do not change its meaning.
+            string? Exact(params string[] names) => titles.FirstOrDefault(cell => names.Contains(Remark().Replace(cell.Text, "").Trim(' ', '*', ':', '.'))).Column;
+            string? Match(Regex pattern) => titles.FirstOrDefault(cell => pattern.IsMatch(cell.Text)).Column;
+            var quantity = Find("bvtc", "ban ve thi cong") ?? Match(ApprovedHeading());
+            return new(row, Exact("tt", "stt"), Exact("ma hang", "ma vat tu", "ma vt", "ma hang hoa", "ma vat lieu"), Find("noi dung", "ten vat tu", "ten hang", "dien giai", "mo ta"),
+                Find("quy cach", "thong so"), Find("hang muc"), Find("hang san xuat", "hang sx", "nhan hieu", "thuong hieu"), Find("xuat xu", "nuoc san xuat"),
+                Exact("don vi", "dvt", "don vi tinh", "dv tinh"), Find("theo hd", "theo hop dong") ?? Match(ContractHeading()), quantity, Find("don gia"), Find("thanh tien"), Find("ghi chu"));
+        }
+    }
+
+    private static (string Column, string Text)[] Titles(Dictionary<string, ProcurementWorkbook.Cell> cells) =>
+        cells.OrderBy(cell => cell.Key.Length).ThenBy(cell => cell.Key, StringComparer.Ordinal).Select(cell => (cell.Key, ProcurementWorkbookMapping.Fold(ProcurementWorkbookMapping.Value(cell.Value)))).ToArray();
 
     private static Columns? Header(ProcurementWorkbook.Sheet sheet)
     {
-        foreach (var (number, cells) in sheet.Rows.TakeWhile(row => row.Key <= 30))
+        Columns? partial = null;
+        foreach (var (number, cells) in sheet.Rows.TakeWhile(row => row.Key <= HeadingDepth))
         {
-            var titles = cells.Select(cell => (cell.Key, Text: ProcurementWorkbookMapping.Fold(ProcurementWorkbookMapping.Value(cell.Value)))).ToArray();
-            string? Find(params string[] names) => names.Select(name => titles.FirstOrDefault(cell => cell.Text.Contains(name, StringComparison.Ordinal)).Key).FirstOrDefault(key => key is not null);
-            var code = titles.FirstOrDefault(cell => cell.Text is "ma hang" or "ma vat tu").Key;
-            var contract = Find("theo hd", "theo hop dong");
-            var quantity = Find("bvtc");
-            var unit = titles.FirstOrDefault(cell => cell.Text is "don vi" or "dvt" or "don vi tinh").Key;
-            if (code is null || contract is null || quantity is null || unit is null) continue;
-            return new(number, titles.FirstOrDefault(cell => cell.Text is "tt" or "stt").Key, code, Find("noi dung", "ten vat tu"), Find("quy cach"), Find("hang muc"),
-                Find("hang san xuat", "hang sx"), Find("xuat xu"), unit, contract, quantity, Find("don gia"), Find("thanh tien"), Find("ghi chu"));
+            var titles = Titles(cells);
+            // The totals sheet of an exported norm repeats the same quantities by code.
+            if (titles.Any(cell => cell.Text.Contains("phan bo theo hang muc", StringComparison.Ordinal))) return null;
+            var single = Columns.Of(number, titles);
+            if (single is { Usable: true, Contract: not null }) return single;
+            if (Below(sheet, number, titles) is { Usable: true, Contract: not null } both) return both;
+            partial ??= single.Usable ? single : Below(sheet, number, titles) is { Usable: true } half ? half : null;
         }
-        return null;
+        return partial;
+    }
+
+    /// <summary>Reads a heading of two rows, where "Khối lượng" stands above "Theo HĐ" and "BVTC".</summary>
+    private static Columns? Below(ProcurementWorkbook.Sheet sheet, int number, (string Column, string Text)[] titles)
+    {
+        if (!sheet.Rows.TryGetValue(number + 1, out var next) || !titles.Any(cell => Volume().IsMatch(cell.Text))) return null;
+        var own = titles.ToDictionary(cell => cell.Column, cell => cell.Text);
+        var under = Titles(next);
+        // A row that fills a named column is the first row of data, not a second heading.
+        if (under.Any(cell => own.TryGetValue(cell.Column, out var above) && above.Length > 0 && !Volume().IsMatch(above) && above != cell.Text)) return null;
+        var parent = "";
+        foreach (var column in own.Keys.Concat(under.Select(cell => cell.Column)).Distinct().OrderBy(key => key.Length).ThenBy(key => key, StringComparer.Ordinal).ToArray())
+        {
+            var above = own.GetValueOrDefault(column, "");
+            if (above.Length > 0) parent = Volume().IsMatch(above) ? above : "";
+            if (parent.Length > 0 && under.FirstOrDefault(cell => cell.Column == column).Text is { Length: > 0 } below) own[column] = parent + " " + below;
+        }
+        return Columns.Of(number + 1, own.Select(cell => (cell.Key, cell.Value)).ToArray());
     }
 
     private static Parsed ReadList(ProcurementWorkbook.Sheet sheet, Columns at)
@@ -164,6 +228,7 @@ internal static partial class ProcurementNormWorkbook
         Group? section = null, numbered = null, current = null;
         var sectionIndex = 0;
         var hasPrices = false;
+        if (at.Contract is null) issues.Add(new(null, at.Row, "contract_column_missing", "warning"));
         foreach (var number in sheet.Rows.Keys.Where(row => row > at.Row))
         {
             string Cell(string? column) => sheet.At(number, column) is { Invalid: false } cell ? ProcurementWorkbookMapping.Value(cell) : "";
@@ -181,6 +246,8 @@ internal static partial class ProcurementNormWorkbook
                 if (Cell(at.Amount).Length > 0 || Cell(at.Note).Length > 0) issues.Add(new(null, number, "row_not_imported", "warning", Cell(at.Note).Length > 0 ? Cell(at.Note) : Cell(at.Amount)));
                 continue;
             }
+            // Some forms number their columns under the heading.
+            if (lines.Count == 0 && new[] { code, description, Cell(at.Unit) }.All(ColumnNumber().IsMatch)) continue;
             var ordinal = index.Length > 0 && index.All(char.IsAsciiDigit);
             if (!facts && !ordinal)
             {
@@ -225,9 +292,10 @@ internal static partial class ProcurementNormWorkbook
                 Origin = Limited(at.Origin, 160), Category = Limited(at.Category, 160), ContractQuantity = contract, ContractText = contractText,
                 QuantityText = quantityText, Price = price, Note = Limited(at.Note, 1200), SourceRow = number
             });
-            if (lines.Count > MaxLines || groups.Count > MaxGroups) throw new InvalidDataException();
+            if (lines.Count > MaxLines) throw new ProcurementWorkbookFault("norm_too_many_rows", sheet.Name, number, MaxLines.ToString(CultureInfo.InvariantCulture));
+            if (groups.Count > MaxGroups) throw new ProcurementWorkbookFault("norm_too_many_groups", sheet.Name, number, MaxGroups.ToString(CultureInfo.InvariantCulture));
         }
-        if (lines.Count == 0) throw new InvalidDataException();
+        if (lines.Count == 0) throw new ProcurementWorkbookFault("norm_rows_missing", sheet.Name, at.Row);
         return new(sheet.Name, new(groups.ToArray(), lines.ToArray()), issues.ToArray(), hasPrices, null);
 
         Guid Root(Group row)
@@ -410,5 +478,10 @@ internal static partial class ProcurementNormWorkbook
     }
 
     [GeneratedRegex(@"^([0-9][0-9.,]*)\s*([^0-9\s].*)$", RegexOptions.CultureInvariant)] private static partial Regex Measured();
+    [GeneratedRegex(@"\([^)]*\)", RegexOptions.CultureInvariant)] private static partial Regex Remark();
+    [GeneratedRegex(@"^\(?[0-9]{1,2}\)?$", RegexOptions.CultureInvariant)] private static partial Regex ColumnNumber();
+    [GeneratedRegex(@"^(kl|khoi luong|sl|so luong)\b", RegexOptions.CultureInvariant)] private static partial Regex Volume();
+    [GeneratedRegex(@"^(kl|khoi luong|sl|so luong)\b(?!.*\b(phat sinh|ngoai)\b).*\b(hd|hop dong)\b", RegexOptions.CultureInvariant)] private static partial Regex ContractHeading();
+    [GeneratedRegex(@"^(kl|khoi luong|sl|so luong)\b(?!.*\b(phat sinh|ngoai)\b).*\b(duoc duyet|phe duyet|dinh muc)\b", RegexOptions.CultureInvariant)] private static partial Regex ApprovedHeading();
     [GeneratedRegex(@"^(tổng cộng|cộng)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Total();
 }

@@ -68,6 +68,24 @@ API: `GET /api/procurement/projects/{id}/material-options` và `POST /api/procur
 
 Nhập đọc sheet `DMVT` theo bốn bước: chọn tệp, đối soát, xem trước, xác nhận. Đối soát phân loại mã; xem trước giữ cây hạng mục và số hàng Excel, ô lỗi được tô đỏ. Chưa ghi gì trước bước xác nhận. Thay nội dung nháp đang có dòng phải đánh dấu đồng ý. Cả tệp được nhập trong một giao dịch. Nhập lại đúng tệp cũ phải xác nhận.
 
+### Tệp được nhận
+
+| Phần | Quy tắc |
+|---|---|
+| Sheet | Ưu tiên `DMVT`. Không có thì lấy sheet có hàng tiêu đề phù hợp. Nhiều sheet cùng có danh mục thì chọn sheet ở bước Đối soát, mỗi lần nhập một sheet. |
+| Hàng tiêu đề | Nằm trong 60 hàng đầu, một hoặc hai hàng. Bắt buộc có Mã Hàng, Đơn vị, KL BVTC được duyệt. |
+| Tên cột khác được hiểu | Mã vật tư, Mã VT, Mã hàng hóa; ĐVT, Đơn vị tính; KL được duyệt, KL định mức; KL hợp đồng. |
+| Thiếu KL theo HĐ | Vẫn nhập, cột để trống và có cảnh báo. |
+| Ô chỉ có kẻ khung hoặc màu nền | Bỏ qua, không tính vào giới hạn. |
+| Liên kết web, liên kết sang tệp khác | Không mở. Chỉ đọc giá trị Excel đã lưu lần cuối. |
+| Giới hạn | Tệp 4 MB; mỗi sheet 10.000 hàng và 200.000 ô có dữ liệu; 3.000 dòng vật tư; 500 hạng mục và nhóm con. |
+
+Tệp không đọc được thì hiện lý do, sheet, hàng, cột còn thiếu và các bước sửa trong Excel. Các trường hợp: đặt mật khẩu, tệp .xls đổi đuôi, có macro, hỏng nội dung, thiếu cột, không có tiêu đề, chưa có dòng vật tư, vượt giới hạn.
+
+Lỗi ở từng dòng, như thiếu mã hoặc khối lượng, không chặn việc nhập. Các dòng này được liệt kê ở bước Đối soát và sửa tiếp trong bản nháp.
+
+Bộ đọc này dùng chung với nhập đề xuất, danh mục và báo giá. Riêng các tệp đó vẫn từ chối hệ ngày 1904 vì có cột ngày.
+
 Xuất có hai sheet: chi tiết theo cấu trúc hạng mục và tổng hợp theo mã. Cùng mã khác ĐVT nằm ở dòng riêng.
 
 ## Màn hình làm việc

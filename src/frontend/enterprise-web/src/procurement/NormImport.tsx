@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, Box, Button, Checkbox, FormControlLabel, LinearProgress, Radio, RadioGroup, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, FormControlLabel, LinearProgress, MenuItem, Radio, RadioGroup, Stack, TextField, Typography } from '@mui/material';
 import { useMutation } from '@tanstack/react-query';
 import { color, tones } from '../ui';
-import { previewFile, query, type Outcome, type Project } from './api';
+import { previewFile, ProcurementError, query, type Outcome, type Project } from './api';
+import { workbookProblem, type WorkbookProblem } from './workbookProblem';
 import { DetailDrawer, ExportButton, number, Pending, ProcurementIcon } from './shared';
 import { workbookSizeLimit } from './forms';
 import { NormGrid, normColumns, type NormColumn } from './NormGrid';
@@ -13,7 +14,7 @@ import { Figures, NormTree } from './NormWorkspace';
 import { arrange, columnOf, describeIssue, groupCodes, issuesByLine, type NormContent, type NormIssue, type NormLine, isNewCode, mustFix } from './normModel';
 
 interface Preview extends NormContent {
-  sheet: string; hasPrices: boolean; canPrice: boolean; draftVersion: number | null; repeated: string | null; kept: number; added: number; removed: number; issues: NormIssue[];
+  sheet: string; sheets: string[]; hasPrices: boolean; canPrice: boolean; draftVersion: number | null; repeated: string | null; kept: number; added: number; removed: number; issues: NormIssue[];
   summary: { lines: number; sections: number; groups: number; codes: number; linked: number; repeatedCodes: number; different: number };
 }
 const steps = ['Chọn tệp', 'Đối soát', 'Xem trước', 'Xác nhận'];
@@ -26,12 +27,21 @@ function Steps({ at }: { at: number }) {
     <Box component="span" sx={{ display: { xs: index === at ? 'inline' : 'none', sm: 'inline' } }}>{label}</Box></Box>)}</Box>;
 }
 
+/** Says what is wrong with the file and what to do in Excel, in order. */
+function FileProblem({ problem, choose }: { problem: WorkbookProblem; choose: () => void }) {
+  return <Alert severity="error" action={<Button color="inherit" onClick={choose} sx={{ whiteSpace: 'nowrap' }}>Chọn lại tệp</Button>}>
+    <Typography variant="body2" fontWeight={700}>{problem.title}</Typography>
+    <Typography variant="body2" sx={{ mt: .75 }}>Cách sửa:</Typography>
+    <Box component="ol" sx={{ m: 0, pl: 2.5, '& li': { py: .25 } }}>{problem.steps.map(step => <Typography component="li" variant="body2" key={step}>{step}</Typography>)}</Box>
+  </Alert>;
+}
+
 /** Four steps from file to draft. Nothing is written before the last one, and the import is one transaction. */
 export function NormImport({ project, version, existing = 0, price, close, done }: { project: Project; version?: number; existing?: number; price: boolean; close: () => void; done: (outcome: Outcome) => void }) {
   const [step, go] = useState(0);
   const [file, setFile] = useState<File>();
   const [mode, setMode] = useState<'replace' | 'append'>('replace');
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<WorkbookProblem>();
   const [accepted, accept] = useState(false);
   const [over, setOver] = useState(false);
   const [scope, setScope] = useState('');
@@ -39,7 +49,7 @@ export function NormImport({ project, version, existing = 0, price, close, done 
   const [target, setTarget] = useState<{ key: string; column: string }>();
   const input = useRef<HTMLInputElement>(null);
   const root = '/projects/' + project.id + '/norm-draft/workbook';
-  const preview = useMutation({ mutationFn: ({ source, how }: { source: File; how: string }) => previewFile<Preview>(root + '/preview' + query({ fileName: source.name, mode: how }), source) });
+  const preview = useMutation({ mutationFn: ({ source, how, sheet }: { source: File; how: string; sheet?: string }) => previewFile<Preview>(root + '/preview' + query({ fileName: source.name, mode: how, sheet }), source) });
   const send = useNormCommand();
   const data = preview.data;
   const issues = useMemo(() => issuesByLine(data?.issues ?? []), [data]);
@@ -60,18 +70,23 @@ export function NormImport({ project, version, existing = 0, price, close, done 
   const risky = Boolean(data && (data.repeated || replacing));
   const blocked = !data || mismatch || !data.canPrice || stale || preview.isPending;
   const of = (state: string) => codes.filter(item => item.state === state).length;
-  function read(source: File | undefined, how = mode) {
+  const refused = problem ?? (preview.error instanceof ProcurementError ? workbookProblem(preview.error.code, preview.error.detail) : undefined);
+  const several = (data?.sheets.length ?? 0) > 1;
+  function read(source: File | undefined, how = mode, sheet?: string) {
+    if (!source) return;
     accept(false);
     send.reset();
-    if (!source) return;
-    if (!/\.xlsx$/i.test(source.name)) { setProblem('Chọn tệp Excel định dạng XLSX.'); return; }
-    if (!source.size || source.size > workbookSizeLimit) { setProblem('Chọn tệp có dữ liệu, tối đa 4 MB.'); return; }
-    setProblem('');
+    preview.reset();
     setFile(source);
     setScope('');
-    preview.mutate({ source, how }, { onSuccess: () => go(current => Math.max(current, 1)) });
+    const wrongFile = !/\.xlsx$/i.test(source.name) ? workbookProblem('workbook_wrong_extension') : !source.size ? workbookProblem('workbook_not_excel')
+      : source.size > workbookSizeLimit ? workbookProblem('workbook_file_too_big', { value: (source.size / 1048576).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) }) : undefined;
+    setProblem(wrongFile);
+    if (!wrongFile) preview.mutate({ source, how, sheet }, { onSuccess: () => go(current => Math.max(current, 1)), onError: () => go(0) });
   }
   const alerts = data && <>
+    {several && <Alert severity="info" sx={{ alignItems: 'center' }}><Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.5}><span>Tệp có {data.sheets.length} sheet chứa danh mục vật tư. Mỗi lần nhập một sheet.</span>
+      <TextField select size="small" label="Sheet cần nhập" value={data.sheet} disabled={send.isPending} onChange={event => read(file, mode, event.target.value)} sx={{ minWidth: 220, bgcolor: 'background.paper' }}>{data.sheets.map(name => <MenuItem key={name} value={name}>{name}</MenuItem>)}</TextField></Stack></Alert>}
     {mismatch && <Alert severity="error">Mã dự án trong tệp khác dự án đang chọn. Kiểm tra lại tệp.</Alert>}
     {!data.canPrice && <Alert severity="error">Tệp có đơn giá nhưng bạn chưa có quyền áp giá. Xóa cột đơn giá hoặc nhờ người có quyền nhập.</Alert>}
     {stale && <Alert severity="warning">Bản nháp vừa thay đổi. Đóng cửa sổ này rồi mở lại.</Alert>}</>;
@@ -84,7 +99,7 @@ export function NormImport({ project, version, existing = 0, price, close, done 
       {step ? <Button onClick={() => go(step - 1)} disabled={send.isPending}>Quay lại</Button> : <Button onClick={close}>Hủy</Button>}
       {step < 3 ? <Button variant="contained" disabled={!data || preview.isPending} onClick={() => go(step + 1)}>{['Đối soát', 'Xem trước nội dung', 'Tiếp tục'][step]}</Button>
         : <Button variant="contained" loading={send.isPending} disabled={blocked || risky && !accepted}
-          onClick={() => send.mutate({ path: root + '/import' + query({ fileName: file!.name, mode, expectedVersion: version, repeat: data!.repeated ? true : undefined }), body: file }, { onSuccess: done })}>Nhập {number(data?.lines.length ?? 0)} dòng vào bản nháp</Button>}</>}>
+          onClick={() => send.mutate({ path: root + '/import' + query({ fileName: file!.name, mode, sheet: several ? data!.sheet : undefined, expectedVersion: version, repeat: data!.repeated ? true : undefined }), body: file }, { onSuccess: done })}>Nhập {number(data?.lines.length ?? 0)} dòng vào bản nháp</Button>}</>}>
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, height: { md: 'calc(100dvh - 176px)' }, minHeight: 420 }}>
       <Steps at={step}/>
       <input ref={input} hidden type="file" accept=".xlsx" aria-label="Tệp định mức XLSX" onChange={event => { read(event.target.files?.[0]); event.target.value = ''; }}/>
@@ -94,12 +109,12 @@ export function NormImport({ project, version, existing = 0, price, close, done 
           sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, textAlign: 'center', p: { xs: 3, md: 5 }, border: '2px dashed', borderColor: over ? 'primary.main' : tones.neutral.fill, borderRadius: 2, bgcolor: over ? 'primary.light' : 'background.paper' }}>
           <Box aria-hidden sx={{ color: 'primary.main', '& svg': { width: 36, height: 36 } }}><ProcurementIcon path="M12 16V5M7 9l5-5 5 5M5 15v4h14v-4"/></Box>
           {preview.isPending ? <><Typography fontWeight={600}>Đang đọc {file?.name}</Typography><LinearProgress aria-label="Đang đọc tệp" sx={{ width: 240 }}/></>
-            : <><Typography fontWeight={600}>{file ? file.name : 'Kéo tệp Excel vào đây'}</Typography><Typography variant="body2" color="text.secondary">Tệp XLSX tối đa 4 MB, sheet DMVT theo mẫu Danh mục phê duyệt vật tư</Typography>
+            : <><Typography fontWeight={600}>{file ? file.name : 'Kéo tệp Excel vào đây'}</Typography><Typography variant="body2" color="text.secondary">Tệp XLSX tối đa 4 MB, theo mẫu Danh mục phê duyệt vật tư (sheet DMVT)</Typography>
               <Button variant={file ? 'outlined' : 'contained'} onClick={() => input.current?.click()} sx={{ mt: .5 }}>{file ? 'Chọn tệp khác' : 'Chọn tệp Excel'}</Button></>}
         </Box>
-        {problem && <Alert severity="warning">{problem}</Alert>}<Pending error={preview.error}/>
+        {refused ? <FileProblem problem={refused} choose={() => input.current?.click()}/> : <Pending error={preview.error}/>}
         {existing > 0 && <Box><Typography variant="subtitle2" sx={{ mb: .75 }}>Bản nháp đang có {number(existing)} dòng</Typography>
-          <RadioGroup row aria-label="Cách nhập" value={mode} onChange={(_, value) => { const next = value as typeof mode; setMode(next); if (file) read(file, next); }} sx={{ gap: 1.25 }}>
+          <RadioGroup row aria-label="Cách nhập" value={mode} onChange={(_, value) => { const next = value as typeof mode; setMode(next); if (file && !problem) read(file, next, several ? data!.sheet : undefined); }} sx={{ gap: 1.25 }}>
             {option('replace', 'Thay nội dung nháp theo tệp', 'Dòng khớp giữ liên kết cũ. Dòng không có trong tệp sẽ bị bỏ.')}{option('append', 'Thêm vào cuối bản nháp', 'Giữ mọi dòng đang có, thêm nội dung tệp vào sau.')}</RadioGroup></Box>}
         <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.5} sx={{ p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper' }}><Box sx={{ flex: '1 1 320px' }}><Typography variant="body2" fontWeight={600}>Hệ thống giữ nguyên nội dung tệp</Typography>
           <Typography variant="body2" color="text.secondary">Mã, thứ tự, hạng mục, nhóm con, hai cột khối lượng và mọi dòng trùng mã. Chưa có gì được ghi trước bước Xác nhận.</Typography></Box><ExportButton path={root + '?template=true'} name="Mau dinh muc.xlsx">Tải Excel mẫu</ExportButton></Stack>
