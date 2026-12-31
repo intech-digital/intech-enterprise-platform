@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Box, Button, Checkbox, Chip, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { query, type Project } from './api';
+import { opensOrders } from './orderModel';
 import type { ProposalDetail, ProposalLine } from './Proposals';
 import { CommandForm, Pick, Register, Section, choice, date, money, number, procLink, statusLabel } from './shared';
 
@@ -12,6 +13,8 @@ type Filter = keyof typeof labels;
 type LineControl = NonNullable<ProposalDetail['control']>[number];
 const schedule = ['requestedOn', 'orderedOn', 'committedOn', 'promisedOn'] as const;
 const documents = ['quoteStamped', 'invoiceReceived'] as const;
+const paperKeys = [['quoteStamped', 'quotation', 'quotation'], ['invoiceReceived', 'invoice', 'invoice'], ['handover', 'handover', 'delivery_note']] as const;
+const documentFields = [...documents, 'handover'];
 const fields: Record<string, string> = {
   requestedOn: 'Ngày giao yêu cầu', orderedOn: 'Ngày đặt hàng', committedOn: 'Ngày cam kết với giám sát',
   promisedOn: 'Ngày NCC hẹn giao', deliveredOn: 'Ngày giao thực tế',
@@ -37,8 +40,10 @@ function warnings(line: ProposalLine, control: LineControl | undefined, day: str
     && (line.priorQuantity ?? 0) + (control?.quantity ?? line.requestedQuantity) > line.normQuantity) flags.push('quantity');
   if (data.mayReadEvaluation && !control?.hasSelection) flags.push('quote');
   if (!line.deliveredOn) flags.push('open');
-  if (data.mayReadDocuments && ((control?.hasSelection || line.orderedOn || line.deliveredOn) && !line.quoteStamped
-    || line.deliveredOn && (!line.invoiceReceived || !line.handover))) flags.push('documents');
+  const has = (kind: 'quotation' | 'invoice' | 'handover', ticked: boolean | null) => ticked || data.orderPapers?.[kind].includes(line.id);
+  if (data.mayReadDocuments && ((control?.hasSelection || line.orderedOn || line.deliveredOn) && !has('quotation', line.quoteStamped)
+    || line.deliveredOn && (!has('invoice', line.invoiceReceived) || !has('handover', line.handover))
+    || data.orderPapers?.others.includes(line.id))) flags.push('documents');
   return flags;
 }
 
@@ -52,13 +57,17 @@ export default function ProposalControl({ id, data, project, current, createQuot
   const lookup = new Map(data.control?.map(row => [row.id, row]));
   const isLegacy = Boolean(data.revision.legacyState);
   const day = data.businessDate ?? new Date().toISOString().slice(0, 10);
+  // Papers of a line on a supplier order are ticked in the checklist of that order.
+  const ordered = new Set(opensOrders(project) ? data.orderPapers?.ordered : []);
   const rows = data.lines.map(line => {
     const control = lookup.get(line.id);
-    const editable = current && data.state === 'approved' && !line.received && !line.cancelled;
-    const allowed = editable ? [
+    const byLine = control?.mayTrack && data.mayUpdateDocuments && !ordered.has(line.id);
+    const editable = current && data.state === 'approved' && !line.cancelled;
+    // Invoices and stamped quotations often arrive after the goods.
+    const allowed: string[] = editable && line.received ? byLine ? [...documents] : [] : editable ? [
       ...(data.mayTrack ? (control?.mayTrack ? schedule : !isLegacy ? schedule.filter(field => field === 'requestedOn' || field === 'committedOn') : []) : []),
-      ...(control?.mayTrack && data.mayDeliver ? ['deliveredOn'] : []),
-      ...(control?.mayTrack && data.mayUpdateDocuments ? line.deliveredOn ? documents : ['quoteStamped'] : []),
+      ...(control?.mayTrack && data.mayDeliver && !line.receivedQuantity ? ['deliveredOn'] : []),
+      ...(byLine ? line.deliveredOn ? documents : ['quoteStamped'] : []),
       ...(control?.mayTrack && data.mayHandover && line.deliveredOn ? ['handover'] : []),
     ] : [];
     return { line, control, allowed, checked: selected.includes(line.id), flags: warnings(line, control, day, data) };
@@ -125,7 +134,9 @@ export default function ProposalControl({ id, data, project, current, createQuot
         const quantity = control?.quantity ?? line.requestedQuantity;
         const unitPrice = control?.unitPrice;
         const difference = unitPrice == null || control?.normPrice == null ? null : (unitPrice - control.normPrice) * quantity;
-        const evidence = documents.filter(field => line[field] === true).map(field => fields[field]).join(', ');
+        const papers = data.orderPapers;
+        const evidence = paperKeys.filter(([field, settled, kind]) => line[field] === true || papers?.[settled].includes(line.id) && !papers.skipped[kind].includes(line.id))
+          .map(([field]) => fields[field]).join(', ');
         return [
           ...(picking ? [<Tooltip key="select" title={control?.quoteBlock ? quoteBlocks[control.quoteBlock] ?? '' : ''}>
             <Box component="span">
@@ -152,7 +163,7 @@ export default function ProposalControl({ id, data, project, current, createQuot
           <Box key="qty" sx={{ whiteSpace: 'nowrap' }}>{number(quantity)} {line.unitSnapshot}</Box>,
           date(line.requestedOn ?? line.requiredOn),
           <Stack key="status" gap={.25} alignItems="start">
-            <Typography variant="body2">{line.cancelled ? 'Đã hủy' : line.received ? 'Đã nhận' : line.deliveredOn ? 'Đã giao'
+            <Typography variant="body2">{line.cancelled ? 'Đã hủy' : line.received ? 'Đã nhận' : line.receivedQuantity ? 'Đã nhận một phần' : line.deliveredOn ? 'Đã giao'
               : line.orderedOn ? 'Đã đặt' : control?.hasSelection ? 'Chờ đặt' : 'Chờ mua'}
               {line.deliveredOn && ' · ' + date(line.deliveredOn)}</Typography>
             <Stack direction="row" gap={.5} flexWrap="wrap">
@@ -180,7 +191,7 @@ function BulkUpdate({ id, data, lines, fieldsAllowed, done }: {
   const [field, setField] = useState(fieldsAllowed[0]);
   const [day, setDay] = useState('');
   const [flag, setFlag] = useState('true');
-  const isDocument = documents.some(item => item === field);
+  const isDocument = documentFields.includes(field);
   return <CommandForm label="Áp dụng cho dòng đã chọn" inline disabled={field === 'deliveredOn' && !day} confirm="Áp dụng cập nhật cho các dòng đã chọn?"
     onDone={done} request={() => ({ path: '/proposals/' + id + '/lines/bulk-tracking', method: 'PUT', body: {
       revisionId: data.revision.id, field, date: isDocument ? null : day || null, flag: isDocument ? flag === 'true' : null,

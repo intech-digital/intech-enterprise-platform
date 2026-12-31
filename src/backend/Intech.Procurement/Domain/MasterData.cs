@@ -12,6 +12,8 @@ public sealed class Project : IVersionedProcurementRecord
     public Guid? BusinessUnitId { get; init; }
     public required string Code { get; set; }
     public required string Name { get; set; }
+    /// <summary>Short name used in supplier order codes.</summary>
+    public string? ShortName { get; set; }
     public bool? HasNorm { get; set; }
     public string? ProjectType { get; set; }
     public string? TaxCode { get; set; }

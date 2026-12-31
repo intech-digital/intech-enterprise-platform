@@ -269,9 +269,10 @@ const fillFormHeight = {
   '@media print': { display: 'block' },
 } as const;
 
-export function CommandForm({ label, request, children, disabled, confirm, inline, onDone, formId, fillHeight }: {
+export function CommandForm({ label, request, children, disabled, confirm, inline, onDone, formId, fillHeight, beside }: {
   label: string; request: () => Request; children?: ReactNode; disabled?: boolean; confirm?: string; inline?: boolean;
   onDone?: (result: Outcome) => void; formId?: string; fillHeight?: boolean;
+  /** Other commands on the same line as the submit button. */ beside?: ReactNode;
 }) {
   const cache = useQueryClient();
   const saving = useIsMutating({ mutationKey: ['procurement', 'command'] }) > 0;
@@ -305,9 +306,9 @@ export function CommandForm({ label, request, children, disabled, confirm, inlin
       {children && (inline ? <FormGrid>{children}</FormGrid>
         : <Stack gap={fillHeight ? .75 : 2} sx={fillHeight ? fillFormHeight : undefined}>{children}</Stack>)}
       {asked && <Alert severity="warning" action={<Button color="inherit" onClick={() => setAsked(false)}>Hủy</Button>}>{confirm}</Alert>}
-      {!formId && <Button variant="contained" type="submit" disabled={disabled || saving} sx={{ alignSelf: 'flex-start' }}>
+      {!formId && <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center"><Button variant="contained" type="submit" disabled={disabled || saving}>
         {result.isPending ? 'Đang xử lý…' : asked ? 'Xác nhận ' + label.toLowerCase() : label}
-      </Button>}
+      </Button>{beside}</Stack>}
       <Pending error={result.error} retry={result.error instanceof ProcurementError && [409, 412].includes(result.error.status)
         ? () => { void cache.invalidateQueries({ queryKey: ['procurement'] }); result.reset(); } : undefined}/>
       {result.isSuccess && <Alert severity="success" role="status">Đã lưu{result.data.state ? ' · ' + statusLabel(result.data.state) : ''}.</Alert>}

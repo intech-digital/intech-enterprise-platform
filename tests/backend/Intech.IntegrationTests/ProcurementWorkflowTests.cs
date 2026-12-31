@@ -13,7 +13,7 @@ using Xunit;
 namespace Intech.IntegrationTests;
 
 [Trait("Category", "Docker")]
-public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
+public sealed partial class ProcurementWorkflowTests(ProcurementFixture fixture) : IClassFixture<ProcurementFixture>
 {
     [Fact]
     public async Task Control_projects_approved_price_and_applies_bulk_tracking_with_scope_and_atomic_versions()
@@ -642,7 +642,9 @@ public sealed class ProcurementWorkflowTests(ProcurementFixture fixture) : IClas
         var evidenceRow = Assert.Single(evidenceRegister.EnumerateArray());
         Assert.Equal(3, evidenceRow.GetProperty("needed").GetInt32());
         Assert.Equal(3, evidenceRow.GetProperty("completed").GetInt32());
-        Assert.Equal(material.Code, evidenceRow.GetProperty("orders")[0].GetProperty("lines")[0].GetProperty("code").GetString());
+        var evidenceOrder = Assert.Single(evidenceRow.GetProperty("orders").EnumerateArray());
+        Assert.Equal(supplier, evidenceOrder.GetProperty("supplierId").GetGuid());
+        Assert.Empty(evidenceOrder.GetProperty("missing").EnumerateArray());
         Assert.Equal(HttpStatusCode.Forbidden, (await limitedBrowser.GetAsync("/api/procurement/reports/dashboard?documentControl=true")).StatusCode);
         var month = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM", CultureInfo.InvariantCulture);
         var bonus = await browser.GetFromJsonAsync<JsonElement>($"/api/procurement/projects/{project.Id}/reports/order-bonus?month={month}");

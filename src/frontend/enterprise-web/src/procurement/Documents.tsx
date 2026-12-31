@@ -6,28 +6,30 @@ import { command, documentBytes, permits, ProcurementError, uploadDocument, useP
 import { date, ExportButton, Pending, Register } from './shared';
 import { PdfPreview } from '../FilePreview';
 import { bytes } from '../ui/format';
+import { fileTypes, fitFile, maxFile, PickFiles } from './uploads';
 import { ImagePreview, isPreviewImage, LocalImagePreview } from '../ImagePreview';
 
-type Kind = 'proposal' | 'quotation' | 'receipt' | 'inspection' | 'payment' | 'signature' | 'stocktake';
+type Kind = 'proposal' | 'quotation' | 'receipt' | 'inspection' | 'payment' | 'signature' | 'stocktake' | 'order';
 interface DocumentRow { id: string; name: string; contentType: string; bytes: number; state: string; version: number; createdAt: string; archivedAt?: string | null; own: boolean; legacyProjectId?: string | null }
-interface UploadIntent { file: File; reserve: string; transfer: string; id?: string }
+interface UploadIntent { file: File; sent: File; reserve: string; transfer: string; id?: string }
 const images = ['image/png', 'image/jpeg'];
-const allowed = [...images, 'application/pdf'];
+const allowed = fileTypes;
 const prefix = '/api/procurement';
 
-type DocumentProps = { selected?: (id: string) => void; readOnly?: boolean } & (
+/** `instant` uploads as soon as files are chosen, several at once. */
+type DocumentProps = { selected?: (id: string) => void; readOnly?: boolean; instant?: boolean } & (
   { kind: 'signature'; drawSignature?: boolean; project?: never; targetId?: never } |
   { kind: Exclude<Kind, 'signature'>; drawSignature?: never; project: string; targetId?: string }
 );
 
-export function Documents({ project, targetId, kind, selected, readOnly, drawSignature }: DocumentProps) {
+export function Documents({ project, targetId, kind, selected, readOnly, drawSignature, instant }: DocumentProps) {
   const actor = useSession().data?.user.id;
   const workspace = useWorkspace();
   const scope = workspace.data?.projects.find(row => row.id === project);
   const path = kind === 'signature' ? '/my-signatures' : targetId ? '/projects/' + project + '/documents/' + kind + '/' + targetId : null;
   const canWrite = !readOnly && (kind === 'signature' ? Boolean(actor) :
     permits(scope, 'attachment.write') && (kind === 'receipt' || permits(scope, ({ proposal: 'proposal.write', quotation: 'evaluation.write',
-      inspection: 'inspection.write', payment: 'payment.write', stocktake: 'inspection.write' })[kind])));
+      inspection: 'inspection.write', payment: 'payment.write', stocktake: 'inspection.write', order: 'tracking.write' })[kind])));
   const canRead = kind === 'signature' ? canWrite : permits(scope, 'attachment.read');
   const list = useProcurement<DocumentRow[]>(path, canRead && !selected);
   const cache = useQueryClient();
@@ -38,12 +40,12 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
   const save = useMutation({
     mutationFn: async (source: File) => {
       if (!path) throw new ProcurementError(404, '');
-      if (!(imageOnly ? images : allowed).includes(source.type) || source.size <= 0 || source.size > 3145728)
+      if (!(imageOnly ? images : allowed).includes(source.type) || source.size <= 0 || kind === 'signature' && source.size > maxFile)
         throw new ProcurementError(413, 'invalid_document_size');
-      if (intent.current?.file !== source) intent.current = { file: source, reserve: crypto.randomUUID(), transfer: crypto.randomUUID() };
+      if (intent.current?.file !== source) intent.current = { file: source, sent: await fitFile(source), reserve: crypto.randomUUID(), transfer: crypto.randomUUID() };
       const job = intent.current;
-      job.id ??= (await command({ path, body: { name: source.name, contentType: source.type, bytes: source.size } }, job.reserve)).id;
-      await uploadDocument(path + '/' + job.id + '/content', source, job.transfer);
+      job.id ??= (await command({ path, body: { name: job.sent.name, contentType: job.sent.type, bytes: job.sent.size } }, job.reserve)).id;
+      await uploadDocument(path + '/' + job.id + '/content', job.sent, job.transfer);
       return job.id;
     },
     onSuccess: async id => {
@@ -53,6 +55,12 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
       intent.current = null;
     },
   });
+  async function choose(files: File[]) {
+    save.reset();
+    if (!instant) { setFile(files[0]); return; }
+    // The first failure stops the rest and stays on screen; files before it are already saved.
+    for (const item of files) try { await save.mutateAsync(item); } catch { return; }
+  }
   const reuse = useMutation({
     mutationFn: async (row: DocumentRow) => {
       const legacyPath = '/projects/' + row.legacyProjectId + '/documents/signature/' + actor + '/' + row.id + '/content';
@@ -77,15 +85,12 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
           </> : list.isSuccess && <Typography variant="body2" color="text.secondary">Chưa thiết lập chữ ký cho tài khoản.</Typography>}
         </Stack>
       </Stack>}
-      <Button component="label" variant="outlined" disabled={save.isPending} sx={{ alignSelf: 'flex-start' }}>
-        Chọn {inputLabel.toLocaleLowerCase('vi')}
-        <input type="file" hidden aria-label={inputLabel}
-          accept={(imageOnly ? images : allowed).join(',')} onChange={event => {
-            save.reset();
-            setFile(event.target.files?.[0] ?? null);
-            event.target.value = '';
-          }}/>
-      </Button>
+      <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+        {instant && <Typography variant="body2" fontWeight={650} sx={{ mr: 'auto' }}>Tệp đính kèm</Typography>}
+        {kind !== 'signature' && <PickFiles camera label="Chụp ảnh bằng máy ảnh" disabled={save.isPending} pick={files => void choose(files)}>Chụp ảnh</PickFiles>}
+        <PickFiles label={inputLabel} accept={imageOnly ? images : allowed} multiple={instant} disabled={save.isPending} pick={files => void choose(files)}>
+          {instant ? save.isPending ? 'Đang tải tệp…' : 'Tải tệp lên' : 'Chọn ' + inputLabel.toLocaleLowerCase('vi')}</PickFiles>
+      </Stack>
       <LocalImagePreview file={file} alt={inputLabel + ' đã chọn'}/>
       {file && <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
         <Typography variant="body2">{file.name}</Typography>
@@ -93,11 +98,19 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
       </Stack>}
       <Pending error={save.error}/>
       <Pending error={reuse.error}/>
-      {save.isSuccess && <Typography role="status" variant="body2">Tệp đã sẵn sàng.</Typography>}
+      {save.isSuccess && !instant && <Typography role="status" variant="body2">Tệp đã sẵn sàng.</Typography>}
     </Stack>}
     {canRead && !selected && <>
       <Pending loading={list.isPending} error={list.error}/>
-      {list.data && <Register title="Chứng từ" rows={list.data} rowKey={row => row.id} headings={['Tên tệp', 'Dung lượng', 'Trạng thái', 'Thao tác']}
+      {instant && Boolean(list.data?.length) && <Box component="ul" aria-label="Tệp đã tải" sx={{ m: 0, p: 0, listStyle: 'none', border: 1, borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper' }}>
+        {list.data!.map(row => <Stack component="li" key={row.id} direction="row" gap={1.5} alignItems="center" flexWrap="wrap" sx={{ px: 1.5, py: .75, '&:not(:first-of-type)': { borderTop: 1, borderColor: 'divider' } }}>
+          {row.state === 'Ready' && isPreviewImage(row.contentType) && <ImagePreview compact alt={row.name} src={prefix + path + '/' + row.id + '/content?inline=true'}/>}
+          <Box sx={{ flex: '1 1 160px', minWidth: 0 }}><Typography variant="body2" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>{row.name}</Typography>
+            <Typography variant="caption" color="text.secondary">{bytes(row.bytes)} · {date(row.createdAt)}{row.archivedAt ? ' · Lưu lịch sử' : row.state === 'Ready' ? '' : ' · Chờ tải'}</Typography></Box>
+          <DocumentActions row={row} base={path} mutable={canWrite && row.own} archive/>
+        </Stack>)}
+      </Box>}
+      {list.data && !instant && <Register title="Chứng từ" rows={list.data} rowKey={row => row.id} headings={['Tên tệp', 'Dung lượng', 'Trạng thái', 'Thao tác']}
         render={row => [<Stack gap={.75}>
           {row.name}
           {row.state === 'Ready' && isPreviewImage(row.contentType) && <ImagePreview compact alt={row.name}
@@ -108,7 +121,7 @@ export function Documents({ project, targetId, kind, selected, readOnly, drawSig
           row.legacyProjectId ? <Button key={row.id} disabled={reuse.isPending || save.isPending} onClick={() => reuse.mutate(row)}>
             Chọn làm chữ ký tài khoản
           </Button> : <DocumentActions key={row.id} row={row} base={path} mutable={canWrite && row.own}
-            archive={['proposal','quotation','payment','stocktake'].includes(kind)}/>]}/>}
+            archive={['proposal','quotation','payment','stocktake','order'].includes(kind)}/>]}/>}
     </>}
   </Stack>;
 }

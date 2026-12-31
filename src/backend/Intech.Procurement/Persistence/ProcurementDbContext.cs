@@ -21,6 +21,7 @@ public sealed class ProcurementDbContext(DbContextOptions<ProcurementDbContext> 
         ProcurementModel.ConfigureProvenance(model);
         ProcurementModel.ConfigureIdentity(model);
         ProcurementModel.ConfigureDocuments(model);
+        ProcurementModel.ConfigureOrders(model);
         model.Entity<LegacyProposalAttribution>(table =>
         {
             table.ToTable("legacy_proposal_attribution");

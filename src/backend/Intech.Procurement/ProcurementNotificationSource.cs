@@ -7,6 +7,9 @@ namespace Intech.Procurement;
 
 public sealed class ProcurementNotificationSource(ProcurementDbContext db, ProcurementAccess access, TimeProvider clock) : IProcurementNotificationSource
 {
+    public const string OrderPapers = "proc_order_papers";
+    public const string OrderReturned = "proc_order_returned";
+
     public Task<bool> IsProcurementOnly(Guid user, CancellationToken ct) => access.IsProcurementOnly(user, ct);
 
     public async Task<IssueOccurrence[]> Scan(NotificationPolicy policy, CancellationToken ct)
@@ -25,7 +28,7 @@ public sealed class ProcurementNotificationSource(ProcurementDbContext db, Procu
             if (row.ProjectIds.Length == 0 || !row.ProjectIds.All(projects.ContainsKey)) continue;
             var primary = projects[row.ProjectIds[0]];
             if (row.ProjectIds.Any(id => projects[id].BusinessUnitId != primary.BusinessUnitId)) continue;
-            list.Add(new(row.Id, 1, new("procurement", "approval", row.RoundId, policy.CompanyId, primary.BusinessUnitId, row.RecipientId),
+            list.Add(new(row.Id, 1, new("procurement", row.OrderId.HasValue ? "order" : "approval", (row.RoundId ?? row.OrderId)!.Value, policy.CompanyId, primary.BusinessUnitId, row.RecipientId),
                 "procurement", row.Code, true));
         }
         return list.ToArray();
@@ -52,6 +55,15 @@ public sealed class ProcurementNotificationSource(ProcurementDbContext db, Procu
     public async Task<bool> IsActive(NotificationEvent item, Guid user, CancellationToken ct)
     {
         var row = await Get(item, ct);
+        if (row?.OrderId is not null)
+        {
+            // Still open while one of the papers waits for this party, or while the sender has not sent a returned one again.
+            var outcome = row.Code == OrderReturned ? "returned" : null;
+            return row.RecipientId == user && await (from document in db.Set<OrderDocument>()
+                                                     where row.DocumentIds.Contains(document.Id) && document.RemovedAt == null
+                                                     select db.Set<OrderHandover>().Where(step => step.DocumentId == document.Id).OrderByDescending(step => step.Position)
+                                                         .Select(step => new { step.Outcome }).First()).AnyAsync(last => last.Outcome == outcome, ct);
+        }
         return row?.RecipientId == user && row.StepId.HasValue
             && await db.Set<ApprovalRound>().AnyAsync(round => round.Id == row.RoundId && round.ClosedAt == null
                 && !db.Set<ApprovalRound>().Any(next => next.PreviousRoundId == round.Id), ct)
@@ -63,6 +75,12 @@ public sealed class ProcurementNotificationSource(ProcurementDbContext db, Procu
         var row = await Get(item, ct);
         if (row?.RecipientId != user || row.ProjectIds.Length == 0) return "/procurement";
         var project = row.ProjectIds[0];
+        if (row.OrderId.HasValue)
+        {
+            var orders = await Orders(row.DocumentIds).Select(order => new { order.ProposalId, order.SupplierId }).Distinct().Take(2).ToArrayAsync(ct);
+            var list = $"/procurement/documents?project={project}&documentsTab=orders";
+            return orders.Length == 1 ? $"{list}&order={orders[0].ProposalId}:{orders[0].SupplierId}" : list + "&show=" + (row.Code == OrderReturned ? "returned" : "mine");
+        }
         if (row.StepId.HasValue) return $"/procurement/approvals?project={project}&round={row.RoundId}";
         var round = await db.Set<ApprovalRound>().AsNoTracking().SingleAsync(record => record.Id == row.RoundId, ct);
         if (round.ProposalRevisionId is Guid revision)
@@ -81,8 +99,29 @@ public sealed class ProcurementNotificationSource(ProcurementDbContext db, Procu
         return $"/procurement/projects?project={project}&tab={(round.NormRevisionId.HasValue ? "norm" : "catalog")}";
     }
 
+    /// <summary>Which order the papers belong to, so that messages with the same title can be told apart. The supplier is left out: not every reader may see it.</summary>
+    public async Task<IReadOnlyDictionary<Guid, string>> Subjects(Guid[] sources, CancellationToken ct)
+    {
+        var rows = await db.Set<ProcurementNotice>().Where(row => sources.Contains(row.Id) && row.OrderId != null).Select(row => new { row.Id, row.DocumentIds }).ToArrayAsync(ct);
+        var result = new Dictionary<Guid, string>();
+        foreach (var row in rows)
+        {
+            var orders = await (from order in Orders(row.DocumentIds)
+                                join proposal in db.Set<Proposal>() on order.ProposalId equals proposal.Id
+                                join project in db.Set<Project>() on proposal.ProjectId equals project.Id
+                                select new { order.Id, Number = proposal.OrderNumber ?? proposal.BusinessNumber, Project = project.Name }).Distinct().ToArrayAsync(ct);
+            if (orders.Length > 0)
+                result[row.Id] = string.Join(" · ", new[] { $"{row.DocumentIds.Length} chứng từ", orders.Length == 1 ? orders[0].Number : $"{orders.Length} đơn hàng", orders[0].Project }
+                    .Where(text => !string.IsNullOrEmpty(text)));
+        }
+        return result;
+    }
+
+    private IQueryable<SupplierOrder> Orders(Guid[] documents) => db.Set<SupplierOrder>()
+        .Where(order => db.Set<OrderDocument>().Any(document => documents.Contains(document.Id) && document.OrderId == order.Id));
+
     private Task<ProcurementNotice?> Get(NotificationEvent item, CancellationToken ct) =>
-        db.Set<ProcurementNotice>().AsNoTracking().SingleOrDefaultAsync(row => row.Id == item.SourceId && row.RoundId == item.ResourceId
+        db.Set<ProcurementNotice>().AsNoTracking().SingleOrDefaultAsync(row => row.Id == item.SourceId && (row.RoundId ?? row.OrderId) == item.ResourceId
             && row.RecipientId == item.OwnerId && row.Code == item.Code, ct);
 
     private static bool Allowed(ProcurementNotice row, ILookup<ProcurementAction, Guid> scope) =>

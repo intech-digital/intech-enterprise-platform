@@ -19,7 +19,7 @@ import { detailContent, type NormDetailData, type NormUsage } from './normModel'
 
 interface ProjectDetail extends Choice {
   hasNorm: boolean | null; version: number; projectType: string | null; contractAfterVat: number | null;
-  taxCode: string | null; address: string | null;
+  taxCode: string | null; address: string | null; shortName?: string | null;
 }
 interface Material extends Choice { unitId: string; unit: string }
 interface NormPricingLine { id: string; materialCode: string; unitSnapshot: string | null; quantity: number | null; referencePrice?: number | null }
@@ -30,6 +30,7 @@ interface CodeRequest {
 
 const taxCodePattern = /^[0-9]{10}(?:-[0-9]{3})?$/;
 const taxCodeHelp = '10 chữ số, hoặc 10 chữ số và hậu tố chi nhánh -XXX.';
+const shortNameHelp = 'Dùng trong mã đơn hàng, ví dụ 540ISV_DUANMAU_NCCMAU.';
 const creationKey = (row: Creation) => row.companyId + '/' + (row.businessUnitId ?? '');
 
 function projectPrefixes(scope: Creation | undefined, projects: Project[]) {
@@ -49,6 +50,7 @@ function ProjectCreate({ close, created }: { close: () => void; created: (outcom
   const [prefix, setPrefix] = useState('');
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
+  const [shortName, setShortName] = useState('');
   const [projectType, setType] = useState('');
   const [contract, setContract] = useState('');
   const [taxCode, setTaxCode] = useState('');
@@ -88,7 +90,7 @@ function ProjectCreate({ close, created }: { close: () => void; created: (outcom
     {!formAvailable && <Alert severity="warning">API mua hàng cần được cập nhật để lưu đầy đủ thông tin dự án.</Alert>}
     <CommandForm formId={formId} label="Tạo dự án" disabled={disabled} onDone={outcome => created(outcome, item!, projectType)}
       request={() => ({ path: '/projects', body: { companyId: item!.companyId, businessUnitId: item!.businessUnitId,
-        code: projectCode, name: name.trim(), hasNorm, projectType, contractAfterVat: contract, taxCode: taxCode.trim(), address: address.trim() } })}>
+        code: projectCode, name: name.trim(), hasNorm, projectType, contractAfterVat: contract, taxCode: taxCode.trim(), address: address.trim(), shortName: shortName.trim() } })}>
       <Pick label="Công ty và đơn vị" required disabled={saving} value={scope} set={chooseScope}
         choices={workspace.creation.map(row => choice(creationKey(row), row.company + ' · ' + (row.unit ?? 'Cấp công ty')))}/>
       <FormGrid>
@@ -101,6 +103,8 @@ function ProjectCreate({ close, created }: { close: () => void; created: (outcom
       <TextField label="Tên dự án" size="small" value={name} onChange={event => setName(event.target.value)} required disabled={saving}
         error={invalidName} helperText={invalidName ? 'Tên dự án không được chứa dấu gạch dưới.' : undefined}
         slotProps={{ htmlInput: { maxLength: 400 } }}/>
+      <TextField label="Tên viết tắt dự án" size="small" value={shortName} onChange={event => setShortName(event.target.value)} disabled={saving}
+        helperText={shortNameHelp} slotProps={{ htmlInput: { maxLength: 40 } }}/>
       <FormGrid>
         <Pick label="Loại dự án" required disabled={saving} value={projectType} set={setType} choices={projectTypes}/>
         <DecimalField label="Hợp đồng sau VAT (VND)" size="small" required whole min={1} value={contract} change={setContract} disabled={saving}
@@ -167,6 +171,7 @@ function ProjectDependencies({ project, counts }: { project: Project; counts: Re
 
 function ProjectConfiguration({ project, value }: { project: Project; value?: ProjectDetail }) {
   const [name, setName] = useState(value?.name ?? project.name);
+  const [shortName, setShortName] = useState(value?.shortName ?? '');
   const [hasNorm, norm] = useState(value?.hasNorm === true);
   const [projectType, setType] = useState(value?.projectType ?? '');
   const [contract, setContract] = useState(value?.contractAfterVat?.toString() ?? '');
@@ -191,7 +196,7 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
     ['Loại dự án', projectTypes.find(type => type.id === savedType)?.name ?? savedType],
   ];
   if (value) {
-    facts.push(['Mã số thuế', value.taxCode], ['Địa chỉ dự án', value.address]);
+    facts.push(['Tên viết tắt', value.shortName], ['Mã số thuế', value.taxCode], ['Địa chỉ dự án', value.address]);
     facts.push(['Áp định mức', value.hasNorm == null ? 'Chưa cấu hình' : value.hasNorm ? 'Có' : 'Không']);
     if (canReadContract || project.createdByMe)
       facts.push(['Hợp đồng sau VAT', canReadContract ? money(value.contractAfterVat) : 'Cần quyền xem giá trị hợp đồng']);
@@ -203,9 +208,11 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
       {canConfigure && value && !editing && <Button sx={{ alignSelf: 'flex-start' }} variant="outlined" onClick={() => edit(true)}>Chỉnh sửa thông tin dự án</Button>}
       {canConfigure && value && editing && <CommandForm label="Lưu cấu hình" onDone={() => edit(false)} disabled={!name.trim() || invalidTax || (!!contract && (!Number.isFinite(Number(contract)) || Number(contract) < 0))} request={() => ({
         path: '/projects/' + project.id + '/configuration', method: 'PUT', body: { expectedVersion: value.version, name, hasNorm, projectType,
-          taxCode: taxCode.trim(), address: address.trim(),
+          taxCode: taxCode.trim(), address: address.trim(), shortName: shortName.trim(),
           ...(canReadContract && contract !== (value.contractAfterVat?.toString() ?? '') ? { contractAfterVat: contract ? Number(contract) : null, clearContract: contract === '' } : {}) },
       })}><TextField label="Tên dự án" size="small" value={name} onChange={e => setName(e.target.value)} required/>
+        <TextField label="Tên viết tắt dự án" size="small" value={shortName} onChange={event => setShortName(event.target.value)}
+          helperText={shortNameHelp} slotProps={{ htmlInput: { maxLength: 40 } }}/>
         <FormGrid>
           <Pick label="Loại dự án" value={projectType} set={setType} choices={projectTypes} all="Chưa chọn"/>
           {canReadContract && <DecimalField label="Hợp đồng sau VAT (VND)" size="small" value={contract} change={setContract}/>}
@@ -218,7 +225,7 @@ function ProjectConfiguration({ project, value }: { project: Project; value?: Pr
         </FormGrid>
         <NormSwitch value={hasNorm} change={norm}/>
         <Button sx={{ alignSelf: 'flex-start' }} onClick={() => {
-          setName(value.name); norm(value.hasNorm === true); setType(value.projectType ?? ''); setContract(value.contractAfterVat?.toString() ?? '');
+          setName(value.name); setShortName(value.shortName ?? ''); norm(value.hasNorm === true); setType(value.projectType ?? ''); setContract(value.contractAfterVat?.toString() ?? '');
           setTaxCode(value.taxCode ?? ''); setAddress(value.address ?? ''); edit(false);
         }}>Hủy chỉnh sửa</Button>
       </CommandForm>}

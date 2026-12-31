@@ -144,7 +144,7 @@ internal static class ProcurementWorkflowQueries
                                   where proposal.Id == id && row.Id == revisionId
                                   select new { row.Id, row.Revision, row.BusinessDate, row.RecordedAt, row.Note, row.LegacyState, row.Urgent,
                                       row.EngineerName, row.EngineerPhone, row.DeliveryAddress, proposal.Version,
-                                      proposal.ProjectId, proposal.BusinessNumber, proposal.RevokedAt, proposal.ArchivedAt })
+                                      proposal.ProjectId, proposal.BusinessNumber, proposal.OrderNumber, proposal.RevokedAt, proposal.ArchivedAt })
                 .SingleOrDefaultAsync(ct);
             if (revision is null) return Results.NotFound();
             var attachments = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.AttachmentRead, ct));
@@ -180,7 +180,8 @@ internal static class ProcurementWorkflowQueries
                                    InvoiceReceived = canReadDocuments && tracking != null ? tracking.InvoiceReceived : null,
                                    Handover = canReadDocuments && tracking != null ? (bool?)tracking.HandedOverAt.HasValue : null,
                                    Cancelled = tracking != null && tracking.LegacyCancelled,
-                                   Received = db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == row.Id) }).ToArrayAsync(ct);
+                                   Received = db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == row.Id && receipt.Completes),
+                                   ReceivedQuantity = db.Set<ReceiptLine>().Where(receipt => receipt.ProposalLineId == row.Id).Sum(receipt => receipt.Quantity) }).ToArrayAsync(ct);
             var rounds = await db.Set<ApprovalRound>().Where(row => row.ProposalRevisionId == revisionId
                     && (row.Workflow == ProcurementApprovalAccess.ProposalWorkflow || row.Workflow == "legacy_proposal"))
                 .OrderByDescending(row => row.SubmittedAt).ThenBy(row => row.Id).Take(101).ToArrayAsync(ct);
@@ -241,6 +242,7 @@ internal static class ProcurementWorkflowQueries
                 mayRevise, mayAssign, mayEvaluate, mayDraftEvaluation, mayReadEvaluation, mayReadPrice, mayTrack, mayDeliver,
                 mayUpdateDocuments, mayHandover, mayReceive, mayLifecycle, mayWithdraw, control,
                 hasNorm, mayReadDocuments = canReadDocuments,
+                orderPapers = canReadDocuments ? await ProcurementSupplierOrders.Evidence(db, [id], ct, withOrders: true) : null,
                 businessDate = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)).DateTime),
                 requester = attribution?.RequestedByName ?? (authorId.HasValue ? names.GetValueOrDefault(authorId.Value) : null),
                 buyers = buyerIds.Select(buyer => names.GetValueOrDefault(buyer)).OfType<string>(),

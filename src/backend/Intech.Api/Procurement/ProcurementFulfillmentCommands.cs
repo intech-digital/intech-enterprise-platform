@@ -48,7 +48,7 @@ internal static class ProcurementFulfillmentCommands
                         var row = await Tracking(c, lineId, input.ExpectedVersion);
                         Require(row.DeliveredOn.HasValue || !input.InvoiceReceived && !input.Handover, "documents_require_delivery", 409);
                         if (!input.Handover && row.HandedOverAt.HasValue)
-                            Require(!await c.Db.Set<ReceiptLine>().AnyAsync(line => line.ProposalLineId == lineId, c.Ct), "line_already_received", 409);
+                            Require(!await c.Db.Set<ReceiptLine>().AnyAsync(line => line.ProposalLineId == lineId && line.Completes, c.Ct), "line_already_received", 409);
                         row.QuoteStamped = input.QuoteStamped;
                         row.InvoiceReceived = input.InvoiceReceived;
                         row.HandedOverAt = input.Handover ? row.HandedOverAt ?? c.Now : null;
@@ -196,8 +196,11 @@ internal static class ProcurementFulfillmentCommands
         if (legacy || input.Field is not ("requestedOn" or "committedOn"))
             await RequireApprovedLines(c, input.RevisionId, ids);
         var tracking = await c.Db.Set<PurchaseTracking>().Where(row => ids.Contains(row.ProposalLineId)).ToDictionaryAsync(row => row.ProposalLineId, c.Ct);
-        var received = (await c.Db.Set<ReceiptLine>().Where(row => ids.Contains(row.ProposalLineId))
-            .Select(row => row.ProposalLineId).ToArrayAsync(c.Ct)).ToHashSet();
+        var receipts = await c.Db.Set<ReceiptLine>().Where(row => ids.Contains(row.ProposalLineId))
+            .Select(row => new { row.ProposalLineId, row.Completes }).ToArrayAsync(c.Ct);
+        // Invoices often arrive after the goods, so papers stay open. Dates close with the receipt.
+        var closed = receipts.Where(row => row.Completes || input.Field == "deliveredOn").Select(row => row.ProposalLineId).ToHashSet();
+        var papersOpen = input.Field is "quoteStamped" or "invoiceReceived" || input.Field == "handover" && input.Flag == true;
         foreach (var line in lines!)
         {
             if (!tracking.TryGetValue(line.Id, out var row))
@@ -210,7 +213,7 @@ internal static class ProcurementFulfillmentCommands
             {
                 c.Advance(row, line.ExpectedVersion);
             }
-            Require(!row.LegacyCancelled && !received.Contains(line.Id), "line_tracking_closed", 409);
+            Require(!row.LegacyCancelled && (papersOpen || !closed.Contains(line.Id)), "line_tracking_closed", 409);
             Require(row.DeliveredOn.HasValue || input.Field is not ("invoiceReceived" or "handover") || input.Flag == false,
                 "documents_require_delivery", 409);
             switch (input.Field)
@@ -242,19 +245,30 @@ internal static class ProcurementFulfillmentCommands
         var lines = await c.Db.Set<ProposalLine>().Where(row => row.RevisionId == input.RevisionId && lineIds.Contains(row.Id)).ToArrayAsync(c.Ct);
         Require(lines.Length == lineIds.Length, "receipt_line_outside_revision");
         await RequireApprovedLines(c, input.RevisionId, lineIds);
-        Require(!await c.Db.Set<ReceiptLine>().AnyAsync(row => lineIds.Contains(row.ProposalLineId), c.Ct), "line_already_received", 409);
+        var earlier = (await c.Db.Set<ReceiptLine>().AsNoTracking().Where(row => lineIds.Contains(row.ProposalLineId)).ToArrayAsync(c.Ct)).ToLookup(row => row.ProposalLineId);
+        Require(!earlier.Any(rows => rows.Any(row => row.Completes)), "line_already_received", 409);
+        Require(input.Quantities is null || input.Quantities.Keys.All(lineIds.Contains), "invalid_receipt_lines");
+        var received = lines.Select(line =>
+        {
+            var part = input.Quantities is not null && input.Quantities.TryGetValue(line.Id, out var typed) ? Quantity(typed) : (decimal?)null;
+            var remaining = line.RequestedQuantity - earlier[line.Id].Sum(row => row.Quantity ?? 0);
+            Require(!part.HasValue || part <= remaining, "receipt_quantity_exceeds_remaining", 409);
+            return (Line: line.Id, Quantity: part ?? remaining, Completes: !part.HasValue || part == remaining);
+        }).ToDictionary(row => row.Line);
         var tracking = await c.Db.Set<PurchaseTracking>().Where(row => lineIds.Contains(row.ProposalLineId)).ToArrayAsync(c.Ct);
         Require(tracking.Length == lines.Length && tracking.All(row => row.DeliveredOn.HasValue), "line_not_delivered", 409);
         var receipt = new Receipt { Id = Guid.NewGuid(), ProposalRevisionId = input.RevisionId, ConfirmedBy = c.UserId,
             ConfirmedAt = c.Now, Note = OptionalText(input.Note, 1200) };
         c.Db.Add(receipt);
-        c.Db.AddRange(lineIds.Select(lineId => new ReceiptLine { ReceiptId = receipt.Id, ProposalRevisionId = input.RevisionId, ProposalLineId = lineId }));
+        c.Db.AddRange(received.Values.Select(row => new ReceiptLine { ReceiptId = receipt.Id, ProposalRevisionId = input.RevisionId, ProposalLineId = row.Line,
+            Quantity = row.Quantity, Completes = row.Completes }));
         c.Db.AddRange(input.AssetIds.Select(assetId => new ReceiptEvidence { ReceiptId = receipt.Id, AssetId = assetId }));
         foreach (var row in tracking)
         {
             var version = c.Advance(row, row.Version);
-            row.HandedOverAt = c.Now;
-            RecordTracking(c, row, "receipt", version);
+            var complete = received[row.ProposalLineId].Completes;
+            if (complete) row.HandedOverAt = c.Now;
+            RecordTracking(c, row, complete ? "receipt" : "receipt_partial", version);
         }
         return new(receipt.Id, input.RevisionId);
     }
@@ -311,7 +325,7 @@ internal static class ProcurementFulfillmentCommands
         return row;
     }
 
-    private static void RecordTracking(ProcurementCommandContext c, PurchaseTracking row, string action, long version) =>
+    internal static void RecordTracking(ProcurementCommandContext c, PurchaseTracking row, string action, long version) =>
         c.Db.Add(new TrackingEvent { Id = Guid.NewGuid(), ProposalLineId = row.ProposalLineId, Version = version,
             Action = action, ActorId = c.UserId, RecordedAt = c.Now, RequestedOn = row.RequestedOn, OrderedOn = row.OrderedOn,
             PromisedOn = row.PromisedOn, CommittedOn = row.CommittedOn, DeliveredOn = row.DeliveredOn, HandedOverAt = row.HandedOverAt });
@@ -324,6 +338,10 @@ internal static class ProcurementFulfillmentCommands
         return items[material];
     }
 
+    /// <summary>Receipts of lines that still wait for the rest. Only the received part of those lines is stock.</summary>
+    internal static IQueryable<ReceiptLine> PartlyReceived(ProcurementDbContext db) => db.Set<ReceiptLine>()
+        .Where(row => !db.Set<ReceiptLine>().Any(done => done.ProposalLineId == row.ProposalLineId && done.Completes));
+
     internal static async Task<StockTotals> StockBalance(ProcurementDbContext db, Guid project, Guid material, Guid? warehouse, CancellationToken ct)
     {
         var delivered = warehouse.HasValue ? 0 :
@@ -332,8 +350,14 @@ internal static class ProcurementFulfillmentCommands
                    join rev in db.Set<ProposalRevision>() on line.RevisionId equals rev.Id
                    join proposal in db.Set<Proposal>() on rev.ProposalId equals proposal.Id
                    where proposal.ProjectId == project && proposal.RevokedAt == null && proposal.ArchivedAt == null
-                       && line.MaterialId == material && tracking.DeliveredOn != null
-                   select line.RequestedQuantity ?? 0).SumAsync(ct);
+                       && line.MaterialId == material && tracking.DeliveredOn != null && !PartlyReceived(db).Any(row => row.ProposalLineId == line.Id)
+                   select line.RequestedQuantity ?? 0).SumAsync(ct)
+            + await (from receipt in PartlyReceived(db)
+                     join line in db.Set<ProposalLine>() on receipt.ProposalLineId equals line.Id
+                     join rev in db.Set<ProposalRevision>() on line.RevisionId equals rev.Id
+                     join proposal in db.Set<Proposal>() on rev.ProposalId equals proposal.Id
+                     where proposal.ProjectId == project && proposal.RevokedAt == null && proposal.ArchivedAt == null && line.MaterialId == material
+                     select receipt.Quantity ?? 0).SumAsync(ct);
         var movements = await db.Set<StockMovement>().Where(row => row.ProjectId == project && row.MaterialId == material
                 && (!warehouse.HasValue || row.WarehouseId == warehouse) && row.ReceiptId == null)
             .Select(row => new { row.Id, row.ReversesMovementId, row.Quantity }).ToArrayAsync(ct);
@@ -347,7 +371,7 @@ internal static class ProcurementFulfillmentCommands
     private sealed record OrderInput(Guid RevisionId, long ExpectedVersion, DateOnly? RequestedOn, DateOnly? OrderedOn, DateOnly? CommittedOn, DateOnly? PromisedOn);
     private sealed record DeliveryInput(Guid RevisionId, long ExpectedVersion, DateOnly DeliveredOn);
     private sealed record DocumentStatusInput(Guid RevisionId, long ExpectedVersion, bool QuoteStamped, bool InvoiceReceived, bool Handover);
-    private sealed record ReceiveInput(Guid RevisionId, Guid[] LineIds, Guid[] AssetIds, string? Note);
+    private sealed record ReceiveInput(Guid RevisionId, Guid[] LineIds, Guid[] AssetIds, string? Note, Dictionary<Guid, decimal>? Quantities = null);
     private sealed record MovementInput(Guid MaterialId, Guid? WarehouseId, string Kind, decimal Quantity, DateOnly? BusinessDate, bool ConfirmVariance, string? Note);
     private sealed record MovementReverseInput(bool Confirm, string? Reason);
     private sealed record InspectionInput(Guid? ProposalLineId, string Finding, Guid[]? AssetIds);

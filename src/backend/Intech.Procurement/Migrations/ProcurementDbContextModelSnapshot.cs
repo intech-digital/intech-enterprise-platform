@@ -515,7 +515,7 @@ namespace Intech.Procurement.Migrations
 
                     b.ToTable("legacy_identity_links", "procurement", t =>
                         {
-                            t.HasCheckConstraint("CK_proc_identity_resolution", "(\"Status\" = 'Verified' AND \"ErpUserId\" IS NOT NULL AND\n length(btrim(coalesce(\"VerifiedEmployeeIdentifier\", ''))) > 0 AND\n \"ReviewedBy\" IS NOT NULL AND \"ReviewedBy\" <> \"ErpUserId\" AND \"ReviewedAt\" IS NOT NULL AND\n length(btrim(coalesce(\"ResolutionReference\", ''))) > 0)\nOR (\"Status\" IN ('Unresolved','Conflict','HistoricalOnly') AND \"ErpUserId\" IS NULL\n    AND \"VerifiedEmployeeIdentifier\" IS NULL)");
+                            t.HasCheckConstraint("CK_proc_identity_resolution", "(\"Status\" = 'Verified' AND \"ErpUserId\" IS NOT NULL AND\r\n length(btrim(coalesce(\"VerifiedEmployeeIdentifier\", ''))) > 0 AND\r\n \"ReviewedBy\" IS NOT NULL AND \"ReviewedBy\" <> \"ErpUserId\" AND \"ReviewedAt\" IS NOT NULL AND\r\n length(btrim(coalesce(\"ResolutionReference\", ''))) > 0)\r\nOR (\"Status\" IN ('Unresolved','Conflict','HistoricalOnly') AND \"ErpUserId\" IS NULL\r\n    AND \"VerifiedEmployeeIdentifier\" IS NULL)");
                         });
                 });
 
@@ -1004,6 +1004,149 @@ namespace Intech.Procurement.Migrations
                     b.ToTable("norm_revisions", "procurement");
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.OrderDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("numeric(28,8)");
+
+                    b.Property<DateOnly?>("IssuedOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("Number")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RemovedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.ToTable("order_documents", "procurement");
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.OrderEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
+                    b.Property<Guid?>("DocumentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("OrderId", "At");
+
+                    b.ToTable("order_events", "procurement");
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.OrderHandover", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DocumentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("OrderCode")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
+                    b.Property<DateTimeOffset>("SentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("SentBy")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("order_handovers", "procurement", t =>
+                        {
+                            t.HasCheckConstraint("ck_procurement_order_handover", "(\"Outcome\" IS NULL AND \"DecidedAt\" IS NULL) OR (\"Outcome\" IN ('received', 'returned') AND \"DecidedAt\" IS NOT NULL AND \"DecidedBy\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.PaymentEntry", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1293,7 +1436,7 @@ namespace Intech.Procurement.Migrations
 
                     b.ToTable("module_access", "procurement", t =>
                         {
-                            t.HasCheckConstraint("CK_proc_module_provenance", "\"UserId\" <> '00000000-0000-0000-0000-000000000000' AND\n\"GrantedBy\" <> '00000000-0000-0000-0000-000000000000' AND \"GrantedBy\" <> \"UserId\" AND\n((\"RevokedBy\" IS NULL AND \"RevokedAt\" IS NULL) OR\n (\"RevokedBy\" IS NOT NULL AND \"RevokedBy\" NOT IN (\"UserId\", '00000000-0000-0000-0000-000000000000') AND\n  \"RevokedAt\" IS NOT NULL AND \"RevokedAt\" >= \"GrantedAt\"))");
+                            t.HasCheckConstraint("CK_proc_module_provenance", "\"UserId\" <> '00000000-0000-0000-0000-000000000000' AND\r\n\"GrantedBy\" <> '00000000-0000-0000-0000-000000000000' AND \"GrantedBy\" <> \"UserId\" AND\r\n((\"RevokedBy\" IS NULL AND \"RevokedAt\" IS NULL) OR\r\n (\"RevokedBy\" IS NOT NULL AND \"RevokedBy\" NOT IN (\"UserId\", '00000000-0000-0000-0000-000000000000') AND\r\n  \"RevokedAt\" IS NOT NULL AND \"RevokedAt\" >= \"GrantedAt\"))");
                         });
                 });
 
@@ -1308,6 +1451,15 @@ namespace Intech.Procurement.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
 
+                    b.PrimitiveCollection<Guid[]>("DocumentIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'::uuid[]");
+
+                    b.Property<Guid?>("OrderId")
+                        .HasColumnType("uuid");
+
                     b.PrimitiveCollection<Guid[]>("ProjectIds")
                         .IsRequired()
                         .HasColumnType("uuid[]");
@@ -1321,7 +1473,7 @@ namespace Intech.Procurement.Migrations
                     b.Property<int>("RequiredAction")
                         .HasColumnType("integer");
 
-                    b.Property<Guid>("RoundId")
+                    b.Property<Guid?>("RoundId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid?>("StepId")
@@ -1329,13 +1481,18 @@ namespace Intech.Procurement.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("OrderId");
+
                     b.HasIndex("RecordedAt");
 
                     b.HasIndex("RoundId");
 
                     b.HasIndex("RecipientId", "RecordedAt");
 
-                    b.ToTable("workflow_notices", "procurement");
+                    b.ToTable("workflow_notices", "procurement", t =>
+                        {
+                            t.HasCheckConstraint("ck_procurement_notice_subject", "num_nonnulls(\"RoundId\", \"OrderId\") = 1");
+                        });
                 });
 
             modelBuilder.Entity("Intech.Procurement.Domain.ProcurementProjectGrant", b =>
@@ -1393,7 +1550,7 @@ namespace Intech.Procurement.Migrations
 
                     b.ToTable("project_action_grants", "procurement", t =>
                         {
-                            t.HasCheckConstraint("CK_proc_grant_provenance", "\"GrantedBy\" <> \"UserId\" AND \"GrantedBy\" <> '00000000-0000-0000-0000-000000000000' AND\n((\"RevokedBy\" IS NULL AND \"RevokedAt\" IS NULL) OR\n (\"RevokedBy\" IS NOT NULL AND \"RevokedBy\" NOT IN (\"UserId\", '00000000-0000-0000-0000-000000000000') AND\n  \"RevokedAt\" IS NOT NULL AND \"RevokedAt\" >= \"GrantedAt\"))");
+                            t.HasCheckConstraint("CK_proc_grant_provenance", "\"GrantedBy\" <> \"UserId\" AND \"GrantedBy\" <> '00000000-0000-0000-0000-000000000000' AND\r\n((\"RevokedBy\" IS NULL AND \"RevokedAt\" IS NULL) OR\r\n (\"RevokedBy\" IS NOT NULL AND \"RevokedBy\" NOT IN (\"UserId\", '00000000-0000-0000-0000-000000000000') AND\r\n  \"RevokedAt\" IS NOT NULL AND \"RevokedAt\" >= \"GrantedAt\"))");
 
                             t.HasCheckConstraint("CK_proc_grant_reach", "\"Reach\" IN ('Project','Owner','Assigned')");
                         });
@@ -1438,6 +1595,10 @@ namespace Intech.Procurement.Migrations
                     b.Property<string>("ProjectType")
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
+
+                    b.Property<string>("ShortName")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("TaxCode")
                         .HasMaxLength(14)
@@ -1491,7 +1652,7 @@ namespace Intech.Procurement.Migrations
 
                     b.ToTable("project_creation_grants", "procurement", t =>
                         {
-                            t.HasCheckConstraint("CK_proc_project_creation_issuer", "\"GrantedBy\" NOT IN (\"UserId\", '00000000-0000-0000-0000-000000000000') AND\n(\"RevokedAt\" IS NULL OR \"RevokedAt\" >= \"GrantedAt\")");
+                            t.HasCheckConstraint("CK_proc_project_creation_issuer", "\"GrantedBy\" NOT IN (\"UserId\", '00000000-0000-0000-0000-000000000000') AND\r\n(\"RevokedAt\" IS NULL OR \"RevokedAt\" >= \"GrantedAt\")");
                         });
                 });
 
@@ -1551,6 +1712,10 @@ namespace Intech.Procurement.Migrations
                     b.Property<string>("BusinessNumber")
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
+
+                    b.Property<string>("OrderNumber")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid");
@@ -1910,8 +2075,15 @@ namespace Intech.Procurement.Migrations
                     b.Property<Guid>("ProposalLineId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("Completes")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("ProposalRevisionId")
                         .HasColumnType("uuid");
+
+                    b.Property<decimal?>("Quantity")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("numeric(28,8)");
 
                     b.HasKey("ReceiptId", "ProposalLineId");
 
@@ -2193,6 +2365,51 @@ namespace Intech.Procurement.Migrations
                     b.HasKey("SupplierId", "Name");
 
                     b.ToTable("supplier_aliases", "procurement");
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.SupplierOrder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<string[]>("NeededKinds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("'{}'::text[]");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1200)
+                        .HasColumnType("character varying(1200)");
+
+                    b.Property<Guid>("ProposalId")
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<string[]>("SkippedKinds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("'{}'::text[]");
+
+                    b.Property<Guid>("SupplierId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SupplierId");
+
+                    b.HasIndex("ProposalId", "SupplierId")
+                        .IsUnique();
+
+                    b.ToTable("supplier_orders", "procurement", t =>
+                        {
+                            t.HasCheckConstraint("ck_procurement_order_needs", "NOT (\"NeededKinds\" && \"SkippedKinds\")");
+                        });
                 });
 
             modelBuilder.Entity("Intech.Procurement.Domain.SupplierQuote", b =>
@@ -2642,6 +2859,38 @@ namespace Intech.Procurement.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Intech.Procurement.Domain.OrderDocument", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.SupplierOrder", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.OrderEvent", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.OrderDocument", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Intech.Procurement.Domain.SupplierOrder", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.OrderHandover", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.OrderDocument", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Intech.Procurement.Domain.PaymentEntry", b =>
                 {
                     b.HasOne("Intech.Procurement.Domain.EvaluationRevision", null)
@@ -2728,11 +2977,15 @@ namespace Intech.Procurement.Migrations
 
             modelBuilder.Entity("Intech.Procurement.Domain.ProcurementNotice", b =>
                 {
+                    b.HasOne("Intech.Procurement.Domain.SupplierOrder", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Intech.Procurement.Domain.ApprovalRound", null)
                         .WithMany()
                         .HasForeignKey("RoundId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Intech.Procurement.Domain.ProcurementProjectGrant", b =>
@@ -2987,6 +3240,21 @@ namespace Intech.Procurement.Migrations
 
             modelBuilder.Entity("Intech.Procurement.Domain.SupplierAlias", b =>
                 {
+                    b.HasOne("Intech.Procurement.Domain.Supplier", null)
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Intech.Procurement.Domain.SupplierOrder", b =>
+                {
+                    b.HasOne("Intech.Procurement.Domain.Proposal", null)
+                        .WithMany()
+                        .HasForeignKey("ProposalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Intech.Procurement.Domain.Supplier", null)
                         .WithMany()
                         .HasForeignKey("SupplierId")

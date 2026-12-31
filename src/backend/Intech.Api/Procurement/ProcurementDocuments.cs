@@ -33,7 +33,7 @@ internal static partial class ProcurementDocuments
         string? search, string? projectType, int? offset, HttpContext http, ProcurementAccess access, ProcurementDbContext db,
         FoundationDbContext core, CancellationToken ct)
     {
-        if (kind is not (null or "proposal" or "receipt" or "quotation") || search?.Length > 120
+        if (kind is not (null or "proposal" or "receipt" or "quotation" or "order") || search?.Length > 120
             || projectType is not (null or "xay-lap" or "bao-tri" or "do-kiem" or "bao-hanh")) return Results.BadRequest();
         var actor = ProcurementAccess.Subject(http.User)!.Value;
         var attachmentScope = await access.Scope(http.User, ProcurementAction.AttachmentRead, ct);
@@ -64,7 +64,17 @@ internal static partial class ProcurementDocuments
                              && quotationAccess.Any(row => row.Id == proposal.Id) && priceAccess.Any(row => row.Id == proposal.Id)
                          select new { file.Id, file.TargetId, file.ProjectId, file.Kind, file.CreatedAt,
                              ProposalId = proposal.Id, ProposalRevision = revision.ProposalRevisionId, proposal.BusinessNumber, ProjectName = proposal.Name };
-        var candidates = await evidence.Concat(quotations).OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id).Take(2001).ToArrayAsync(ct);
+        var papers = from file in files
+                     join document in db.Set<OrderDocument>() on file.TargetId equals document.Id
+                     join order in db.Set<SupplierOrder>() on document.OrderId equals order.Id
+                     join proposal in proposals on order.ProposalId equals proposal.Id
+                     where file.ProjectId == proposal.ProjectId && file.Kind == "order" && document.RemovedAt == null
+                         && proposalAccess.Any(row => row.Id == proposal.Id)
+                         && (document.Kind == OrderDocumentKinds.Quality || priceAccess.Any(row => row.Id == proposal.Id))
+                     select new { file.Id, file.TargetId, file.ProjectId, file.Kind, file.CreatedAt, ProposalId = proposal.Id,
+                         ProposalRevision = db.Set<ProposalRevision>().Where(row => row.ProposalId == proposal.Id)
+                             .OrderByDescending(row => row.Revision).Select(row => row.Id).First(), proposal.BusinessNumber, ProjectName = proposal.Name };
+        var candidates = await evidence.Concat(quotations).Concat(papers).OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id).Take(2001).ToArrayAsync(ct);
         if (candidates.Length > 2000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
         var ids = candidates.Select(row => row.Id).ToArray();
         var ready = await core.Files.Where(row => ids.Contains(row.Id) && row.State == "Ready").ToDictionaryAsync(row => row.Id, ct);
@@ -73,8 +83,15 @@ internal static partial class ProcurementDocuments
             && (term.Length == 0 || asset.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || row.BusinessNumber?.Contains(term, StringComparison.OrdinalIgnoreCase) == true
                 || row.ProjectName.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
-        return Results.Ok(new { count = result.Length, items = result.Skip(Math.Max(offset ?? 0, 0)).Take(25).Select(row =>
-            new { row.Id, row.TargetId, row.ProjectId, row.ProposalId, row.ProposalRevision, row.BusinessNumber,
+        var page = result.Skip(Math.Max(offset ?? 0, 0)).Take(25).ToArray();
+        var targets = page.Where(row => row.Kind == "order").Select(row => row.TargetId).ToArray();
+        var supplierAccess = access.Proposals(actor, await access.Scope(http.User, ProcurementAction.SupplierRead, ct));
+        var orderPapers = await (from document in db.Set<OrderDocument>() join order in db.Set<SupplierOrder>() on document.OrderId equals order.Id
+                                 where targets.Contains(document.Id)
+                                 select new { document.Id, document.Kind, document.Number,
+                                     SupplierId = supplierAccess.Any(row => row.Id == order.ProposalId) ? (Guid?)order.SupplierId : null }).ToDictionaryAsync(row => row.Id, ct);
+        return Results.Ok(new { count = result.Length, items = page.Select(row =>
+            new { row.Id, Paper = orderPapers.TryGetValue(row.TargetId, out var paper) ? OrderDocumentKinds.Find(paper.Kind)?.Name : null, PaperNumber = paper?.Number, paper?.SupplierId, row.TargetId, row.ProjectId, row.ProposalId, row.ProposalRevision, row.BusinessNumber,
                 row.ProjectName, row.Kind, row.CreatedAt, ready[row.Id].Name, ready[row.Id].Bytes, ready[row.Id].ContentType }) });
     }
 
@@ -168,7 +185,7 @@ internal static partial class ProcurementDocuments
             await EnsureStocktakeEditable(c, projectId, kind);
             var asset = await Own(c, projectId, kind, targetId, id);
             var document = await c.Db.Set<ProcurementDocument>().SingleAsync(row => row.Id == id, c.Ct);
-            Require(kind is "proposal" or "quotation" or "payment" or "stocktake" && asset.State == "Ready"
+            Require(kind is "proposal" or "quotation" or "payment" or "stocktake" or "order" && asset.State == "Ready"
                 && document.ArchivedAt == null && input.Confirm, "document_retained", 409);
             var version = c.Advance(document, input.ExpectedVersion);
             document.ArchivedAt = c.Now;
@@ -279,6 +296,16 @@ internal static partial class ProcurementDocuments
             var payment = await access.ProjectIds(http.User, write ? ProcurementAction.PaymentWrite : ProcurementAction.PaymentRead, ct);
             var allowed = await access.ProjectIds(http.User, evidence ? ProcurementAction.SignatureRead : attachment, ct);
             return ids.All(id => payment.Contains(id) && allowed.Contains(id));
+        }
+        if (kind == "order")
+        {
+            var paper = await (from document in db.Set<OrderDocument>() join order in db.Set<SupplierOrder>() on document.OrderId equals order.Id
+                               where document.Id == target && document.RemovedAt == null select new { document.Kind, order.ProposalId }).SingleOrDefaultAsync(ct);
+            if (paper is null) return false;
+            async Task<bool> Can(ProcurementAction action) => await access.Proposals(actor, await access.Scope(http.User, action, ct))
+                .AnyAsync(row => row.Id == paper.ProposalId && row.ProjectId == project, ct);
+            return await Can(attachment) && await Can(write ? ProcurementAction.TrackingWrite : ProcurementAction.ProposalRead)
+                && (write || paper.Kind == OrderDocumentKinds.Quality || await Can(ProcurementAction.PriceRead));
         }
         if (kind == "receipt" && write)
         {

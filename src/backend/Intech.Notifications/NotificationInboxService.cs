@@ -24,8 +24,9 @@ public sealed class NotificationInboxService(NotificationDbContext db,INotificat
     public async Task<NotificationPage<InboxRow>> List(Guid user,int page,int size,InboxFilter filter,CancellationToken ct=default)
     {
         NotificationRules.Demand(page is >=1 and <=100000&&size is >=1 and <=100,400,"inbox_pagination","Phân trang không hợp lệ");var q=Filter(await Authorized(user,ct),db,filter).AsNoTracking();
-        var rows=await(from i in q join e in db.Events on i.EventId equals e.Id orderby i.CreatedAt descending,i.Id select new InboxRow(i.Id,e.Category,e.Code,i.CreatedAt,i.ReadAt,i.Version)).Skip((page-1)*size).Take(size).ToArrayAsync(ct);
-        return new(page,size,await q.CountAsync(ct),rows);
+        var rows=await(from i in q join e in db.Events on i.EventId equals e.Id orderby i.CreatedAt descending,i.Id select new{Row=new InboxRow(i.Id,e.Category,e.Code,i.CreatedAt,i.ReadAt,i.Version,null),e.SourceModule,e.SourceId}).Skip((page-1)*size).Take(size).ToArrayAsync(ct);
+        var subjects=await source.Subjects(rows.Where(r=>r.SourceModule=="procurement").Select(r=>r.SourceId).ToArray(),ct);
+        return new(page,size,await q.CountAsync(ct),rows.Select(r=>r.Row with{Subject=subjects.GetValueOrDefault(r.SourceId)}).ToArray());
     }
     public async Task<int> Unread(Guid user,CancellationToken ct=default)=>await(await Authorized(user,ct)).CountAsync(i=>i.ReadAt==null,ct);
     public async Task<(NotificationInbox Inbox,NotificationEvent Event)> Item(Guid id,Guid user,CancellationToken ct=default)
@@ -37,7 +38,8 @@ public sealed class NotificationInboxService(NotificationDbContext db,INotificat
         var x=await Item(id,user,ct);var active=await source.IsActive(x.Event,user,ct);var row=x.Inbox;var e=x.Event;
         var deliveries=await db.Deliveries.AsNoTracking().Where(d=>d.InboxId==id).OrderBy(d=>d.Id).Select(d=>new{d.Id,d.DeviceId,d.State,d.AttemptCount,d.ErrorCode,d.NextAttemptAt,d.AcceptedAt,d.Version}).ToArrayAsync(ct);
         var url = await source.ResourceLink(e, user, ct);
-        return new{row.Id,row.CreatedAt,row.ReadAt,row.Version,e.Category,e.Code,issueId=e.SourceId,occurrence=e.Occurrence,conditionActive=active,
+        var subject = e.SourceModule == "procurement" ? (await source.Subjects([e.SourceId], ct)).GetValueOrDefault(e.SourceId) : null;
+        return new{row.Id,row.CreatedAt,row.ReadAt,row.Version,e.Category,e.Code,issueId=e.SourceId,occurrence=e.Occurrence,conditionActive=active,subject,
             title=e.SourceModule == "procurement" ? "Hồ sơ mua hàng" : "Cơ hội cần xử lý",resource=new{e.ResourceKind,e.ResourceId,url},deliveries};
     }
     public async Task MarkRead(Guid id,Guid user,CancellationToken ct=default)

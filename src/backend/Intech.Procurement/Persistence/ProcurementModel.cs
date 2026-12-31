@@ -18,6 +18,9 @@ internal static partial class ProcurementModel
         notice.HasIndex(row => new { row.RecipientId, row.RecordedAt });
         notice.HasIndex(row => row.RecordedAt);
         notice.HasOne<ApprovalRound>().WithMany().HasForeignKey(row => row.RoundId).OnDelete(DeleteBehavior.Restrict);
+        notice.HasOne<SupplierOrder>().WithMany().HasForeignKey(row => row.OrderId).OnDelete(DeleteBehavior.Restrict);
+        notice.Property(row => row.DocumentIds).HasDefaultValueSql("'{}'::uuid[]");
+        notice.ToTable(table => table.HasCheckConstraint("ck_procurement_notice_subject", "num_nonnulls(\"RoundId\", \"OrderId\") = 1"));
         var fee = Table<QuoteFee>(model, "quote_fees");
         fee.Property(row => row.Description).HasMaxLength(400);
         fee.Property(row => row.Unit).HasMaxLength(160);
@@ -29,6 +32,7 @@ internal static partial class ProcurementModel
     {
         var project = Table<Project>(model, "projects");
         project.Property(row => row.ProjectType).HasMaxLength(24);
+        project.Property(row => row.ShortName).HasMaxLength(40);
         project.Property(row => row.TaxCode).HasMaxLength(14);
         project.Property(row => row.Address).HasMaxLength(400);
         project.Property(x => x.Code).HasMaxLength(120);
@@ -152,6 +156,7 @@ internal static partial class ProcurementModel
         var proposal = Table<Proposal>(model, "proposals");
         proposal.HasAlternateKey(x => new { x.Id, x.ProjectId });
         proposal.Property(x => x.BusinessNumber).HasMaxLength(160);
+        proposal.Property(x => x.OrderNumber).HasMaxLength(40);
         proposal.HasIndex(x => new { x.ProjectId, x.BusinessNumber });
         proposal.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
         proposal.HasOne<Proposal>().WithMany().HasForeignKey(x => new { x.ReplacesProposalId, x.ProjectId })

@@ -21,6 +21,9 @@ export const auditActions: Record<string, string> = {
   backup_policy_updated: 'Đổi lịch sao lưu', backup_expired: 'Xóa bản sao lưu hết hạn', sales_target_updated: 'Giao chỉ tiêu doanh số', report_configuration_saved: 'Lưu cấu hình báo cáo', report_manual_requested: 'Chạy báo cáo thủ công',
   notification_policy_saved: 'Lưu chính sách thông báo', draft_discarded: 'Bỏ bản nháp cơ hội', assistant_chat: 'Hỏi trợ lý', care_summary_consented: 'Đồng ý tóm tắt chăm sóc',
   'project.initialize_access': 'Khởi tạo quyền dự án', 'access.enroll': 'Cho phép vào Mua hàng', 'access.module_revoke': 'Thu hồi quyền vào Mua hàng', 'access.grant': 'Cấp quyền dự án', 'access.grant_revoke': 'Thu hồi quyền dự án',
+  'supplier_order.update': 'Sửa ghi chú đơn hàng', 'supplier_order.need': 'Chọn chứng từ cần có của đơn hàng', 'supplier_order.document': 'Ghi nhận chứng từ đơn hàng', 'supplier_order.document_edit': 'Sửa chứng từ đơn hàng',
+  'supplier_order.document_remove': 'Bỏ chứng từ đơn hàng', 'supplier_order.unmark': 'Bỏ tích chứng từ đơn hàng', 'supplier_order.handover': 'Bàn giao chứng từ đơn hàng', 'supplier_order.decide': 'Xác nhận hoặc trả lại chứng từ đơn hàng',
+  'proposal.order_number': 'Sửa số lệnh',
   'access.batch': 'Cấp hoặc thu hồi quyền hàng loạt', 'signature.account.reserve': 'Chuẩn bị tải chữ ký', 'signature.account.upload': 'Tải chữ ký lên',
 };
 /** Falls back to a readable phrase for module.verb codes and to the code itself when nothing matches. */

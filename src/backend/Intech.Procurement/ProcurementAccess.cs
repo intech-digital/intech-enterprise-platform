@@ -127,6 +127,32 @@ public sealed class ProcurementAccess(ProcurementDbContext db, FoundationDbConte
         return recipients.ToArray();
     }
 
+    /// <summary>
+    /// People who were given every one of these rights in the project and can use them now. Accounts with full authority are left out:
+    /// they may do everything, but the work is not theirs.
+    /// </summary>
+    public async Task<Guid[]> Holders(Guid projectId, ProcurementAction[] actions, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var first = actions[0];
+        var direct = await db.Set<ProcurementProjectGrant>().Where(row => row.ProjectId == projectId && row.Action == first && row.GrantedAt <= now && row.RevokedAt == null)
+            .Select(row => row.UserId).Distinct().ToArrayAsync(ct);
+        var key = ProcurementPermissions.Catalog.Single(row => row.Action == first).Key;
+        var byRole = await (from assignment in core.ScopedRoleAssignments
+                            join role in core.ScopedRoles on assignment.RoleId equals role.Id
+                            where assignment.GrantedAt <= now && role.Active && role.Module == RoleModule && role.ScopeKind == RoleScope
+                                && (assignment.ScopeId == projectId || assignment.ScopeId == AllProjects) && role.Permissions.Contains(key)
+                            select assignment.UserId).Distinct().ToArrayAsync(ct);
+        List<Guid> result = [];
+        foreach (var user in direct.Union(byRole).Order())
+        {
+            if (await HasFullAuthority(user, ct)) continue;
+            var held = (await WorkspaceActions(user, ct)).Where(row => row.ProjectId == projectId && row.Reach == ProcurementReach.Project).Select(row => row.Action).ToHashSet();
+            if (actions.All(held.Contains)) result.Add(user);
+        }
+        return [.. result];
+    }
+
     public IQueryable<Proposal> Proposals(Guid userId, ProjectActionScope[] scopes)
     {
         var projectIds = scopes.Where(scope => scope.Reach == ProcurementReach.Project).Select(scope => scope.ProjectId).ToArray();

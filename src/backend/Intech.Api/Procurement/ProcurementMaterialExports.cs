@@ -59,13 +59,14 @@ internal static class ProcurementMaterialExports
             pending = proposals.Where(row => states[row.RevisionId].Status == "pending").Select(row => row.RevisionId).ToArray();
         }
         var stock = InventoryRows(db, id);
+        var partial = ProcurementFulfillmentCommands.PartlyReceived(db);
         var budget = db.Set<NormLine>().Where(row => norms.Contains(row.RevisionId));
         var requests = from line in db.Set<ProposalLine>()
                        join track in db.Set<PurchaseTracking>() on line.Id equals track.ProposalLineId into matches
                        from track in matches.DefaultIfEmpty()
                        where (approved.Contains(line.RevisionId) || pending.Contains(line.RevisionId))
                            && (track == null || !track.LegacyCancelled)
-                       select new { line.MaterialId, line.RequestedQuantity, line.RevisionId, line.NormQuantity,
+                       select new { line.Id, line.MaterialId, line.RequestedQuantity, line.RevisionId, line.NormQuantity,
                            DeliveredOn = track == null ? null : track.DeliveredOn };
         var query = from row in stock
                     let norm = budget.Where(line => line.MaterialId == row.Id).Sum(line => line.Quantity)
@@ -74,9 +75,15 @@ internal static class ProcurementMaterialExports
                         .Sum(line => line.RequestedQuantity ?? 0)
                     let incoming = requests.Where(line => line.MaterialId == row.Id && approved.Contains(line.RevisionId) && line.DeliveredOn == null)
                         .Sum(line => line.RequestedQuantity ?? 0)
+                    let awaited = requests.Where(line => line.MaterialId == row.Id && approved.Contains(line.RevisionId) && line.DeliveredOn != null
+                        && partial.Any(receipt => receipt.ProposalLineId == line.Id)).Sum(line => line.RequestedQuantity ?? 0)
+                    let arrived = (from receipt in partial
+                                   join line in requests on receipt.ProposalLineId equals line.Id
+                                   where line.MaterialId == row.Id && approved.Contains(line.RevisionId)
+                                   select receipt.Quantity ?? 0).Sum()
                     select new InventoryRow { Id = row.Id, Code = row.Code, Name = row.Name, Unit = row.Unit, Received = row.Received,
                         Used = row.Used, OnHand = row.OnHand, Threshold = row.Threshold, Available = row.Available, OrderBy = row.OrderBy,
-                        Status = row.Status, Norm = hasNorm ? norm : null, Incoming = canReadProposals ? incoming : null,
+                        Status = row.Status, Norm = hasNorm ? norm : null, Incoming = canReadProposals ? incoming + awaited - arrived : null,
                         Unrequested = canReadProposals && hasNorm ? (row.Available || norm <= committed ? 0 : norm - committed) : null };
         var scoped = query;
         if (!string.IsNullOrWhiteSpace(search))
@@ -111,12 +118,18 @@ internal static class ProcurementMaterialExports
                         join track in db.Set<PurchaseTracking>() on line.Id equals track.ProposalLineId
                         where proposal.ProjectId == id && proposal.RevokedAt == null && proposal.ArchivedAt == null && track.DeliveredOn.HasValue
                         select line;
+        var partial = ProcurementFulfillmentCommands.PartlyReceived(db);
+        var parts = from receipt in partial
+                    join line in delivered on receipt.ProposalLineId equals line.Id
+                    select new { line.MaterialId, receipt.Quantity };
+        var whole = delivered.Where(line => !partial.Any(row => row.ProposalLineId == line.Id));
         return from link in db.Set<ProjectMaterial>()
                     join material in db.Set<Material>() on link.MaterialId equals material.Id
                     join unit in db.Set<MaterialUnit>() on material.UnitId equals unit.Id
                     join project in db.Set<Project>() on link.ProjectId equals project.Id
                     where link.ProjectId == id
-                    let received = delivered.Where(row => row.MaterialId == material.Id).Sum(row => row.RequestedQuantity ?? 0)
+                    let received = whole.Where(row => row.MaterialId == material.Id).Sum(row => row.RequestedQuantity ?? 0)
+                        + parts.Where(row => row.MaterialId == material.Id).Sum(row => row.Quantity ?? 0)
                         + usable.Where(row => row.MaterialId == material.Id && row.Quantity > 0).Sum(row => row.Quantity)
                     let used = -usable.Where(row => row.MaterialId == material.Id && row.Quantity < 0).Sum(row => row.Quantity)
                     let threshold = link.LowStockThreshold ?? received * 0.2m

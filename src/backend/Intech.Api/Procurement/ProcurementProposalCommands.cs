@@ -29,7 +29,8 @@ internal static partial class ProcurementProposalCommands
                 var state = await ProcurementRounds.Current(c, prior.Id, Workflow);
                 Require(state.State is "draft" or "rejected" or "closed", "proposal_cannot_be_revised", 409);
                 var version = c.Advance(proposal, input.ExpectedVersion);
-                var revision = await WriteRevision(c, proposal, prior, input.Draft, requireContact: true);
+                if (input.Draft?.OrderNumber is { } number) proposal.OrderNumber = ProcurementSupplierOrders.OrderNumber(number);
+                var revision = await WriteRevision(c, proposal, prior, input.Draft!, requireContact: true);
                 return new(id, revision.Id, version, "draft");
             }));
 
@@ -71,6 +72,17 @@ internal static partial class ProcurementProposalCommands
                     c.Actor, roundId, input.RevisionId, stepId, decision.Approve, decision.SignatureId, c.Ct), "approval_step_denied", 403);
                 var round = await c.Db.Set<ApprovalRound>().SingleAsync(x => x.Id == roundId, c.Ct);
                 return await ProcurementRounds.Decide(c, round, stepId, decision, Guid.Empty, verifySignature: false);
+            }));
+
+        // Purchasing often learns the number after approval, so it can change without a new proposal revision.
+        group.MapPut("/proposals/{id:guid}/order-number", (Guid id, OrderNumberInput input, HttpContext http, ProcurementCommands commands) =>
+            commands.Run(http, "proposal.order_number", id, input, c => c.ProposalPermission(id, ProcurementAction.TrackingWrite, allowLegacy: true), async c =>
+            {
+                var proposal = await c.ProposalPermission(id, ProcurementAction.TrackingWrite, allowLegacy: true);
+                Active(proposal);
+                var version = c.Advance(proposal, input.ExpectedVersion);
+                proposal.OrderNumber = ProcurementSupplierOrders.OrderNumber(input.OrderNumber);
+                return new(id, Version: version);
             }));
 
         group.MapPut("/proposals/{id:guid}/buyers", (Guid id, BuyersInput input, HttpContext http, ProcurementCommands commands) =>
@@ -222,7 +234,7 @@ internal static partial class ProcurementProposalCommands
     internal static async Task<CommandOutcome> CreateDraft(ProcurementCommandContext c, Guid projectId, DraftInput input,
         string? sourceNumber = null, bool requireContact = true)
     {
-        var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = projectId };
+        var proposal = new Proposal { Id = Guid.NewGuid(), ProjectId = projectId, OrderNumber = ProcurementSupplierOrders.OrderNumber(input.OrderNumber) };
         c.AuditCompany ??= await c.Db.Set<Project>().Where(row => row.Id == projectId).Select(row => (Guid?)row.CompanyId).SingleAsync(c.Ct);
         c.Db.Add(proposal);
         var revision = await WriteRevision(c, proposal, null, input, sourceNumber, requireContact);
@@ -399,7 +411,7 @@ internal static partial class ProcurementProposalCommands
     private static partial Regex PhonePattern();
 
     internal sealed record DraftInput(DateOnly? BusinessDate, string? Note, DraftLineInput[] Lines, bool? Urgent = null,
-        string? EngineerName = null, string? EngineerPhone = null, string? DeliveryAddress = null);
+        string? EngineerName = null, string? EngineerPhone = null, string? DeliveryAddress = null, string? OrderNumber = null);
     internal sealed record DraftLineInput(Guid MaterialId, decimal Quantity, DateOnly? RequiredOn, string? VarianceReason, AllocationInput[]? Allocations = null);
     internal sealed record AllocationInput(Guid LineKey, decimal Quantity);
     private sealed record Allocation(NormLine Line, decimal Quantity, decimal? Prior);
@@ -407,6 +419,7 @@ internal static partial class ProcurementProposalCommands
     private sealed record UpdateDraftInput(Guid RevisionId, long ExpectedVersion, DraftInput Draft);
     private sealed record SubmitInput(Guid RevisionId, long ExpectedVersion, Guid[] Signers, Guid SignatureId, bool ConfirmOverNorm);
     private sealed record ProposalDecisionInput(Guid RevisionId, DecisionInput Decision);
+    private sealed record OrderNumberInput(long ExpectedVersion, string? OrderNumber);
     private sealed record BuyersInput(Guid RevisionId, long ExpectedVersion, Guid[] Buyers);
     private sealed record LifecycleInput(Guid RevisionId, long ExpectedVersion, bool Confirm, string? Reason);
 }

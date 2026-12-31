@@ -13,17 +13,22 @@ import { Quotations, Tracking } from './Fulfillment';
 import { quotationWorkspace } from './quotationWorkspace';
 import ProposalControl from './ProposalControl';
 import { Documents, SignatureEvidence } from './Documents';
+import { opensOrders } from './orderModel';
+import { ProposalOrders } from './SupplierOrders';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
 
 export interface Proposal { id: string; projectId: string; businessNumber: string | null; revisionId: string; revision: number; version: number; businessDate: string | null; revokedAt: string | null; legacyState: string | null;
   engineerName?: string | null; engineerPhone?: string | null; deliveryAddress?: string | null; requestedByName?: string | null }
 export interface ProposalLine { id: string; materialId: string; code: string | null; description: string; requestedQuantity: number; unitSnapshot: string; normQuantity: number | null;
   priorQuantity: number | null; requiredOn: string | null; varianceReason: string | null; trackingVersion: number | null;
-  requestedOn?: string | null; orderedOn: string | null; promisedOn: string | null; committedOn: string | null; deliveredOn: string | null; received: boolean; cancelled: boolean;
+  requestedOn?: string | null; orderedOn: string | null; promisedOn: string | null; committedOn: string | null; deliveredOn: string | null; received: boolean; receivedQuantity?: number | null; cancelled: boolean;
   allocations?: { lineKey: string; quantity: number; number: string | null; groupNumber: string | null; groupName: string | null }[] | null;
   quoteStamped: boolean | null; invoiceReceived: boolean | null; handover: boolean | null }
 export interface ProposalDetail {
-  revision: { id: string; projectId: string; businessNumber: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
+  /** Line ids by what the checklists of the supplier orders say about them. */
+  orderPapers?: { quotation: string[]; invoice: string[]; handover: string[]; others: string[]; ordered: string[];
+    skipped: { quotation: string[]; invoice: string[]; delivery_note: string[] } } | null;
+  revision: { id: string; projectId: string; businessNumber: string | null; orderNumber?: string | null; revision: number; version: number; businessDate: string | null; note: string | null; legacyState: string | null; urgent: boolean | null;
     engineerName: string | null; engineerPhone: string | null; deliveryAddress: string | null };
   lines: ProposalLine[]; state: string; requester?: string | null; buyers?: string[]; mayRevise?: boolean; mayAssign?: boolean;
   buyerAssignments?: Choice[]; mayEvaluate?: boolean; mayDraftEvaluation?: boolean; mayReadEvaluation?: boolean; mayReadPrice?: boolean;
@@ -252,6 +257,7 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
       material: row.materialId ? { id: row.materialId, code: row.code ?? undefined, name: row.description, unit: row.unitSnapshot } : undefined }))
     : [stock ? { ...emptyLine(), materialId: stock.material.id, material: stock.material, quantity: String(stock.quantity) } : emptyLine()]);
   const [businessDate, setDate] = useState(existing?.revision.businessDate ?? '');
+  const [orderNumber, setOrderNumber] = useState(existing?.revision.orderNumber ?? '');
   const [engineerName, setEngineerName] = useState(existing?.revision.engineerName ?? '');
   const [engineerPhone, setEngineerPhone] = useState(existing?.revision.engineerPhone ?? '');
   const [deliveryAddress, setDeliveryAddress] = useState(existing?.revision.deliveryAddress ?? project.address ?? '');
@@ -262,13 +268,13 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
     && deliveryAddress.trim() && deliveryAddress.trim().length <= 400);
   const lineErrors = materialLineErrors(lines, { allowRepeated: true, norm: norm.data });
   const valid = contactValid && note.length <= 1200 && validMaterialLines(lines, lineErrors, 500);
-  const draft = { businessDate: businessDate || null, note, urgent,
+  const draft = { businessDate: businessDate || null, note, urgent, orderNumber: orderNumber.trim(),
     engineerName: engineerName.trim(), engineerPhone: engineerPhone.trim(), deliveryAddress: deliveryAddress.trim(),
     lines: lines.map(row => ({
       materialId: row.materialId, quantity: Number(row.quantity), requiredOn: row.requiredOn || null, varianceReason: row.varianceReason || null,
       ...(row.allocations.length > 0 && { allocations: row.allocations.map(item => ({ lineKey: item.lineKey, quantity: Number(item.quantity) })) }),
     })) };
-  const snapshot = JSON.stringify([businessDate, note, urgent, engineerName, engineerPhone, deliveryAddress,
+  const snapshot = JSON.stringify([businessDate, orderNumber, note, urgent, engineerName, engineerPhone, deliveryAddress,
     lines.map(row => [row.materialId, row.quantity, row.requiredOn, row.varianceReason, row.allocations])]);
   const [initialDraft] = useState(snapshot);
   const dirty = Boolean(stock) || snapshot !== initialDraft;
@@ -309,6 +315,8 @@ function ProposalDraft({ project, proposal, existing, stock, done, cancel }: {
           xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))',
         }, '& > *': { minWidth: 0 } }}>
           <TextField label="Ngày đề xuất" type="date" value={businessDate} onChange={e => setDate(e.target.value)} disabled={saving}/>
+          <TextField label="Số lệnh" value={orderNumber} onChange={e => setOrderNumber(e.target.value)} disabled={saving}
+            helperText="Không bắt buộc. Mua hàng có thể bổ sung sau." slotProps={{ htmlInput: { maxLength: 40 } }}/>
           <FormControlLabel label="Đề xuất gấp" sx={{ m: 0, minHeight: 40 }}
             control={<Checkbox checked={urgent} disabled={saving} onChange={e => setUrgent(e.target.checked)}/>}/>
           <TextField label="Tên kỹ sư" required value={engineerName} onChange={e => setEngineerName(e.target.value)} disabled={saving}
@@ -463,7 +471,7 @@ export function ProposalDeliveryLines({ id, revision }: { id: string; revision: 
       headings={['Mã vật tư', 'Vật tư', 'Số lượng', 'Ngày cần', 'Ngày đặt', 'NCC hẹn', 'Ngày giao', 'Tình trạng']}
       render={row => [row.code, row.description, number(row.requestedQuantity) + ' ' + (row.unitSnapshot ?? ''),
         date(row.requiredOn), date(row.orderedOn), date(row.promisedOn), date(row.deliveredOn),
-        row.cancelled ? 'Đã hủy' : row.received ? 'Đã xác nhận nhận hàng' : row.deliveredOn ? 'Chờ xác nhận' : row.orderedOn ? 'Đã đặt hàng' : 'Chưa đặt hàng']}/>
+        row.cancelled ? 'Đã hủy' : row.received ? 'Đã xác nhận nhận hàng' : row.receivedQuantity ? 'Đã nhận một phần' : row.deliveredOn ? 'Chờ xác nhận' : row.orderedOn ? 'Đã đặt hàng' : 'Chưa đặt hàng']}/>
     </>}
   </Stack>;
 }
@@ -557,7 +565,7 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
           <AccordionDetails><Stack gap={1.5}>
             <ProposalContactFacts engineerName={data.revision.engineerName} engineerPhone={data.revision.engineerPhone}
               deliveryAddress={data.revision.deliveryAddress}/>
-            <RecordFacts fields={[[ 'Người đề xuất', data.requester ], [ 'Mua hàng phụ trách', data.buyers?.join(', ') || 'Chưa phân công' ]]}/>
+            <RecordFacts fields={[[ 'Số lệnh', data.revision.orderNumber ?? 'Chưa có' ], [ 'Người đề xuất', data.requester ], [ 'Mua hàng phụ trách', data.buyers?.join(', ') || 'Chưa phân công' ]]}/>
             {data.revision.note && <Typography>{data.revision.note}</Typography>}
           </Stack></AccordionDetails>
         </Accordion>
@@ -593,7 +601,8 @@ function ProposalDetailView({ id, initialTab, initialRevision, drawer }: {
           </Stack>)}
         </Section>
       </>}
-        {canDocuments && (tab === 'documents' || tab === 'overview' && !control) && <Stack className="no-print">
+        {canDocuments && (tab === 'documents' || tab === 'overview' && !control) && <Stack className="no-print" gap={2}>
+          {tab === 'documents' && opensOrders(project) && <ProposalOrders id={id}/>}
           <Section title="Chứng từ đề xuất"><Documents key={data.revision.id} project={project.id} targetId={data.revision.id} kind="proposal"/></Section>
         </Stack>}
         {tab === 'overview' && revision === latest && !data.revision.legacyState && <Stack className="no-print"><ProposalActions key={data.revision.id + ':' + data.revision.version} id={id} project={project} data={data} done={done}/></Stack>}

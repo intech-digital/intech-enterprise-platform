@@ -443,6 +443,7 @@ test('desktop approval inbox refreshes counters and offers the next task after r
 test('compact timeline, document tabs and norm entry use scoped ERP data', async ({ page, browser }, info) => {
   await login(page, fixture.controller);
   await page.goto('/procurement/timeline' + scope);
+  await page.getByRole('tab', { name: 'Quy trình ký duyệt' }).click();
   await page.getByRole('searchbox', { name: 'Tìm mã hồ sơ' }).fill('QA-INBOX-01');
   await page.getByLabel('Người hoặc vai trò đang xử lý').fill('Kiểm soát viên');
   await page.getByRole('button', { name: 'Lọc hồ sơ' }).click();
@@ -461,9 +462,11 @@ test('compact timeline, document tabs and norm entry use scoped ERP data', async
   try {
     await login(writer, fixture.author);
     await writer.goto('/procurement/documents' + scope);
+    await expect(writer.getByRole('table', { name: 'Tổng hợp đơn hàng' })).toBeVisible();
+    await writer.getByRole('tab', { name: 'Theo dự án' }).click();
     await expect(writer.getByRole('table', { name: 'Chứng từ theo dự án' })).toBeVisible();
     await writer.getByRole('tab', { name: 'Chứng từ còn thiếu' }).click();
-    await expect(writer.getByRole('searchbox', { name: 'Tìm mã đề xuất hoặc vật tư' })).toBeVisible();
+    await expect(writer.getByRole('searchbox', { name: 'Tìm mã đơn, đề xuất hoặc NCC' })).toBeVisible();
     await expect(writer.getByRole('table', { name: 'Chứng từ theo dự án' })).toHaveCount(0);
     await writer.getByRole('tab', { name: 'Kho chứng từ' }).click();
     await expect(writer.getByRole('searchbox', { name: 'Tên tệp, số đề xuất hoặc công trình' })).toBeVisible();
@@ -1061,10 +1064,11 @@ test('desktop uses ERP identity, real database workflows and scoped exports', as
   await expect(page.getByRole('dialog').getByRole('treegrid', { name: 'Vật tư' })).toContainText('E2E-M01');
   await page.keyboard.press('Escape');
   await page.goto('/procurement/timeline' + scope);
+  await page.getByRole('tab', { name: 'Quy trình ký duyệt' }).click();
   await expect(page.getByRole('combobox', { name: /^Trạng thái ký/ })).toContainText('Đang trình ký');
   await page.getByRole('tab', { name: 'Tiến độ mua hàng' }).click();
-  await page.getByRole('tab', { name: 'Hoàn thành', exact: true }).click();
-  await expect(page.getByRole('table', { name: 'Đề xuất theo công đoạn' })).toContainText('Hoàn thành');
+  await page.getByRole('tab', { name: 'Đã nhận đủ hàng', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Đề xuất theo công đoạn' })).toContainText('Đã nhận đủ hàng');
 
   const outside = await browser.newPage();
   await login(outside, fixture.outside);
@@ -1212,6 +1216,137 @@ test('desktop uploads and downloads private document bytes in the ERP and denies
   expect((await outside.request.get(content.url())).status()).toBe(404);
   expect((await outside.request.get(base + '/documents/order-register?projectId=' + fixture.projectId)).status()).toBe(403);
   await outside.close();
+});
+
+test('supplier order gets a code, papers, a handover and confirmations', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop');
+  await login(page, fixture.author);
+  await page.goto('/procurement/documents' + scope + '&documentsTab=orders');
+  const orders = page.getByRole('table', { name: 'Tổng hợp đơn hàng' });
+  await orders.getByRole('button', { name: /^QA-QUOTE-desktop/ }).click();
+  const drawer = page.getByRole('dialog', { name: /NCC bảng giá kiểm thử/i });
+  const tick = async (name: string, path: RegExp) => {
+    const saved = page.waitForResponse(response => path.test(new URL(response.url()).pathname) && response.request().method() !== 'GET');
+    await drawer.getByRole('checkbox', { name, exact: true }).click();
+    expect((await saved).status()).toBe(200);
+  };
+  const tab = (name: string) => page.getByRole('tablist', { name: 'Kiểm soát chứng từ' }).getByRole('tab', { name }).click();
+  await drawer.getByRole('tab', { name: 'Thông tin đơn' }).click();
+  await drawer.getByLabel('Số lệnh').fill('901');
+  await clickWrite(page, 'Lưu số lệnh', /\/order-number$/);
+  await expect(page.getByRole('dialog', { name: /^901/ })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('order-info.png') });
+  await drawer.getByRole('tab', { name: 'Chứng từ' }).click();
+  await expect(drawer.getByText('Còn thiếu', { exact: false }).first()).toBeVisible();
+  await drawer.getByRole('button', { name: 'Chi tiết Hồ sơ chất lượng (CO, CQ)' }).click();
+  await tick('Cần Hồ sơ chất lượng (CO, CQ)', /\/needs$/);
+  await expect(drawer.getByRole('checkbox', { name: 'Cần Hồ sơ chất lượng (CO, CQ)' })).toBeChecked();
+  await tick('Đã có Hợp đồng', /\/documents$/);
+  await expect(drawer.getByRole('checkbox', { name: 'Đã có Hợp đồng' })).toBeChecked();
+  await tick('Đã có Hợp đồng', /\/remove$/);
+  await expect(drawer.getByRole('checkbox', { name: 'Đã có Hợp đồng' })).not.toBeChecked();
+  await tick('Đã có Hóa đơn GTGT', /\/documents$/);
+  await tick('Đã có Hồ sơ chất lượng (CO, CQ)', /\/documents$/);
+  await drawer.getByLabel('Số chứng từ').fill('CQ-QA-01');
+  await clickWrite(page, 'Lưu thông tin chứng từ', /\/documents\/[^/]+$/);
+  const sent = page.waitForResponse(response => /\/documents\/order\/.*\/content$/.test(new URL(response.url()).pathname) && response.request().method() === 'PUT');
+  await drawer.getByLabel('Tệp chứng từ', { exact: true }).setInputFiles({ name: 'CQ synthetic.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nSynthetic CQ\n%%EOF', 'utf8') });
+  expect((await sent).status()).toBe(200);
+  await expect(drawer.getByText('CQ-QA-01 · 1 tệp')).toBeVisible();
+  await expect(drawer.getByText('Kế toán nhận thông báo:', { exact: false })).toBeVisible();
+  await drawer.getByRole('button', { name: 'Đóng Hồ sơ chất lượng (CO, CQ)' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('paper-details.png') });
+  await drawer.getByRole('button', { name: 'Đóng Hồ sơ chất lượng (CO, CQ)' }).click();
+  await drawer.getByRole('button', { name: 'Bàn giao 2 chứng từ' }).click();
+  await clickWrite(page, 'Xác nhận bàn giao 2 chứng từ', /\/supplier-orders\/handover$/);
+  await expect(drawer.getByRole('checkbox', { name: 'Đã có Hóa đơn GTGT' })).toBeDisabled();
+  await expect(page.getByLabel('2 chứng từ chờ bạn xác nhận')).toHaveCount(1);
+  await drawer.getByRole('tab', { name: /^Lịch sử/ }).click();
+  const history = drawer.getByRole('list', { name: 'Lịch sử đơn hàng' });
+  await expect(history.getByText(/^Bàn giao:/)).toHaveCount(2);
+  await expect(history.getByText('Bỏ tích đã có: Hợp đồng')).toBeVisible();
+  await drawer.getByRole('button', { name: 'Hồ sơ chất lượng (CO, CQ)' }).click();
+  await expect(history.getByText(/Hóa đơn/)).toHaveCount(0);
+  await drawer.getByRole('button', { name: 'Đóng chi tiết' }).click();
+  const row = orders.getByRole('row').filter({ hasText: 'NCC bảng giá kiểm thử' }).filter({ hasText: '901' });
+  await row.getByRole('checkbox').check();
+  await clickWrite(page, 'Kế toán xác nhận đã nhận 1 chứng từ', /\/supplier-orders\/decision$/);
+  await row.getByRole('checkbox').check();
+  await clickWrite(page, 'Admin xác nhận đã nhận 1 chứng từ', /\/supplier-orders\/decision$/);
+  await expect(row.getByText('Đã nhận', { exact: true })).toHaveCount(2);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất Excel' }).click();
+  expect((await download).suggestedFilename()).toBe('Don hang va chung tu.xlsx');
+
+  // The other screens show the same order with the same checklist and lead back to it.
+  await tab('Theo dự án');
+  await expect(page.getByRole('table', { name: 'Chứng từ theo dự án' }).getByRole('columnheader', { name: 'CO, CQ' })).toBeVisible();
+  await page.getByRole('table', { name: 'Chứng từ theo dự án' }).getByRole('button', { name: 'Chi tiết' }).first().click();
+  await expect(page.getByRole('dialog').getByRole('row').filter({ hasText: '901' })).toContainText('Hóa đơn: Đã có');
+  await page.screenshot({ path: info.outputPath('coverage-project.png') });
+  await page.getByRole('button', { name: 'Đóng chi tiết' }).click();
+  await tab('Kho chứng từ');
+  await expect(page.getByRole('table', { name: 'Chứng từ mua hàng' }).getByRole('row').filter({ hasText: 'CQ synthetic.pdf' })).toContainText('CQ-QA-01');
+  await tab('Chứng từ còn thiếu');
+  await page.getByRole('searchbox', { name: 'Tìm mã đơn, đề xuất hoặc NCC' }).fill('901');
+  const lacking = page.getByRole('table', { name: 'Đơn hàng cần bổ sung chứng từ' }).getByRole('row').filter({ hasText: '901' });
+  await expect(lacking).toContainText('Báo giá: Còn thiếu');
+  await page.screenshot({ path: info.outputPath('coverage-missing.png') });
+  await lacking.getByRole('link', { name: 'Mở bảng kiểm' }).click();
+  await expect(page).toHaveURL(/order=/);
+  // Choosing photos on the row is enough: a phone photo over 3 MB is made smaller, the paper is recorded, both files are attached.
+  const large = Buffer.from(await page.evaluate(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 1800; canvas.height = 1300;
+    const context = canvas.getContext('2d')!; const image = context.createImageData(1800, 1300);
+    for (let index = 0; index < image.data.length; index += 4) { image.data[index] = Math.random() * 255; image.data[index + 1] = Math.random() * 255; image.data[index + 2] = Math.random() * 255; image.data[index + 3] = 255; }
+    context.putImageData(image, 0, 0);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }), 'base64');
+  expect(large.length).toBeGreaterThan(3 * 1024 * 1024);
+  await drawer.getByLabel('Tải tệp Báo giá có dấu').setInputFiles([{ name: 'Bao gia lon.png', mimeType: 'image/png', buffer: large },
+    { name: 'Bao gia.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nSynthetic quotation\n%%EOF', 'utf8') }]);
+  await expect(drawer.getByText('2 tệp', { exact: true })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: /^Chụp ảnh/ }).first()).toBeHidden();
+  await page.screenshot({ path: info.outputPath('checklist.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await drawer.getByRole('checkbox', { name: 'Đã có Hợp đồng', exact: true }).scrollIntoViewIfNeeded();
+  expect(await drawer.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.screenshot({ path: info.outputPath('checklist-phone.png') });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(drawer.getByRole('checkbox', { name: 'Đã có Báo giá có dấu' })).toBeChecked();
+  await drawer.getByRole('tab', { name: 'Thông tin đơn' }).click();
+  await drawer.getByRole('link').first().click();
+  const linked = page.getByRole('table', { name: 'Đơn hàng của đề xuất' });
+  await expect(linked).toContainText('Báo giá: Đã có');
+  await page.screenshot({ path: info.outputPath('proposal-orders.png'), fullPage: true });
+  await linked.getByRole('link', { name: 'Mở bảng kiểm' }).click();
+  await expect(page.getByRole('dialog', { name: /^901/ })).toBeVisible();
+
+  // Several orders can be told at once that they need no contract.
+  await page.getByRole('button', { name: 'Đóng chi tiết' }).click();
+  await row.getByRole('checkbox').check();
+  await page.getByRole('combobox', { name: 'Các đơn đã chọn' }).click();
+  await page.getByRole('option', { name: 'Không áp dụng' }).click();
+  await page.screenshot({ path: info.outputPath('orders-bulk.png') });
+  await clickWrite(page, 'Áp dụng cho 1 đơn', /\/supplier-orders\/needs$/);
+  await expect(row).toContainText('Hợp đồng: Không áp dụng');
+
+  // The director's view: the same order with five steps, opened first.
+  await page.goto('/procurement/timeline' + scope);
+  const steps = page.getByRole('table', { name: 'Tiến độ đơn hàng' });
+  await expect(steps.getByRole('columnheader')).toHaveText(['Đơn hàng', /Hợp đồng/, /Thanh toán/, /Giao hàng/, /Kỹ sư nhận/, /CO\/CQ/]);
+  expect(await steps.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth + 1)).toBe(true);
+  await page.getByRole('button', { name: /^Chưa giao đủ/ }).click();
+  await expect(steps.getByRole('row').filter({ hasText: '901' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('order-timeline.png'), fullPage: true });
+  await page.setViewportSize({ width: 1700, height: 960 });
+  await page.screenshot({ path: info.outputPath('order-timeline-wide.png') });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole('button', { name: /^Chờ kỹ sư nhận/ }).click();
+  await expect(page.getByRole('row').filter({ hasText: '901' })).toHaveCount(0);
+  await page.getByRole('button', { name: /^Tất cả đơn hàng/ }).click();
+  await steps.getByRole('button', { name: /^901/ }).click();
+  await expect(page.getByRole('dialog', { name: /^901/ }).getByRole('list', { name: 'Tiến độ đơn hàng' })).toBeVisible();
 });
 
 test('opens company and business unit information from their rows', async ({ page }) => {

@@ -28,7 +28,7 @@ internal static partial class ProcurementCatalogRequests
                 Require(!await c.Db.Set<Project>().AnyAsync(row => row.CompanyId == input.CompanyId && row.BusinessUnitId == input.BusinessUnitId
                     && row.Code.ToUpper() == normalizedCode, c.Ct), "project_code_conflict", 409);
                 var project = new Project { Id = Guid.NewGuid(), CompanyId = input.CompanyId, BusinessUnitId = input.BusinessUnitId,
-                    Code = code, Name = name, HasNorm = input.HasNorm, ProjectType = projectType,
+                    Code = code, Name = name, ShortName = OptionalText(input.ShortName, 40), HasNorm = input.HasNorm, ProjectType = projectType,
                     TaxCode = taxCode, Address = OptionalText(input.Address, 400), ContractAfterVat = contract };
                 c.AuditCompany = input.CompanyId;
                 c.Db.Add(project);
@@ -206,6 +206,6 @@ internal static partial class ProcurementCatalogRequests
 
     private sealed record CreateProjectInput(Guid CompanyId, Guid? BusinessUnitId, string Code, string Name, bool? HasNorm,
         string? ProjectType, string? TaxCode, string? Address,
-        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal? ContractAfterVat);
+        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal? ContractAfterVat, string? ShortName = null);
     private sealed record CodeRequestInput(string Code, string Description, Guid UnitId, Guid[] Signers);
 }

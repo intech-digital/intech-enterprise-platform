@@ -31,6 +31,9 @@ export class ProcurementError extends Error {
     const reasons: Record<string, string> = {
       project_code_conflict: 'Mã dự án đã tồn tại trong công ty và đơn vị đã chọn.',
       invalid_project_workbook_name: 'Mã dự án phải có phần sau đầu mã. Mã và tên dự án không được chứa dấu gạch dưới.',
+      order_document_handed_over: 'Chứng từ đã bàn giao. Chỉ bàn giao lại hoặc bỏ chứng từ khi bị trả lại.',
+      order_document_not_waiting: 'Có chứng từ không còn chờ xác nhận. Tải lại danh sách.',
+      receipt_quantity_exceeds_remaining: 'Số lượng nhận vượt phần còn lại của dòng vật tư.',
       invalid_project_type: 'Chọn một loại dự án trong danh sách.',
       invalid_project_contract: 'Giá trị hợp đồng sau VAT phải là số nguyên VND lớn hơn 0.',
       invalid_project_tax_code: 'Mã số thuế gồm 10 chữ số hoặc 10 chữ số kèm dấu gạch ngang và 3 chữ số của chi nhánh.',

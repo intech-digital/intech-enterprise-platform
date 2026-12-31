@@ -48,7 +48,9 @@ public enum ProcurementAction
     NotificationRead,
     BusinessConfigWrite,
     HandoverWrite,
-    ContractValueRead
+    ContractValueRead,
+    OrderPapersReceive,
+    QualityPapersReceive
 }
 
 public sealed record ProcurementPermission(ProcurementAction Action, string Key, string Meaning, string ParityRules);
@@ -87,6 +89,8 @@ public static class ProcurementPermissions
         new(ProcurementAction.TrackingWrite, "tracking.write", "Cập nhật tiến độ đặt hàng", "A06"),
         new(ProcurementAction.DeliveryConfirm, "delivery.confirm", "Ghi nhận giao theo phạm vi", "A06,A08"),
         new(ProcurementAction.HandoverWrite, "handover.write", "Cập nhật biên bản bàn giao", "A08"),
+        new(ProcurementAction.OrderPapersReceive, "order.papers.accounting", "Kế toán xác nhận nhận chứng từ đơn hàng", "A08"),
+        new(ProcurementAction.QualityPapersReceive, "order.papers.quality", "Admin xác nhận nhận hồ sơ chất lượng", "A08"),
         new(ProcurementAction.ReceiptConfirm, "receipt.confirm", "Xác nhận nhận hàng theo tài nguyên", "A08"),
         new(ProcurementAction.InventoryRead, "inventory.read", "Đọc tồn kho trong phạm vi", "A09"),
         new(ProcurementAction.InventoryWrite, "inventory.write", "Ghi kho, hoàn tác hoặc quản lý ngưỡng", "A09"),

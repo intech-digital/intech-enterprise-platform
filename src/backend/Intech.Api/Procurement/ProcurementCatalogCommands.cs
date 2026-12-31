@@ -43,6 +43,8 @@ internal static class ProcurementCatalogCommands
                     project.ProjectType = ProcurementCatalogRequests.ProjectType(input.ProjectType);
                 if (input.TaxCode is not null)
                     project.TaxCode = ProcurementCatalogRequests.ProjectTaxCode(input.TaxCode);
+                if (input.ShortName is not null)
+                    project.ShortName = OptionalText(input.ShortName, 40);
                 if (input.Address is not null)
                     project.Address = OptionalText(input.Address, 400);
                 if (input.ContractAfterVat.HasValue || input.ClearContract)
@@ -236,7 +238,7 @@ internal static class ProcurementCatalogCommands
 
     private sealed record ProjectConfigurationInput(long ExpectedVersion, string Name, bool HasNorm,
         string? ProjectType = null, decimal? ContractAfterVat = null, bool ClearContract = false,
-        string? TaxCode = null, string? Address = null);
+        string? TaxCode = null, string? Address = null, string? ShortName = null);
     private sealed record WarehouseInput(string Code, string Name);
     private sealed record UnitInput(string Code, string Name);
     private sealed record MaterialInput(string Code, string Name, Guid UnitId);

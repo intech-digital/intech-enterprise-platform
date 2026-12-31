@@ -8,6 +8,7 @@ public interface IProcurementNotificationSource
     Task<bool> IsActive(NotificationEvent item, Guid user, CancellationToken ct);
     Task<string> Link(NotificationEvent item, Guid user, CancellationToken ct);
     Task<bool> IsProcurementOnly(Guid user, CancellationToken ct);
+    Task<IReadOnlyDictionary<Guid, string>> Subjects(Guid[] sources, CancellationToken ct);
 }
 
 public sealed class PlatformNotificationSource(INotificationSource sales, IProcurementNotificationSource? procurement) : INotificationSource
@@ -26,6 +27,9 @@ public sealed class PlatformNotificationSource(INotificationSource sales, IProcu
         procurement is not null && await procurement.IsProcurementOnly(user, ct) ? [] : await sales.AuthorizedResources(user, ct);
     public Task<Guid[]> AuthorizedProcurementSourceIds(Guid user, CancellationToken ct = default) =>
         procurement?.AuthorizedSourceIds(user, ct) ?? Task.FromResult(Array.Empty<Guid>());
+
+    public Task<IReadOnlyDictionary<Guid, string>> Subjects(Guid[] sources, CancellationToken ct = default) =>
+        procurement?.Subjects(sources, ct) ?? Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
 
     public Task<bool> CanAccess(Guid user, BusinessResource resource, CancellationToken ct = default) =>
         resource.Module == "sales" ? sales.CanAccess(user, resource, ct) : Task.FromResult(false);

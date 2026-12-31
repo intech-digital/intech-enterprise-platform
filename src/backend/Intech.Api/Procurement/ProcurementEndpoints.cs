@@ -29,6 +29,7 @@ internal static class ProcurementEndpoints
         group.MapProposalCommands();
         group.MapQuotationCommands();
         group.MapFulfillmentCommands();
+        group.MapSupplierOrders();
         group.MapStocktake();
         group.MapPaymentCommands();
         group.MapWorkflowQueries();
@@ -69,7 +70,7 @@ internal static class ProcurementEndpoints
             if (!canRead) return Results.NotFound();
             var canReadContract = (await access.ProjectIds(http.User, ProcurementAction.ContractValueRead, ct)).Contains(id);
             var item = await db.Set<Project>().Where(row => row.Id == id && row.ArchivedAt == null)
-                .Select(row => new { row.Id, row.Code, row.Name, row.HasNorm, row.ProjectType, row.Version, row.TaxCode, row.Address,
+                .Select(row => new { row.Id, row.Code, row.Name, row.ShortName, row.HasNorm, row.ProjectType, row.Version, row.TaxCode, row.Address,
                     ContractAfterVat = canReadContract ? row.ContractAfterVat : null }).SingleOrDefaultAsync(ct);
             return item is null ? Results.NotFound() : Results.Ok(item);
         });

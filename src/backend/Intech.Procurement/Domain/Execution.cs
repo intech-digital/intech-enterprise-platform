@@ -68,6 +68,10 @@ public sealed class ReceiptLine
     public Guid ReceiptId { get; init; }
     public Guid ProposalRevisionId { get; init; }
     public Guid ProposalLineId { get; init; }
+    /// <summary>Received quantity. Null on earlier receipts, which always covered the whole line.</summary>
+    public decimal? Quantity { get; init; }
+    /// <summary>True on the receipt that finishes the line.</summary>
+    public bool Completes { get; init; } = true;
 }
 
 public sealed class ReceiptEvidence

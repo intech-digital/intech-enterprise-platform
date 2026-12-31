@@ -124,15 +124,21 @@ internal static partial class ProcurementOperationalReports
                                tracking == null ? null : tracking.CommittedOn, tracking == null ? null : tracking.DeliveredOn,
                                tracking != null && tracking.QuoteStamped == true, tracking != null && tracking.InvoiceReceived == true,
                                tracking != null && tracking.HandedOverAt.HasValue,
-                               db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == line.Id))).Take(50001).ToArrayAsync(ct);
+                               db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == line.Id && receipt.Completes), false)).Take(50001).ToArrayAsync(ct);
         if (lines.Length > 50000) return Limit();
+        if (documentControl == true)
+            return await DocumentCoverage(http, access, db, core, projects, approved, lines, access.Proposals(actor, quoteScope), ct);
+        // The checklist of the supplier order decides for every line of that order.
+        var papers = await ProcurementSupplierOrders.Evidence(db, timeline.Select(row => row.Id).ToArray(), ct);
+        if (papers.Quotation.Count + papers.Invoice.Count + papers.Handover.Count + papers.Others.Count > 0)
+            lines = lines.Select(line => line with { QuoteStamped = line.QuoteStamped || papers.Quotation.Contains(line.Id),
+                InvoiceReceived = line.InvoiceReceived || papers.Invoice.Contains(line.Id), HandedOver = line.HandedOver || papers.Handover.Contains(line.Id),
+                OtherPapers = papers.Others.Contains(line.Id) }).ToArray();
         var approvedIdsByRevision = approvedRevisions.ToHashSet();
         var activeLines = lines.Where(line => approvedIdsByRevision.Contains(line.RevisionId)).ToArray();
         var byOrder = lines.ToLookup(line => line.RevisionId);
         var timelineOrders = timeline.Where(row => byOrder[row.RevisionId].Any()).ToArray();
         var readableQuotes = access.Proposals(actor, quoteScope);
-        if (documentControl == true)
-            return Results.Ok(await DocumentCoverage(db, projects, approved, activeLines, readableQuotes, ct));
         var timelineRows = await TimelineStatuses(db, timelineOrders, byOrder, states, readableQuotes, actor, today, now, ct);
         if (timelineOnly == true)
         {
@@ -378,7 +384,7 @@ internal static partial class ProcurementOperationalReports
 
     private sealed record TrackingLine(Guid Id, Guid RevisionId, Guid? MaterialId, decimal? Quantity, decimal? NormQuantity, decimal? PriorQuantity, string? VarianceReason,
         DateOnly? OriginalNeed, DateOnly? NeededOn, DateOnly? OrderedOn, DateOnly? PromisedOn,
-        DateOnly? CommittedOn, DateOnly? DeliveredOn, bool QuoteStamped, bool InvoiceReceived, bool HandedOver, bool Received);
+        DateOnly? CommittedOn, DateOnly? DeliveredOn, bool QuoteStamped, bool InvoiceReceived, bool HandedOver, bool Received, bool OtherPapers);
     private sealed record ReportOrder(Guid Id, Guid ProjectId, Guid RevisionId, string? Number, DateOnly? BusinessDate,
         int Lines, int Delivered, int Overdue, int Risk, int Unconfirmed, int? Stale, string Status);
     internal sealed record WorkflowState(string Status, DateTimeOffset? ClosedAt, DateTimeOffset? LastActivity, Guid? NextAssignee = null);

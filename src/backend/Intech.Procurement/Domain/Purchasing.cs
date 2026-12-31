@@ -47,6 +47,8 @@ public sealed class Proposal : IVersionedProcurementRecord
     public Guid Id { get; init; }
     public Guid ProjectId { get; init; }
     public string? BusinessNumber { get; set; }
+    /// <summary>Order number typed by purchasing ("Số lệnh"); the first part of every supplier order code.</summary>
+    public string? OrderNumber { get; set; }
     public Guid? ReplacesProposalId { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }

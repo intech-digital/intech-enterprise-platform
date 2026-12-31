@@ -152,7 +152,7 @@ Giới hạn do API hiện có:
 - Kinh doanh không lọc tổng quan theo khoảng ngày hoặc giai đoạn. Kỳ là tháng và năm; giai đoạn chọn bằng cách bấm biểu đồ.
 - Mua hàng: tiến độ chỉ lọc bảng lệnh vật tư nên nằm trong báo cáo đó. Cần ký và công nợ không lọc theo ngày hoặc người mua, trên ô có ghi chú.
 - Danh sách "Đang thực hiện" gồm thêm đề xuất bị trả lại, trên ô có ghi số lượng.
-- Cảnh báo chứng từ, vượt giá, vượt khối lượng, ngoài định mức mở bảng theo dự án; chậm cam kết mở bảng lệnh. Chưa có danh sách riêng từng dòng vật tư.
+- Cảnh báo chứng từ mở danh sách chứng từ còn thiếu khi không lọc theo thời gian hoặc người mua. Vượt giá, vượt khối lượng, ngoài định mức mở bảng theo dự án; chậm cam kết mở bảng lệnh. Chưa có danh sách riêng từng dòng vật tư.
 
 ## Đợt nâng cấp 29/12/2026
 

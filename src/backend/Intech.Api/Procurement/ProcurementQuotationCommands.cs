@@ -157,7 +157,7 @@ internal static class ProcurementQuotationCommands
                 var revision = await LatestEvaluation(c, id, evaluationId, input.RevisionId);
                 var quote = await ApprovedQuote(c, revision.Id, proposal.ProjectId, requireProfile: false);
                 var missing = await c.Db.Set<QuoteLine>().AnyAsync(line => line.QuoteId == quote.Id
-                    && !c.Db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == line.ProposalLineId), c.Ct);
+                    && !c.Db.Set<ReceiptLine>().Any(receipt => receipt.ProposalLineId == line.ProposalLineId && receipt.Completes), c.Ct);
                 Require(!missing && await c.Db.Set<QuoteLine>().AnyAsync(row => row.QuoteId == quote.Id, c.Ct), "delivery_not_fully_received", 409);
                 Require(input.Quality is >= 1 and <= 5 && input.Schedule is >= 1 and <= 5, "invalid_rating");
                 Require(!await c.Db.Set<SupplierRating>().AnyAsync(row => row.EvaluationRevisionId == revision.Id, c.Ct), "already_rated", 409);

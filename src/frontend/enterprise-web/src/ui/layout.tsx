@@ -49,9 +49,11 @@ export function LinkRow({ to, onClick, children, label, inset = 2, dense }: { to
     '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}>{children}</ButtonBase>;
 }
 
-export function TileGrid({ children, label, min = 165 }: { children: ReactNode; label: string; min?: number }) {
+/** `columns` keeps every row full: that many tiles on a wide screen, half as many on a smaller one. */
+export function TileGrid({ children, label, min = 165, columns }: { children: ReactNode; label: string; min?: number; columns?: 6 | 8 }) {
   return <Box component="section" aria-label={label} sx={{ display: 'grid', gap: 1.25,
-    gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: `repeat(auto-fit,minmax(${min}px,1fr))` } }}>{children}</Box>;
+    gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: columns ? `repeat(${columns / 2},minmax(0,1fr))` : `repeat(auto-fit,minmax(${min}px,1fr))`,
+      ...(columns && { xl: `repeat(${columns},minmax(0,1fr))` }) } }}>{children}</Box>;
 }
 
 /** Related commands kept together at the end of a toolbar, such as template, import and export. */

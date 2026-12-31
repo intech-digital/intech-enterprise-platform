@@ -5,9 +5,13 @@ import { useSearchParams } from 'react-router-dom';
 import { isFromDashboard, useKept } from '../ui';
 import { choice, date, DetailDrawer, number, PageHeader, Pagination, Pending, Pick, Register } from './shared';
 import { useProcurementContext } from './Workspace';
+import OrderTimeline from './OrderTimeline';
+import { opensOrders } from './orderModel';
 import SigningTimeline from './SigningTimeline';
 import { stages, timelineStatuses, type TimelineItem } from './timelineLabels';
 import { ProposalDeliveryLines, ProposalReference } from './Proposals';
+
+type Surface = 'orders' | 'fulfillment' | 'signing';
 
 export default function Timeline() {
   const { project, projects, company, unit, projectType } = useProcurementContext();
@@ -20,9 +24,12 @@ export default function Timeline() {
   const [offset, paginate] = useState(0);
   const [timelineView, setView] = useState(linked && params.get('step') === 'receive' ? 'receive' : 'open');
   const [expanded, expand] = useState('');
-  const [surface, setSurface] = useState<'signing' | 'fulfillment'>(linked ? 'fulfillment' : 'signing');
   const canSignRead = (project ? [project] : projects).some(row => permits(row, 'report.read', true));
   const canRead = (project ? [project] : projects).some(row => permits(row, 'report.read', true) && permits(row, 'proposal.read'));
+  const showOrders = (project ? [project] : projects).some(opensOrders);
+  // What people follow every day comes first; a link to a signing round or from the dashboard opens its own tab.
+  const [chosen, setSurface] = useState<Surface | undefined>(linked ? 'fulfillment' : params.get('round') ? 'signing' : undefined);
+  const surface = chosen === 'orders' && !showOrders || !chosen ? showOrders ? 'orders' : 'signing' : chosen;
   const result = useProcurement<Page<TimelineItem> & { asOf: string }>(canRead && surface === 'fulfillment' ? '/reports/dashboard' + query({
     timelineOnly: true, timelineStatus: status, projectId: project?.id, companyId: company, unitId: unit, projectType, timelineView, search: term, offset,
   }) : null);
@@ -31,14 +38,16 @@ export default function Timeline() {
   return <Stack gap={2}>
     <PageHeader title="Timeline">{surface === 'fulfillment' && result.data && 'Tiến độ tính đến ' + date(result.data.asOf)}</PageHeader>
     {canSignRead && <Tabs value={surface} onChange={(_, value: typeof surface) => setSurface(value)} aria-label="Theo dõi mua hàng" variant="scrollable">
-      <Tab value="signing" label="Quy trình ký duyệt"/>
+      {showOrders && <Tab value="orders" label="Theo đơn hàng"/>}
       {canRead && <Tab value="fulfillment" label="Tiến độ mua hàng"/>}
+      <Tab value="signing" label="Quy trình ký duyệt"/>
     </Tabs>}
+    {canSignRead && surface === 'orders' && <OrderTimeline/>}
     {canSignRead && surface === 'signing' && <SigningTimeline/>}
     {surface === 'fulfillment' && canRead && <>
       <Tabs value={timelineView} onChange={(_, value: string) => { setView(value); paginate(0); }} variant="scrollable" scrollButtons="auto" aria-label="Trạng thái xử lý">
         <Tab value="mine" label="Chờ tôi xử lý"/><Tab value="open" label="Đang xử lý"/><Tab value="receive" label="Chờ xác nhận nhận hàng"/>
-        <Tab value="done" label="Hoàn thành"/><Tab value="all" label="Tất cả"/>
+        <Tab value="done" label="Đã nhận đủ hàng"/><Tab value="all" label="Tất cả"/>
       </Tabs>
       <Stack component="form" direction={{ xs: 'column', sm: 'row' }} gap={2} flexWrap="wrap" onSubmit={event => {
         event.preventDefault();

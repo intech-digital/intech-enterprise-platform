@@ -67,7 +67,7 @@ internal static class ProcurementBonus
         if (quotes.Length > 2000) return Results.BadRequest(new { code = "report_period_or_scope_too_large" });
         var quoteIds = quotes.Select(row => row.Id).ToArray();
         var lines = await (from line in db.Set<QuoteLine>()
-                           join received in db.Set<ReceiptLine>() on line.ProposalLineId equals received.ProposalLineId into matches
+                           join received in db.Set<ReceiptLine>().Where(row => row.Completes) on line.ProposalLineId equals received.ProposalLineId into matches
                            from received in matches.DefaultIfEmpty()
                            join receipt in db.Set<Receipt>() on received.ReceiptId equals receipt.Id into documents
                            from receipt in documents.DefaultIfEmpty()

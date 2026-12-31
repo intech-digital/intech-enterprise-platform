@@ -7,7 +7,7 @@ export const stages = {
   PlaceOrder: 'Đặt hàng',
   AwaitDelivery: 'Chờ giao hàng',
   ConfirmReceipt: 'Xác nhận nhận hàng',
-  Complete: 'Hoàn thành',
+  Complete: 'Đã nhận đủ hàng',
 };
 
 export const timelineStatuses = {

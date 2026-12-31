@@ -121,7 +121,8 @@ export function DashboardOverview({ header, filters, state, busy, data, path, fi
     { key: 'price', label: 'Vượt giá định mức', value: count('price'), onClick: report('projects') },
     { key: 'quantity', label: 'Vượt khối lượng', value: count('quantity'), onClick: report('projects') },
     { key: 'outside', label: 'Ngoài định mức', value: count('outside'), onClick: report('projects') },
-    { key: 'documents', label: 'Thiếu chứng từ', value: count('documents'), onClick: report('projects') },
+    { key: 'documents', label: 'Thiếu chứng từ', value: count('documents'),
+      ...(!filtered && can('attachment.read') ? { to: link('documents', { documentsTab: 'missing' }) } : { onClick: report('projects') }) },
   ].map(row => ({ ...row, text: row.value }) as Bar) : [];
   const projectLink = (id: string) => '/procurement' + query({ company, unit, projectType, project: id });
   const against = { contract: t?.contract, budget: t?.contract, committed: t?.budget, forecast: t?.budget, over: t?.budget };

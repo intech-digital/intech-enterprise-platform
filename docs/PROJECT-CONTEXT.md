@@ -16,6 +16,8 @@ Cập nhật 30/12/2026. Không ghi credential, địa chỉ máy chủ hoặc d
 
 **Ký duyệt.** Hồ sơ hiện theo NCC được chọn, phiếu duyệt tải về dạng PDF: [quy tắc](operations/ERP-APPROVAL-SHEETS.md).
 
+**Đơn hàng theo nhà cung cấp.** Mã đơn, chứng từ, bàn giao cho kế toán và admin, nhận hàng một phần: [quy tắc](operations/ERP-SUPPLIER-ORDERS.md). Mã nguồn chính là `ProcurementSupplierOrder*.cs`, `SupplierOrders.tsx`, `OrderChecklist.tsx` và `orderModel.ts`.
+
 **Sao lưu.** `Intech.BuildingBlocks/Backup`, trang `/admin/backups`, [hướng dẫn](operations/BACKUP-RESTORE.md).
 
 **Legacy.** `kiem-soat-mua-hang` (prefix `kmh:`) và `Quan-ly-kinh-doanh` (prefix `qlkd:`) chỉ đọc, kể cả mã nguồn. Đọc dữ liệu chỉ bằng token Read Only qua CLI trích xuất có sẵn, kết quả để ở `.local`. Đối soát quyền: [quy trình](operations/LEGACY-ACCESS-RECONCILIATION.md).

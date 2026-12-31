@@ -1,3 +1,5 @@
+using Intech.BuildingBlocks;
+using Intech.Procurement;
 using Intech.Procurement.Domain;
 using Intech.Procurement.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -6,56 +8,45 @@ namespace Intech.Api.Procurement;
 
 internal static partial class ProcurementOperationalReports
 {
-    private static async Task<object> DocumentCoverage(ProcurementDbContext db, Project[] projects, ProposalRow[] proposals,
-        TrackingLine[] lines, IQueryable<Proposal> readableQuotes, CancellationToken ct)
+    /// <summary>Papers per project, counted once per supplier order with the same checklist as the order screen.</summary>
+    private static async Task<IResult> DocumentCoverage(HttpContext http, ProcurementAccess access, ProcurementDbContext db, FoundationDbContext core, Project[] projects,
+        ProposalRow[] proposals, TrackingLine[] lines, IQueryable<Proposal> readableQuotes, CancellationToken ct)
     {
-        var revisionIds = proposals.Select(row => row.RevisionId).ToArray();
-        var quoteIds = await (from line in db.Set<QuoteLine>()
-                              join option in db.Set<SupplierQuote>() on line.QuoteId equals option.Id
-                              join revision in db.Set<EvaluationRevision>() on option.EvaluationRevisionId equals revision.Id
-                              where revisionIds.Contains(line.ProposalRevisionId) && option.Selected
-                                && readableQuotes.Any(row => row.Id == revision.ProposalId)
-                                && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision)
-                              select line.ProposalLineId).Distinct().ToArrayAsync(ct);
-        var selected = quoteIds.ToHashSet();
-        var materials = await (from row in db.Set<ProposalLine>()
-                               join material in db.Set<Material>() on row.MaterialId equals material.Id into matches
-                               from material in matches.DefaultIfEmpty()
-                               where revisionIds.Contains(row.RevisionId)
-                               select new { row.Id, row.Description, Code = material == null ? null : material.Code })
-            .ToDictionaryAsync(row => row.Id, ct);
+        ProcurementSupplierOrders.CoverageOrder[] orders;
+        HashSet<Guid> covered;
+        try { (orders, covered) = await ProcurementSupplierOrders.Checklists(proposals.Select(row => row.Id).ToArray(), http, access, db, core, ct); }
+        catch (ProcurementCommandFault fault) { return Results.BadRequest(new { code = fault.Code }); }
+
         var roots = proposals.ToDictionary(row => row.RevisionId);
-        var evidence = lines.Select(line =>
-        {
-            var delivered = line.DeliveredOn.HasValue;
-            var needsQuote = delivered || line.OrderedOn.HasValue || selected.Contains(line.Id);
-            return new { Line = line, Proposal = roots[line.RevisionId], Delivered = delivered, NeedsQuote = needsQuote };
-        }).Where(row => row.NeedsQuote).ToLookup(row => row.Proposal.ProjectId);
-
-        return projects.OrderBy(row => row.Code).Select(project =>
-        {
-            var records = evidence[project.Id].ToArray();
-            var quotation = new Coverage(records.Length, records.Count(row => row.Line.QuoteStamped));
-            var invoice = new Coverage(records.Count(row => row.Delivered), records.Count(row => row.Delivered && row.Line.InvoiceReceived));
-            var handover = new Coverage(invoice.Needed, records.Count(row => row.Delivered && row.Line.HandedOver));
-            var missing = records.Where(row => !row.Line.QuoteStamped || row.Delivered && (!row.Line.InvoiceReceived || !row.Line.HandedOver)).ToArray();
-            return new
+        var revisionIds = roots.Keys.ToArray();
+        var selected = (await (from line in db.Set<QuoteLine>()
+                               join option in db.Set<SupplierQuote>() on line.QuoteId equals option.Id
+                               join revision in db.Set<EvaluationRevision>() on option.EvaluationRevisionId equals revision.Id
+                               where revisionIds.Contains(line.ProposalRevisionId) && option.Selected
+                                 && readableQuotes.Any(row => row.Id == revision.ProposalId)
+                                 && !db.Set<EvaluationRevision>().Any(next => next.EvaluationId == revision.EvaluationId && next.Revision > revision.Revision)
+                               select line.ProposalLineId).Distinct().ToArrayAsync(ct)).ToHashSet();
+        // Lines bought without an approved comparison have no supplier order yet. They stay in the list, one entry per proposal.
+        var loose = lines.Where(line => roots.ContainsKey(line.RevisionId) && !covered.Contains(line.Id)
+                && (line.DeliveredOn.HasValue || line.OrderedOn.HasValue || selected.Contains(line.Id)))
+            .GroupBy(line => roots[line.RevisionId]).Select(rows =>
             {
-                project.Id, project.Code, project.Name, quotation, invoice, handover,
-                needed = quotation.Needed + invoice.Needed + handover.Needed,
-                completed = quotation.Completed + invoice.Completed + handover.Completed,
-                affected = missing.Length,
-                orders = records.GroupBy(row => row.Proposal.Id).Select(group => new
-                {
-                    id = group.Key, revisionId = group.First().Proposal.RevisionId, number = group.First().Proposal.Number,
-                    missingLines = group.Count(row => !row.Line.QuoteStamped || row.Delivered && (!row.Line.InvoiceReceived || !row.Line.HandedOver)),
-                    lines = group.Select(row => new { row.Line.Id, materials[row.Line.Id].Description, materials[row.Line.Id].Code,
-                        quotation = row.Line.QuoteStamped, invoice = row.Delivered ? (bool?)row.Line.InvoiceReceived : null,
-                        handover = row.Delivered ? (bool?)row.Line.HandedOver : null })
-                }).OrderBy(row => row.number).ThenBy(row => row.id).ToArray()
-            };
-        }).ToArray();
+                var delivered = rows.Where(line => line.DeliveredOn.HasValue).ToArray();
+                var checklist = ProcurementSupplierOrders.LineChecklist(rows.All(line => line.QuoteStamped),
+                    delivered.Length == 0 ? null : delivered.All(line => line.InvoiceReceived), delivered.Length == 0 ? null : delivered.All(line => line.HandedOver));
+                return new ProcurementSupplierOrders.CoverageOrder(rows.Key.ProjectId, rows.Key.Id, rows.Key.RevisionId, null, null, null, rows.Key.Number, null, checklist,
+                    checklist.Where(row => row.Status == "missing").Select(row => row.Kind).ToArray());
+            });
+        var byProject = orders.Concat(loose).ToLookup(row => row.ProjectId);
+        return Results.Ok(projects.OrderBy(row => row.Code).Select(project =>
+        {
+            var rows = byProject[project.Id].OrderBy(row => row.ProposalNumber, StringComparer.Ordinal).ThenBy(row => row.Supplier, StringComparer.Ordinal).ToArray();
+            var kinds = OrderDocumentKinds.All.Select(kind =>
+            {
+                var checks = rows.SelectMany(row => row.Checklist).Where(row => row.Kind == kind.Key && (row.Status == "missing" || row.Status == "have" && row.Needed != false)).ToArray();
+                return new { kind.Key, kind.Name, needed = checks.Length, completed = checks.Count(row => row.Status == "have") };
+            }).ToArray();
+            return new { project.Id, project.Code, project.Name, kinds, needed = kinds.Sum(row => row.needed), completed = kinds.Sum(row => row.completed), orders = rows };
+        }).ToArray());
     }
-
-    private sealed record Coverage(int Needed, int Completed);
 }

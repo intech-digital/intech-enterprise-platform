@@ -115,6 +115,8 @@ export function Layout() {
   const showApprovalCount = canUseProcurement &&
     procurementGroups.some(group => group.items.some(item => 'id' in item && item.id === 'ky-duyet'));
   const pendingApprovals = useProcurement<{ count: number }>(showApprovalCount ? '/approval-inbox' : null).data?.count ?? 0;
+  const waitingPapers = useProcurement<{ count: number }>(canUseProcurement && procurementGroups.some(group => group.items.some(item => 'id' in item && item.id === 'chung-tu'))
+    ? '/supplier-orders/waiting' : null).data?.count ?? 0;
   const hasAssistant = canUseSales && location.pathname !== '/sales/assistant';
   const assistantOpen = hasAssistant && assistantOwner === user?.id;
   const closeAssistant = (restoreFocus = false) => {
@@ -162,7 +164,8 @@ export function Layout() {
   const procurementLink = (item: ProcurementScreen): SidebarLink => ({
     id: item.id, to: procurementTarget(item, procurementParams), label: item.label, icon: <OutlineIcon path={item.icon}/>,
     active: item === procurementActive,
-    badge: item.id === 'ky-duyet' && pendingApprovals ? { count: pendingApprovals, label: pendingApprovals + ' hồ sơ đến lượt ký' } : undefined,
+    badge: item.id === 'ky-duyet' && pendingApprovals ? { count: pendingApprovals, label: pendingApprovals + ' hồ sơ đến lượt ký' }
+      : item.id === 'chung-tu' && waitingPapers ? { count: waitingPapers, label: waitingPapers + ' chứng từ chờ bạn xác nhận' } : undefined,
   });
 
   let navTitle = 'ERP';

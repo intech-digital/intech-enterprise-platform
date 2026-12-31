@@ -76,7 +76,8 @@ internal static partial class ProcurementOperationalReports
                 (line.PromisedOn > line.NeededOn || !line.OrderedOn.HasValue && line.NeededOn <= today.AddDays(3));
             var commitment = line.CommittedOn.HasValue && (line.DeliveredOn ?? line.PromisedOn ?? today) > line.CommittedOn;
             var docs = documentIds.Contains(project.Id) && (((candidates.Length > 0 || delivered || line.OrderedOn.HasValue)
-                && !line.QuoteStamped) || delivered && (!line.InvoiceReceived || !line.HandedOver));
+                && !line.QuoteStamped) || delivered && (!line.InvoiceReceived || !line.HandedOver)
+                || line.OtherPapers);
             var prior = line.PriorQuantity ?? 0m;
             var excess = normQty.HasValue && requested.HasValue ? Math.Max(0, prior + requested.Value - normQty.Value)
                 - Math.Max(0, prior - normQty.Value) : 0m;

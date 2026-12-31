@@ -2,18 +2,20 @@ import { useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Alert, Button, LinearProgress, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { documentBytes, permits, query, useProcurement, type Page } from './api';
-import { choice, date, DetailButton, DetailDrawer, ExportButton, number, PageHeader, Pagination, Pending, Pick, procLink, RecordFacts, Register, Section, Status } from './shared';
+import { choice, date, DetailButton, DetailDrawer, ExportButton, number, PageHeader, Pagination, Pending, Pick, procLink, RecordFacts, Register, Section } from './shared';
 import { useProcurementContext } from './Workspace';
 import { ProposalReference } from './Proposals';
-import { StatTile, TileGrid, useKept } from '../ui';
+import { StatTile, StatusIndicator, TileGrid, useKept } from '../ui';
 import { bytes } from '../ui/format';
 import { PdfPreview } from '../FilePreview';
 import { ImagePreview, isPreviewImage } from '../ImagePreview';
+import SupplierOrders, { Papers } from './SupplierOrders';
+import { opensOrders, orderLink, orderName, shortName, type SupplierOrder } from './orderModel';
 
-const kinds = { proposal: 'Đề xuất', quotation: 'Báo giá', receipt: 'Biên bản giao nhận' };
+const kinds = { proposal: 'Đề xuất', quotation: 'Báo giá', receipt: 'Biên bản giao nhận', order: 'Chứng từ đơn hàng' };
 interface Evidence {
   id: string; projectId: string; targetId: string; proposalId: string; proposalRevision: string; projectName: string;
-  businessNumber: string | null; kind: keyof typeof kinds; name: string; contentType: string; bytes: number; createdAt: string;
+  paper: string | null; paperNumber: string | null; supplierId: string | null; businessNumber: string | null; kind: keyof typeof kinds; name: string; contentType: string; bytes: number; createdAt: string;
 }
 const contentPath = (file: Evidence) => `/projects/${file.projectId}/documents/${file.kind}/${file.targetId}/${file.id}/content`;
 
@@ -22,8 +24,9 @@ export default function OrderDocuments() {
   const [params, setParams] = useSearchParams();
   const { hash } = useLocation();
   const selected = params.get('documentsTab');
-  const tab = selected === 'missing' || selected === 'library' || selected === 'projects' ? selected
-    : hash === '#project-order-documents' ? 'library' : 'projects';
+  const showOrders = (project ? [project] : projects).some(opensOrders);
+  const tab = selected === 'missing' || selected === 'library' || selected === 'projects' || selected === 'orders' && showOrders ? selected
+    : hash === '#project-order-documents' ? 'library' : showOrders ? 'orders' : 'projects';
   const canRead = (project ? [project] : projects).some(row => permits(row, 'attachment.read'));
   return <Stack gap={2}>
     <PageHeader title="Chứng từ"/>
@@ -33,9 +36,9 @@ export default function OrderDocuments() {
         next.set('documentsTab', value);
         setParams(next, { replace: true, preventScrollReset: true });
       }} aria-label="Kiểm soát chứng từ" variant="scrollable" scrollButtons="auto">
-        <Tab value="projects" label="Theo dự án"/><Tab value="missing" label="Chứng từ còn thiếu"/><Tab value="library" label="Kho chứng từ"/>
+        {showOrders && <Tab value="orders" label="Theo đơn hàng"/>}<Tab value="missing" label="Chứng từ còn thiếu"/><Tab value="projects" label="Theo dự án"/><Tab value="library" label="Kho chứng từ"/>
       </Tabs>
-      {tab === 'library' ? <DocumentLibrary/> : <CoverageSection missing={tab === 'missing'}/>}
+      {tab === 'library' ? <DocumentLibrary/> : tab === 'orders' ? <SupplierOrders/> : <CoverageSection missing={tab === 'missing'}/>}
     </> : <Alert severity="info">Chưa có công trình được cấp quyền xem chứng từ.</Alert>}
   </Stack>;
 }
@@ -76,7 +79,7 @@ function DocumentLibrary() {
           headings={['Tên tệp', 'Loại', 'Đề xuất', 'Dự án', 'Ngày ghi nhận', 'Dung lượng', 'Thao tác']}
           render={row => [
             <Link href={'/api/procurement' + contentPath(row)}>{row.name}</Link>,
-            kinds[row.kind],
+            row.paper ? [row.paper, row.paperNumber].filter(Boolean).join(' · ') : kinds[row.kind],
             <ProposalReference key="proposal" id={row.proposalId} revision={row.proposalRevision} label={row.businessNumber ?? 'Xem đề xuất'}
               rowAction={false}
               tab={row.kind === 'receipt' ? 'tracking' : row.kind === 'quotation' ? 'quote' : undefined}/>,
@@ -91,8 +94,9 @@ function DocumentLibrary() {
         {file && <>
           {isPreviewImage(file.contentType) && <ImagePreview alt={file.name} src={'/api/procurement' + contentPath(file) + '?inline=true'}/>}
           {file.contentType === 'application/pdf' && path && <PdfPreview name={file.name} load={() => documentBytes(path)}/>}
-          <RecordFacts fields={[['Loại chứng từ', kinds[file.kind]], ['Đề xuất', file.businessNumber ?? 'Chưa có số đề xuất'],
+          <RecordFacts fields={[['Loại chứng từ', file.paper ?? kinds[file.kind]], ...(file.paper ? [['Số chứng từ', file.paperNumber] as [string, string | null]] : []), ['Đề xuất', file.businessNumber ?? 'Chưa có số đề xuất'],
             ['Ngày ghi nhận', new Date(file.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })], ['Dung lượng', bytes(file.bytes)]]}/>
+          {file.supplierId && opensOrders(projects.find(row => row.id === file.projectId)) && procLink(orderLink({ ...file, supplierId: file.supplierId }), 'Mở bảng kiểm đơn hàng')}
           <ProposalReference id={file.proposalId} revision={file.proposalRevision} label="Xem hồ sơ nguồn"
             tab={file.kind === 'receipt' ? 'tracking' : file.kind === 'quotation' ? 'quote' : undefined}/>
         </>}
@@ -101,18 +105,23 @@ function DocumentLibrary() {
 }
 
 interface Coverage { needed: number; completed: number }
-interface ProjectCoverage extends Coverage {
-  id: string; code: string; name: string; quotation: Coverage; invoice: Coverage; handover: Coverage; affected: number;
-  orders: { id: string; revisionId: string; number: string | null; missingLines: number;
-    lines: { id: string; code: string | null; description: string; quotation: boolean; invoice: boolean | null; handover: boolean | null }[] }[];
+type KindCoverage = Coverage & { key: string; name: string };
+interface CoverageOrder extends Pick<SupplierOrder, 'projectId' | 'proposalId' | 'revisionId' | 'code' | 'orderNumber' | 'proposalNumber' | 'checklist' | 'missing'> {
+  supplierId: string | null; supplier: string | null;
 }
-const evidenceState = (value: boolean | null) => value == null ? 'Chưa cần' : value ? 'Đã có' : 'Còn thiếu';
-const coverage = (row: Coverage) => row.needed ? `${row.completed}/${row.needed}` : 'Chưa cần';
+interface ProjectCoverage extends Coverage { id: string; code: string; name: string; kinds: KindCoverage[]; orders: CoverageOrder[] }
 
-const coverageKinds = [['quotation', 'Báo giá có dấu'], ['invoice', 'Hóa đơn'], ['handover', 'Biên bản bàn giao']] as const;
+const coverage = (row: Coverage) => row.needed ? `${row.completed}/${row.needed}` : 'Chưa cần';
+const kindText = (row: KindCoverage | undefined) => row?.needed ? coverage(row) : null;
 const missingCount = (row: Coverage) => row.needed - row.completed;
 const ratio = (row: Coverage) => row.needed ? 100 * row.completed / row.needed : null;
 const lastPageStart = (count: number) => Math.floor(Math.max(0, count - 1) / 25) * 25;
+const coverageKey = (row: CoverageOrder) => row.proposalId + ':' + (row.supplierId ?? row.supplier ?? '');
+const coverageName = (row: CoverageOrder) => row.supplier ? orderName({ ...row, supplier: row.supplier }) : row.orderNumber ?? row.proposalNumber ?? 'Đề xuất';
+/** The five usual kinds, then any other kind that an order really asks for. */
+const usualKinds = ['contract', 'quotation', 'invoice', 'delivery_note', 'quality'];
+const shownKinds = (projects: ProjectCoverage[]) => (projects[0]?.kinds ?? []).filter(kind =>
+  usualKinds.includes(kind.key) || projects.some(row => row.kinds.some(item => item.key === kind.key && item.needed > 0)));
 
 function Completion({ row }: { row: Coverage }) {
   const value = ratio(row);
@@ -120,6 +129,18 @@ function Completion({ row }: { row: Coverage }) {
     <Typography variant="caption">{number(Math.floor(value * 10) / 10)}% · {coverage(row)}</Typography>
     <LinearProgress aria-label="Tỷ lệ hoàn thành chứng từ" variant="determinate" value={value}/>
   </Stack>;
+}
+
+function OrderRows({ title, rows, project }: { title: string; rows: { order: CoverageOrder; project: ProjectCoverage }[]; project?: boolean }) {
+  const { projects } = useProcurementContext();
+  return <Register title={title} sticky={project} compact rows={rows} rowKey={row => coverageKey(row.order)}
+    headings={[...(project ? ['Dự án'] : []), 'Đơn hàng', 'Chứng từ', '']}
+    render={({ order, project: owner }) => [...(project ? [owner.code] : []),
+      <Stack key="order" sx={{ minWidth: 170 }}><Typography variant="body2" fontWeight={650}>{coverageName(order)}</Typography>
+        <Typography variant="caption" color="text.secondary">{[order.code && order.supplier, order.proposalNumber && 'Đề xuất ' + order.proposalNumber].filter(Boolean).join(' · ')}</Typography></Stack>,
+      <Papers key="papers" order={order}/>,
+      order.supplierId && opensOrders(projects.find(row => row.id === order.projectId)) ? procLink(orderLink({ ...order, supplierId: order.supplierId }), 'Mở bảng kiểm', true)
+        : procLink('/procurement/proposals/' + order.proposalId + query({ project: order.projectId, revision: order.revisionId, tab: 'tracking' }), 'Mở đề xuất', true)]}/>;
 }
 
 function CoverageSection({ missing }: { missing: boolean }) {
@@ -132,6 +153,7 @@ function CoverageSection({ missing }: { missing: boolean }) {
   const result = useProcurement<ProjectCoverage[]>('/reports/dashboard' + query({ documentControl: true, projectId: project?.id,
     companyId: company, unitId: unit, projectType }));
   const all = result.data ?? [];
+  const kinds = shownKinds(all);
   const term = filter.trim().toLocaleLowerCase('vi');
   const items = all.filter(row => (!view || (view === 'miss' ? missingCount(row) > 0 : row.needed > 0 && missingCount(row) === 0))
     && (row.code + ' ' + row.name).toLocaleLowerCase('vi').includes(term)).sort((a, b) =>
@@ -140,73 +162,61 @@ function CoverageSection({ missing }: { missing: boolean }) {
   const current = items.find(row => row.id === open);
   const start = Math.min(offset, lastPageStart(items.length));
   const totals = all.reduce((sum, row) => ({ needed: sum.needed + row.needed, completed: sum.completed + row.completed }), { needed: 0, completed: 0 });
+  const orders = all.flatMap(row => row.orders);
   return <Section title={missing ? 'Chứng từ còn thiếu' : 'Theo dự án'}>
     <Pending loading={result.isPending} error={result.error} retry={() => void result.refetch()}/>
     {result.data && <>
       <TileGrid label="Tình hình chứng từ">
         {([
           ['Chứng từ đã có', totals.completed], ['Chứng từ còn thiếu', totals.needed - totals.completed],
-          ['Dự án còn thiếu chứng từ', all.filter(row => row.completed < row.needed).length],
-          ['Dự án hoàn thành', all.filter(row => row.needed > 0 && row.completed === row.needed).length],
+          ['Đơn hàng còn thiếu', orders.filter(row => row.missing.length > 0).length], ['Dự án còn thiếu', all.filter(row => missingCount(row) > 0).length],
         ] as const).map(([label, value]) => <StatTile minor key={label} label={label} value={value}/>)}
       </TileGrid>
-      <Stack direction="row" flexWrap="wrap" gap={2}>
-        {coverageKinds.map(([key, label]) =>
-          <Typography key={key} variant="body2">{label} · Còn thiếu {number(all.reduce((sum, row) => sum + row[key].needed - row[key].completed, 0))}</Typography>)}
-      </Stack>
       <Completion row={totals}/>
-      {missing ? <MissingDocuments projects={all}/> : <>
+      <Typography variant="body2" color="text.secondary">Mỗi đơn hàng tính một lần cho từng loại chứng từ đang tích “Cần” và đã đến hạn. Dấu — là chưa có đơn nào cần theo dõi loại đó.</Typography>
+      {missing ? <MissingDocuments projects={all} kinds={kinds}/> : <>
         <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1}>
           <TextField label="Tìm mã / tên dự án" type="search" value={filter} onChange={event => { setFilter(event.target.value); page(0); }}/>
           <Pick label="Tình trạng chứng từ" value={view} set={value => { setView(value); page(0); }}
-            choices={[choice('miss', 'Chưa hoàn thành'), choice('done', 'Hoàn thành')]} all="Tất cả tình trạng"/>
+            choices={[choice('miss', 'Còn thiếu'), choice('done', 'Không còn thiếu')]} all="Tất cả tình trạng"/>
           <Pick label="Sắp xếp dự án" value={sort} set={value => { setSort(value || 'code'); page(0); }}
             choices={[choice('code', 'Mã dự án'), choice('missing', 'Thiếu nhiều nhất'), choice('ratio', 'Tỷ lệ cao nhất')]}/>
         </Stack>
         <Register title="Chứng từ theo dự án" sticky compact rows={items.slice(start, start + 25)} rowKey={row => row.id}
-          headings={['Mã dự án', 'Tên dự án', 'Báo giá có dấu', 'Hóa đơn', 'Biên bản bàn giao', 'Còn thiếu', 'Tỷ lệ', 'Trạng thái', '']}
-          render={row => [row.code, row.name, coverage(row.quotation), coverage(row.invoice), coverage(row.handover), missingCount(row),
-            <Completion row={row}/>, <Status value={!row.needed ? 'Chưa phát sinh' : missingCount(row) ? 'Chưa hoàn thành' : 'done'}/>,
-            row.needed > 0 ? <DetailButton onClick={() => setOpen(row.id)}>Chi tiết</DetailButton> : null]}/>
+          headings={['Mã dự án', 'Tên dự án', ...kinds.map(kind => shortName({ kind: kind.key, name: kind.name })), 'Còn thiếu', 'Tỷ lệ', 'Trạng thái', '']}
+          render={row => [row.code, row.name, ...kinds.map(kind => kindText(row.kinds.find(item => item.key === kind.key))), missingCount(row),
+            <Completion row={row}/>, <StatusIndicator tone={missingCount(row) ? 'warning' : row.needed ? 'success' : 'neutral'}>{missingCount(row) ? 'Còn thiếu' : row.needed ? 'Không còn thiếu' : 'Chưa phát sinh'}</StatusIndicator>,
+            row.orders.length > 0 ? <DetailButton onClick={() => setOpen(row.id)}>Chi tiết</DetailButton> : null]}/>
         <Pagination count={items.length} offset={start} change={page}/>
         <DetailDrawer open={Boolean(current)} title={current?.name ?? 'Chứng từ dự án'} subtitle={current?.code} wide close={() => setOpen('')}>
-          {current?.orders.map(order => <details key={order.id}>
-            <summary>{order.number ?? 'Đề xuất'} · {order.missingLines} dòng còn thiếu chứng từ</summary>
-            <Register title="Chứng từ theo dòng vật tư" compact rows={order.lines} rowKey={row => row.id}
-              headings={['Mã vật tư', 'Vật tư', 'Báo giá có dấu', 'Hóa đơn', 'Biên bản bàn giao']}
-              render={row => [row.code, row.description, evidenceState(row.quotation), evidenceState(row.invoice), evidenceState(row.handover)]}/>
-            <ProposalReference id={order.id} revision={order.revisionId} tab="tracking" label="Mở đề xuất"/>
-          </details>)}
+          {current && <OrderRows title="Chứng từ theo đơn hàng" rows={current.orders.map(order => ({ order, project: current })).sort((a, b) => b.order.missing.length - a.order.missing.length)}/>}
         </DetailDrawer>
       </>}
     </>}
   </Section>;
 }
 
-function MissingDocuments({ projects }: { projects: ProjectCoverage[] }) {
+function MissingDocuments({ projects, kinds }: { projects: ProjectCoverage[]; kinds: KindCoverage[] }) {
   const [project, setProject] = useState('');
   const [kind, setKind] = useKept('documents.2.kind', '');
   const [search, setSearch] = useKept('documents.3.search', '');
   const [offset, setOffset] = useState(0);
   const term = search.trim().toLocaleLowerCase('vi');
-  const rows = projects.filter(item => !project || project === item.id).flatMap(item => item.orders.flatMap(order =>
-    order.lines.filter(line => [order.number, line.code, line.description].join(' ').toLocaleLowerCase('vi').includes(term))
-      .flatMap(line => coverageKinds.filter(([key]) => line[key] === false && (!kind || kind === key))
-        .map(([key, label]) => ({ item, order, line, key, label })))));
+  const lacking = projects.flatMap(item => item.orders.filter(order => order.missing.length > 0).map(order => ({ order, project: item })));
+  const rows = lacking.filter(row => (!project || project === row.project.id) && (!kind || row.order.missing.includes(kind))
+    && [row.project.code, row.order.code, row.order.orderNumber, row.order.proposalNumber, row.order.supplier].join(' ').toLocaleLowerCase('vi').includes(term));
   const start = Math.min(offset, lastPageStart(rows.length));
+  const choices = kinds.map(row => ({ row, count: lacking.filter(item => item.order.missing.includes(row.key)).length })).filter(({ row, count }) => count > 0 || row.key === kind)
+    .map(({ row, count }) => choice(row.key, `${row.name} (${number(count)})`));
+  if (kind && !choices.some(row => row.id === kind)) choices.push(choice(kind, 'Loại đã chọn (0)'));
   return <>
     <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" gap={1}>
-      <TextField label="Tìm mã đề xuất hoặc vật tư" type="search" value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }}/>
+      <TextField label="Tìm mã đơn, đề xuất hoặc NCC" type="search" value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }}/>
       <Pick label="Dự án còn thiếu" value={project} set={value => { setProject(value); setOffset(0); }}
         choices={projects.filter(row => missingCount(row) > 0)} all="Tất cả dự án"/>
-      <Pick label="Loại chứng từ còn thiếu" value={kind} set={value => { setKind(value); setOffset(0); }}
-        choices={coverageKinds.map(([key, label]) => choice(key, label))} all="Tất cả loại chứng từ"/>
+      <Pick label="Loại chứng từ còn thiếu" value={kind} set={value => { setKind(value); setOffset(0); }} choices={choices} all="Tất cả loại chứng từ"/>
     </Stack>
-    <Register title="Chứng từ cần bổ sung" sticky compact rows={rows.slice(start, start + 25)} rowKey={row => row.line.id + ':' + row.key}
-      headings={['Dự án', 'Đề xuất', 'Mã vật tư', 'Vật tư', 'Chứng từ cần bổ sung', '']}
-      render={row => [row.item.code, row.order.number, row.line.code, row.line.description, row.label,
-        procLink('/procurement/proposals/' + row.order.id + query({ project: row.item.id, revision: row.order.revisionId, tab: 'tracking' }),
-          'Mở đề xuất', true)]}/>
+    <OrderRows title="Đơn hàng cần bổ sung chứng từ" project rows={rows.slice(start, start + 25)}/>
     <Pagination count={rows.length} offset={start} change={setOffset}/>
   </>;
 }
