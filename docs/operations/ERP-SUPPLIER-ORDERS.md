@@ -1,6 +1,6 @@
 # Đơn hàng theo nhà cung cấp
 
-Cập nhật 31/12/2026. Mới có trên mã nguồn Local, chưa phát hành Staging hoặc Production.
+Cập nhật 31/12/2026. Đã kiểm thử tại Local bằng dữ liệu synthetic và đã phát hành Staging (`8b17be1`). Chưa phát hành Production.
 
 ## Đơn hàng là gì
 

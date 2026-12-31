@@ -1,6 +1,6 @@
 # Ký duyệt theo nhà cung cấp và phiếu PDF
 
-Cập nhật 30/12/2026. Đã kiểm thử tại Local bằng dữ liệu synthetic và đã phát hành Staging (`e4ecae4`). Chưa phát hành Production.
+Cập nhật 31/12/2026. Đã kiểm thử tại Local bằng dữ liệu synthetic và đã phát hành Staging (`8b17be1`). Chưa phát hành Production.
 
 ## Nhận biết hồ sơ theo nhà cung cấp
 
